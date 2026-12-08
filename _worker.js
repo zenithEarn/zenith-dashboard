@@ -413,37 +413,8 @@ export default {
         }
 
         activeFreeMiningClaims.add(cleanId);
-        const kv = getKV(env);
-        const lockKey = `zenivora:lock:free_mining:${cleanId}`;
-        const claimNonce = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-        let acquiredKvLock = false;
 
         try {
-          if (kv) {
-            const existingLock = await kv.get(lockKey);
-            if (existingLock) {
-              return jsonResponse({
-                success: false,
-                ok: false,
-                claimed: false,
-                error: 'CLAIM_IN_PROGRESS',
-                message: 'Claim request already in progress. Please wait.'
-              }, 429);
-            }
-            await kv.put(lockKey, claimNonce, { expirationTtl: 60 });
-            const confirmedLock = await kv.get(lockKey);
-            if (confirmedLock !== claimNonce) {
-              return jsonResponse({
-                success: false,
-                ok: false,
-                claimed: false,
-                error: 'CLAIM_IN_PROGRESS',
-                message: 'Claim request already in progress. Please wait.'
-              }, 429);
-            }
-            acquiredKvLock = true;
-          }
-
           const state = await getUserState(cleanId, env);
           const now = Date.now();
 
@@ -508,11 +479,6 @@ export default {
             message: `Failed to process free mining claim: ${err.message}`
           }, 500);
         } finally {
-          if (acquiredKvLock && kv && typeof kv.delete === 'function') {
-            try {
-              await kv.delete(lockKey);
-            } catch (e) {}
-          }
           activeFreeMiningClaims.delete(cleanId);
         }
       }
