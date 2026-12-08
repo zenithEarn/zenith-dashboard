@@ -2973,6 +2973,557 @@ button:active {
   border: 1px dashed #cbd5e1;
   border-radius: 12px;
 }
+
+.locked-balance-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(139, 92, 246, 0.12);
+  border: 1px solid rgba(139, 92, 246, 0.35);
+  color: #5b21b6;
+  font-size: 11px;
+  font-weight: 700;
+  width: fit-content;
+}
+
+.locked-balance-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #8b5cf6;
+  flex-shrink: 0;
+}
+
+.withdraw-locked-note {
+  font-size: 11px;
+  font-weight: 600;
+  color: #6d28d9;
+  background: #f3e8ff;
+  border: 1px solid #d8b4fe;
+  border-radius: 8px;
+  padding: 4px 8px;
+  white-space: nowrap;
+}
+
+/* TOPUPNOW DARK NAVY/PURPLE DEPOSIT MODAL */
+.deposit-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10010;
+  background: rgba(5, 4, 18, 0.78);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  box-sizing: border-box;
+  animation: fadeIn 0.16s ease-out;
+}
+
+.deposit-modal-dialog {
+  width: 100%;
+  max-width: 400px;
+  max-height: 92vh;
+  overflow-y: auto;
+  background: linear-gradient(165deg, #0b0a1f 0%, #151035 52%, #1d1148 100%);
+  border: 1.5px solid rgba(168, 85, 247, 0.6);
+  border-radius: 24px;
+  padding: 18px 16px 16px;
+  color: #f8fafc;
+  box-shadow: 0 0 32px rgba(139, 92, 246, 0.38), 0 18px 42px rgba(4, 3, 18, 0.85);
+  position: relative;
+  box-sizing: border-box;
+}
+
+.deposit-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.deposit-header-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.deposit-icon-badge {
+  width: 40px;
+  height: 40px;
+  border-radius: 13px;
+  background: linear-gradient(135deg, rgba(168, 85, 247, 0.28), rgba(99, 102, 241, 0.25));
+  border: 1px solid rgba(192, 132, 252, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #d8b4fe;
+  box-shadow: 0 0 14px rgba(168, 85, 247, 0.35);
+  flex-shrink: 0;
+}
+
+.deposit-modal-title {
+  margin: 0;
+  font-size: 17.5px;
+  font-weight: 800;
+  color: #ffffff;
+  letter-spacing: -0.3px;
+  line-height: 1.2;
+}
+
+.deposit-modal-sub {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  color: #c4b5fd;
+  font-weight: 500;
+}
+
+.deposit-modal-close {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  border: 1px solid rgba(168, 85, 247, 0.45);
+  background: rgba(30, 22, 72, 0.85);
+  color: #e9d5ff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.deposit-modal-close:active {
+  transform: scale(0.95);
+}
+
+.deposit-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
+  margin-bottom: 12px;
+}
+
+.deposit-meta-chip {
+  background: rgba(20, 16, 52, 0.88);
+  border: 1px solid rgba(168, 85, 247, 0.38);
+  border-radius: 12px;
+  padding: 7px 6px;
+  text-align: center;
+  box-shadow: inset 0 0 10px rgba(139, 92, 246, 0.12);
+}
+
+.deposit-meta-chip small {
+  display: block;
+  font-size: 9.5px;
+  color: #a78bfa;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+.deposit-meta-chip strong {
+  display: block;
+  font-size: 11.2px;
+  color: #ffffff;
+  font-weight: 800;
+  margin-top: 2px;
+  line-height: 1.2;
+}
+
+.deposit-qr-card {
+  background: rgba(15, 12, 42, 0.92);
+  border: 1.2px solid rgba(168, 85, 247, 0.5);
+  border-radius: 16px;
+  padding: 12px;
+  margin-bottom: 11px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  box-shadow: 0 0 18px rgba(139, 92, 246, 0.18);
+}
+
+.deposit-qr-box {
+  background: #ffffff;
+  padding: 9px;
+  border-radius: 14px;
+  box-shadow: 0 0 18px rgba(192, 132, 252, 0.4);
+  margin-bottom: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.deposit-address-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #c4b5fd;
+  margin-bottom: 5px;
+  align-self: flex-start;
+}
+
+.deposit-address-box {
+  width: 100%;
+  background: rgba(9, 7, 28, 0.92);
+  border: 1px solid rgba(168, 85, 247, 0.45);
+  border-radius: 11px;
+  padding: 8px 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.2px;
+  color: #f3e8ff;
+  word-break: break-all;
+  text-align: center;
+  box-sizing: border-box;
+  margin-bottom: 8px;
+  user-select: all;
+}
+
+.deposit-copy-btn {
+  width: 100%;
+  height: 36px;
+  border-radius: 11px;
+  border: 1px solid rgba(192, 132, 252, 0.55);
+  background: linear-gradient(135deg, rgba(139, 92, 246, 0.35), rgba(109, 40, 217, 0.55));
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  box-shadow: 0 0 14px rgba(139, 92, 246, 0.3);
+}
+
+.deposit-copy-btn:active {
+  transform: scale(0.98);
+}
+
+.deposit-warning-box {
+  background: rgba(245, 158, 11, 0.13);
+  border: 1px solid rgba(251, 191, 36, 0.48);
+  color: #fde68a;
+  border-radius: 12px;
+  padding: 8px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.38;
+  margin-bottom: 11px;
+}
+
+.deposit-lock-info {
+  background: rgba(139, 92, 246, 0.14);
+  border: 1px solid rgba(167, 139, 250, 0.38);
+  color: #ddd6fe;
+  border-radius: 11px;
+  padding: 7px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  margin-bottom: 11px;
+  line-height: 1.35;
+}
+
+.deposit-field-group {
+  margin-bottom: 10px;
+}
+
+.deposit-field-label {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #d8b4fe;
+  margin-bottom: 5px;
+}
+
+.deposit-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.deposit-input {
+  width: 100%;
+  height: 42px;
+  background: rgba(10, 8, 30, 0.94);
+  border: 1.3px solid rgba(168, 85, 247, 0.48);
+  border-radius: 12px;
+  padding: 0 12px;
+  font-size: 13px;
+  color: #ffffff;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.deposit-input:focus {
+  border-color: #c084fc;
+  box-shadow: 0 0 12px rgba(192, 132, 252, 0.35);
+}
+
+.deposit-input.is-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  padding-right: 58px;
+}
+
+.deposit-paste-btn {
+  position: absolute;
+  right: 7px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: rgba(139, 92, 246, 0.32);
+  border: 1px solid rgba(192, 132, 252, 0.45);
+  color: #f3e8ff;
+  border-radius: 8px;
+  padding: 5px 9px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.deposit-feedback {
+  border-radius: 11px;
+  padding: 9px 11px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  margin-bottom: 10px;
+}
+
+.deposit-feedback.is-error {
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(248, 113, 113, 0.5);
+  color: #fecaca;
+}
+
+.deposit-feedback.is-success {
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.5);
+  color: #a7f3d0;
+}
+
+.deposit-submit-btn {
+  width: 100%;
+  height: 44px;
+  border-radius: 13px;
+  border: 1px solid rgba(216, 180, 254, 0.55);
+  background: linear-gradient(135deg, #9333ea 0%, #7c3aed 50%, #5b21b6 100%);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 0 20px rgba(147, 51, 234, 0.55);
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+
+.deposit-submit-btn:active {
+  transform: scale(0.98);
+}
+
+.deposit-submit-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.deposit-footer-links {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 10px;
+  gap: 8px;
+}
+
+.deposit-link-btn {
+  flex: 1;
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid rgba(168, 85, 247, 0.4);
+  background: rgba(26, 20, 66, 0.78);
+  color: #e9d5ff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.deposit-history-card {
+  background: rgba(16, 13, 46, 0.88);
+  border: 1px solid rgba(168, 85, 247, 0.36);
+  border-radius: 14px;
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.deposit-history-card.is-light {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  color: #0f172a;
+}
+
+.deposit-history-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.deposit-history-amount {
+  font-size: 14px;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.deposit-history-card.is-light .deposit-history-amount {
+  color: #092244;
+}
+
+.deposit-history-meta {
+  font-size: 11px;
+  color: #c4b5fd;
+  word-break: break-all;
+}
+
+.deposit-history-card.is-light .deposit-history-meta {
+  color: #64748b;
+}
+
+.deposit-countdown-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: rgba(139, 92, 246, 0.22);
+  border: 1px solid rgba(192, 132, 252, 0.45);
+  color: #e9d5ff;
+  font-size: 11px;
+  font-weight: 700;
+  width: fit-content;
+}
+
+.deposit-status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.deposit-status-badge.status-pending-review {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fcd34d;
+  border: 1px solid rgba(251, 191, 36, 0.5);
+}
+
+.deposit-status-badge.status-locked {
+  background: rgba(139, 92, 246, 0.25);
+  color: #ddd6fe;
+  border: 1px solid rgba(167, 139, 250, 0.55);
+}
+
+.deposit-status-badge.status-completed {
+  background: rgba(16, 185, 129, 0.22);
+  color: #6ee7b7;
+  border: 1px solid rgba(52, 211, 153, 0.5);
+}
+
+.deposit-status-badge.status-rejected {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fca5a5;
+  border: 1px solid rgba(248, 113, 113, 0.5);
+}
+
+.deposit-empty-state {
+  text-align: center;
+  padding: 20px 12px;
+  font-size: 12px;
+  color: #c4b5fd;
+  background: rgba(15, 12, 42, 0.72);
+  border: 1px dashed rgba(168, 85, 247, 0.4);
+  border-radius: 13px;
+}
+
+.admin-tabs-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.admin-tab-btn {
+  flex: 1;
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.admin-tab-btn.active {
+  background: #0084ff;
+  border-color: #0084ff;
+  color: #ffffff;
+}
+
+.admin-action-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.admin-approve-btn {
+  flex: 1;
+  height: 34px;
+  border-radius: 9px;
+  border: none;
+  background: #10b981;
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.admin-approve-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.admin-reject-btn {
+  flex: 1;
+  height: 34px;
+  border-radius: 9px;
+  border: none;
+  background: #ef4444;
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.admin-reject-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.admin-bscscan-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #0284c7;
+  font-size: 11px;
+  font-weight: 700;
+  text-decoration: none;
+  margin-top: 2px;
+}
 </style>
 </head>
 
@@ -3055,6 +3606,10 @@ button:active {
         </div>
 
         <div class="usd">≈ $<span id="usdBalance">0.00</span></div>
+        <div class="locked-balance-line" id="lockedBalanceRow" style="display:none;">
+          <span class="locked-balance-dot"></span>
+          <span>Locked (120h): $<span id="lockedBalanceVal">0.00</span> USDT</span>
+        </div>
       </div>
 
       <div class="balance-illustration">
@@ -3934,7 +4489,10 @@ button:active {
           <div class="withdraw-balance-label">Available Balance</div>
           <div class="withdraw-balance-val" id="withdrawAvailableBalance">$0.00 USDT</div>
         </div>
-        <div id="withdrawReservedNote" class="withdraw-reserved-note" style="display:none;">Pending: $0.00</div>
+        <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;">
+          <div id="withdrawReservedNote" class="withdraw-reserved-note" style="display:none;">Pending: $0.00</div>
+          <div id="withdrawLockedNote" class="withdraw-locked-note" style="display:none;">Locked (120h): $0.00</div>
+        </div>
       </div>
 
       <div class="withdraw-field-group">
@@ -4038,6 +4596,212 @@ button:active {
     <div class="wallet-modal-footer">
       <button type="button" class="wallet-btn-cancel" onclick="closeWithdrawHistoryModal()">Close</button>
       <button type="button" class="wallet-btn-save" onclick="openWithdrawFromHistory()">New Withdrawal</button>
+    </div>
+  </div>
+</div>
+
+<!-- TOPUPNOW (DEPOSIT) MODAL DIALOG -->
+<div id="depositModal" class="deposit-modal-overlay" style="display:none;" onclick="handleDepositModalBackdrop(event)">
+  <div class="deposit-modal-dialog" onclick="event.stopPropagation()">
+    <div class="deposit-modal-header">
+      <div class="deposit-header-left">
+        <div class="deposit-icon-badge">
+          <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="6 2 18 2 22 8 12 22 2 8 6 2"></polygon>
+            <line x1="2" y1="8" x2="22" y2="8"></line>
+          </svg>
+        </div>
+        <div>
+          <h3 class="deposit-modal-title">TopUpNow (Deposit)</h3>
+          <p class="deposit-modal-sub">Send USDT on BNB Smart Chain (BEP20)</p>
+        </div>
+      </div>
+      <button type="button" class="deposit-modal-close" onclick="closeDepositModal()" aria-label="Close">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="18" y1="6" x2="6" y2="18"></line>
+          <line x1="6" y1="6" x2="18" y2="18"></line>
+        </svg>
+      </button>
+    </div>
+
+    <div class="deposit-meta-grid">
+      <div class="deposit-meta-chip">
+        <small>Network</small>
+        <strong>BNB Smart Chain (BEP20)</strong>
+      </div>
+      <div class="deposit-meta-chip">
+        <small>Token</small>
+        <strong>USDT</strong>
+      </div>
+      <div class="deposit-meta-chip">
+        <small>Minimum Deposit</small>
+        <strong>$3 USDT</strong>
+      </div>
+    </div>
+
+    <div class="deposit-qr-card">
+      <div id="depositQrContainer" class="deposit-qr-box" aria-label="BEP20 Deposit QR Code"></div>
+      <div class="deposit-address-label">Deposit Wallet Address (BEP20)</div>
+      <div class="deposit-address-box" id="depositWalletAddressText">0x3cCe1f7643f8FbB427c2439e712FA95550178Cf1</div>
+      <button type="button" id="depositCopyAddrBtn" class="deposit-copy-btn" onclick="copyDepositAddress()">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+        </svg>
+        <span id="depositCopyAddrLabel">Copy Address</span>
+      </button>
+    </div>
+
+    <div class="deposit-warning-box">
+      Send only USDT on BNB Smart Chain (BEP20). Sending other tokens or using another network may result in lost funds.
+    </div>
+
+    <div class="deposit-lock-info">
+      Approved deposits enter a <strong>120-hour (5-day) lock</strong> before automatically unlocking to your Main Balance.
+    </div>
+
+    <div class="deposit-field-group">
+      <label for="depositAmountInput" class="deposit-field-label">Amount (USDT)</label>
+      <div class="deposit-input-wrap">
+        <input
+          id="depositAmountInput"
+          type="number"
+          step="0.01"
+          min="3"
+          inputmode="decimal"
+          class="deposit-input"
+          placeholder="Minimum 3.00 USDT"
+          autocomplete="off"
+        >
+      </div>
+    </div>
+
+    <div class="deposit-field-group">
+      <label for="depositTxidInput" class="deposit-field-label">TXID / Transaction Hash</label>
+      <div class="deposit-input-wrap">
+        <input
+          id="depositTxidInput"
+          type="text"
+          class="deposit-input is-mono"
+          placeholder="0x..."
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+        >
+        <button type="button" class="deposit-paste-btn" onclick="pasteDepositTxid()">Paste</button>
+      </div>
+    </div>
+
+    <div id="depositModalFeedback" class="deposit-feedback" style="display:none;"></div>
+
+    <button type="button" id="depositSubmitBtn" class="deposit-submit-btn" onclick="submitDepositRequest()">
+      Submit Deposit
+    </button>
+
+    <div class="deposit-footer-links">
+      <button type="button" class="deposit-link-btn" onclick="openDepositHistoryFromModal()">Deposit History</button>
+      <button type="button" class="deposit-link-btn" onclick="closeDepositModal()">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- DEPOSIT HISTORY MODAL DIALOG -->
+<div id="depositHistoryModal" class="deposit-modal-overlay" style="display:none;" onclick="handleDepositHistoryBackdrop(event)">
+  <div class="deposit-modal-dialog" style="display:flex;flex-direction:column;" onclick="event.stopPropagation()">
+    <div class="deposit-modal-header">
+      <div class="deposit-header-left">
+        <div class="deposit-icon-badge">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="12 8 12 12 14 14"></polyline>
+            <circle cx="12" cy="12" r="9"></circle>
+          </svg>
+        </div>
+        <div>
+          <h3 class="deposit-modal-title">Deposit History</h3>
+          <p class="deposit-modal-sub">Main &amp; 120h Locked USDT Deposits</p>
+        </div>
+      </div>
+      <button type="button" class="deposit-modal-close" onclick="closeDepositHistoryModal()" aria-label="Close">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="18" y1="6" x2="6" y2="18"></line>
+          <line x1="6" y1="6" x2="18" y2="18"></line>
+        </svg>
+      </button>
+    </div>
+
+    <div class="deposit-meta-grid" style="grid-template-columns:repeat(2,1fr);margin-bottom:10px;">
+      <div class="deposit-meta-chip">
+        <small>Main Balance</small>
+        <strong id="depositHistMainBal">$0.00 USDT</strong>
+      </div>
+      <div class="deposit-meta-chip">
+        <small>Locked (120h)</small>
+        <strong id="depositHistLockedBal">$0.00 USDT</strong>
+      </div>
+    </div>
+
+    <div id="depositHistoryList" style="display:flex;flex-direction:column;gap:8px;max-height:52vh;overflow-y:auto;padding-right:2px;">
+      <div class="deposit-empty-state">Loading deposit history...</div>
+    </div>
+
+    <div class="deposit-footer-links" style="margin-top:12px;">
+      <button type="button" class="deposit-link-btn" onclick="closeDepositHistoryModal()">Close</button>
+      <button type="button" class="deposit-submit-btn" style="flex:1;height:36px;font-size:12.5px;" onclick="openDepositFromHistory()">New Deposit</button>
+    </div>
+  </div>
+</div>
+
+<!-- ADMIN DEPOSIT & WITHDRAWAL REVIEW MODAL -->
+<div id="adminReviewModal" class="wallet-modal-overlay" style="display:none;" onclick="handleAdminReviewBackdrop(event)">
+  <div class="wallet-modal-dialog" style="max-height:90vh;display:flex;flex-direction:column;" onclick="event.stopPropagation()">
+    <div class="wallet-modal-header">
+      <div class="wallet-modal-icon-badge">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="#0284c7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+        </svg>
+      </div>
+      <div style="flex:1;min-width:0;padding-right:26px;">
+        <h3 class="wallet-modal-title">Admin Review Console</h3>
+        <p class="wallet-modal-sub">Verify BSC deposits &amp; review payouts</p>
+      </div>
+      <button type="button" class="wallet-modal-close" onclick="closeAdminReviewModal()" aria-label="Close">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="18" y1="6" x2="6" y2="18"></line>
+          <line x1="6" y1="6" x2="18" y2="18"></line>
+        </svg>
+      </button>
+    </div>
+
+    <div id="adminAuthSection" class="wallet-modal-body">
+      <label for="adminSecretInput" class="wallet-modal-label">Admin Secret Key</label>
+      <input
+        id="adminSecretInput"
+        type="password"
+        class="wallet-modal-input"
+        style="padding-right:12px;"
+        placeholder="Enter ADMIN_SECRET"
+        autocomplete="off"
+      >
+      <div id="adminAuthError" class="wallet-modal-error" style="display:none;"></div>
+      <div class="wallet-modal-footer">
+        <button type="button" class="wallet-btn-cancel" onclick="closeAdminReviewModal()">Close</button>
+        <button type="button" id="adminUnlockBtn" class="wallet-btn-save" onclick="unlockAdminPanel()">Unlock</button>
+      </div>
+    </div>
+
+    <div id="adminConsoleSection" style="display:none;flex-direction:column;min-height:0;">
+      <div class="admin-tabs-row">
+        <button type="button" id="adminTabDeposits" class="admin-tab-btn active" onclick="switchAdminTab('deposits')">Deposits</button>
+        <button type="button" id="adminTabWithdrawals" class="admin-tab-btn" onclick="switchAdminTab('withdrawals')">Withdrawals</button>
+      </div>
+      <div id="adminActionFeedback" class="withdraw-feedback" style="display:none;margin-top:0;margin-bottom:8px;"></div>
+      <div id="adminReviewList" class="withdraw-history-list withdraw-history-scroll" style="max-height:50vh;">
+        <div class="withdraw-empty-state">Loading records...</div>
+      </div>
+      <div class="wallet-modal-footer">
+        <button type="button" class="wallet-btn-cancel" onclick="lockAdminPanel()">Lock</button>
+        <button type="button" class="wallet-btn-save" onclick="refreshActiveAdminTab()">Refresh</button>
+      </div>
     </div>
   </div>
 </div>
@@ -4600,7 +5364,9 @@ function zenivoraHelpSupport() {
 
 /* HISTORY */
 function zenivoraDepositHistory() {
-  alert("Deposit History will be available here.");
+  if (typeof openDepositHistoryModal === "function") {
+    openDepositHistoryModal();
+  }
 }
 
 function zenivoraWithdrawHistory() {
@@ -4835,12 +5601,15 @@ function toggleBalanceVisibility() {
   balanceVisible = !balanceVisible;
   const balanceEl = document.getElementById("balance");
   const usdEl = document.getElementById("usdBalance");
+  const lockedEl = document.getElementById("lockedBalanceVal");
   if (balanceVisible) {
     balanceEl.textContent = currentBalanceVal;
     usdEl.textContent = currentUsdVal;
+    if (lockedEl) lockedEl.textContent = currentLockedBalanceVal;
   } else {
     balanceEl.textContent = "••••••";
     usdEl.textContent = "••••••";
+    if (lockedEl) lockedEl.textContent = "••••••";
   }
 }
 
@@ -5096,11 +5865,19 @@ async function claimFreeMining() {
 }
 
 function topUp() {
-  alert("Deposit page will be connected to the backend.");
+  openDepositModal();
 }
 
 function topUpTier(tierName) {
-  alert("Selected " + tierName + " Tier. Deposit page will be connected to the backend.");
+  const tierMinimums = {
+    Starter: 3,
+    Bronze: 15,
+    Silver: 25,
+    Gold: 50,
+    VIP: 100
+  };
+  const suggested = tierMinimums[tierName] || 3;
+  openDepositModal(suggested, tierName);
 }
 
 const withdrawalClientState = {
@@ -5160,11 +5937,13 @@ function showWithdrawFeedback(type, message) {
 function renderWithdrawSummaryUI() {
   const balEl = document.getElementById("withdrawAvailableBalance");
   const resEl = document.getElementById("withdrawReservedNote");
+  const lockEl = document.getElementById("withdrawLockedNote");
   const minEl = document.getElementById("withdrawMinValue");
   const feeEl = document.getElementById("withdrawFeeValue");
 
   const bal = Number(withdrawalClientState.balance) || 0;
   const reserved = Number(withdrawalClientState.reservedBalance) || 0;
+  const locked = Number(withdrawalClientState.lockedBalance) || 0;
   const minW = Number(withdrawalClientState.minWithdrawal) || 0.10;
   const fee = Number(withdrawalClientState.withdrawalFee) || 0.00;
 
@@ -5175,6 +5954,14 @@ function renderWithdrawSummaryUI() {
       resEl.style.display = "inline-block";
     } else {
       resEl.style.display = "none";
+    }
+  }
+  if (lockEl) {
+    if (locked > 0) {
+      lockEl.textContent = "Locked (120h): $" + locked.toFixed(2);
+      lockEl.style.display = "inline-block";
+    } else {
+      lockEl.style.display = "none";
     }
   }
   if (minEl) minEl.textContent = "$" + minW.toFixed(2) + " USDT";
@@ -5270,6 +6057,7 @@ async function loadWithdrawalData() {
     }
 
     withdrawalClientState.balance = Number(data.balance) || 0;
+    withdrawalClientState.lockedBalance = Number(data.lockedBalance) || 0;
     withdrawalClientState.reservedBalance = Number(data.reservedBalance) || 0;
     withdrawalClientState.minWithdrawal = Number(data.minWithdrawal) || 0.10;
     withdrawalClientState.withdrawalFee = Number(data.withdrawalFee) || 0.00;
@@ -5277,6 +6065,7 @@ async function loadWithdrawalData() {
     withdrawalClientState.withdrawals = Array.isArray(data.withdrawals) ? data.withdrawals : [];
 
     updateDisplayedBalance(withdrawalClientState.balance);
+    updateDisplayedLockedBalance(withdrawalClientState.lockedBalance);
     if (withdrawalClientState.wallet) {
       try {
         localStorage.setItem("zenivora_wallet", withdrawalClientState.wallet);
@@ -5580,7 +6369,7 @@ function openNotifications() {
 }
 
 function openSettings() {
-  alert("Settings: Connected to Cloudflare Worker edge node.");
+  openAdminReviewModal();
 }
 
 // Task Page Navigation Handlers
@@ -5617,6 +6406,28 @@ const taskClientState = {
   task_group: { verified: false, claimed: false }
 };
 
+let currentLockedBalanceVal = "0.00";
+
+function updateDisplayedLockedBalance(newLocked) {
+  const num = Math.max(0, Number(newLocked) || 0);
+  const formatted = num.toFixed(2);
+  currentLockedBalanceVal = formatted;
+
+  const rowEl = document.getElementById("lockedBalanceRow");
+  const valEl = document.getElementById("lockedBalanceVal");
+  if (rowEl) {
+    rowEl.style.display = num > 0 ? "inline-flex" : "none";
+  }
+  if (valEl) {
+    valEl.textContent = balanceVisible ? formatted : "••••••";
+  }
+
+  const histMainEl = document.getElementById("depositHistMainBal");
+  const histLockedEl = document.getElementById("depositHistLockedBal");
+  if (histMainEl) histMainEl.textContent = "$" + currentBalanceVal + " USDT";
+  if (histLockedEl) histLockedEl.textContent = "$" + formatted + " USDT";
+}
+
 function updateDisplayedBalance(newBalance) {
   const num = Number(newBalance) || 0;
   const formatted = num.toFixed(2);
@@ -5633,6 +6444,11 @@ function updateDisplayedBalance(newBalance) {
   const profBalEl = document.getElementById("profileWithdrawBalance");
   if (profBalEl) {
     profBalEl.textContent = "$" + formatted;
+  }
+
+  const histMainEl = document.getElementById("depositHistMainBal");
+  if (histMainEl) {
+    histMainEl.textContent = "$" + formatted + " USDT";
   }
 
   try {
@@ -5790,6 +6606,9 @@ async function fetchTaskStatuses() {
         }
         if (typeof data.balance === "number") {
           updateDisplayedBalance(data.balance);
+        }
+        if (typeof data.lockedBalance === "number") {
+          updateDisplayedLockedBalance(data.lockedBalance);
         }
         if (typeof data.totalEarned === "number") {
           try {
@@ -6197,10 +7016,16 @@ function switchTab(tab, pushToHistory = true) {
   const earnModal = document.getElementById("earnModal");
   const withdrawModal = document.getElementById("withdrawModal");
   const withdrawHistoryModal = document.getElementById("withdrawHistoryModal");
+  const depositModal = document.getElementById("depositModal");
+  const depositHistoryModal = document.getElementById("depositHistoryModal");
+  const adminReviewModal = document.getElementById("adminReviewModal");
   if (walletModal && tab !== "profile") walletModal.style.display = "none";
   if (earnModal) earnModal.style.display = "none";
   if (withdrawModal) withdrawModal.style.display = "none";
   if (withdrawHistoryModal) withdrawHistoryModal.style.display = "none";
+  if (depositModal) depositModal.style.display = "none";
+  if (depositHistoryModal) depositHistoryModal.style.display = "none";
+  if (adminReviewModal) adminReviewModal.style.display = "none";
 
   // 2. Set active nav indicator
   setActiveNav(tab);
@@ -6276,10 +7101,16 @@ function closeAllModals() {
   const earnModal = document.getElementById("earnModal");
   const withdrawModal = document.getElementById("withdrawModal");
   const withdrawHistoryModal = document.getElementById("withdrawHistoryModal");
+  const depositModal = document.getElementById("depositModal");
+  const depositHistoryModal = document.getElementById("depositHistoryModal");
+  const adminReviewModal = document.getElementById("adminReviewModal");
   if (walletModal) walletModal.style.display = "none";
   if (earnModal) earnModal.style.display = "none";
   if (withdrawModal) withdrawModal.style.display = "none";
   if (withdrawHistoryModal) withdrawHistoryModal.style.display = "none";
+  if (depositModal) depositModal.style.display = "none";
+  if (depositHistoryModal) depositHistoryModal.style.display = "none";
+  if (adminReviewModal) adminReviewModal.style.display = "none";
 }
 
 function setActiveNav(tab) {
@@ -6399,6 +7230,1014 @@ function redeemCode() {
   }
   alert("Promo code validation will be verified with the backend node.");
 }
+
+// =======================================================
+// TOPUPNOW (BEP20 USDT DEPOSIT), QR GENERATOR & ADMIN
+// =======================================================
+const DEPOSIT_WALLET_ADDRESS = "0x3cCe1f7643f8FbB427c2439e712FA95550178Cf1";
+const MIN_DEPOSIT_USDT = 3.00;
+
+const depositClientState = {
+  balance: 0,
+  lockedBalance: 0,
+  serverOffsetMs: 0,
+  deposits: []
+};
+let isSubmittingDeposit = false;
+let depositLockTimerId = null;
+let depositCopyTimerId = null;
+let depositUnlockRefreshPending = false;
+let adminSessionSecret = "";
+let activeAdminTab = "deposits";
+
+function escapeHtml(str) {
+  return String(str === undefined || str === null ? "" : str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+// Self-contained ISO/IEC 18004 QR Code Generator (Version 3 & Version 4, ECC-M, Byte mode)
+const ZenivoraQR = (function () {
+  const EXP = new Uint8Array(512);
+  const LOG = new Uint8Array(256);
+  let x = 1;
+  for (let i = 0; i < 255; i++) {
+    EXP[i] = x;
+    LOG[x] = i;
+    x <<= 1;
+    if (x & 0x100) x ^= 0x11d;
+  }
+  for (let i = 255; i < 512; i++) {
+    EXP[i] = EXP[i - 255];
+  }
+
+  function gfMul(a, b) {
+    if (a === 0 || b === 0) return 0;
+    return EXP[LOG[a] + LOG[b]];
+  }
+
+  function rsGenerator(degree) {
+    let poly = [1];
+    for (let i = 0; i < degree; i++) {
+      const next = new Array(poly.length + 1).fill(0);
+      const factor = EXP[i];
+      for (let j = 0; j < poly.length; j++) {
+        next[j] ^= poly[j];
+        next[j + 1] ^= gfMul(poly[j], factor);
+      }
+      poly = next;
+    }
+    return poly;
+  }
+
+  function rsRemainder(data, ecCount) {
+    const gen = rsGenerator(ecCount);
+    const buf = new Uint8Array(data.length + ecCount);
+    buf.set(data, 0);
+    for (let i = 0; i < data.length; i++) {
+      const coef = buf[i];
+      if (coef !== 0) {
+        for (let j = 0; j < gen.length; j++) {
+          buf[i + j] ^= gfMul(gen[j], coef);
+        }
+      }
+    }
+    return Array.from(buf.slice(data.length));
+  }
+
+  function createMatrix(text) {
+    const bytes = [];
+    for (let i = 0; i < text.length; i++) {
+      bytes.push(text.charCodeAt(i) & 0xff);
+    }
+    // Version 3-M: 44 data codewords, 1 block of (44 data, 26 EC)
+    // Version 4-M: 64 data codewords, 2 blocks of (32 data, 18 EC)
+    const version = bytes.length <= 42 ? 3 : 4;
+    const dataCapacity = version === 3 ? 44 : 64;
+    const size = version * 4 + 17;
+
+    const bits = [];
+    function pushBits(val, len) {
+      for (let i = len - 1; i >= 0; i--) {
+        bits.push((val >> i) & 1);
+      }
+    }
+
+    pushBits(0b0100, 4); // Byte mode
+    pushBits(bytes.length, 8);
+    for (const b of bytes) pushBits(b, 8);
+    const remBits = dataCapacity * 8 - bits.length;
+    if (remBits > 0) pushBits(0, Math.min(4, remBits));
+    while (bits.length % 8 !== 0) bits.push(0);
+
+    const codewords = [];
+    for (let i = 0; i < bits.length; i += 8) {
+      let v = 0;
+      for (let j = 0; j < 8; j++) v = (v << 1) | bits[i + j];
+      codewords.push(v);
+    }
+    let padToggle = 0;
+    while (codewords.length < dataCapacity) {
+      codewords.push(padToggle === 0 ? 0xec : 0x11);
+      padToggle ^= 1;
+    }
+
+    let finalStream = [];
+    if (version === 3) {
+      const ec = rsRemainder(codewords, 26);
+      finalStream = codewords.concat(ec);
+    } else {
+      const b1 = codewords.slice(0, 32);
+      const b2 = codewords.slice(32, 64);
+      const ec1 = rsRemainder(b1, 18);
+      const ec2 = rsRemainder(b2, 18);
+      for (let i = 0; i < 32; i++) {
+        finalStream.push(b1[i], b2[i]);
+      }
+      for (let i = 0; i < 18; i++) {
+        finalStream.push(ec1[i], ec2[i]);
+      }
+    }
+
+    const totalBits = [];
+    for (const cw of finalStream) {
+      for (let i = 7; i >= 0; i--) totalBits.push((cw >> i) & 1);
+    }
+    const remCount = version === 3 ? 7 : 7;
+    for (let i = 0; i < remCount; i++) totalBits.push(0);
+
+    const mat = Array.from({ length: size }, () => new Int8Array(size).fill(-1));
+    const isFunc = Array.from({ length: size }, () => new Uint8Array(size));
+
+    function setMod(r, c, dark, fn) {
+      if (r < 0 || r >= size || c < 0 || c >= size) return;
+      mat[r][c] = dark ? 1 : 0;
+      if (fn) isFunc[r][c] = 1;
+    }
+
+    function drawFinder(r0, c0) {
+      for (let dr = -1; dr <= 7; dr++) {
+        for (let dc = -1; dc <= 7; dc++) {
+          const r = r0 + dr;
+          const c = c0 + dc;
+          if (r < 0 || r >= size || c < 0 || c >= size) continue;
+          const inBox = dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6;
+          const border = dr === 0 || dr === 6 || dc === 0 || dc === 6;
+          const center = dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4;
+          setMod(r, c, inBox && (border || center), true);
+        }
+      }
+    }
+
+    drawFinder(0, 0);
+    drawFinder(0, size - 7);
+    drawFinder(size - 7, 0);
+
+    // Alignment pattern for V3 (22,22) and V4 (26,26)
+    const alignCenter = version === 3 ? 22 : 26;
+    for (let dr = -2; dr <= 2; dr++) {
+      for (let dc = -2; dc <= 2; dc++) {
+        const dark = Math.max(Math.abs(dr), Math.abs(dc)) !== 1;
+        setMod(alignCenter + dr, alignCenter + dc, dark, true);
+      }
+    }
+
+    // Timing patterns
+    for (let i = 8; i < size - 8; i++) {
+      const dark = i % 2 === 0;
+      if (!isFunc[6][i]) setMod(6, i, dark, true);
+      if (!isFunc[i][6]) setMod(i, 6, dark, true);
+    }
+
+    // Dark module & reserve format info areas
+    setMod(4 * version + 9, 8, true, true);
+    for (let i = 0; i < 9; i++) {
+      if (!isFunc[8][i]) setMod(8, i, false, true);
+      if (!isFunc[i][8]) setMod(i, 8, false, true);
+    }
+    for (let i = 0; i < 8; i++) {
+      if (!isFunc[8][size - 1 - i]) setMod(8, size - 1 - i, false, true);
+      if (i < 7 && !isFunc[size - 1 - i][8]) setMod(size - 1 - i, 8, false, true);
+    }
+
+    // Data placement zig-zag
+    let bitIdx = 0;
+    let upward = true;
+    for (let col = size - 1; col >= 1; col -= 2) {
+      if (col === 6) col = 5;
+      for (let step = 0; step < size; step++) {
+        const r = upward ? size - 1 - step : step;
+        for (let dc = 0; dc < 2; dc++) {
+          const c = col - dc;
+          if (!isFunc[r][c]) {
+            const bit = bitIdx < totalBits.length ? totalBits[bitIdx++] : 0;
+            mat[r][c] = bit;
+          }
+        }
+      }
+      upward = !upward;
+    }
+
+    function applyMask(grid, maskId) {
+      const out = grid.map(row => Int8Array.from(row));
+      for (let r = 0; r < size; r++) {
+        for (let c = 0; c < size; c++) {
+          if (isFunc[r][c]) continue;
+          let inv = false;
+          if (maskId === 0) inv = (r + c) % 2 === 0;
+          else if (maskId === 1) inv = r % 2 === 0;
+          else if (maskId === 2) inv = c % 3 === 0;
+          else if (maskId === 3) inv = (r + c) % 3 === 0;
+          else if (maskId === 4) inv = (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0;
+          else if (maskId === 5) inv = ((r * c) % 2 + (r * c) % 3) === 0;
+          else if (maskId === 6) inv = (((r * c) % 2 + (r * c) % 3) % 2) === 0;
+          else if (maskId === 7) inv = (((r + c) % 2 + (r * c) % 3) % 2) === 0;
+          if (inv) out[r][c] ^= 1;
+        }
+      }
+      return out;
+    }
+
+    function writeFormatBits(grid, maskId) {
+      // ECC Level M = 00
+      const data5 = (0b00 << 3) | maskId;
+      let rem = data5 << 10;
+      for (let i = 14; i >= 10; i--) {
+        if ((rem >> i) & 1) rem ^= 0b10100110111 << (i - 10);
+      }
+      const fmt = ((data5 << 10) | rem) ^ 0b101010000010010;
+      const bits15 = [];
+      for (let i = 14; i >= 0; i--) bits15.push((fmt >> i) & 1);
+
+      const hCols = [0, 1, 2, 3, 4, 5, 7, 8];
+      for (let i = 0; i < 8; i++) grid[8][hCols[i]] = bits15[i];
+      const vRows = [7, 5, 4, 3, 2, 1, 0];
+      for (let i = 0; i < 7; i++) grid[vRows[i]][8] = bits15[8 + i];
+
+      for (let i = 0; i < 7; i++) grid[size - 1 - i][8] = bits15[i];
+      for (let i = 0; i < 8; i++) grid[8][size - 8 + i] = bits15[7 + i];
+    }
+
+    function scorePenalty(grid) {
+      let score = 0;
+      for (let r = 0; r < size; r++) {
+        let run = 1;
+        for (let c = 1; c < size; c++) {
+          if (grid[r][c] === grid[r][c - 1]) {
+            run++;
+            if (run === 5) score += 3;
+            else if (run > 5) score += 1;
+          } else run = 1;
+        }
+      }
+      for (let c = 0; c < size; c++) {
+        let run = 1;
+        for (let r = 1; r < size; r++) {
+          if (grid[r][c] === grid[r - 1][c]) {
+            run++;
+            if (run === 5) score += 3;
+            else if (run > 5) score += 1;
+          } else run = 1;
+        }
+      }
+      for (let r = 0; r < size - 1; r++) {
+        for (let c = 0; c < size - 1; c++) {
+          const v = grid[r][c];
+          if (v === grid[r][c + 1] && v === grid[r + 1][c] && v === grid[r + 1][c + 1]) score += 3;
+        }
+      }
+      return score;
+    }
+
+    let bestGrid = null;
+    let bestScore = Infinity;
+    for (let m = 0; m < 8; m++) {
+      const candidate = applyMask(mat, m);
+      writeFormatBits(candidate, m);
+      const sc = scorePenalty(candidate);
+      if (sc < bestScore) {
+        bestScore = sc;
+        bestGrid = candidate;
+      }
+    }
+    return bestGrid;
+  }
+
+  function renderSvg(text, pxSize) {
+    const grid = createMatrix(text);
+    const n = grid.length;
+    const quiet = 2;
+    const total = n + quiet * 2;
+    const rects = [];
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n; c++) {
+        if (grid[r][c] === 1) {
+          rects.push(`<rect x="${c + quiet}" y="${r + quiet}" width="1" height="1" fill="#0f0a2a"/>`);
+        }
+      }
+    }
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${pxSize}" height="${pxSize}" viewBox="0 0 ${total} ${total}" shape-rendering="crispEdges"><rect width="${total}" height="${total}" fill="#ffffff"/>${rects.join("")}</svg>`;
+  }
+
+  return { createMatrix, renderSvg };
+})();
+
+function renderDepositQrCode() {
+  const container = document.getElementById("depositQrContainer");
+  if (!container) return;
+  container.innerHTML = ZenivoraQR.renderSvg(DEPOSIT_WALLET_ADDRESS, 152);
+}
+
+function showDepositFeedback(type, message) {
+  const el = document.getElementById("depositModalFeedback");
+  if (!el) return;
+  if (!message) {
+    el.style.display = "none";
+    el.textContent = "";
+    return;
+  }
+  el.className = "deposit-feedback " + (type === "success" ? "is-success" : "is-error");
+  el.textContent = message;
+  el.style.display = "block";
+}
+
+function openDepositModal(suggestedAmount, tierName) {
+  const modal = document.getElementById("depositModal");
+  if (!modal) return;
+  renderDepositQrCode();
+  const addrEl = document.getElementById("depositWalletAddressText");
+  if (addrEl) addrEl.textContent = DEPOSIT_WALLET_ADDRESS;
+
+  const amountEl = document.getElementById("depositAmountInput");
+  const txidEl = document.getElementById("depositTxidInput");
+  if (amountEl) {
+    if (suggestedAmount && Number(suggestedAmount) >= MIN_DEPOSIT_USDT) {
+      amountEl.value = Number(suggestedAmount).toFixed(2);
+    } else if (!amountEl.value) {
+      amountEl.value = "";
+    }
+  }
+  if (txidEl) txidEl.value = "";
+  showDepositFeedback(null, "");
+
+  modal.style.display = "flex";
+  loadDepositData().catch(() => {});
+}
+
+function closeDepositModal() {
+  const modal = document.getElementById("depositModal");
+  if (modal) modal.style.display = "none";
+}
+
+function handleDepositModalBackdrop(e) {
+  if (e && e.target && e.target.id === "depositModal") {
+    closeDepositModal();
+  }
+}
+
+async function copyDepositAddress() {
+  const labelEl = document.getElementById("depositCopyAddrLabel");
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      await navigator.clipboard.writeText(DEPOSIT_WALLET_ADDRESS);
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = DEPOSIT_WALLET_ADDRESS;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    if (labelEl) {
+      labelEl.textContent = "✓ Address Copied!";
+      if (depositCopyTimerId) clearTimeout(depositCopyTimerId);
+      depositCopyTimerId = setTimeout(() => {
+        labelEl.textContent = "Copy Address";
+      }, 2200);
+    }
+  } catch (e) {
+    showDepositFeedback("error", "Could not access clipboard. Please copy the address manually.");
+  }
+}
+
+async function pasteDepositTxid() {
+  const input = document.getElementById("depositTxidInput");
+  showDepositFeedback(null, "");
+  if (!navigator.clipboard || typeof navigator.clipboard.readText !== "function") {
+    showDepositFeedback("error", "Clipboard access denied. Please paste your TXID manually.");
+    return;
+  }
+  try {
+    const text = await navigator.clipboard.readText();
+    if (input) {
+      input.value = (typeof text === "string" ? text : "").trim();
+    }
+  } catch (e) {
+    showDepositFeedback("error", "Clipboard access denied. Please paste your TXID manually.");
+  }
+}
+
+function formatDepositDate(ts) {
+  if (!ts) return "";
+  try {
+    const d = new Date(Number(ts));
+    if (isNaN(d.getTime())) return "";
+    return d.toLocaleString("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit"
+    });
+  } catch (e) {
+    return "";
+  }
+}
+
+function formatRemainingLockTime(unlockAt) {
+  if (!unlockAt) return "0h 00m 00s";
+  const now = Date.now() + (depositClientState.serverOffsetMs || 0);
+  const diff = Math.max(0, Number(unlockAt) - now);
+  if (diff <= 0) return "Unlocking...";
+  const totalSec = Math.floor(diff / 1000);
+  const days = Math.floor(totalSec / 86400);
+  const hours = Math.floor((totalSec % 86400) / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  const hStr = String(hours).padStart(2, "0");
+  const mStr = String(mins).padStart(2, "0");
+  const sStr = String(secs).padStart(2, "0");
+  return days > 0
+    ? `${days}d ${hStr}h ${mStr}m ${sStr}s left`
+    : `${hStr}h ${mStr}m ${sStr}s left`;
+}
+
+function getDepositStatusBadgeClass(status) {
+  if (status === "Locked (120h)") return "status-locked";
+  if (status === "Completed") return "status-completed";
+  if (status === "Rejected") return "status-rejected";
+  return "status-pending-review";
+}
+
+function renderDepositHistoryList() {
+  const listEl = document.getElementById("depositHistoryList");
+  const mainEl = document.getElementById("depositHistMainBal");
+  const lockedEl = document.getElementById("depositHistLockedBal");
+  if (mainEl) mainEl.textContent = "$" + (Number(depositClientState.balance) || 0).toFixed(2) + " USDT";
+  if (lockedEl) lockedEl.textContent = "$" + (Number(depositClientState.lockedBalance) || 0).toFixed(2) + " USDT";
+
+  if (!listEl) return;
+  const list = Array.isArray(depositClientState.deposits) ? depositClientState.deposits : [];
+  if (list.length === 0) {
+    listEl.innerHTML = `<div class="deposit-empty-state">No deposits submitted yet.</div>`;
+    return;
+  }
+
+  listEl.innerHTML = list.map(dep => {
+    const amountStr = (Number(dep.amount) || 0).toFixed(2);
+    const txid = String(dep.txid || "");
+    const shortTxid = txid.length > 18 ? (txid.slice(0, 10) + "..." + txid.slice(-8)) : txid;
+    const status = String(dep.status || "Pending Review");
+    const badgeClass = getDepositStatusBadgeClass(status);
+    const dateStr = formatDepositDate(dep.createdAt);
+    const lockHtml = status === "Locked (120h)" && dep.unlockAt
+      ? `<div class="deposit-countdown-pill" data-unlock-at="${Number(dep.unlockAt)}">${escapeHtml(formatRemainingLockTime(dep.unlockAt))}</div>`
+      : "";
+    const noteHtml = dep.adminNote
+      ? `<div class="deposit-history-meta">Note: ${escapeHtml(dep.adminNote)}</div>`
+      : "";
+
+    return `
+      <div class="deposit-history-card">
+        <div class="deposit-history-top">
+          <span class="deposit-history-amount">$${escapeHtml(amountStr)} USDT</span>
+          <span class="deposit-status-badge ${badgeClass}">${escapeHtml(status)}</span>
+        </div>
+        <div class="deposit-history-meta" title="${escapeHtml(txid)}">TXID: <span style="font-family:monospace;">${escapeHtml(shortTxid)}</span></div>
+        <div class="deposit-history-meta">${escapeHtml(dep.id || "")}${dateStr ? " · " + escapeHtml(dateStr) : ""}</div>
+        ${lockHtml}
+        ${noteHtml}
+      </div>
+    `;
+  }).join("");
+}
+
+function startDepositLockTicker() {
+  if (depositLockTimerId) clearInterval(depositLockTimerId);
+  depositLockTimerId = setInterval(() => {
+    const modal = document.getElementById("depositHistoryModal");
+    if (!modal || modal.style.display === "none") return;
+    const pills = modal.querySelectorAll("[data-unlock-at]");
+    let needsRefresh = false;
+    const now = Date.now() + (depositClientState.serverOffsetMs || 0);
+    pills.forEach(el => {
+      const unlockAt = Number(el.getAttribute("data-unlock-at"));
+      el.textContent = formatRemainingLockTime(unlockAt);
+      if (unlockAt > 0 && now >= unlockAt) {
+        needsRefresh = true;
+      }
+    });
+    if (needsRefresh && !depositUnlockRefreshPending) {
+      depositUnlockRefreshPending = true;
+      loadDepositData().finally(() => {
+        depositUnlockRefreshPending = false;
+      });
+    }
+  }, 1000);
+}
+
+async function loadDepositData() {
+  const userId = getActiveTelegramUserId();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const res = await fetch(`${API_BASE}/api/deposits?userId=${encodeURIComponent(userId)}`, {
+      method: "GET",
+      cache: "no-store",
+      signal: controller.signal
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.ok) {
+      throw new Error((data && data.message) || "Failed to load deposit records.");
+    }
+    if (typeof data.serverTime === "number" && data.serverTime > 0) {
+      depositClientState.serverOffsetMs = data.serverTime - Date.now();
+    }
+    depositClientState.balance = Number(data.balance) || 0;
+    depositClientState.lockedBalance = Number(data.lockedBalance) || 0;
+    depositClientState.deposits = Array.isArray(data.deposits) ? data.deposits : [];
+
+    updateDisplayedBalance(depositClientState.balance);
+    updateDisplayedLockedBalance(depositClientState.lockedBalance);
+    renderDepositHistoryList();
+    return data;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function submitDepositRequest() {
+  if (isSubmittingDeposit) return;
+
+  const amountEl = document.getElementById("depositAmountInput");
+  const txidEl = document.getElementById("depositTxidInput");
+  const submitBtn = document.getElementById("depositSubmitBtn");
+
+  const rawAmountStr = amountEl ? amountEl.value.trim() : "";
+  const txid = txidEl ? txidEl.value.trim() : "";
+
+  const parsedAmount = Number(rawAmountStr);
+  if (!rawAmountStr || !Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+    showDepositFeedback("error", "Please enter a valid USDT deposit amount.");
+    return;
+  }
+  const amount = Math.round((parsedAmount + Number.EPSILON) * 100) / 100;
+  if (Math.abs(parsedAmount - amount) > 0.0001) {
+    showDepositFeedback("error", "Deposit amount can have at most 2 decimal places.");
+    return;
+  }
+  if (amount < MIN_DEPOSIT_USDT) {
+    showDepositFeedback("error", "Minimum deposit amount is $3.00 USDT.");
+    return;
+  }
+  if (!/^0x[a-fA-F0-9]{64}$/.test(txid)) {
+    showDepositFeedback("error", "Invalid TXID. Enter the full 66-character BNB Smart Chain hash starting with 0x.");
+    return;
+  }
+
+  isSubmittingDeposit = true;
+  showDepositFeedback(null, "");
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Submitting...";
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const userId = getActiveTelegramUserId();
+    const res = await fetch(`${API_BASE}/api/deposits/request`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId, amount, txid }),
+      signal: controller.signal
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.ok) {
+      throw new Error((data && data.message) || "Failed to submit deposit request.");
+    }
+
+    if (typeof data.serverTime === "number") {
+      depositClientState.serverOffsetMs = data.serverTime - Date.now();
+    }
+    depositClientState.balance = Number(data.balance) || 0;
+    depositClientState.lockedBalance = Number(data.lockedBalance) || 0;
+    if (Array.isArray(data.deposits)) {
+      depositClientState.deposits = data.deposits;
+    }
+
+    updateDisplayedBalance(depositClientState.balance);
+    updateDisplayedLockedBalance(depositClientState.lockedBalance);
+    renderDepositHistoryList();
+
+    if (amountEl) amountEl.value = "";
+    if (txidEl) txidEl.value = "";
+
+    const depTx = (data.deposit && data.deposit.txid) || txid;
+    const shortTx = depTx.length > 18 ? (depTx.slice(0, 10) + "..." + depTx.slice(-8)) : depTx;
+    showDepositFeedback(
+      "success",
+      `✓ Deposit submitted: $${amount.toFixed(2)} USDT · TXID ${shortTx} · Status: Pending Review.`
+    );
+  } catch (err) {
+    showDepositFeedback(
+      "error",
+      (err && err.name === "AbortError")
+        ? "Request timed out. Check Deposit History before retrying."
+        : ((err && err.message) || "Network error while submitting deposit.")
+    );
+  } finally {
+    clearTimeout(timer);
+    isSubmittingDeposit = false;
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Submit Deposit";
+    }
+  }
+}
+
+async function openDepositHistoryModal() {
+  const modal = document.getElementById("depositHistoryModal");
+  const listEl = document.getElementById("depositHistoryList");
+  if (!modal) return;
+  if (listEl) {
+    listEl.innerHTML = `<div class="deposit-empty-state">Loading deposit history...</div>`;
+  }
+  modal.style.display = "flex";
+  startDepositLockTicker();
+  try {
+    await loadDepositData();
+  } catch (err) {
+    if (listEl) {
+      listEl.innerHTML = `<div class="deposit-empty-state">${escapeHtml((err && err.message) || "Failed to load deposit history.")}</div>`;
+    }
+  }
+}
+
+function closeDepositHistoryModal() {
+  const modal = document.getElementById("depositHistoryModal");
+  if (modal) modal.style.display = "none";
+}
+
+function handleDepositHistoryBackdrop(e) {
+  if (e && e.target && e.target.id === "depositHistoryModal") {
+    closeDepositHistoryModal();
+  }
+}
+
+function openDepositHistoryFromModal() {
+  closeDepositModal();
+  openDepositHistoryModal();
+}
+
+function openDepositFromHistory() {
+  closeDepositHistoryModal();
+  openDepositModal();
+}
+
+// Admin Review Panel (protected via ADMIN_SECRET kept in JS memory only)
+function openAdminReviewModal() {
+  const modal = document.getElementById("adminReviewModal");
+  if (!modal) return;
+  const authSec = document.getElementById("adminAuthSection");
+  const consoleSec = document.getElementById("adminConsoleSection");
+  const errEl = document.getElementById("adminAuthError");
+  if (errEl) {
+    errEl.style.display = "none";
+    errEl.textContent = "";
+  }
+  showAdminFeedback(null, "");
+  if (adminSessionSecret) {
+    if (authSec) authSec.style.display = "none";
+    if (consoleSec) consoleSec.style.display = "flex";
+    modal.style.display = "flex";
+    refreshActiveAdminTab();
+  } else {
+    if (authSec) authSec.style.display = "flex";
+    if (consoleSec) consoleSec.style.display = "none";
+    const input = document.getElementById("adminSecretInput");
+    if (input) input.value = "";
+    modal.style.display = "flex";
+  }
+}
+
+function closeAdminReviewModal() {
+  const modal = document.getElementById("adminReviewModal");
+  if (modal) modal.style.display = "none";
+}
+
+function handleAdminReviewBackdrop(e) {
+  if (e && e.target && e.target.id === "adminReviewModal") {
+    closeAdminReviewModal();
+  }
+}
+
+function lockAdminPanel() {
+  adminSessionSecret = "";
+  const input = document.getElementById("adminSecretInput");
+  if (input) input.value = "";
+  const authSec = document.getElementById("adminAuthSection");
+  const consoleSec = document.getElementById("adminConsoleSection");
+  if (authSec) authSec.style.display = "flex";
+  if (consoleSec) consoleSec.style.display = "none";
+}
+
+function showAdminFeedback(type, message) {
+  const el = document.getElementById("adminActionFeedback");
+  if (!el) return;
+  if (!message) {
+    el.style.display = "none";
+    el.textContent = "";
+    return;
+  }
+  el.className = "withdraw-feedback " + (type === "success" ? "is-success" : "is-error");
+  el.textContent = message;
+  el.style.display = "block";
+}
+
+async function unlockAdminPanel() {
+  const input = document.getElementById("adminSecretInput");
+  const errEl = document.getElementById("adminAuthError");
+  const btn = document.getElementById("adminUnlockBtn");
+  const secret = input ? input.value.trim() : "";
+  if (!secret) {
+    if (errEl) {
+      errEl.textContent = "Please enter ADMIN_SECRET.";
+      errEl.style.display = "block";
+    }
+    return;
+  }
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Checking...";
+  }
+  try {
+    const res = await fetch(`${API_BASE}/api/admin/deposits`, {
+      method: "GET",
+      headers: { "X-Admin-Secret": secret }
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.ok) {
+      throw new Error((data && data.message) || "Invalid admin secret.");
+    }
+    adminSessionSecret = secret;
+    if (input) input.value = "";
+    const authSec = document.getElementById("adminAuthSection");
+    const consoleSec = document.getElementById("adminConsoleSection");
+    if (authSec) authSec.style.display = "none";
+    if (consoleSec) consoleSec.style.display = "flex";
+    renderAdminDepositList(data.deposits || []);
+  } catch (err) {
+    if (errEl) {
+      errEl.textContent = (err && err.message) || "Failed to authenticate admin.";
+      errEl.style.display = "block";
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Unlock";
+    }
+  }
+}
+
+function switchAdminTab(tab) {
+  activeAdminTab = tab === "withdrawals" ? "withdrawals" : "deposits";
+  const depBtn = document.getElementById("adminTabDeposits");
+  const wdBtn = document.getElementById("adminTabWithdrawals");
+  if (depBtn) depBtn.classList.toggle("active", activeAdminTab === "deposits");
+  if (wdBtn) wdBtn.classList.toggle("active", activeAdminTab === "withdrawals");
+  showAdminFeedback(null, "");
+  refreshActiveAdminTab();
+}
+
+function refreshActiveAdminTab() {
+  if (!adminSessionSecret) return;
+  if (activeAdminTab === "withdrawals") {
+    loadAdminWithdrawals();
+  } else {
+    loadAdminDeposits();
+  }
+}
+
+async function loadAdminDeposits() {
+  const listEl = document.getElementById("adminReviewList");
+  if (!listEl) return;
+  listEl.innerHTML = `<div class="withdraw-empty-state">Loading deposits...</div>`;
+  try {
+    const res = await fetch(`${API_BASE}/api/admin/deposits`, {
+      method: "GET",
+      headers: { "X-Admin-Secret": adminSessionSecret }
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.ok) {
+      if (res.status === 401) lockAdminPanel();
+      throw new Error((data && data.message) || "Failed to load deposits.");
+    }
+    renderAdminDepositList(data.deposits || []);
+  } catch (err) {
+    listEl.innerHTML = `<div class="withdraw-empty-state">${escapeHtml((err && err.message) || "Error loading deposits.")}</div>`;
+  }
+}
+
+function renderAdminDepositList(deposits) {
+  const listEl = document.getElementById("adminReviewList");
+  if (!listEl) return;
+  if (!Array.isArray(deposits) || deposits.length === 0) {
+    listEl.innerHTML = `<div class="withdraw-empty-state">No deposit requests found.</div>`;
+    return;
+  }
+
+  listEl.innerHTML = deposits.map(dep => {
+    const amountStr = (Number(dep.amount) || 0).toFixed(2);
+    const txid = String(dep.txid || "");
+    const status = String(dep.status || "Pending Review");
+    const isPending = status === "Pending Review";
+    const statusSlug = status === "Locked (120h)" ? "approved" : (status === "Completed" ? "paid" : (status === "Rejected" ? "rejected" : "pending"));
+    const safeId = escapeHtml(dep.id || "");
+    const bscUrl = `https://bscscan.com/tx/${encodeURIComponent(txid)}`;
+    const actionsHtml = isPending
+      ? `
+        <div class="admin-action-row">
+          <button type="button" class="admin-approve-btn" onclick="approveAdminDeposit('${safeId}', this)">Approve (Verify BSC)</button>
+          <button type="button" class="admin-reject-btn" onclick="rejectAdminDeposit('${safeId}', this)">Reject</button>
+        </div>
+      `
+      : "";
+
+    return `
+      <div class="withdraw-history-card">
+        <div class="withdraw-history-top">
+          <span class="withdraw-history-amount">$${escapeHtml(amountStr)} USDT</span>
+          <span class="withdraw-status-badge status-${statusSlug}">${escapeHtml(status)}</span>
+        </div>
+        <div class="withdraw-history-meta">Telegram User ID: <strong>${escapeHtml(dep.userId || "")}</strong></div>
+        <div class="withdraw-history-meta">TXID: <span class="withdraw-history-id">${escapeHtml(txid)}</span></div>
+        <div class="withdraw-history-meta">${safeId} · ${escapeHtml(formatDepositDate(dep.createdAt))}</div>
+        <a class="admin-bscscan-link" href="${bscUrl}" target="_blank" rel="noopener noreferrer">Open on BscScan Explorer ↗</a>
+        ${actionsHtml}
+      </div>
+    `;
+  }).join("");
+}
+
+async function approveAdminDeposit(depositId, btnEl) {
+  showAdminFeedback(null, "");
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = "Verifying BSC...";
+  }
+  try {
+    const res = await fetch(`${API_BASE}/api/admin/deposits/approve`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Admin-Secret": adminSessionSecret
+      },
+      body: JSON.stringify({ depositId })
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.ok) {
+      throw new Error((data && data.message) || "On-chain verification failed.");
+    }
+    showAdminFeedback("success", "✓ Deposit verified on BSC and locked for 120 hours.");
+    await loadAdminDeposits();
+    loadDepositData().catch(() => {});
+  } catch (err) {
+    showAdminFeedback("error", (err && err.message) || "Could not approve deposit.");
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = "Approve (Verify BSC)";
+    }
+  }
+}
+
+async function rejectAdminDeposit(depositId, btnEl) {
+  showAdminFeedback(null, "");
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = "Rejecting...";
+  }
+  try {
+    const res = await fetch(`${API_BASE}/api/admin/deposits/reject`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Admin-Secret": adminSessionSecret
+      },
+      body: JSON.stringify({ depositId })
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.ok) {
+      throw new Error((data && data.message) || "Failed to reject deposit.");
+    }
+    showAdminFeedback("success", "Deposit marked as Rejected.");
+    await loadAdminDeposits();
+  } catch (err) {
+    showAdminFeedback("error", (err && err.message) || "Could not reject deposit.");
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = "Reject";
+    }
+  }
+}
+
+async function loadAdminWithdrawals() {
+  const listEl = document.getElementById("adminReviewList");
+  if (!listEl) return;
+  listEl.innerHTML = `<div class="withdraw-empty-state">Loading withdrawals...</div>`;
+  try {
+    const res = await fetch(`${API_BASE}/api/admin/withdrawals`, {
+      method: "GET",
+      headers: { "X-Admin-Secret": adminSessionSecret }
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.ok) {
+      if (res.status === 401) lockAdminPanel();
+      throw new Error((data && data.message) || "Failed to load withdrawals.");
+    }
+    const items = data.withdrawals || [];
+    if (items.length === 0) {
+      listEl.innerHTML = `<div class="withdraw-empty-state">No withdrawal requests found.</div>`;
+      return;
+    }
+    listEl.innerHTML = items.map(wd => {
+      const status = String(wd.status || "Pending");
+      const slug = status.toLowerCase();
+      const safeId = escapeHtml(wd.id || "");
+      const canAct = status === "Pending" || status === "Approved";
+      const actions = canAct
+        ? `
+          <div class="admin-action-row">
+            <button type="button" class="admin-approve-btn" onclick="updateAdminWithdrawalStatus('${safeId}', 'Paid', this)">Mark Paid</button>
+            <button type="button" class="admin-reject-btn" onclick="updateAdminWithdrawalStatus('${safeId}', 'Rejected', this)">Reject &amp; Refund</button>
+          </div>
+        `
+        : "";
+      return `
+        <div class="withdraw-history-card">
+          <div class="withdraw-history-top">
+            <span class="withdraw-history-amount">$${escapeHtml((Number(wd.amount) || 0).toFixed(2))} USDT</span>
+            <span class="withdraw-status-badge status-${escapeHtml(slug)}">${escapeHtml(status)}</span>
+          </div>
+          <div class="withdraw-history-meta">Telegram User ID: <strong>${escapeHtml(wd.userId || "")}</strong></div>
+          <div class="withdraw-history-meta">BEP20: <span class="withdraw-history-id">${escapeHtml(wd.wallet || "")}</span></div>
+          <div class="withdraw-history-meta">${safeId} · ${escapeHtml(formatDepositDate(wd.createdAt))}</div>
+          ${actions}
+        </div>
+      `;
+    }).join("");
+  } catch (err) {
+    listEl.innerHTML = `<div class="withdraw-empty-state">${escapeHtml((err && err.message) || "Error loading withdrawals.")}</div>`;
+  }
+}
+
+async function updateAdminWithdrawalStatus(withdrawalId, status, btnEl) {
+  showAdminFeedback(null, "");
+  if (btnEl) btnEl.disabled = true;
+  try {
+    const res = await fetch(`${API_BASE}/api/admin/withdrawals/status`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Admin-Secret": adminSessionSecret
+      },
+      body: JSON.stringify({ withdrawalId, status })
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.ok) {
+      throw new Error((data && data.message) || "Failed to update withdrawal.");
+    }
+    showAdminFeedback("success", `Withdrawal updated to ${status}.`);
+    await loadAdminWithdrawals();
+  } catch (err) {
+    showAdminFeedback("error", (err && err.message) || "Could not update withdrawal.");
+    if (btnEl) btnEl.disabled = false;
+  }
+}
+
+(function initAdminTriggerFromUrl() {
+  try {
+    const params = new URLSearchParams(window.location.search || "");
+    if (params.get("admin") === "1" || window.location.hash === "#admin") {
+      setTimeout(() => openAdminReviewModal(), 250);
+    }
+  } catch (e) {}
+})();
 </script>
 <!-- LANGUAGE MODAL -->
 <div id="languageModal" class="language-modal" style="display:none;">

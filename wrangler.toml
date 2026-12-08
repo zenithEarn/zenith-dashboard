@@ -10,4 +10,8 @@ id = "805befebe75b4ea59e80257cab6af4da"
 # NOTE: Do NOT put your bot token here in plain text.
 # Store it as a Cloudflare Worker secret:
 # wrangler secret put TELEGRAM_BOT_TOKEN
+# wrangler secret put ADMIN_SECRET
+# wrangler secret put TELEGRAM_NOTIFICATION_CHAT_ID
 
+[triggers]
+crons = ["*/5 * * * *"]

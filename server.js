@@ -195,10 +195,241 @@ const WITHDRAWAL_TRANSITIONS = {
 };
 const withdrawalRequestLocks = new Set();
 
+const SHARED_DEPOSIT_ADDRESS = '0x3cCe1f7643f8FbB427c2439e712FA95550178Cf1';
+const BSC_USDT_CONTRACT = '0x55d398326f99059ff775485246999027b3197955';
+const ERC20_TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+const MIN_DEPOSIT_AMOUNT = 3.00;
+const DEPOSIT_LOCK_MS = 120 * 60 * 60 * 1000;
+const DEFAULT_BSC_RPC_URL = 'https://bsc-dataseed.binance.org';
+const DEFAULT_BSC_MIN_CONFIRMATIONS = 3;
+const DEPOSIT_INDEX_KEY = 'zenivora:deposits:index';
+const ALLOWED_DEPOSIT_STATUSES = ['Pending Review', 'Locked (120h)', 'Completed', 'Rejected'];
+const depositTxLocks = new Set();
+const depositUnlockLocks = new Set();
+
 function roundUsd(value) {
   const num = Number(value);
   if (!Number.isFinite(num)) return 0;
   return Math.round((num + Number.EPSILON) * 100) / 100;
+}
+
+function formatUsdtFromWei(weiBigInt) {
+  const whole = weiBigInt / 1000000000000000000n;
+  const frac = (weiBigInt % 1000000000000000000n).toString().padStart(18, '0').slice(0, 4).replace(/0+$/, '');
+  return frac ? `${whole}.${frac}` : `${whole}.00`;
+}
+
+function normalizeDeposits(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter(item => item && typeof item === 'object' && item.id)
+    .map(item => ({
+      id: String(item.id),
+      userId: String(item.userId || ''),
+      amount: roundUsd(item.amount),
+      txid: String(item.txid || '').toLowerCase(),
+      depositAddress: SHARED_DEPOSIT_ADDRESS,
+      network: 'BNB Smart Chain (BEP20)',
+      token: 'USDT',
+      status: ALLOWED_DEPOSIT_STATUSES.includes(item.status) ? item.status : 'Pending Review',
+      createdAt: Number(item.createdAt) || Date.now(),
+      updatedAt: Number(item.updatedAt) || Number(item.createdAt) || Date.now(),
+      approvedAt: item.approvedAt ? Number(item.approvedAt) : null,
+      unlockAt: item.unlockAt ? Number(item.unlockAt) : null,
+      unlockedAt: item.unlockedAt ? Number(item.unlockedAt) : null,
+      credited: Boolean(item.credited),
+      unlocked: Boolean(item.unlocked),
+      confirmations: item.confirmations !== undefined && item.confirmations !== null ? Number(item.confirmations) : null,
+      blockNumber: item.blockNumber !== undefined && item.blockNumber !== null ? Number(item.blockNumber) : null,
+      verifiedAmount: item.verifiedAmount !== undefined && item.verifiedAmount !== null ? roundUsd(item.verifiedAmount) : null,
+      fromAddress: item.fromAddress ? String(item.fromAddress) : null,
+      adminNote: item.adminNote ? String(item.adminNote) : null
+    }))
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+}
+
+async function sendTelegramNotification({ eventTitle, userId, amount, txid, status, note }) {
+  const botToken = (process.env.TELEGRAM_BOT_TOKEN || process.env.BOT_TOKEN || '').trim();
+  const chatId = (
+    process.env.TELEGRAM_NOTIFICATION_CHAT_ID ||
+    process.env.TELEGRAM_ADMIN_CHAT_ID ||
+    process.env.NOTIFICATION_CHANNEL_ID ||
+    ''
+  ).trim();
+  if (!botToken || !chatId) {
+    return { sent: false, reason: 'TELEGRAM_NOTIFICATION_NOT_CONFIGURED' };
+  }
+
+  const lines = [
+    `<b>${eventTitle}</b>`,
+    `User ID: <code>${String(userId || '')}</code>`,
+    `Amount: <b>$${roundUsd(amount).toFixed(2)} USDT</b>`
+  ];
+  if (txid) {
+    lines.push(`TXID: <code>${String(txid)}</code>`);
+  }
+  lines.push(`Status: <b>${String(status || '')}</b>`);
+  if (note) {
+    lines.push(`Note: ${String(note).replace(/[<>&]/g, '')}`);
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: lines.join('\n'),
+        parse_mode: 'HTML',
+        disable_web_page_preview: true
+      }),
+      signal: controller.signal
+    });
+    clearTimeout(timer);
+    return { sent: res.ok };
+  } catch (err) {
+    console.warn('[Telegram Notification Error]:', err.message);
+    return { sent: false, reason: 'NETWORK_ERROR' };
+  }
+}
+
+async function verifyBscUsdtDepositOnChain(txid, expectedAmount) {
+  const rpcUrl = (process.env.BSC_RPC_URL || DEFAULT_BSC_RPC_URL).trim();
+  const minConfirmations = Math.max(1, parseInt(process.env.BSC_MIN_CONFIRMATIONS, 10) || DEFAULT_BSC_MIN_CONFIRMATIONS);
+
+  async function rpcCall(method, params) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const res = await fetch(rpcUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+        signal: controller.signal
+      });
+      if (!res.ok) {
+        throw new Error(`RPC HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      if (data.error) {
+        throw new Error(data.error.message || 'BSC RPC error');
+      }
+      return data.result;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  let receipt;
+  let latestBlockHex;
+  try {
+    [receipt, latestBlockHex] = await Promise.all([
+      rpcCall('eth_getTransactionReceipt', [txid]),
+      rpcCall('eth_blockNumber', [])
+    ]);
+  } catch (err) {
+    return {
+      ok: false,
+      status: 502,
+      error: 'BSC_RPC_ERROR',
+      message: `Unable to verify transaction on BNB Smart Chain: ${err.message}`
+    };
+  }
+
+  if (!receipt) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'TX_NOT_FOUND',
+      message: 'Transaction not found on BNB Smart Chain yet. Please wait for confirmation and retry.'
+    };
+  }
+
+  if (String(receipt.status || '').toLowerCase() !== '0x1') {
+    return {
+      ok: false,
+      status: 400,
+      error: 'TX_FAILED',
+      message: 'Transaction failed on BNB Smart Chain.'
+    };
+  }
+
+  const txBlock = parseInt(receipt.blockNumber, 16);
+  const latestBlock = parseInt(latestBlockHex, 16);
+  const confirmations = Number.isFinite(txBlock) && Number.isFinite(latestBlock)
+    ? Math.max(0, latestBlock - txBlock + 1)
+    : 0;
+
+  if (confirmations < minConfirmations) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'INSUFFICIENT_CONFIRMATIONS',
+      message: `Transaction only has ${confirmations} confirmation(s); ${minConfirmations} required.`
+    };
+  }
+
+  const targetAddrLower = SHARED_DEPOSIT_ADDRESS.toLowerCase();
+  const logs = Array.isArray(receipt.logs) ? receipt.logs : [];
+  let transferredWei = 0n;
+  let fromAddress = null;
+  let matchedLogs = 0;
+
+  for (const log of logs) {
+    if (!log || typeof log !== 'object') continue;
+    const contractAddr = String(log.address || '').toLowerCase();
+    const topics = Array.isArray(log.topics) ? log.topics : [];
+    const topic0 = String(topics[0] || '').toLowerCase();
+    if (contractAddr !== BSC_USDT_CONTRACT || topic0 !== ERC20_TRANSFER_TOPIC || topics.length < 3) {
+      continue;
+    }
+    const toTopic = String(topics[2] || '').toLowerCase();
+    if (toTopic.length < 42) continue;
+    const recipient = '0x' + toTopic.slice(-40);
+    if (recipient !== targetAddrLower) {
+      continue;
+    }
+    try {
+      const valueWei = BigInt(log.data || '0x0');
+      transferredWei += valueWei;
+      matchedLogs += 1;
+      if (!fromAddress && topics[1] && String(topics[1]).length >= 42) {
+        fromAddress = '0x' + String(topics[1]).slice(-40).toLowerCase();
+      }
+    } catch (e) {}
+  }
+
+  if (matchedLogs === 0 || transferredWei <= 0n) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'INVALID_TRANSFER',
+      message: `No USDT (BEP20) transfer to ${SHARED_DEPOSIT_ADDRESS} found in this transaction.`
+    };
+  }
+
+  const expectedCents = BigInt(Math.round(roundUsd(expectedAmount) * 100));
+  const expectedWei = expectedCents * 10000000000000000n;
+  const actualUsdtStr = formatUsdtFromWei(transferredWei);
+
+  if (transferredWei !== expectedWei) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'AMOUNT_MISMATCH',
+      message: `On-chain USDT amount ($${actualUsdtStr}) does not match submitted amount ($${roundUsd(expectedAmount).toFixed(2)}).`
+    };
+  }
+
+  return {
+    ok: true,
+    confirmations,
+    blockNumber: txBlock,
+    fromAddress,
+    verifiedAmount: roundUsd(expectedAmount)
+  };
 }
 
 function getWithdrawalConfig() {
@@ -303,6 +534,7 @@ function getUserState(userId) {
     state = {
       userId: cleanId,
       balance: 0.00,
+      lockedBalance: 0.00,
       reservedBalance: 0.00,
       totalEarned: 0.00,
       totalReferrals: 0,
@@ -314,6 +546,7 @@ function getUserState(userId) {
       claimedTasks: [],
       rewardHistory: [],
       withdrawals: [],
+      deposits: [],
       referralData: { referredBy: null, referrals: [] },
       tasks: {
         task_channel: { verified: false, claimed: false },
@@ -326,11 +559,13 @@ function getUserState(userId) {
 
   if (!Array.isArray(state.claimedTasks)) state.claimedTasks = [];
   if (typeof state.balance !== 'number') state.balance = roundUsd(parseFloat(state.balance) || 0.00);
+  if (typeof state.lockedBalance !== 'number' || !Number.isFinite(state.lockedBalance)) state.lockedBalance = 0.00;
   if (typeof state.reservedBalance !== 'number' || !Number.isFinite(state.reservedBalance)) state.reservedBalance = 0.00;
   if (typeof state.totalEarned !== 'number') state.totalEarned = state.balance || 0.00;
   if (typeof state.nextFreeMiningClaimAt !== 'number') state.nextFreeMiningClaimAt = null;
   if (typeof state.lastFreeMiningClaimAt !== 'number') state.lastFreeMiningClaimAt = null;
   state.withdrawals = normalizeWithdrawals(state.withdrawals);
+  state.deposits = normalizeDeposits(state.deposits);
   return state;
 }
 
@@ -346,9 +581,11 @@ function saveUserState(userId, state) {
   if (!state.userId) state.userId = cleanId;
   if (!state.createdAt) state.createdAt = Date.now();
   state.balance = roundUsd(typeof state.balance === 'number' ? state.balance : (parseFloat(state.balance) || 0.00));
+  state.lockedBalance = roundUsd(typeof state.lockedBalance === 'number' ? state.lockedBalance : (parseFloat(state.lockedBalance) || 0.00));
   state.reservedBalance = roundUsd(typeof state.reservedBalance === 'number' ? state.reservedBalance : (parseFloat(state.reservedBalance) || 0.00));
   if (typeof state.totalEarned !== 'number') state.totalEarned = parseFloat(state.totalEarned) || state.balance;
   state.withdrawals = normalizeWithdrawals(state.withdrawals);
+  state.deposits = normalizeDeposits(state.deposits);
   if (!Array.isArray(state.claimedTasks)) {
     state.claimedTasks = [];
     ['task_channel', 'task_group', 'task_payout'].forEach(tId => {
@@ -380,11 +617,102 @@ function upsertGlobalWithdrawal(record) {
   writeDiskStore(disk);
 }
 
+function getGlobalDeposits() {
+  const disk = loadDiskStore();
+  return normalizeDeposits(disk[DEPOSIT_INDEX_KEY]);
+}
+
+function upsertGlobalDeposit(record) {
+  const disk = loadDiskStore();
+  const list = normalizeDeposits(disk[DEPOSIT_INDEX_KEY]);
+  const idx = list.findIndex(item => item.id === record.id);
+  if (idx >= 0) {
+    list[idx] = record;
+  } else {
+    list.unshift(record);
+  }
+  disk[DEPOSIT_INDEX_KEY] = list;
+  disk[`zenivora:deposit:${record.id}`] = record;
+  if (record.txid) {
+    disk[`zenivora:deposit:tx:${record.txid.toLowerCase()}`] = record.id;
+  }
+  writeDiskStore(disk);
+}
+
+function unlockMatureDepositsForUser(state, now = Date.now()) {
+  if (!state || !Array.isArray(state.deposits) || state.deposits.length === 0) {
+    return false;
+  }
+  const disk = loadDiskStore();
+  let changed = false;
+
+  for (let i = 0; i < state.deposits.length; i++) {
+    const dep = state.deposits[i];
+    if (
+      dep.status === 'Locked (120h)' &&
+      dep.credited === true &&
+      dep.unlocked !== true &&
+      dep.unlockAt &&
+      now >= dep.unlockAt
+    ) {
+      if (depositUnlockLocks.has(dep.id)) continue;
+      depositUnlockLocks.add(dep.id);
+      try {
+        const unlockGuardKey = `zenivora:deposit:unlocked:${dep.id}`;
+        if (disk[unlockGuardKey]) continue;
+
+        const updatedDep = {
+          ...dep,
+          status: 'Completed',
+          unlocked: true,
+          unlockedAt: now,
+          updatedAt: now
+        };
+        state.deposits[i] = updatedDep;
+        state.lockedBalance = roundUsd(Math.max(0, (state.lockedBalance || 0) - roundUsd(dep.amount)));
+        state.balance = roundUsd((state.balance || 0) + roundUsd(dep.amount));
+
+        const freshDisk = loadDiskStore();
+        freshDisk[unlockGuardKey] = { depositId: dep.id, userId: state.userId, amount: dep.amount, unlockedAt: now };
+        writeDiskStore(freshDisk);
+        upsertGlobalDeposit(updatedDep);
+        changed = true;
+      } finally {
+        depositUnlockLocks.delete(dep.id);
+      }
+    }
+  }
+
+  if (changed) {
+    saveUserState(state.userId, state);
+  }
+  return changed;
+}
+
+function processAllMatureDeposits(now = Date.now()) {
+  const all = getGlobalDeposits();
+  const mature = all.filter(d => d.status === 'Locked (120h)' && d.credited && !d.unlocked && d.unlockAt && now >= d.unlockAt);
+  const seenUsers = new Set();
+  let unlockedCount = 0;
+  for (const dep of mature) {
+    if (!dep.userId || seenUsers.has(dep.userId)) continue;
+    seenUsers.add(dep.userId);
+    try {
+      const state = getUserState(dep.userId);
+      if (unlockMatureDepositsForUser(state, now)) {
+        unlockedCount += 1;
+      }
+    } catch (e) {}
+  }
+  return unlockedCount;
+}
+
 // Task Status Route
 app.get('/api/tasks/status', (req, res) => {
   try {
     const userId = req.query.userId || 'anonymous';
     const state = getUserState(userId);
+    unlockMatureDepositsForUser(state);
     const freeMining = getFreeMiningTiming(state);
     res.json({
       ok: true,
@@ -392,6 +720,7 @@ app.get('/api/tasks/status', (req, res) => {
       userId: state.userId,
       tasks: state.tasks,
       balance: state.balance,
+      lockedBalance: state.lockedBalance || 0.00,
       reservedBalance: state.reservedBalance || 0.00,
       totalEarned: state.totalEarned,
       totalReferrals: state.totalReferrals || 0,
@@ -570,12 +899,14 @@ app.get('/api/withdrawals', (req, res) => {
       });
     }
     const state = getUserState(cleanId);
+    unlockMatureDepositsForUser(state);
     const { minWithdrawal, withdrawalFee } = getWithdrawalConfig();
     res.json({
       ok: true,
       success: true,
       userId: state.userId,
       balance: state.balance,
+      lockedBalance: state.lockedBalance || 0.00,
       reservedBalance: state.reservedBalance || 0.00,
       totalEarned: state.totalEarned,
       wallet: state.wallet || null,
@@ -617,6 +948,7 @@ app.post('/api/withdrawals/request', (req, res) => {
   withdrawalRequestLocks.add(cleanId);
   try {
     const state = getUserState(cleanId);
+    unlockMatureDepositsForUser(state);
     const { minWithdrawal, withdrawalFee } = getWithdrawalConfig();
     const cleanRequestId = requestId ? String(requestId).trim().slice(0, 80) : null;
 
@@ -739,12 +1071,19 @@ app.post('/api/withdrawals/request', (req, res) => {
 
     saveUserState(cleanId, state);
     upsertGlobalWithdrawal(withdrawal);
+    sendTelegramNotification({
+      eventTitle: 'New Withdrawal Request',
+      userId: state.userId,
+      amount: withdrawal.amount,
+      status: withdrawal.status
+    }).catch(() => {});
 
     res.status(201).json({
       ok: true,
       success: true,
       message: 'Withdrawal request submitted and pending review.',
       balance: state.balance,
+      lockedBalance: state.lockedBalance || 0.00,
       reservedBalance: state.reservedBalance,
       wallet: state.wallet,
       minWithdrawal,
@@ -904,6 +1243,451 @@ app.post('/api/admin/withdrawals/status', (req, res) => {
       success: false,
       error: 'STORAGE_ERROR',
       message: 'Failed to update withdrawal status.'
+    });
+  }
+});
+
+// Deposit Routes (BEP20 USDT)
+app.get('/api/deposits', (req, res) => {
+  try {
+    const userId = req.query.userId;
+    const cleanId = String(userId || '').trim().replace(/^tg_/, '').replace(/_tg$/, '');
+    if (!cleanId || cleanId === 'anonymous' || cleanId === 'undefined' || cleanId === 'null') {
+      return res.status(400).json({
+        ok: false,
+        success: false,
+        error: 'INVALID_USER_ID',
+        message: 'Valid Telegram user ID is required.'
+      });
+    }
+
+    const state = getUserState(cleanId);
+    unlockMatureDepositsForUser(state);
+    const now = Date.now();
+
+    res.json({
+      ok: true,
+      success: true,
+      userId: state.userId,
+      balance: state.balance,
+      lockedBalance: state.lockedBalance || 0.00,
+      reservedBalance: state.reservedBalance || 0.00,
+      depositAddress: SHARED_DEPOSIT_ADDRESS,
+      network: 'BNB Smart Chain (BEP20)',
+      token: 'USDT',
+      minDeposit: MIN_DEPOSIT_AMOUNT,
+      lockHours: 120,
+      serverTime: now,
+      deposits: normalizeDeposits(state.deposits)
+    });
+  } catch (err) {
+    res.status(500).json({
+      ok: false,
+      success: false,
+      error: 'STORAGE_ERROR',
+      message: 'Failed to load deposit data.'
+    });
+  }
+});
+
+app.post('/api/deposits/request', (req, res) => {
+  const { userId, amount: rawAmount, txid: rawTxid } = req.body || {};
+  const cleanId = String(userId || '').trim().replace(/^tg_/, '').replace(/_tg$/, '');
+  if (!cleanId || cleanId === 'anonymous' || cleanId === 'undefined' || cleanId === 'null') {
+    return res.status(400).json({
+      ok: false,
+      success: false,
+      error: 'INVALID_USER_ID',
+      message: 'Valid Telegram user ID is required.'
+    });
+  }
+
+  const trimmedTxid = typeof rawTxid === 'string' ? rawTxid.trim().toLowerCase() : '';
+  if (!/^0x[a-f0-9]{64}$/.test(trimmedTxid)) {
+    return res.status(400).json({
+      ok: false,
+      success: false,
+      error: 'INVALID_TXID',
+      message: 'Invalid TXID. Must be a 66-character BNB Smart Chain transaction hash starting with 0x.'
+    });
+  }
+
+  const parsedAmount = Number(rawAmount);
+  if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+    return res.status(400).json({
+      ok: false,
+      success: false,
+      error: 'INVALID_AMOUNT',
+      message: 'Please enter a valid USDT deposit amount.'
+    });
+  }
+
+  const amount = roundUsd(parsedAmount);
+  if (Math.abs(parsedAmount - amount) > 0.0001) {
+    return res.status(400).json({
+      ok: false,
+      success: false,
+      error: 'INVALID_AMOUNT_PRECISION',
+      message: 'Deposit amount can have at most 2 decimal places.'
+    });
+  }
+
+  if (amount < MIN_DEPOSIT_AMOUNT) {
+    return res.status(400).json({
+      ok: false,
+      success: false,
+      error: 'BELOW_MINIMUM_DEPOSIT',
+      message: `Minimum deposit amount is $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT.`
+    });
+  }
+
+  if (depositTxLocks.has(trimmedTxid)) {
+    return res.status(429).json({
+      ok: false,
+      success: false,
+      error: 'DEPOSIT_IN_PROGRESS',
+      message: 'This transaction is already being processed. Please wait.'
+    });
+  }
+
+  depositTxLocks.add(trimmedTxid);
+  try {
+    const disk = loadDiskStore();
+    const existingTxId = disk[`zenivora:deposit:tx:${trimmedTxid}`];
+    const allDeposits = getGlobalDeposits();
+    const existingGlobal = existingTxId
+      ? allDeposits.find(d => d.id === existingTxId)
+      : allDeposits.find(d => d.txid === trimmedTxid);
+    if (existingGlobal) {
+      return res.status(409).json({
+        ok: false,
+        success: false,
+        error: 'DUPLICATE_TXID',
+        message: 'This TXID has already been submitted.',
+        deposit: existingGlobal
+      });
+    }
+
+    const state = getUserState(cleanId);
+    const now = Date.now();
+    const rand = Math.random().toString(36).slice(2, 8).toUpperCase();
+    const deposit = {
+      id: `DEP-${now}-${rand}`,
+      userId: state.userId,
+      amount,
+      txid: trimmedTxid,
+      depositAddress: SHARED_DEPOSIT_ADDRESS,
+      network: 'BNB Smart Chain (BEP20)',
+      token: 'USDT',
+      status: 'Pending Review',
+      createdAt: now,
+      updatedAt: now,
+      approvedAt: null,
+      unlockAt: null,
+      unlockedAt: null,
+      credited: false,
+      unlocked: false,
+      confirmations: null,
+      blockNumber: null,
+      verifiedAmount: null,
+      fromAddress: null,
+      adminNote: null
+    };
+
+    state.deposits = [deposit, ...normalizeDeposits(state.deposits)];
+    saveUserState(cleanId, state);
+    upsertGlobalDeposit(deposit);
+
+    sendTelegramNotification({
+      eventTitle: 'New Deposit Request Submitted',
+      userId: state.userId,
+      amount: deposit.amount,
+      txid: deposit.txid,
+      status: deposit.status
+    }).catch(() => {});
+
+    res.status(201).json({
+      ok: true,
+      success: true,
+      message: 'Deposit submitted and pending review.',
+      balance: state.balance,
+      lockedBalance: state.lockedBalance || 0.00,
+      serverTime: now,
+      deposit,
+      deposits: state.deposits
+    });
+  } catch (err) {
+    console.error('[Deposit Request Error]:', err);
+    res.status(500).json({
+      ok: false,
+      success: false,
+      error: 'STORAGE_ERROR',
+      message: 'Failed to submit deposit request. Please try again.'
+    });
+  } finally {
+    depositTxLocks.delete(trimmedTxid);
+  }
+});
+
+// Admin Deposit Review Routes (secured via ADMIN_SECRET + BSC On-Chain Verification)
+app.get('/api/admin/deposits', (req, res) => {
+  const auth = verifyAdminRequest(req);
+  if (!auth.ok) {
+    return res.status(auth.status).json({
+      ok: false,
+      success: false,
+      error: auth.error,
+      message: auth.message
+    });
+  }
+
+  try {
+    processAllMatureDeposits();
+    const statusFilter = req.query.status ? String(req.query.status).trim() : '';
+    let list = getGlobalDeposits();
+    if (statusFilter) {
+      if (!ALLOWED_DEPOSIT_STATUSES.includes(statusFilter)) {
+        return res.status(400).json({
+          ok: false,
+          success: false,
+          error: 'INVALID_STATUS',
+          message: `Status must be one of: ${ALLOWED_DEPOSIT_STATUSES.join(', ')}.`
+        });
+      }
+      list = list.filter(d => d.status === statusFilter);
+    }
+    res.json({
+      ok: true,
+      success: true,
+      count: list.length,
+      depositAddress: SHARED_DEPOSIT_ADDRESS,
+      serverTime: Date.now(),
+      deposits: list
+    });
+  } catch (err) {
+    res.status(500).json({
+      ok: false,
+      success: false,
+      error: 'STORAGE_ERROR',
+      message: 'Failed to load admin deposits.'
+    });
+  }
+});
+
+app.post('/api/admin/deposits/approve', async (req, res) => {
+  const auth = verifyAdminRequest(req);
+  if (!auth.ok) {
+    return res.status(auth.status).json({
+      ok: false,
+      success: false,
+      error: auth.error,
+      message: auth.message
+    });
+  }
+
+  const { depositId, adminNote } = req.body || {};
+  const cleanDepositId = String(depositId || '').trim();
+  if (!cleanDepositId) {
+    return res.status(400).json({
+      ok: false,
+      success: false,
+      error: 'MISSING_DEPOSIT_ID',
+      message: 'depositId is required.'
+    });
+  }
+
+  try {
+    const allDeposits = getGlobalDeposits();
+    const record = allDeposits.find(d => d.id === cleanDepositId);
+    if (!record) {
+      return res.status(404).json({
+        ok: false,
+        success: false,
+        error: 'DEPOSIT_NOT_FOUND',
+        message: 'Deposit request not found.'
+      });
+    }
+
+    if (record.status !== 'Pending Review' || record.credited) {
+      return res.status(400).json({
+        ok: false,
+        success: false,
+        error: 'ALREADY_PROCESSED',
+        message: `Deposit is already in status ${record.status}.`
+      });
+    }
+
+    const disk = loadDiskStore();
+    if (disk[`zenivora:deposit:credited:${record.txid}`]) {
+      return res.status(409).json({
+        ok: false,
+        success: false,
+        error: 'TXID_ALREADY_CREDITED',
+        message: 'This TXID has already been credited.'
+      });
+    }
+
+    // Verify transaction directly on BNB Smart Chain before crediting
+    const chainCheck = await verifyBscUsdtDepositOnChain(record.txid, record.amount);
+    if (!chainCheck.ok) {
+      return res.status(chainCheck.status || 400).json({
+        ok: false,
+        success: false,
+        error: chainCheck.error,
+        message: chainCheck.message
+      });
+    }
+
+    const state = getUserState(record.userId);
+    const now = Date.now();
+    const unlockAt = now + DEPOSIT_LOCK_MS;
+    const updatedRecord = {
+      ...record,
+      status: 'Locked (120h)',
+      credited: true,
+      unlocked: false,
+      approvedAt: now,
+      unlockAt,
+      updatedAt: now,
+      confirmations: chainCheck.confirmations,
+      blockNumber: chainCheck.blockNumber,
+      verifiedAmount: chainCheck.verifiedAmount,
+      fromAddress: chainCheck.fromAddress,
+      adminNote: adminNote !== undefined && adminNote !== null ? String(adminNote).trim() : (record.adminNote || null)
+    };
+
+    state.lockedBalance = roundUsd((state.lockedBalance || 0) + chainCheck.verifiedAmount);
+    const idx = state.deposits.findIndex(d => d.id === cleanDepositId);
+    if (idx >= 0) {
+      state.deposits[idx] = updatedRecord;
+    } else {
+      state.deposits.unshift(updatedRecord);
+    }
+
+    const freshDisk = loadDiskStore();
+    freshDisk[`zenivora:deposit:credited:${record.txid}`] = {
+      depositId: cleanDepositId,
+      userId: record.userId,
+      amount: chainCheck.verifiedAmount,
+      creditedAt: now
+    };
+    writeDiskStore(freshDisk);
+
+    saveUserState(record.userId, state);
+    upsertGlobalDeposit(updatedRecord);
+
+    sendTelegramNotification({
+      eventTitle: 'Deposit Approved (Locked 120h)',
+      userId: record.userId,
+      amount: updatedRecord.amount,
+      txid: updatedRecord.txid,
+      status: updatedRecord.status,
+      note: updatedRecord.adminNote
+    }).catch(() => {});
+
+    res.json({
+      ok: true,
+      success: true,
+      deposit: updatedRecord,
+      userBalance: state.balance,
+      userLockedBalance: state.lockedBalance
+    });
+  } catch (err) {
+    console.error('[Admin Deposit Approve Error]:', err);
+    res.status(500).json({
+      ok: false,
+      success: false,
+      error: 'STORAGE_ERROR',
+      message: 'Failed to approve deposit.'
+    });
+  }
+});
+
+app.post('/api/admin/deposits/reject', (req, res) => {
+  const auth = verifyAdminRequest(req);
+  if (!auth.ok) {
+    return res.status(auth.status).json({
+      ok: false,
+      success: false,
+      error: auth.error,
+      message: auth.message
+    });
+  }
+
+  try {
+    const { depositId, adminNote } = req.body || {};
+    const cleanDepositId = String(depositId || '').trim();
+    if (!cleanDepositId) {
+      return res.status(400).json({
+        ok: false,
+        success: false,
+        error: 'MISSING_DEPOSIT_ID',
+        message: 'depositId is required.'
+      });
+    }
+
+    const allDeposits = getGlobalDeposits();
+    const record = allDeposits.find(d => d.id === cleanDepositId);
+    if (!record) {
+      return res.status(404).json({
+        ok: false,
+        success: false,
+        error: 'DEPOSIT_NOT_FOUND',
+        message: 'Deposit request not found.'
+      });
+    }
+
+    if (record.status !== 'Pending Review' || record.credited) {
+      return res.status(400).json({
+        ok: false,
+        success: false,
+        error: 'ALREADY_PROCESSED',
+        message: `Deposit is already in status ${record.status}.`
+      });
+    }
+
+    const state = getUserState(record.userId);
+    const now = Date.now();
+    const updatedRecord = {
+      ...record,
+      status: 'Rejected',
+      updatedAt: now,
+      adminNote: adminNote !== undefined && adminNote !== null ? String(adminNote).trim() : (record.adminNote || null)
+    };
+
+    const idx = state.deposits.findIndex(d => d.id === cleanDepositId);
+    if (idx >= 0) {
+      state.deposits[idx] = updatedRecord;
+    } else {
+      state.deposits.unshift(updatedRecord);
+    }
+
+    saveUserState(record.userId, state);
+    upsertGlobalDeposit(updatedRecord);
+
+    sendTelegramNotification({
+      eventTitle: 'Deposit Rejected',
+      userId: record.userId,
+      amount: updatedRecord.amount,
+      txid: updatedRecord.txid,
+      status: updatedRecord.status,
+      note: updatedRecord.adminNote
+    }).catch(() => {});
+
+    res.json({
+      ok: true,
+      success: true,
+      deposit: updatedRecord,
+      userBalance: state.balance,
+      userLockedBalance: state.lockedBalance || 0.00
+    });
+  } catch (err) {
+    console.error('[Admin Deposit Reject Error]:', err);
+    res.status(500).json({
+      ok: false,
+      success: false,
+      error: 'STORAGE_ERROR',
+      message: 'Failed to reject deposit.'
     });
   }
 });
@@ -1113,6 +1897,12 @@ app.post('/api/tasks/claim', (req, res) => {
 app.get('*', (req, res) => {
   res.sendFile(path.join(__dirname, 'index.html'));
 });
+
+setInterval(() => {
+  try {
+    processAllMatureDeposits();
+  } catch (e) {}
+}, 60000);
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`Server running at http://0.0.0.0:${PORT}`);
