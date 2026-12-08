@@ -22,7 +22,7 @@ const PORT = process.env.PORT || 3000;
 app.use((req, res, next) => {
   res.header('Access-Control-Allow-Origin', '*');
   res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+  res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, X-Admin-Secret');
   if (req.method === 'OPTIONS') {
     return res.sendStatus(204);
   }
@@ -184,6 +184,92 @@ const FREE_MINING_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 const FREE_MINING_REWARD = 0.01;
 const freeMiningClaimLocks = new Set();
 
+const DEFAULT_MIN_WITHDRAWAL = 1.00;
+const DEFAULT_WITHDRAWAL_FEE = 0.00;
+const WITHDRAWAL_INDEX_KEY = 'zenivora:withdrawals:index';
+const ALLOWED_WITHDRAWAL_STATUSES = ['Pending', 'Approved', 'Rejected', 'Paid'];
+const WITHDRAWAL_TRANSITIONS = {
+  Pending: ['Approved', 'Rejected', 'Paid'],
+  Approved: ['Rejected', 'Paid'],
+  Rejected: [],
+  Paid: []
+};
+const withdrawalRequestLocks = new Set();
+
+function roundUsd(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return 0;
+  return Math.round((num + Number.EPSILON) * 100) / 100;
+}
+
+function getWithdrawalConfig() {
+  const envMin = parseFloat(process.env.MIN_WITHDRAW_AMOUNT);
+  const envFee = parseFloat(process.env.WITHDRAW_FEE);
+  const minWithdrawal = Number.isFinite(envMin) && envMin > 0 ? roundUsd(envMin) : DEFAULT_MIN_WITHDRAWAL;
+  const withdrawalFee = Number.isFinite(envFee) && envFee >= 0 ? roundUsd(envFee) : DEFAULT_WITHDRAWAL_FEE;
+  return { minWithdrawal, withdrawalFee };
+}
+
+function normalizeWithdrawals(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter(item => item && typeof item === 'object' && item.id)
+    .map(item => ({
+      id: String(item.id),
+      requestId: item.requestId ? String(item.requestId) : null,
+      userId: String(item.userId || ''),
+      amount: roundUsd(item.amount),
+      fee: roundUsd(item.fee || 0),
+      netAmount: roundUsd(item.netAmount !== undefined ? item.netAmount : (roundUsd(item.amount) - roundUsd(item.fee || 0))),
+      wallet: String(item.wallet || ''),
+      status: ALLOWED_WITHDRAWAL_STATUSES.includes(item.status) ? item.status : 'Pending',
+      txHash: item.txHash ? String(item.txHash) : null,
+      adminNote: item.adminNote ? String(item.adminNote) : null,
+      createdAt: Number(item.createdAt) || Date.now(),
+      updatedAt: Number(item.updatedAt) || Number(item.createdAt) || Date.now(),
+      refunded: Boolean(item.refunded)
+    }))
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+}
+
+function safeTimingEqual(a, b) {
+  const strA = String(a || '');
+  const strB = String(b || '');
+  if (strA.length !== strB.length || strA.length === 0) return false;
+  let diff = 0;
+  for (let i = 0; i < strA.length; i++) {
+    diff |= strA.charCodeAt(i) ^ strB.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function verifyAdminRequest(req) {
+  const configured = (process.env.ADMIN_SECRET || '').trim();
+  if (!configured) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'ADMIN_NOT_CONFIGURED',
+      message: 'ADMIN_SECRET is not configured on the server.'
+    };
+  }
+  const headerSecret = req.headers['x-admin-secret'];
+  const authHeader = req.headers.authorization || '';
+  const bearerSecret = authHeader.toLowerCase().startsWith('bearer ')
+    ? authHeader.slice(7).trim()
+    : '';
+  const provided = String(headerSecret || bearerSecret || '').trim();
+  if (!safeTimingEqual(provided, configured)) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'UNAUTHORIZED',
+      message: 'Invalid or missing admin credentials.'
+    };
+  }
+  return { ok: true };
+}
+
 function getFreeMiningTiming(state, now = Date.now()) {
   const lastClaimAt = (typeof state.lastFreeMiningClaimAt === 'number' && state.lastFreeMiningClaimAt > 0)
     ? state.lastFreeMiningClaimAt
@@ -218,6 +304,7 @@ function getUserState(userId) {
     state = {
       userId: cleanId,
       balance: 0.00,
+      reservedBalance: 0.00,
       totalEarned: 0.00,
       totalReferrals: 0,
       miningPower: 0.00,
@@ -227,6 +314,7 @@ function getUserState(userId) {
       lastFreeMiningClaimAt: null,
       claimedTasks: [],
       rewardHistory: [],
+      withdrawals: [],
       referralData: { referredBy: null, referrals: [] },
       tasks: {
         task_channel: { verified: false, claimed: false },
@@ -239,9 +327,12 @@ function getUserState(userId) {
   }
 
   if (!Array.isArray(state.claimedTasks)) state.claimedTasks = [];
+  if (typeof state.balance !== 'number') state.balance = roundUsd(parseFloat(state.balance) || 0.00);
+  if (typeof state.reservedBalance !== 'number' || !Number.isFinite(state.reservedBalance)) state.reservedBalance = 0.00;
   if (typeof state.totalEarned !== 'number') state.totalEarned = state.balance || 0.00;
   if (typeof state.nextFreeMiningClaimAt !== 'number') state.nextFreeMiningClaimAt = null;
   if (typeof state.lastFreeMiningClaimAt !== 'number') state.lastFreeMiningClaimAt = null;
+  state.withdrawals = normalizeWithdrawals(state.withdrawals);
   return state;
 }
 
@@ -256,8 +347,10 @@ function saveUserState(userId, state) {
 
   if (!state.userId) state.userId = cleanId;
   if (!state.createdAt) state.createdAt = Date.now();
-  if (typeof state.balance !== 'number') state.balance = parseFloat(state.balance) || 0.00;
+  state.balance = roundUsd(typeof state.balance === 'number' ? state.balance : (parseFloat(state.balance) || 0.00));
+  state.reservedBalance = roundUsd(typeof state.reservedBalance === 'number' ? state.reservedBalance : (parseFloat(state.reservedBalance) || 0.00));
   if (typeof state.totalEarned !== 'number') state.totalEarned = parseFloat(state.totalEarned) || state.balance;
+  state.withdrawals = normalizeWithdrawals(state.withdrawals);
   if (!Array.isArray(state.claimedTasks)) {
     state.claimedTasks = [];
     ['task_channel', 'task_group', 'task_payout'].forEach(tId => {
@@ -268,6 +361,24 @@ function saveUserState(userId, state) {
   disk[kvKey] = state;
   // Also store cleanId for backward compat
   disk[cleanId] = state;
+  writeDiskStore(disk);
+}
+
+function getGlobalWithdrawals() {
+  const disk = loadDiskStore();
+  return normalizeWithdrawals(disk[WITHDRAWAL_INDEX_KEY]);
+}
+
+function upsertGlobalWithdrawal(record) {
+  const disk = loadDiskStore();
+  const list = normalizeWithdrawals(disk[WITHDRAWAL_INDEX_KEY]);
+  const idx = list.findIndex(item => item.id === record.id);
+  if (idx >= 0) {
+    list[idx] = record;
+  } else {
+    list.unshift(record);
+  }
+  disk[WITHDRAWAL_INDEX_KEY] = list;
   writeDiskStore(disk);
 }
 
@@ -283,6 +394,7 @@ app.get('/api/tasks/status', (req, res) => {
       userId: state.userId,
       tasks: state.tasks,
       balance: state.balance,
+      reservedBalance: state.reservedBalance || 0.00,
       totalEarned: state.totalEarned,
       totalReferrals: state.totalReferrals || 0,
       miningPower: state.miningPower || 0.00,
@@ -443,6 +555,358 @@ app.post('/api/user/wallet', (req, res) => {
     });
   } catch (err) {
     res.status(500).json({ ok: false, error: 'Failed to save wallet address' });
+  }
+});
+
+// Withdrawal Routes
+app.get('/api/withdrawals', (req, res) => {
+  try {
+    const userId = req.query.userId;
+    const cleanId = String(userId || '').trim().replace(/^tg_/, '').replace(/_tg$/, '');
+    if (!cleanId || cleanId === 'anonymous' || cleanId === 'undefined' || cleanId === 'null') {
+      return res.status(400).json({
+        ok: false,
+        success: false,
+        error: 'INVALID_USER_ID',
+        message: 'Valid Telegram user ID is required.'
+      });
+    }
+    const state = getUserState(cleanId);
+    const { minWithdrawal, withdrawalFee } = getWithdrawalConfig();
+    res.json({
+      ok: true,
+      success: true,
+      userId: state.userId,
+      balance: state.balance,
+      reservedBalance: state.reservedBalance || 0.00,
+      totalEarned: state.totalEarned,
+      wallet: state.wallet || null,
+      minWithdrawal,
+      withdrawalFee,
+      withdrawals: normalizeWithdrawals(state.withdrawals)
+    });
+  } catch (err) {
+    res.status(500).json({
+      ok: false,
+      success: false,
+      error: 'STORAGE_ERROR',
+      message: 'Failed to load withdrawal data.'
+    });
+  }
+});
+
+app.post('/api/withdrawals/request', (req, res) => {
+  const { userId, amount: rawAmount, wallet: rawWallet, requestId } = req.body || {};
+  const cleanId = String(userId || '').trim().replace(/^tg_/, '').replace(/_tg$/, '');
+  if (!cleanId || cleanId === 'anonymous' || cleanId === 'undefined' || cleanId === 'null') {
+    return res.status(400).json({
+      ok: false,
+      success: false,
+      error: 'INVALID_USER_ID',
+      message: 'Valid Telegram user ID is required.'
+    });
+  }
+
+  if (withdrawalRequestLocks.has(cleanId)) {
+    return res.status(429).json({
+      ok: false,
+      success: false,
+      error: 'WITHDRAWAL_IN_PROGRESS',
+      message: 'Another withdrawal request is currently processing. Please wait.'
+    });
+  }
+
+  withdrawalRequestLocks.add(cleanId);
+  try {
+    const state = getUserState(cleanId);
+    const { minWithdrawal, withdrawalFee } = getWithdrawalConfig();
+    const cleanRequestId = requestId ? String(requestId).trim().slice(0, 80) : null;
+
+    if (cleanRequestId) {
+      const existingByReq = state.withdrawals.find(w => w.requestId && w.requestId === cleanRequestId);
+      if (existingByReq) {
+        return res.status(200).json({
+          ok: true,
+          success: true,
+          duplicate: true,
+          message: 'Withdrawal request already submitted.',
+          balance: state.balance,
+          reservedBalance: state.reservedBalance || 0.00,
+          minWithdrawal,
+          withdrawalFee,
+          withdrawal: existingByReq,
+          withdrawals: normalizeWithdrawals(state.withdrawals)
+        });
+      }
+    }
+
+    const trimmedWallet = typeof rawWallet === 'string' ? rawWallet.trim() : '';
+    if (!/^0x[a-fA-F0-9]{40}$/.test(trimmedWallet)) {
+      return res.status(400).json({
+        ok: false,
+        success: false,
+        error: 'INVALID_WALLET',
+        message: 'Invalid BEP20 wallet address. Must start with 0x and be 42 characters long.'
+      });
+    }
+
+    const parsedAmount = Number(rawAmount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      return res.status(400).json({
+        ok: false,
+        success: false,
+        error: 'INVALID_AMOUNT',
+        message: 'Please enter a valid withdrawal amount.'
+      });
+    }
+
+    const amount = roundUsd(parsedAmount);
+    if (Math.abs(parsedAmount - amount) > 0.0001) {
+      return res.status(400).json({
+        ok: false,
+        success: false,
+        error: 'INVALID_AMOUNT_PRECISION',
+        message: 'Withdrawal amount can have at most 2 decimal places.'
+      });
+    }
+
+    if (amount < minWithdrawal) {
+      return res.status(400).json({
+        ok: false,
+        success: false,
+        error: 'BELOW_MINIMUM',
+        message: `Minimum withdrawal amount is $${minWithdrawal.toFixed(2)} USDT.`
+      });
+    }
+
+    if (amount <= withdrawalFee) {
+      return res.status(400).json({
+        ok: false,
+        success: false,
+        error: 'AMOUNT_TOO_LOW',
+        message: `Withdrawal amount must exceed the $${withdrawalFee.toFixed(2)} USDT fee.`
+      });
+    }
+
+    if (amount > state.balance) {
+      return res.status(400).json({
+        ok: false,
+        success: false,
+        error: 'INSUFFICIENT_BALANCE',
+        message: `Insufficient available balance. Available: $${state.balance.toFixed(2)} USDT.`
+      });
+    }
+
+    const now = Date.now();
+    const rapidDup = state.withdrawals.find(w =>
+      w.status === 'Pending' &&
+      w.amount === amount &&
+      w.wallet.toLowerCase() === trimmedWallet.toLowerCase() &&
+      (now - w.createdAt) < 10000
+    );
+    if (rapidDup) {
+      return res.status(409).json({
+        ok: false,
+        success: false,
+        error: 'DUPLICATE_WITHDRAWAL',
+        message: 'A matching pending withdrawal was just submitted. Please wait before retrying.',
+        withdrawal: rapidDup
+      });
+    }
+
+    const netAmount = roundUsd(amount - withdrawalFee);
+    const rand = Math.random().toString(36).slice(2, 8).toUpperCase();
+    const withdrawal = {
+      id: `WD-${now}-${rand}`,
+      requestId: cleanRequestId,
+      userId: state.userId,
+      amount,
+      fee: withdrawalFee,
+      netAmount,
+      wallet: trimmedWallet,
+      status: 'Pending',
+      txHash: null,
+      adminNote: null,
+      createdAt: now,
+      updatedAt: now,
+      refunded: false
+    };
+
+    state.balance = roundUsd(state.balance - amount);
+    state.reservedBalance = roundUsd((state.reservedBalance || 0) + amount);
+    if (!state.wallet) {
+      state.wallet = trimmedWallet;
+    }
+    state.withdrawals = [withdrawal, ...normalizeWithdrawals(state.withdrawals)];
+
+    saveUserState(cleanId, state);
+    upsertGlobalWithdrawal(withdrawal);
+
+    res.status(201).json({
+      ok: true,
+      success: true,
+      message: 'Withdrawal request submitted and pending review.',
+      balance: state.balance,
+      reservedBalance: state.reservedBalance,
+      wallet: state.wallet,
+      minWithdrawal,
+      withdrawalFee,
+      withdrawal,
+      withdrawals: state.withdrawals
+    });
+  } catch (err) {
+    console.error('[Withdrawal Request Error]:', err);
+    res.status(500).json({
+      ok: false,
+      success: false,
+      error: 'STORAGE_ERROR',
+      message: 'Failed to process withdrawal request. Please try again.'
+    });
+  } finally {
+    withdrawalRequestLocks.delete(cleanId);
+  }
+});
+
+// Admin Withdrawal Review Routes (secured via ADMIN_SECRET)
+app.get('/api/admin/withdrawals', (req, res) => {
+  const auth = verifyAdminRequest(req);
+  if (!auth.ok) {
+    return res.status(auth.status).json({
+      ok: false,
+      success: false,
+      error: auth.error,
+      message: auth.message
+    });
+  }
+
+  try {
+    const statusFilter = req.query.status ? String(req.query.status).trim() : '';
+    let list = getGlobalWithdrawals();
+    if (statusFilter) {
+      if (!ALLOWED_WITHDRAWAL_STATUSES.includes(statusFilter)) {
+        return res.status(400).json({
+          ok: false,
+          success: false,
+          error: 'INVALID_STATUS',
+          message: `Status must be one of: ${ALLOWED_WITHDRAWAL_STATUSES.join(', ')}.`
+        });
+      }
+      list = list.filter(w => w.status === statusFilter);
+    }
+    res.json({
+      ok: true,
+      success: true,
+      count: list.length,
+      withdrawals: list
+    });
+  } catch (err) {
+    res.status(500).json({
+      ok: false,
+      success: false,
+      error: 'STORAGE_ERROR',
+      message: 'Failed to load admin withdrawal list.'
+    });
+  }
+});
+
+app.post('/api/admin/withdrawals/status', (req, res) => {
+  const auth = verifyAdminRequest(req);
+  if (!auth.ok) {
+    return res.status(auth.status).json({
+      ok: false,
+      success: false,
+      error: auth.error,
+      message: auth.message
+    });
+  }
+
+  try {
+    const { withdrawalId, status: nextStatus, txHash, adminNote } = req.body || {};
+    const cleanWithdrawalId = String(withdrawalId || '').trim();
+    if (!cleanWithdrawalId) {
+      return res.status(400).json({
+        ok: false,
+        success: false,
+        error: 'MISSING_WITHDRAWAL_ID',
+        message: 'withdrawalId is required.'
+      });
+    }
+
+    if (!ALLOWED_WITHDRAWAL_STATUSES.includes(nextStatus)) {
+      return res.status(400).json({
+        ok: false,
+        success: false,
+        error: 'INVALID_STATUS',
+        message: `Status must be one of: ${ALLOWED_WITHDRAWAL_STATUSES.join(', ')}.`
+      });
+    }
+
+    const allWithdrawals = getGlobalWithdrawals();
+    const record = allWithdrawals.find(w => w.id === cleanWithdrawalId);
+    if (!record) {
+      return res.status(404).json({
+        ok: false,
+        success: false,
+        error: 'WITHDRAWAL_NOT_FOUND',
+        message: 'Withdrawal request not found.'
+      });
+    }
+
+    const allowedNext = WITHDRAWAL_TRANSITIONS[record.status] || [];
+    if (!allowedNext.includes(nextStatus)) {
+      return res.status(400).json({
+        ok: false,
+        success: false,
+        error: 'INVALID_STATUS_TRANSITION',
+        message: `Cannot change withdrawal status from ${record.status} to ${nextStatus}.`
+      });
+    }
+
+    const state = getUserState(record.userId);
+    const now = Date.now();
+    const updatedRecord = {
+      ...record,
+      status: nextStatus,
+      txHash: txHash ? String(txHash).trim() : (record.txHash || null),
+      adminNote: adminNote !== undefined && adminNote !== null ? String(adminNote).trim() : (record.adminNote || null),
+      updatedAt: now
+    };
+
+    if (nextStatus === 'Rejected') {
+      if (!updatedRecord.refunded) {
+        state.balance = roundUsd(state.balance + updatedRecord.amount);
+        state.reservedBalance = roundUsd(Math.max(0, (state.reservedBalance || 0) - updatedRecord.amount));
+        updatedRecord.refunded = true;
+      }
+    } else if (nextStatus === 'Paid') {
+      state.reservedBalance = roundUsd(Math.max(0, (state.reservedBalance || 0) - updatedRecord.amount));
+    }
+
+    const userIdx = state.withdrawals.findIndex(w => w.id === cleanWithdrawalId);
+    if (userIdx >= 0) {
+      state.withdrawals[userIdx] = updatedRecord;
+    } else {
+      state.withdrawals.unshift(updatedRecord);
+    }
+
+    saveUserState(record.userId, state);
+    upsertGlobalWithdrawal(updatedRecord);
+
+    res.json({
+      ok: true,
+      success: true,
+      withdrawal: updatedRecord,
+      userBalance: state.balance,
+      userReservedBalance: state.reservedBalance
+    });
+  } catch (err) {
+    console.error('[Admin Withdrawal Status Error]:', err);
+    res.status(500).json({
+      ok: false,
+      success: false,
+      error: 'STORAGE_ERROR',
+      message: 'Failed to update withdrawal status.'
+    });
   }
 });
 

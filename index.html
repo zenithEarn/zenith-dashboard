@@ -2742,6 +2742,237 @@ button:active {
   cursor: not-allowed;
   transform: none;
 }
+
+.withdraw-modal-dialog {
+  max-height: 90vh;
+  overflow-y: auto;
+}
+
+.withdraw-balance-box {
+  background: linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 100%);
+  border: 1px solid #bae6fd;
+  border-radius: 14px;
+  padding: 11px 13px;
+  margin-bottom: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.withdraw-balance-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #475569;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+.withdraw-balance-val {
+  font-size: 17px;
+  font-weight: 800;
+  color: #092244;
+  margin-top: 2px;
+}
+
+.withdraw-reserved-note {
+  font-size: 11px;
+  font-weight: 600;
+  color: #b45309;
+  background: #fef3c7;
+  border: 1px solid #fde68a;
+  border-radius: 8px;
+  padding: 4px 8px;
+  white-space: nowrap;
+}
+
+.withdraw-field-group {
+  margin-bottom: 11px;
+}
+
+.withdraw-num-input {
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  padding-right: 60px;
+}
+
+.withdraw-summary-box {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin-top: 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.withdraw-summary-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #475569;
+  font-weight: 600;
+}
+
+.withdraw-summary-row.is-net {
+  border-top: 1px dashed #cbd5e1;
+  padding-top: 6px;
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 800;
+  color: #092244;
+}
+
+.withdraw-feedback {
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  margin-top: 9px;
+  line-height: 1.35;
+}
+
+.withdraw-feedback.is-error {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #dc2626;
+}
+
+.withdraw-feedback.is-success {
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #047857;
+}
+
+.withdraw-feedback.is-info {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
+}
+
+.withdraw-recent-section {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid #e2e8f0;
+}
+
+.withdraw-recent-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.withdraw-recent-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: #092244;
+}
+
+.withdraw-history-link {
+  border: none;
+  background: transparent;
+  color: #0070f3;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.withdraw-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.withdraw-history-scroll {
+  max-height: 54vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.withdraw-history-card {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.withdraw-history-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.withdraw-history-amount {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #092244;
+}
+
+.withdraw-history-meta {
+  font-size: 11px;
+  color: #64748b;
+  font-weight: 500;
+  word-break: break-all;
+}
+
+.withdraw-history-id {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+  color: #475569;
+}
+
+.withdraw-status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.2px;
+}
+
+.withdraw-status-badge.status-pending {
+  background: #fef3c7;
+  color: #b45309;
+  border: 1px solid #fde68a;
+}
+
+.withdraw-status-badge.status-approved {
+  background: #dbeafe;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+}
+
+.withdraw-status-badge.status-paid {
+  background: #d1fae5;
+  color: #047857;
+  border: 1px solid #a7f3d0;
+}
+
+.withdraw-status-badge.status-rejected {
+  background: #fee2e2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+}
+
+.withdraw-empty-state {
+  text-align: center;
+  padding: 20px 12px;
+  font-size: 12px;
+  color: #64748b;
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  border-radius: 12px;
+}
 </style>
 </head>
 
@@ -3698,6 +3929,142 @@ button:active {
   </div>
 </div>
 
+<!-- WITHDRAWAL MODAL DIALOG -->
+<div id="withdrawModal" class="wallet-modal-overlay" style="display:none;" onclick="handleWithdrawModalBackdrop(event)">
+  <div class="wallet-modal-dialog withdraw-modal-dialog" onclick="event.stopPropagation()">
+    <div class="wallet-modal-header">
+      <div class="wallet-modal-icon-badge">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#0284c7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="5" width="20" height="14" rx="3"></rect>
+          <line x1="2" y1="10" x2="22" y2="10"></line>
+        </svg>
+      </div>
+      <div style="flex:1;min-width:0;padding-right:26px;">
+        <h3 class="wallet-modal-title">Withdraw USDT</h3>
+        <p class="wallet-modal-sub">BEP20 (BNB Smart Chain) payout request</p>
+      </div>
+      <button type="button" class="wallet-modal-close" onclick="closeWithdrawModal()" aria-label="Close">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="18" y1="6" x2="6" y2="18"></line>
+          <line x1="6" y1="6" x2="18" y2="18"></line>
+        </svg>
+      </button>
+    </div>
+
+    <div class="wallet-modal-body">
+      <div class="withdraw-balance-box">
+        <div>
+          <div class="withdraw-balance-label">Available Balance</div>
+          <div class="withdraw-balance-val" id="withdrawAvailableBalance">$0.00 USDT</div>
+        </div>
+        <div id="withdrawReservedNote" class="withdraw-reserved-note" style="display:none;">Pending: $0.00</div>
+      </div>
+
+      <div class="withdraw-field-group">
+        <label for="withdrawAmountInput" class="wallet-modal-label">Withdrawal Amount (USDT)</label>
+        <div class="wallet-input-wrap">
+          <input
+            id="withdrawAmountInput"
+            type="number"
+            step="0.01"
+            min="0"
+            inputmode="decimal"
+            class="wallet-modal-input withdraw-num-input"
+            placeholder="0.00"
+            autocomplete="off"
+          >
+          <button type="button" class="wallet-paste-btn" onclick="fillMaxWithdrawAmount()" title="Use full available balance">
+            MAX
+          </button>
+        </div>
+      </div>
+
+      <div class="withdraw-field-group">
+        <label for="withdrawWalletInput" class="wallet-modal-label">BEP20 Wallet Address</label>
+        <div class="wallet-input-wrap">
+          <input
+            id="withdrawWalletInput"
+            type="text"
+            class="wallet-modal-input"
+            placeholder="0x..."
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+          >
+          <button type="button" class="wallet-paste-btn" onclick="pasteWithdrawWallet()" title="Paste BEP20 address">
+            Paste
+          </button>
+        </div>
+      </div>
+
+      <div class="withdraw-summary-box">
+        <div class="withdraw-summary-row">
+          <span>Minimum Withdrawal</span>
+          <span id="withdrawMinValue">$1.00 USDT</span>
+        </div>
+        <div class="withdraw-summary-row">
+          <span>Withdrawal Fee</span>
+          <span id="withdrawFeeValue">$0.00 USDT</span>
+        </div>
+        <div class="withdraw-summary-row is-net">
+          <span>Net You Receive</span>
+          <span id="withdrawNetValue">$0.00 USDT</span>
+        </div>
+      </div>
+
+      <div id="withdrawModalFeedback" class="withdraw-feedback is-error" style="display:none;"></div>
+    </div>
+
+    <div class="wallet-modal-footer">
+      <button type="button" class="wallet-btn-cancel" onclick="closeWithdrawModal()">Cancel</button>
+      <button type="button" id="withdrawSubmitBtn" class="wallet-btn-save" onclick="submitWithdrawalRequest()">Submit Withdrawal</button>
+    </div>
+
+    <div class="withdraw-recent-section">
+      <div class="withdraw-recent-header">
+        <span class="withdraw-recent-title">Recent Withdrawals</span>
+        <button type="button" class="withdraw-history-link" onclick="openWithdrawHistoryFromModal()">View All</button>
+      </div>
+      <div id="withdrawRecentList" class="withdraw-history-list">
+        <div class="withdraw-empty-state">Loading withdrawal requests...</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- WITHDRAWAL HISTORY MODAL DIALOG -->
+<div id="withdrawHistoryModal" class="wallet-modal-overlay" style="display:none;" onclick="handleWithdrawHistoryBackdrop(event)">
+  <div class="wallet-modal-dialog" style="max-height:88vh;display:flex;flex-direction:column;" onclick="event.stopPropagation()">
+    <div class="wallet-modal-header">
+      <div class="wallet-modal-icon-badge">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#0284c7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="12 8 12 12 14 14"></polyline>
+          <circle cx="12" cy="12" r="9"></circle>
+        </svg>
+      </div>
+      <div style="flex:1;min-width:0;padding-right:26px;">
+        <h3 class="wallet-modal-title">Withdraw History</h3>
+        <p class="wallet-modal-sub">Track status: Pending, Approved, Paid, or Rejected</p>
+      </div>
+      <button type="button" class="wallet-modal-close" onclick="closeWithdrawHistoryModal()" aria-label="Close">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="18" y1="6" x2="6" y2="18"></line>
+          <line x1="6" y1="6" x2="18" y2="18"></line>
+        </svg>
+      </button>
+    </div>
+
+    <div id="withdrawHistoryList" class="withdraw-history-list withdraw-history-scroll">
+      <div class="withdraw-empty-state">Loading withdrawal history...</div>
+    </div>
+
+    <div class="wallet-modal-footer">
+      <button type="button" class="wallet-btn-cancel" onclick="closeWithdrawHistoryModal()">Close</button>
+      <button type="button" class="wallet-btn-save" onclick="openWithdrawFromHistory()">New Withdrawal</button>
+    </div>
+  </div>
+</div>
+
 
 <script>
 /* ================================
@@ -4260,7 +4627,9 @@ function zenivoraDepositHistory() {
 }
 
 function zenivoraWithdrawHistory() {
-  alert("Withdraw History will be available here.");
+  if (typeof openWithdrawHistoryModal === "function") {
+    openWithdrawHistoryModal();
+  }
 }
 
 function zenivoraGiftHistory() {
@@ -4757,8 +5126,460 @@ function topUpTier(tierName) {
   alert("Selected " + tierName + " Tier. Deposit page will be connected to the backend.");
 }
 
+const withdrawalClientState = {
+  balance: 0,
+  reservedBalance: 0,
+  minWithdrawal: 1.00,
+  withdrawalFee: 0.00,
+  wallet: "",
+  withdrawals: []
+};
+let isSubmittingWithdrawal = false;
+let pendingWithdrawRequestId = null;
+
+function escapeWithdrawHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function generateWithdrawRequestId() {
+  return "WDREQ-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
+}
+
+function formatWithdrawTimestamp(ts) {
+  if (!ts) return "";
+  try {
+    const d = new Date(Number(ts));
+    if (isNaN(d.getTime())) return "";
+    return d.toLocaleString("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit"
+    });
+  } catch (e) {
+    return "";
+  }
+}
+
+function showWithdrawFeedback(type, message) {
+  const el = document.getElementById("withdrawModalFeedback");
+  if (!el) return;
+  if (!message) {
+    el.style.display = "none";
+    el.textContent = "";
+    return;
+  }
+  el.className = "withdraw-feedback " + (type === "success" ? "is-success" : (type === "info" ? "is-info" : "is-error"));
+  el.textContent = message;
+  el.style.display = "block";
+}
+
+function renderWithdrawSummaryUI() {
+  const balEl = document.getElementById("withdrawAvailableBalance");
+  const resEl = document.getElementById("withdrawReservedNote");
+  const minEl = document.getElementById("withdrawMinValue");
+  const feeEl = document.getElementById("withdrawFeeValue");
+
+  const bal = Number(withdrawalClientState.balance) || 0;
+  const reserved = Number(withdrawalClientState.reservedBalance) || 0;
+  const minW = Number(withdrawalClientState.minWithdrawal) || 1.00;
+  const fee = Number(withdrawalClientState.withdrawalFee) || 0.00;
+
+  if (balEl) balEl.textContent = "$" + bal.toFixed(2) + " USDT";
+  if (resEl) {
+    if (reserved > 0) {
+      resEl.textContent = "Pending: $" + reserved.toFixed(2);
+      resEl.style.display = "inline-block";
+    } else {
+      resEl.style.display = "none";
+    }
+  }
+  if (minEl) minEl.textContent = "$" + minW.toFixed(2) + " USDT";
+  if (feeEl) feeEl.textContent = "$" + fee.toFixed(2) + " USDT";
+
+  updateWithdrawNetPreview();
+}
+
+function updateWithdrawNetPreview() {
+  const amountInput = document.getElementById("withdrawAmountInput");
+  const netEl = document.getElementById("withdrawNetValue");
+  if (!netEl) return;
+  const raw = amountInput ? parseFloat(amountInput.value) : 0;
+  const fee = Number(withdrawalClientState.withdrawalFee) || 0;
+  if (!Number.isFinite(raw) || raw <= 0) {
+    netEl.textContent = "$0.00 USDT";
+    return;
+  }
+  const net = Math.max(0, Math.round((raw - fee + Number.EPSILON) * 100) / 100);
+  netEl.textContent = "$" + net.toFixed(2) + " USDT";
+}
+
+function buildWithdrawalCardHtml(item) {
+  const status = String(item.status || "Pending");
+  const statusSlug = status.toLowerCase();
+  const badgeClass = ["pending", "approved", "paid", "rejected"].includes(statusSlug)
+    ? "status-" + statusSlug
+    : "status-pending";
+  const amount = (Number(item.amount) || 0).toFixed(2);
+  const fee = (Number(item.fee) || 0).toFixed(2);
+  const net = (Number(item.netAmount !== undefined ? item.netAmount : item.amount) || 0).toFixed(2);
+  const wallet = escapeWithdrawHtml(item.wallet || "");
+  const shortWallet = wallet.length > 16 ? (wallet.slice(0, 8) + "..." + wallet.slice(-6)) : wallet;
+  const dateStr = escapeWithdrawHtml(formatWithdrawTimestamp(item.createdAt));
+  const idStr = escapeWithdrawHtml(item.id || "");
+  const txHtml = item.txHash
+    ? `<div class="withdraw-history-meta">Tx: <span class="withdraw-history-id">${escapeWithdrawHtml(item.txHash)}</span></div>`
+    : "";
+  const noteHtml = item.adminNote
+    ? `<div class="withdraw-history-meta">Note: ${escapeWithdrawHtml(item.adminNote)}</div>`
+    : "";
+
+  return `
+    <div class="withdraw-history-card">
+      <div class="withdraw-history-top">
+        <span class="withdraw-history-amount">$${amount} USDT</span>
+        <span class="withdraw-status-badge ${badgeClass}">${escapeWithdrawHtml(status)}</span>
+      </div>
+      <div class="withdraw-history-meta">Receive: <strong>$${net} USDT</strong> · Fee: $${fee}</div>
+      <div class="withdraw-history-meta" title="${wallet}">BEP20: <span class="withdraw-history-id">${shortWallet}</span></div>
+      <div class="withdraw-history-meta">${idStr}${dateStr ? " · " + dateStr : ""}</div>
+      ${txHtml}
+      ${noteHtml}
+    </div>
+  `;
+}
+
+function renderWithdrawLists() {
+  const list = Array.isArray(withdrawalClientState.withdrawals) ? withdrawalClientState.withdrawals : [];
+  const recentEl = document.getElementById("withdrawRecentList");
+  const fullEl = document.getElementById("withdrawHistoryList");
+
+  if (recentEl) {
+    if (list.length === 0) {
+      recentEl.innerHTML = `<div class="withdraw-empty-state">No withdrawal requests yet.</div>`;
+    } else {
+      recentEl.innerHTML = list.slice(0, 3).map(buildWithdrawalCardHtml).join("");
+    }
+  }
+
+  if (fullEl) {
+    if (list.length === 0) {
+      fullEl.innerHTML = `<div class="withdraw-empty-state">You have not submitted any withdrawal requests yet.</div>`;
+    } else {
+      fullEl.innerHTML = list.map(buildWithdrawalCardHtml).join("");
+    }
+  }
+}
+
+async function loadWithdrawalData() {
+  const userId = getActiveTelegramUserId();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const res = await fetch(`${API_BASE}/api/withdrawals?userId=${encodeURIComponent(userId)}`, {
+      method: "GET",
+      cache: "no-store",
+      signal: controller.signal
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.ok) {
+      throw new Error((data && data.message) || "Failed to fetch withdrawal details from server.");
+    }
+
+    withdrawalClientState.balance = Number(data.balance) || 0;
+    withdrawalClientState.reservedBalance = Number(data.reservedBalance) || 0;
+    withdrawalClientState.minWithdrawal = Number(data.minWithdrawal) || 1.00;
+    withdrawalClientState.withdrawalFee = Number(data.withdrawalFee) || 0.00;
+    withdrawalClientState.wallet = data.wallet || "";
+    withdrawalClientState.withdrawals = Array.isArray(data.withdrawals) ? data.withdrawals : [];
+
+    updateDisplayedBalance(withdrawalClientState.balance);
+    if (withdrawalClientState.wallet) {
+      try {
+        localStorage.setItem("zenivora_wallet", withdrawalClientState.wallet);
+        if (typeof updateProfileWalletUI === "function") {
+          updateProfileWalletUI(withdrawalClientState.wallet);
+        }
+      } catch (e) {}
+    }
+
+    renderWithdrawSummaryUI();
+    renderWithdrawLists();
+    return data;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function openWithdrawModal() {
+  const modal = document.getElementById("withdrawModal");
+  if (!modal) return;
+
+  pendingWithdrawRequestId = generateWithdrawRequestId();
+  showWithdrawFeedback(null, "");
+
+  const amountEl = document.getElementById("withdrawAmountInput");
+  const walletEl = document.getElementById("withdrawWalletInput");
+  if (amountEl) amountEl.value = "";
+
+  const cachedBalance = parseFloat(currentBalanceVal);
+  if (Number.isFinite(cachedBalance)) {
+    withdrawalClientState.balance = cachedBalance;
+  }
+  const cachedWallet = localStorage.getItem("zenivora_wallet") || withdrawalClientState.wallet || "";
+  if (walletEl && cachedWallet) {
+    walletEl.value = cachedWallet;
+  }
+
+  renderWithdrawSummaryUI();
+  modal.style.display = "flex";
+
+  try {
+    const data = await loadWithdrawalData();
+    if (walletEl && !walletEl.value.trim() && data && data.wallet) {
+      walletEl.value = data.wallet;
+    }
+  } catch (err) {
+    showWithdrawFeedback("error", (err && err.name === "AbortError")
+      ? "Request timed out while loading your balance. Please try again."
+      : ((err && err.message) || "Could not load your latest balance from backend."));
+  }
+}
+
+function closeWithdrawModal() {
+  const modal = document.getElementById("withdrawModal");
+  if (modal) modal.style.display = "none";
+}
+
+function handleWithdrawModalBackdrop(e) {
+  if (e && e.target && e.target.id === "withdrawModal") {
+    closeWithdrawModal();
+  }
+}
+
+function fillMaxWithdrawAmount() {
+  const amountEl = document.getElementById("withdrawAmountInput");
+  if (!amountEl) return;
+  const bal = Number(withdrawalClientState.balance) || 0;
+  amountEl.value = bal > 0 ? bal.toFixed(2) : "";
+  pendingWithdrawRequestId = generateWithdrawRequestId();
+  showWithdrawFeedback(null, "");
+  updateWithdrawNetPreview();
+}
+
+async function pasteWithdrawWallet() {
+  const input = document.getElementById("withdrawWalletInput");
+  showWithdrawFeedback(null, "");
+  if (!navigator.clipboard || typeof navigator.clipboard.readText !== "function") {
+    showWithdrawFeedback("error", "Clipboard access denied. Please paste your BEP20 address manually.");
+    return;
+  }
+  try {
+    const text = await navigator.clipboard.readText();
+    const clean = (typeof text === "string" ? text : "").trim();
+    if (input) {
+      input.value = clean;
+      pendingWithdrawRequestId = generateWithdrawRequestId();
+    }
+    const err = validateBEP20Address(clean);
+    if (err) {
+      showWithdrawFeedback("error", err);
+    }
+  } catch (e) {
+    showWithdrawFeedback("error", "Clipboard access denied. Please paste your BEP20 address manually.");
+  }
+}
+
+async function submitWithdrawalRequest() {
+  if (isSubmittingWithdrawal) return;
+
+  const amountEl = document.getElementById("withdrawAmountInput");
+  const walletEl = document.getElementById("withdrawWalletInput");
+  const submitBtn = document.getElementById("withdrawSubmitBtn");
+
+  const rawAmountStr = amountEl ? amountEl.value.trim() : "";
+  const wallet = walletEl ? walletEl.value.trim() : "";
+
+  const walletErr = validateBEP20Address(wallet);
+  if (walletErr) {
+    showWithdrawFeedback("error", walletErr);
+    return;
+  }
+
+  const parsedAmount = Number(rawAmountStr);
+  if (!rawAmountStr || !Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+    showWithdrawFeedback("error", "Please enter a valid withdrawal amount.");
+    return;
+  }
+
+  const amount = Math.round((parsedAmount + Number.EPSILON) * 100) / 100;
+  if (Math.abs(parsedAmount - amount) > 0.0001) {
+    showWithdrawFeedback("error", "Withdrawal amount can have at most 2 decimal places.");
+    return;
+  }
+
+  const minW = Number(withdrawalClientState.minWithdrawal) || 1.00;
+  const fee = Number(withdrawalClientState.withdrawalFee) || 0.00;
+  const avail = Number(withdrawalClientState.balance) || 0;
+
+  if (amount < minW) {
+    showWithdrawFeedback("error", "Minimum withdrawal amount is $" + minW.toFixed(2) + " USDT.");
+    return;
+  }
+  if (amount <= fee) {
+    showWithdrawFeedback("error", "Withdrawal amount must exceed the $" + fee.toFixed(2) + " USDT fee.");
+    return;
+  }
+  if (amount > avail) {
+    showWithdrawFeedback("error", "Insufficient available balance ($" + avail.toFixed(2) + " USDT).");
+    return;
+  }
+
+  if (!pendingWithdrawRequestId) {
+    pendingWithdrawRequestId = generateWithdrawRequestId();
+  }
+
+  isSubmittingWithdrawal = true;
+  showWithdrawFeedback(null, "");
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Submitting...";
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const userId = getActiveTelegramUserId();
+    const res = await fetch(`${API_BASE}/api/withdrawals/request`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        userId,
+        amount,
+        wallet,
+        requestId: pendingWithdrawRequestId
+      }),
+      signal: controller.signal
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.ok) {
+      if (data && typeof data.balance === "number") {
+        withdrawalClientState.balance = data.balance;
+        updateDisplayedBalance(data.balance);
+        renderWithdrawSummaryUI();
+      }
+      throw new Error((data && data.message) || "Failed to submit withdrawal request.");
+    }
+
+    withdrawalClientState.balance = Number(data.balance) || 0;
+    withdrawalClientState.reservedBalance = Number(data.reservedBalance) || 0;
+    withdrawalClientState.minWithdrawal = Number(data.minWithdrawal) || minW;
+    withdrawalClientState.withdrawalFee = Number(data.withdrawalFee) || fee;
+    if (Array.isArray(data.withdrawals)) {
+      withdrawalClientState.withdrawals = data.withdrawals;
+    }
+
+    updateDisplayedBalance(withdrawalClientState.balance);
+    if (data.wallet) {
+      try {
+        localStorage.setItem("zenivora_wallet", data.wallet);
+        if (typeof updateProfileWalletUI === "function") {
+          updateProfileWalletUI(data.wallet);
+        }
+      } catch (e) {}
+    }
+
+    if (amountEl) amountEl.value = "";
+    pendingWithdrawRequestId = generateWithdrawRequestId();
+    renderWithdrawSummaryUI();
+    renderWithdrawLists();
+
+    const wdId = data.withdrawal && data.withdrawal.id ? data.withdrawal.id : "";
+    showWithdrawFeedback(
+      "success",
+      "✓ Withdrawal submitted (" + (wdId ? wdId + " · " : "") + "Status: Pending). Funds are reserved pending review."
+    );
+  } catch (err) {
+    showWithdrawFeedback(
+      "error",
+      (err && err.name === "AbortError")
+        ? "Withdrawal request timed out. Please check Withdraw History before retrying."
+        : ((err && err.message) || "Network error while submitting withdrawal.")
+    );
+  } finally {
+    clearTimeout(timer);
+    isSubmittingWithdrawal = false;
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Submit Withdrawal";
+    }
+  }
+}
+
+async function openWithdrawHistoryModal() {
+  const modal = document.getElementById("withdrawHistoryModal");
+  const listEl = document.getElementById("withdrawHistoryList");
+  if (!modal) return;
+  if (listEl) {
+    listEl.innerHTML = `<div class="withdraw-empty-state">Loading withdrawal history...</div>`;
+  }
+  modal.style.display = "flex";
+  try {
+    await loadWithdrawalData();
+  } catch (err) {
+    if (listEl) {
+      listEl.innerHTML = `<div class="withdraw-empty-state">${escapeWithdrawHtml((err && err.message) || "Failed to load withdrawal history.")}</div>`;
+    }
+  }
+}
+
+function closeWithdrawHistoryModal() {
+  const modal = document.getElementById("withdrawHistoryModal");
+  if (modal) modal.style.display = "none";
+}
+
+function handleWithdrawHistoryBackdrop(e) {
+  if (e && e.target && e.target.id === "withdrawHistoryModal") {
+    closeWithdrawHistoryModal();
+  }
+}
+
+function openWithdrawHistoryFromModal() {
+  closeWithdrawModal();
+  openWithdrawHistoryModal();
+}
+
+function openWithdrawFromHistory() {
+  closeWithdrawHistoryModal();
+  openWithdrawModal();
+}
+
+(function bindWithdrawalInputListeners() {
+  const amountInput = document.getElementById("withdrawAmountInput");
+  const walletInput = document.getElementById("withdrawWalletInput");
+  if (amountInput) {
+    amountInput.addEventListener("input", function() {
+      pendingWithdrawRequestId = generateWithdrawRequestId();
+      showWithdrawFeedback(null, "");
+      updateWithdrawNetPreview();
+    });
+  }
+  if (walletInput) {
+    walletInput.addEventListener("input", function() {
+      pendingWithdrawRequestId = generateWithdrawRequestId();
+      showWithdrawFeedback(null, "");
+    });
+  }
+})();
+
 function withdraw() {
-  alert("Withdrawal page will be connected to the backend.");
+  openWithdrawModal();
 }
 
 function historyPage() {
@@ -5405,8 +6226,12 @@ function switchTab(tab, pushToHistory = true) {
   // Close secondary popups if changing tabs
   const walletModal = document.getElementById("walletModal");
   const earnModal = document.getElementById("earnModal");
+  const withdrawModal = document.getElementById("withdrawModal");
+  const withdrawHistoryModal = document.getElementById("withdrawHistoryModal");
   if (walletModal && tab !== "profile") walletModal.style.display = "none";
   if (earnModal) earnModal.style.display = "none";
+  if (withdrawModal) withdrawModal.style.display = "none";
+  if (withdrawHistoryModal) withdrawHistoryModal.style.display = "none";
 
   // 2. Set active nav indicator
   setActiveNav(tab);
@@ -5480,8 +6305,12 @@ function closeRulesModal() {
 function closeAllModals() {
   const walletModal = document.getElementById("walletModal");
   const earnModal = document.getElementById("earnModal");
+  const withdrawModal = document.getElementById("withdrawModal");
+  const withdrawHistoryModal = document.getElementById("withdrawHistoryModal");
   if (walletModal) walletModal.style.display = "none";
   if (earnModal) earnModal.style.display = "none";
+  if (withdrawModal) withdrawModal.style.display = "none";
+  if (withdrawHistoryModal) withdrawHistoryModal.style.display = "none";
 }
 
 function setActiveNav(tab) {
