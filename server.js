@@ -32,11 +32,10 @@ app.use((req, res, next) => {
 app.use(express.json());
 app.use(express.static(__dirname));
 
-// The three official Telegram tasks
+// Official Telegram tasks
 const TASK_CHANNELS = {
   task_channel: '@ZenivoraUpdate',
-  task_group: '@ZenivoraCommunity',
-  task_payout: '@ZenivoraWithdraw'
+  task_group: '@ZenivoraCommunity'
 };
 
 async function verifyTelegramMembership(channelUsername, userId) {
@@ -318,8 +317,7 @@ function getUserState(userId) {
       referralData: { referredBy: null, referrals: [] },
       tasks: {
         task_channel: { verified: false, claimed: false },
-        task_group: { verified: false, claimed: false },
-        task_payout: { verified: false, claimed: false }
+        task_group: { verified: false, claimed: false }
       }
     };
     disk[kvKey] = state;
@@ -920,10 +918,8 @@ app.post('/api/tasks/verify', async (req, res) => {
     const taskMap = {
       '1': 'task_channel',
       '2': 'task_group',
-      '3': 'task_payout',
       'task_channel': 'task_channel',
-      'task_group': 'task_group',
-      'task_payout': 'task_payout'
+      'task_group': 'task_group'
     };
     const targetKey = taskMap[key];
     if (!targetKey) {
@@ -1032,10 +1028,8 @@ app.post('/api/tasks/claim', (req, res) => {
     const taskMap = {
       '1': 'task_channel',
       '2': 'task_group',
-      '3': 'task_payout',
       'task_channel': 'task_channel',
-      'task_group': 'task_group',
-      'task_payout': 'task_payout'
+      'task_group': 'task_group'
     };
     const targetKey = taskMap[key];
     if (!targetKey) {

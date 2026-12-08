@@ -3,8 +3,7 @@
 
 const TASK_CHANNELS = {
   task_channel: '@ZenivoraUpdate',
-  task_group: '@ZenivoraCommunity',
-  task_payout: '@ZenivoraWithdraw'
+  task_group: '@ZenivoraCommunity'
 };
 
 function getKV(env) {
@@ -186,8 +185,7 @@ function createDefaultUserState(cleanId) {
     },
     tasks: {
       task_channel: { verified: false, claimed: false },
-      task_group: { verified: false, claimed: false },
-      task_payout: { verified: false, claimed: false }
+      task_group: { verified: false, claimed: false }
     }
   };
 }
@@ -1041,10 +1039,8 @@ export default {
         const taskMap = {
           '1': 'task_channel',
           '2': 'task_group',
-          '3': 'task_payout',
           'task_channel': 'task_channel',
-          'task_group': 'task_group',
-          'task_payout': 'task_payout'
+          'task_group': 'task_group'
         };
         const targetKey = taskMap[key];
         if (!targetKey) {
@@ -1157,10 +1153,8 @@ export default {
         const taskMap = {
           '1': 'task_channel',
           '2': 'task_group',
-          '3': 'task_payout',
           'task_channel': 'task_channel',
-          'task_group': 'task_group',
-          'task_payout': 'task_payout'
+          'task_group': 'task_group'
         };
         const targetKey = taskMap[key];
         if (!targetKey) {
