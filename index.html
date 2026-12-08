@@ -4000,7 +4000,7 @@ button:active {
       <div class="withdraw-summary-box">
         <div class="withdraw-summary-row">
           <span>Minimum Withdrawal</span>
-          <span id="withdrawMinValue">$1.00 USDT</span>
+          <span id="withdrawMinValue">$0.10 USDT</span>
         </div>
         <div class="withdraw-summary-row">
           <span>Withdrawal Fee</span>
@@ -5129,7 +5129,7 @@ function topUpTier(tierName) {
 const withdrawalClientState = {
   balance: 0,
   reservedBalance: 0,
-  minWithdrawal: 1.00,
+  minWithdrawal: 0.10,
   withdrawalFee: 0.00,
   wallet: "",
   withdrawals: []
@@ -5188,7 +5188,7 @@ function renderWithdrawSummaryUI() {
 
   const bal = Number(withdrawalClientState.balance) || 0;
   const reserved = Number(withdrawalClientState.reservedBalance) || 0;
-  const minW = Number(withdrawalClientState.minWithdrawal) || 1.00;
+  const minW = Number(withdrawalClientState.minWithdrawal) || 0.10;
   const fee = Number(withdrawalClientState.withdrawalFee) || 0.00;
 
   if (balEl) balEl.textContent = "$" + bal.toFixed(2) + " USDT";
@@ -5294,7 +5294,7 @@ async function loadWithdrawalData() {
 
     withdrawalClientState.balance = Number(data.balance) || 0;
     withdrawalClientState.reservedBalance = Number(data.reservedBalance) || 0;
-    withdrawalClientState.minWithdrawal = Number(data.minWithdrawal) || 1.00;
+    withdrawalClientState.minWithdrawal = Number(data.minWithdrawal) || 0.10;
     withdrawalClientState.withdrawalFee = Number(data.withdrawalFee) || 0.00;
     withdrawalClientState.wallet = data.wallet || "";
     withdrawalClientState.withdrawals = Array.isArray(data.withdrawals) ? data.withdrawals : [];
@@ -5424,7 +5424,7 @@ async function submitWithdrawalRequest() {
     return;
   }
 
-  const minW = Number(withdrawalClientState.minWithdrawal) || 1.00;
+  const minW = Number(withdrawalClientState.minWithdrawal) || 0.10;
   const fee = Number(withdrawalClientState.withdrawalFee) || 0.00;
   const avail = Number(withdrawalClientState.balance) || 0;
 

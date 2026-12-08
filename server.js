@@ -184,7 +184,7 @@ const FREE_MINING_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 const FREE_MINING_REWARD = 0.01;
 const freeMiningClaimLocks = new Set();
 
-const DEFAULT_MIN_WITHDRAWAL = 1.00;
+const DEFAULT_MIN_WITHDRAWAL = 0.10;
 const DEFAULT_WITHDRAWAL_FEE = 0.00;
 const WITHDRAWAL_INDEX_KEY = 'zenivora:withdrawals:index';
 const ALLOWED_WITHDRAWAL_STATUSES = ['Pending', 'Approved', 'Rejected', 'Paid'];
