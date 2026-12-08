@@ -2904,12 +2904,12 @@ button:active {
 
       <div class="claim-box">
         <small>24H REWARD</small>
-        <div class="claim-time" id="freeTimer">23:58:57</div>
+        <div class="claim-time" id="freeTimer">--:--:--</div>
       </div>
     </div>
 
     <div class="two-buttons free-buttons">
-      <button class="big-btn free-claim-btn" onclick="claimFreeMining()">
+      <button class="big-btn free-claim-btn" id="freeClaimBtn" onclick="claimFreeMining()" style="display:none;">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
           <polyline points="20 12 20 22 4 22 4 12"></polyline>
           <rect x="2" y="7" width="20" height="5"></rect>
@@ -2917,7 +2917,7 @@ button:active {
           <path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"></path>
           <path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"></path>
         </svg>
-        <span>Claim Now</span>
+        <span id="freeClaimBtnLabel">Claim Now</span>
         <svg class="chevron-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
           <polyline points="9 18 15 12 9 6"></polyline>
         </svg>
@@ -2934,6 +2934,7 @@ button:active {
         </svg>
       </button>
     </div>
+    <div class="task-msg-box" id="freeMiningMsg" style="margin-top:8px;"></div>
   </div>
 
   <!-- DEPOSIT MINING SECTION -->
@@ -4497,38 +4498,239 @@ function toggleBalanceVisibility() {
   }
 }
 
-// Countdown Timer Logic
-let remaining = 24 * 60 * 60;
+// Persistent Free Mining Countdown Timer Logic (backend-authoritative)
+let nextFreeMiningClaimAt = null;
+let freeMiningServerOffsetMs = 0;
+let freeMiningStatusLoaded = false;
+let isClaimingFreeMining = false;
+let freeMiningMsgTimer = null;
+
+function getFreeMiningCacheKey(userId) {
+  return "zenivora_free_mining_next_" + userId;
+}
+
+function getFreeMiningRemainingSeconds() {
+  if (typeof nextFreeMiningClaimAt !== "number" || nextFreeMiningClaimAt <= 0) {
+    return 0;
+  }
+  const estimatedServerNow = Date.now() + freeMiningServerOffsetMs;
+  const diffMs = nextFreeMiningClaimAt - estimatedServerNow;
+  if (diffMs <= 0) return 0;
+  return Math.ceil(diffMs / 1000);
+}
+
+function showFreeMiningMessage(type, text, autoHideMs = 5000) {
+  const msgEl = document.getElementById("freeMiningMsg");
+  if (!msgEl) return;
+  if (freeMiningMsgTimer) {
+    clearTimeout(freeMiningMsgTimer);
+    freeMiningMsgTimer = null;
+  }
+  if (!text) {
+    msgEl.className = "task-msg-box";
+    msgEl.textContent = "";
+    return;
+  }
+  msgEl.className = "task-msg-box " + (type || "info");
+  msgEl.textContent = text;
+  if (autoHideMs > 0) {
+    freeMiningMsgTimer = setTimeout(() => {
+      msgEl.className = "task-msg-box";
+      msgEl.textContent = "";
+    }, autoHideMs);
+  }
+}
+
+function applyFreeMiningState(data, userIdOverride) {
+  if (!data) return;
+  const userId = userIdOverride || (typeof getActiveTelegramUserId === "function" ? getActiveTelegramUserId() : (localStorage.getItem("zenivora_uid") || "363361802"));
+
+  if (typeof data.serverTime === "number" && data.serverTime > 0) {
+    freeMiningServerOffsetMs = data.serverTime - Date.now();
+  }
+
+  if (data.nextFreeMiningClaimAt === null || data.nextFreeMiningClaimAt === undefined) {
+    nextFreeMiningClaimAt = null;
+    try {
+      localStorage.removeItem(getFreeMiningCacheKey(userId));
+    } catch (e) {}
+  } else {
+    const parsedTs = Number(data.nextFreeMiningClaimAt);
+    if (!isNaN(parsedTs) && parsedTs > 0) {
+      nextFreeMiningClaimAt = parsedTs;
+      try {
+        localStorage.setItem(getFreeMiningCacheKey(userId), String(parsedTs));
+      } catch (e) {}
+    }
+  }
+
+  freeMiningStatusLoaded = true;
+  updateTimer();
+}
+
+(function restoreCachedFreeMiningTimer() {
+  try {
+    const raw = (window.location.search || "") + "&" + (window.location.hash.replace(/^#/, "") || "");
+    const q = new URLSearchParams(raw);
+    const u = q.get("userId") || q.get("uid") || localStorage.getItem("zenivora_uid") || "363361802";
+    const clean = String(u).trim().replace(/^tg_/, "").replace(/_tg$/, "");
+    const cachedNext = localStorage.getItem(getFreeMiningCacheKey(clean));
+    if (cachedNext) {
+      const parsed = Number(cachedNext);
+      if (!isNaN(parsed) && parsed > Date.now()) {
+        nextFreeMiningClaimAt = parsed;
+      } else {
+        localStorage.removeItem(getFreeMiningCacheKey(clean));
+      }
+    }
+  } catch (e) {}
+})();
 
 function updateTimer() {
+  const freeEl = document.getElementById("freeTimer");
+  const nextEl = document.getElementById("nextTimer");
+  const claimBtn = document.getElementById("freeClaimBtn");
+
+  if (!freeMiningStatusLoaded && nextFreeMiningClaimAt === null) {
+    if (freeEl) freeEl.textContent = "--:--:--";
+    if (nextEl) nextEl.textContent = "--:--:--";
+    if (claimBtn) claimBtn.style.display = "none";
+    return;
+  }
+
+  const remaining = getFreeMiningRemainingSeconds();
   const h = String(Math.floor(remaining / 3600)).padStart(2, "0");
   const m = String(Math.floor((remaining % 3600) / 60)).padStart(2, "0");
   const s = String(remaining % 60).padStart(2, "0");
-
   const time = h + ":" + m + ":" + s;
 
-  const freeEl = document.getElementById("freeTimer");
   if (freeEl) freeEl.textContent = time;
-
-  const nextEl = document.getElementById("nextTimer");
   if (nextEl) nextEl.textContent = time;
 
-  if (remaining > 0) {
-    remaining--;
+  if (claimBtn) {
+    if (remaining > 0) {
+      claimBtn.style.display = "none";
+    } else {
+      claimBtn.style.display = "flex";
+    }
   }
 }
 
 setInterval(updateTimer, 1000);
 updateTimer();
 
+async function fetchFreeMiningStatus() {
+  const userId = (typeof getActiveTelegramUserId === "function") ? getActiveTelegramUserId() : (localStorage.getItem("zenivora_uid") || "363361802");
+  try {
+    const res = await fetch(`${API_BASE}/api/mining/free/status?userId=` + encodeURIComponent(userId));
+    if (res.ok) {
+      const data = await res.json();
+      if (data && (data.ok || data.success)) {
+        applyFreeMiningState(data, userId);
+        if (typeof data.balance === "number" && typeof updateDisplayedBalance === "function") {
+          updateDisplayedBalance(data.balance);
+        }
+        if (typeof data.totalEarned === "number") {
+          try {
+            localStorage.setItem("zenivora_total_earned_" + userId, data.totalEarned.toFixed(2));
+            localStorage.setItem("zenivora_total_earned", data.totalEarned.toFixed(2));
+            const earnedEl = document.getElementById("profileTotalEarned");
+            if (earnedEl) earnedEl.textContent = "$" + data.totalEarned.toFixed(2);
+          } catch (e) {}
+        }
+        return;
+      }
+    }
+  } catch (err) {
+    console.warn("Could not fetch free mining status:", err);
+  }
+  freeMiningStatusLoaded = true;
+  updateTimer();
+}
+
+document.addEventListener("visibilitychange", function () {
+  if (document.visibilityState === "visible") {
+    updateTimer();
+    fetchFreeMiningStatus();
+  }
+});
+
 // Existing Business Functions
-function claimFreeMining() {
+async function claimFreeMining() {
+  if (isClaimingFreeMining) return;
+  const remaining = getFreeMiningRemainingSeconds();
   if (remaining > 0) {
-    alert("Your free mining reward is still running.");
+    updateTimer();
+    showFreeMiningMessage("info", "Your free mining reward is still on cooldown.");
     return;
   }
-  remaining = 24 * 60 * 60;
-  alert("Free mining reward claimed successfully!");
+
+  isClaimingFreeMining = true;
+  const claimBtn = document.getElementById("freeClaimBtn");
+  const claimLabel = document.getElementById("freeClaimBtnLabel");
+  if (claimBtn) claimBtn.disabled = true;
+  if (claimLabel) claimLabel.textContent = "Claiming...";
+
+  const userId = (typeof getActiveTelegramUserId === "function") ? getActiveTelegramUserId() : (localStorage.getItem("zenivora_uid") || "363361802");
+  const initData = (typeof getTelegramInitData === "function") ? getTelegramInitData() : "";
+
+  try {
+    const abortCtrl = new AbortController();
+    const timeoutId = setTimeout(() => abortCtrl.abort(), 10000);
+
+    const res = await fetch(`${API_BASE}/api/mining/free/claim`, {
+      method: "POST",
+      signal: abortCtrl.signal,
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer " + (
+          localStorage.getItem("zenivoraAccountToken") ||
+          localStorage.getItem("zenithAccountToken") ||
+          ""
+        )
+      },
+      body: JSON.stringify({ userId, initData })
+    });
+    clearTimeout(timeoutId);
+
+    const data = await res.json().catch(() => ({}));
+
+    if (res.ok && (data.ok || data.success) && data.claimed) {
+      if (typeof data.newBalance === "number" && typeof updateDisplayedBalance === "function") {
+        updateDisplayedBalance(data.newBalance);
+      } else if (typeof data.balance === "number" && typeof updateDisplayedBalance === "function") {
+        updateDisplayedBalance(data.balance);
+      }
+
+      if (typeof data.totalEarned === "number") {
+        try {
+          localStorage.setItem("zenivora_total_earned_" + userId, data.totalEarned.toFixed(2));
+          localStorage.setItem("zenivora_total_earned", data.totalEarned.toFixed(2));
+          const earnedEl = document.getElementById("profileTotalEarned");
+          if (earnedEl) earnedEl.textContent = "$" + data.totalEarned.toFixed(2);
+        } catch (e) {}
+      }
+
+      applyFreeMiningState(data, userId);
+      showFreeMiningMessage("success", "✓ Claimed! +$0.01 USDT added to your balance.");
+    } else if (data && data.error === "COOLDOWN_ACTIVE") {
+      applyFreeMiningState(data, userId);
+      showFreeMiningMessage("info", data.message || "Your free mining reward is still on cooldown.");
+    } else if (data && data.error === "CLAIM_IN_PROGRESS") {
+      showFreeMiningMessage("info", data.message || "Claim request already in progress.");
+    } else {
+      showFreeMiningMessage("error", (data && data.message) || "Failed to claim free mining reward. Please try again.");
+    }
+  } catch (err) {
+    showFreeMiningMessage("error", err && err.name === "AbortError"
+      ? "Claim request timed out. Please try again."
+      : "Network error while claiming reward. Please try again.");
+  } finally {
+    isClaimingFreeMining = false;
+    if (claimBtn) claimBtn.disabled = false;
+    if (claimLabel) claimLabel.textContent = "Claim Now";
+    updateTimer();
+  }
 }
 
 function topUp() {
@@ -4820,10 +5022,19 @@ async function fetchTaskStatuses() {
             if (mEl && formatted) mEl.textContent = formatted;
           } catch (e) {}
         }
+        applyFreeMiningState(data, userId);
+      } else {
+        freeMiningStatusLoaded = true;
+        updateTimer();
       }
+    } else {
+      freeMiningStatusLoaded = true;
+      updateTimer();
     }
   } catch (err) {
     console.warn("Could not fetch server task status:", err);
+    freeMiningStatusLoaded = true;
+    updateTimer();
   }
 }
 
@@ -5188,6 +5399,12 @@ function switchTab(tab, pushToHistory = true) {
   if (tab === "farm") {
     if (typeof updateDisplayedBalance === "function") {
       updateDisplayedBalance(currentBalanceVal);
+    }
+    if (typeof updateTimer === "function") {
+      updateTimer();
+    }
+    if (typeof fetchFreeMiningStatus === "function") {
+      fetchFreeMiningStatus();
     }
   } else if (tab === "task") {
     if (typeof fetchTaskStatuses === "function") fetchTaskStatuses();

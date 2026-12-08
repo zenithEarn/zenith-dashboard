@@ -28,6 +28,28 @@ function getCanonicalUserKey(userId) {
   return `zenivora:user:${cleanId}`;
 }
 
+const FREE_MINING_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+const FREE_MINING_REWARD = 0.01;
+const activeFreeMiningClaims = new Set();
+
+function getFreeMiningTiming(state, now = Date.now()) {
+  const nextClaimAt = (typeof state.nextFreeMiningClaimAt === 'number' && state.nextFreeMiningClaimAt > 0)
+    ? state.nextFreeMiningClaimAt
+    : null;
+  const lastClaimAt = (typeof state.lastFreeMiningClaimAt === 'number' && state.lastFreeMiningClaimAt > 0)
+    ? state.lastFreeMiningClaimAt
+    : null;
+  const remainingMs = nextClaimAt ? Math.max(0, nextClaimAt - now) : 0;
+  const remainingSeconds = remainingMs > 0 ? Math.ceil(remainingMs / 1000) : 0;
+  return {
+    nextFreeMiningClaimAt: nextClaimAt,
+    lastFreeMiningClaimAt: lastClaimAt,
+    remainingSeconds,
+    canClaim: remainingSeconds === 0,
+    serverTime: now
+  };
+}
+
 function createDefaultUserState(cleanId) {
   return {
     userId: cleanId,
@@ -37,6 +59,8 @@ function createDefaultUserState(cleanId) {
     miningPower: 0.00,
     wallet: null,
     createdAt: Date.now(),
+    nextFreeMiningClaimAt: null,
+    lastFreeMiningClaimAt: null,
     claimedTasks: [],
     rewardHistory: [],
     referralData: {
@@ -122,6 +146,8 @@ async function getUserState(userId, env) {
     miningPower: typeof data.miningPower === 'number' ? data.miningPower : (parseFloat(data.miningPower) || 0.00),
     wallet: data.wallet || null,
     createdAt: data.createdAt || data.created_at || Date.now(),
+    nextFreeMiningClaimAt: typeof data.nextFreeMiningClaimAt === 'number' ? data.nextFreeMiningClaimAt : null,
+    lastFreeMiningClaimAt: typeof data.lastFreeMiningClaimAt === 'number' ? data.lastFreeMiningClaimAt : null,
     claimedTasks: claimedTasks,
     rewardHistory: Array.isArray(data.rewardHistory) ? data.rewardHistory : [],
     referralData: data.referralData || { referredBy: null, referrals: [] },
@@ -306,6 +332,7 @@ export default {
           }, 500);
         }
 
+        const freeMining = getFreeMiningTiming(state);
         return jsonResponse({
           success: true,
           ok: true,
@@ -317,8 +344,175 @@ export default {
           miningPower: state.miningPower,
           wallet: state.wallet || null,
           createdAt: state.createdAt || null,
-          claimedTasks: state.claimedTasks || []
+          claimedTasks: state.claimedTasks || [],
+          ...freeMining
         }, 200);
+      }
+
+      // 2a. GET /api/mining/free/status
+      if (pathname === '/api/mining/free/status' && request.method === 'GET') {
+        const userId = url.searchParams.get('userId');
+        if (!userId || String(userId).trim() === '' || String(userId).trim() === 'anonymous') {
+          return jsonResponse({
+            success: false,
+            ok: false,
+            error: 'INVALID_USER_ID',
+            message: 'Valid Telegram user ID is required.'
+          }, 400);
+        }
+
+        let state;
+        try {
+          state = await getUserState(userId, env);
+        } catch (err) {
+          return jsonResponse({
+            success: false,
+            ok: false,
+            error: 'STORAGE_ERROR',
+            message: `Failed to load user state: ${err.message}`
+          }, 500);
+        }
+
+        const freeMining = getFreeMiningTiming(state);
+        return jsonResponse({
+          success: true,
+          ok: true,
+          userId: state.userId,
+          balance: state.balance,
+          totalEarned: state.totalEarned,
+          ...freeMining
+        }, 200);
+      }
+
+      // 2a-2. POST /api/mining/free/claim
+      if (pathname === '/api/mining/free/claim' && request.method === 'POST') {
+        const body = await request.json().catch(() => ({}));
+        const { userId } = body;
+        const cleanId = String(userId || '').trim().replace(/^tg_/, '').replace(/_tg$/, '');
+
+        if (!cleanId || cleanId === 'anonymous' || cleanId === 'undefined' || cleanId === 'null') {
+          return jsonResponse({
+            success: false,
+            ok: false,
+            claimed: false,
+            error: 'INVALID_USER_ID',
+            message: 'Valid Telegram user ID is required to claim free mining.'
+          }, 400);
+        }
+
+        if (activeFreeMiningClaims.has(cleanId)) {
+          return jsonResponse({
+            success: false,
+            ok: false,
+            claimed: false,
+            error: 'CLAIM_IN_PROGRESS',
+            message: 'Claim request already in progress. Please wait.'
+          }, 429);
+        }
+
+        activeFreeMiningClaims.add(cleanId);
+        const kv = getKV(env);
+        const lockKey = `zenivora:lock:free_mining:${cleanId}`;
+        const claimNonce = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        let acquiredKvLock = false;
+
+        try {
+          if (kv) {
+            const existingLock = await kv.get(lockKey);
+            if (existingLock) {
+              return jsonResponse({
+                success: false,
+                ok: false,
+                claimed: false,
+                error: 'CLAIM_IN_PROGRESS',
+                message: 'Claim request already in progress. Please wait.'
+              }, 429);
+            }
+            await kv.put(lockKey, claimNonce, { expirationTtl: 60 });
+            const confirmedLock = await kv.get(lockKey);
+            if (confirmedLock !== claimNonce) {
+              return jsonResponse({
+                success: false,
+                ok: false,
+                claimed: false,
+                error: 'CLAIM_IN_PROGRESS',
+                message: 'Claim request already in progress. Please wait.'
+              }, 429);
+            }
+            acquiredKvLock = true;
+          }
+
+          const state = await getUserState(cleanId, env);
+          const now = Date.now();
+
+          if (typeof state.nextFreeMiningClaimAt === 'number' && now < state.nextFreeMiningClaimAt) {
+            const timing = getFreeMiningTiming(state, now);
+            return jsonResponse({
+              success: false,
+              ok: false,
+              claimed: false,
+              error: 'COOLDOWN_ACTIVE',
+              message: 'Your free mining reward is still on cooldown.',
+              balance: state.balance,
+              totalEarned: state.totalEarned,
+              ...timing
+            }, 429);
+          }
+
+          state.lastFreeMiningClaimAt = now;
+          state.nextFreeMiningClaimAt = now + FREE_MINING_COOLDOWN_MS;
+          state.balance = parseFloat((state.balance + FREE_MINING_REWARD).toFixed(2));
+          state.totalEarned = parseFloat(((state.totalEarned || 0) + FREE_MINING_REWARD).toFixed(2));
+          if (!Array.isArray(state.rewardHistory)) state.rewardHistory = [];
+          state.rewardHistory.push({
+            type: 'free_mining',
+            taskId: 'free_mining',
+            amount: FREE_MINING_REWARD,
+            claimedAt: now,
+            nextClaimAt: state.nextFreeMiningClaimAt
+          });
+
+          try {
+            await saveUserState(cleanId, state, env);
+          } catch (writeErr) {
+            console.error(`[CRITICAL KV WRITE FAILURE on free mining claim for ${cleanId}]:`, writeErr);
+            return jsonResponse({
+              success: false,
+              ok: false,
+              claimed: false,
+              error: 'PERSISTENCE_FAILED',
+              message: 'Failed to write free mining claim to persistent storage. Reward was not credited.'
+            }, 500);
+          }
+
+          const timing = getFreeMiningTiming(state, now);
+          return jsonResponse({
+            success: true,
+            ok: true,
+            claimed: true,
+            reward: FREE_MINING_REWARD,
+            newBalance: state.balance,
+            balance: state.balance,
+            totalEarned: state.totalEarned,
+            ...timing
+          }, 200);
+        } catch (err) {
+          console.error('[Free Mining Claim Error]:', err);
+          return jsonResponse({
+            success: false,
+            ok: false,
+            claimed: false,
+            error: 'STORAGE_ERROR',
+            message: `Failed to process free mining claim: ${err.message}`
+          }, 500);
+        } finally {
+          if (acquiredKvLock && kv && typeof kv.delete === 'function') {
+            try {
+              await kv.delete(lockKey);
+            } catch (e) {}
+          }
+          activeFreeMiningClaims.delete(cleanId);
+        }
       }
 
       // 2b. GET /api/user/wallet
