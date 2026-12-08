@@ -6336,18 +6336,31 @@ function openTelegramTask(link) {
 // Paste your real Telegram channel link here when ready:
 // e.g., "https://t.me/zenivora_payouts"
 // =======================================================
-const PAYOUT_REVIEWS_TELEGRAM_URL = "";
+const PAYOUT_REVIEWS_TELEGRAM_URL = "https://t.me/zenivorapay";
 
 function openPayoutReviews() {
-  if (PAYOUT_REVIEWS_TELEGRAM_URL && PAYOUT_REVIEWS_TELEGRAM_URL.trim() !== "") {
-    if (window.Telegram && Telegram.WebApp && Telegram.WebApp.openTelegramLink) {
-      Telegram.WebApp.openTelegramLink(PAYOUT_REVIEWS_TELEGRAM_URL);
-    } else {
-      window.open(PAYOUT_REVIEWS_TELEGRAM_URL, "_blank");
-    }
-  } else {
-    alert("Payout reviews channel link will be connected soon! Check back shortly.");
+  const url = PAYOUT_REVIEWS_TELEGRAM_URL.trim();
+  if (!url) return;
+
+  const tg = window.Telegram && window.Telegram.WebApp;
+  const inTelegramClient = Boolean(
+    tg &&
+    typeof tg.openTelegramLink === "function" &&
+    ((tg.initData && tg.initData.length > 0) || (tg.platform && tg.platform !== "unknown"))
+  );
+
+  if (inTelegramClient) {
+    tg.openTelegramLink(url);
+    return;
   }
+
+  const link = document.createElement("a");
+  link.href = url;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
 }
 
 function copyRefLink() {
