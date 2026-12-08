@@ -2909,7 +2909,7 @@ button:active {
     </div>
 
     <div class="two-buttons free-buttons">
-      <button class="big-btn free-claim-btn" id="freeClaimBtn" onclick="claimFreeMining()" style="display:none;">
+      <button class="big-btn free-claim-btn" id="freeClaimBtn" onclick="claimFreeMining()" disabled style="opacity:0.65;cursor:not-allowed;">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
           <polyline points="20 12 20 22 4 22 4 12"></polyline>
           <rect x="2" y="7" width="20" height="5"></rect>
@@ -4549,13 +4549,20 @@ function applyFreeMiningState(data, userIdOverride) {
     freeMiningServerOffsetMs = data.serverTime - Date.now();
   }
 
-  if (data.nextFreeMiningClaimAt === null || data.nextFreeMiningClaimAt === undefined) {
+  let resolvedNext = undefined;
+  if ("nextFreeMiningClaimAt" in data) {
+    resolvedNext = data.nextFreeMiningClaimAt;
+  } else if (typeof data.lastFreeMiningClaimAt === "number" && data.lastFreeMiningClaimAt > 0) {
+    resolvedNext = data.lastFreeMiningClaimAt + 24 * 60 * 60 * 1000;
+  }
+
+  if (resolvedNext === null) {
     nextFreeMiningClaimAt = null;
     try {
       localStorage.removeItem(getFreeMiningCacheKey(userId));
     } catch (e) {}
-  } else {
-    const parsedTs = Number(data.nextFreeMiningClaimAt);
+  } else if (resolvedNext !== undefined) {
+    const parsedTs = Number(resolvedNext);
     if (!isNaN(parsedTs) && parsedTs > 0) {
       nextFreeMiningClaimAt = parsedTs;
       try {
@@ -4577,10 +4584,8 @@ function applyFreeMiningState(data, userIdOverride) {
     const cachedNext = localStorage.getItem(getFreeMiningCacheKey(clean));
     if (cachedNext) {
       const parsed = Number(cachedNext);
-      if (!isNaN(parsed) && parsed > Date.now()) {
+      if (!isNaN(parsed) && parsed > 0) {
         nextFreeMiningClaimAt = parsed;
-      } else {
-        localStorage.removeItem(getFreeMiningCacheKey(clean));
       }
     }
   } catch (e) {}
@@ -4590,11 +4595,16 @@ function updateTimer() {
   const freeEl = document.getElementById("freeTimer");
   const nextEl = document.getElementById("nextTimer");
   const claimBtn = document.getElementById("freeClaimBtn");
+  const claimLabel = document.getElementById("freeClaimBtnLabel");
 
   if (!freeMiningStatusLoaded && nextFreeMiningClaimAt === null) {
     if (freeEl) freeEl.textContent = "--:--:--";
     if (nextEl) nextEl.textContent = "--:--:--";
-    if (claimBtn) claimBtn.style.display = "none";
+    if (claimBtn) {
+      claimBtn.disabled = true;
+      claimBtn.style.opacity = "0.65";
+      claimBtn.style.cursor = "not-allowed";
+    }
     return;
   }
 
@@ -4607,11 +4617,17 @@ function updateTimer() {
   if (freeEl) freeEl.textContent = time;
   if (nextEl) nextEl.textContent = time;
 
-  if (claimBtn) {
+  if (claimBtn && !isClaimingFreeMining) {
     if (remaining > 0) {
-      claimBtn.style.display = "none";
+      claimBtn.disabled = true;
+      claimBtn.style.opacity = "0.65";
+      claimBtn.style.cursor = "not-allowed";
+      if (claimLabel) claimLabel.textContent = "Claimed";
     } else {
-      claimBtn.style.display = "flex";
+      claimBtn.disabled = false;
+      claimBtn.style.opacity = "1";
+      claimBtn.style.cursor = "pointer";
+      if (claimLabel) claimLabel.textContent = "Claim Now";
     }
   }
 }

@@ -185,12 +185,14 @@ const FREE_MINING_REWARD = 0.01;
 const freeMiningClaimLocks = new Set();
 
 function getFreeMiningTiming(state, now = Date.now()) {
-  const nextClaimAt = (typeof state.nextFreeMiningClaimAt === 'number' && state.nextFreeMiningClaimAt > 0)
-    ? state.nextFreeMiningClaimAt
-    : null;
   const lastClaimAt = (typeof state.lastFreeMiningClaimAt === 'number' && state.lastFreeMiningClaimAt > 0)
     ? state.lastFreeMiningClaimAt
     : null;
+  const nextClaimAt = lastClaimAt
+    ? (lastClaimAt + FREE_MINING_COOLDOWN_MS)
+    : ((typeof state.nextFreeMiningClaimAt === 'number' && state.nextFreeMiningClaimAt > 0)
+      ? state.nextFreeMiningClaimAt
+      : null);
   const remainingMs = nextClaimAt ? Math.max(0, nextClaimAt - now) : 0;
   const remainingSeconds = remainingMs > 0 ? Math.ceil(remainingMs / 1000) : 0;
   return {
@@ -345,8 +347,8 @@ app.post('/api/mining/free/claim', (req, res) => {
     const state = getUserState(cleanId);
     const now = Date.now();
 
-    if (typeof state.nextFreeMiningClaimAt === 'number' && now < state.nextFreeMiningClaimAt) {
-      const timing = getFreeMiningTiming(state, now);
+    const timingCheck = getFreeMiningTiming(state, now);
+    if (timingCheck.nextFreeMiningClaimAt && now < timingCheck.nextFreeMiningClaimAt) {
       return res.status(429).json({
         ok: false,
         success: false,
@@ -355,7 +357,7 @@ app.post('/api/mining/free/claim', (req, res) => {
         message: 'Your free mining reward is still on cooldown.',
         balance: state.balance,
         totalEarned: state.totalEarned,
-        ...timing
+        ...timingCheck
       });
     }
 
