@@ -3049,6 +3049,10 @@ button:active {
   margin-bottom: 12px;
 }
 
+.deposit-modal-header.is-compact {
+  align-items: center;
+}
+
 .deposit-header-left {
   display: flex;
   align-items: center;
@@ -3085,6 +3089,14 @@ button:active {
   color: #627d98;
   font-weight: 500;
   line-height: 1.25;
+}
+
+.deposit-network-lead {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: #092244;
+  line-height: 1.32;
 }
 
 .deposit-modal-close {
@@ -3155,16 +3167,197 @@ button:active {
   box-shadow: 0 4px 14px rgba(2, 132, 199, 0.06), var(--blue-neon-glow-subtle);
 }
 
+.deposit-qr-stage {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  align-items: center;
+  justify-items: center;
+  margin-bottom: 10px;
+}
+
 .deposit-qr-box {
+  grid-column: 2;
+  justify-self: center;
+  align-self: center;
   background: #ffffff;
   padding: 9px;
   border-radius: 14px;
   border: 1px solid #bae6fd;
   box-shadow: 0 4px 12px rgba(9, 34, 68, 0.07);
-  margin-bottom: 10px;
+  margin-bottom: 0;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.deposit-bep20-badge {
+  grid-column: 1;
+  justify-self: center;
+  align-self: center;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.deposit-usdt-badge {
+  grid-column: 3;
+  justify-self: center;
+  align-self: center;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.deposit-bep20-orb,
+.deposit-usdt-orb {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.deposit-bep20-halo {
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(243, 186, 47, 0.55) 0%, rgba(240, 185, 11, 0.22) 52%, transparent 74%);
+  will-change: transform, opacity;
+  animation: depositBep20Pulse 2.6s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.deposit-usdt-halo {
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(0, 176, 116, 0.48) 0%, rgba(16, 185, 129, 0.2) 52%, transparent 74%);
+  will-change: transform, opacity;
+  animation: depositBep20Pulse 2.6s ease-in-out infinite;
+  animation-delay: -1.3s;
+  pointer-events: none;
+}
+
+.deposit-bep20-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, rgba(248, 209, 47, 0.92), rgba(240, 185, 11, 0.14), rgba(248, 209, 47, 0.92));
+  will-change: transform;
+  animation: depositBep20Spin 6s linear infinite;
+  pointer-events: none;
+}
+
+.deposit-usdt-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, rgba(16, 185, 129, 0.92), rgba(52, 211, 153, 0.16), rgba(16, 185, 129, 0.92));
+  will-change: transform;
+  animation: depositBep20Spin 6s linear infinite;
+  animation-delay: -3s;
+  pointer-events: none;
+}
+
+.deposit-bep20-core {
+  position: relative;
+  z-index: 2;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #1e2329 0%, #0b0e11 78%);
+  border: 1.5px solid rgba(243, 186, 47, 0.78);
+  box-shadow: 0 0 12px rgba(243, 186, 47, 0.36), 0 4px 10px rgba(9, 34, 68, 0.18);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.deposit-usdt-core {
+  position: relative;
+  z-index: 2;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #26a17b 0%, #009366 78%);
+  border: 1.5px solid rgba(110, 231, 183, 0.85);
+  box-shadow: 0 0 12px rgba(16, 185, 129, 0.36), 0 4px 10px rgba(9, 34, 68, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.deposit-bep20-label {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  color: #092244;
+  line-height: 1;
+}
+
+@keyframes depositBep20Spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes depositBep20Pulse {
+  0%, 100% {
+    transform: scale(0.92);
+    opacity: 0.6;
+  }
+  50% {
+    transform: scale(1.12);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .deposit-bep20-ring,
+  .deposit-bep20-halo,
+  .deposit-usdt-ring,
+  .deposit-usdt-halo {
+    animation: none;
+  }
+}
+
+@media (max-width: 340px) {
+  .deposit-bep20-orb,
+  .deposit-usdt-orb {
+    width: 32px;
+    height: 32px;
+  }
+  .deposit-bep20-core,
+  .deposit-usdt-core {
+    width: 28px;
+    height: 28px;
+  }
+  .deposit-bep20-core svg,
+  .deposit-usdt-core svg {
+    width: 17px;
+    height: 17px;
+  }
+  .deposit-bep20-label {
+    font-size: 8.5px;
+    top: calc(100% + 4px);
+  }
 }
 
 .deposit-address-label {
@@ -4639,7 +4832,7 @@ button:active {
 <!-- TOPUPNOW (DEPOSIT) MODAL DIALOG -->
 <div id="depositModal" class="deposit-modal-overlay" style="display:none;" onclick="handleDepositModalBackdrop(event)">
   <div class="deposit-modal-dialog" onclick="event.stopPropagation()">
-    <div class="deposit-modal-header">
+    <div class="deposit-modal-header is-compact">
       <div class="deposit-header-left">
         <div class="deposit-icon-badge">
           <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -4648,8 +4841,7 @@ button:active {
           </svg>
         </div>
         <div>
-          <h3 class="deposit-modal-title">TopUpNow (Deposit)</h3>
-          <p class="deposit-modal-sub">Send USDT on BNB Smart Chain (BEP20)</p>
+          <p class="deposit-network-lead">Send USDT on BNB Smart Chain (BEP20)</p>
         </div>
       </div>
       <button type="button" class="deposit-modal-close" onclick="closeDepositModal()" aria-label="Close">
@@ -4676,7 +4868,32 @@ button:active {
     </div>
 
     <div class="deposit-qr-card">
-      <div id="depositQrContainer" class="deposit-qr-box" aria-label="BEP20 Deposit QR Code"></div>
+      <div class="deposit-qr-stage">
+        <div class="deposit-bep20-badge" aria-label="BNB Smart Chain BEP20">
+          <div class="deposit-bep20-orb">
+            <span class="deposit-bep20-halo" aria-hidden="true"></span>
+            <span class="deposit-bep20-ring" aria-hidden="true"></span>
+            <div class="deposit-bep20-core">
+              <svg width="26" height="26" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <path d="M16 4.2l4.85 4.85-2.62 2.62L16 9.44l-2.23 2.23-2.62-2.62L16 4.2zm-8.55 8.55l2.62 2.62-2.62 2.62-2.62-2.62 2.62-2.62zm17.1 0l2.62 2.62-2.62 2.62-2.62-2.62 2.62-2.62zM16 13.38l2.62 2.62L16 18.62 13.38 16 16 13.38zm0 9.18l2.23-2.23 2.62 2.62L16 27.8l-4.85-4.85 2.62-2.62L16 22.56z" fill="#F3BA2F"/>
+              </svg>
+            </div>
+          </div>
+          <span class="deposit-bep20-label">BEP20</span>
+        </div>
+        <div id="depositQrContainer" class="deposit-qr-box" aria-label="BEP20 Deposit QR Code"></div>
+        <div class="deposit-usdt-badge" aria-label="USDT">
+          <div class="deposit-usdt-orb">
+            <span class="deposit-usdt-halo" aria-hidden="true"></span>
+            <span class="deposit-usdt-ring" aria-hidden="true"></span>
+            <div class="deposit-usdt-core">
+              <svg width="24" height="24" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <path d="M17.92 17.37v-.004c-.11.008-.68.042-1.95.042-1.01 0-1.72-.03-1.97-.042v.004c-3.89-.17-6.8-.84-6.8-1.64 0-.8 2.91-1.47 6.8-1.64v2.61c.26.018.99.06 1.99.06 1.2 0 1.8-.05 1.93-.06V14.09c3.88.17 6.78.84 6.78 1.64 0 .8-2.9 1.47-6.78 1.64zm0-3.55v-2.34h5.35V8.1H8.73v3.38h5.35v2.34c-4.4.2-7.71 1.07-7.71 2.11s3.31 1.91 7.71 2.11v7.56h3.84v-7.56c4.39-.2 7.69-1.07 7.69-2.11s-3.3-1.91-7.69-2.11z" fill="#ffffff"/>
+              </svg>
+            </div>
+          </div>
+        </div>
+      </div>
       <div class="deposit-address-label">Deposit Wallet Address (BEP20)</div>
       <div class="deposit-address-box" id="depositWalletAddressText">0x3cCe1f7643f8FbB427c2439e712FA95550178Cf1</div>
       <button type="button" id="depositCopyAddrBtn" class="deposit-copy-btn" onclick="copyDepositAddress()">
