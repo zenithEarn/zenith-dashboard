@@ -5,7 +5,7 @@ compatibility_date = "2024-01-01"
 # Persistent Cloudflare KV namespace binding for user tasks, balances, and state
 [[kv_namespaces]]
 binding = "ZENIVORA_KV"
-id = "805befebe75b4e59e80257cab6af4da"
+id = "805befebe75b4ea59e80257cab6af4da"
 
 # NOTE: Do NOT put your bot token here in plain text.
 # Store it as a Cloudflare Worker secret:
