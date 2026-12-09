@@ -6050,6 +6050,7 @@ button:active {
           </svg>
         </button>
       </div>
+      <div id="adminBackendTargetLabel" style="font-size:11px;color:#486581;background:#f0f7ff;border:1px solid #bae6fd;border-radius:10px;padding:6px 9px;margin-bottom:8px;font-weight:600;"></div>
       <div id="adminAutoCheckMsg" style="font-size:12px;color:#0369a1;font-weight:600;margin-bottom:8px;display:none;line-height:1.45;"></div>
       <div id="adminSecretFieldWrap">
         <label for="adminSecretInput" class="wallet-modal-label">Admin Secret Key</label>
@@ -10080,10 +10081,16 @@ async function openAdminReviewModal() {
   if (!modal) return;
   const errEl = document.getElementById("adminAuthError");
   const autoEl = document.getElementById("adminAutoCheckMsg");
+  const targetEl = document.getElementById("adminBackendTargetLabel");
   const secretWrap = document.getElementById("adminSecretFieldWrap");
   const unlockBtn = document.getElementById("adminUnlockBtn");
   if (errEl) { errEl.style.display = "none"; errEl.textContent = ""; }
   if (autoEl) { autoEl.style.display = "none"; autoEl.textContent = ""; }
+  if (targetEl) {
+    targetEl.textContent = API_BASE
+      ? `Backend: ${API_BASE}`
+      : "Backend: AI Studio Preview (local server.js)";
+  }
   if (secretWrap) secretWrap.style.display = "block";
   if (unlockBtn) unlockBtn.style.display = "inline-flex";
   showAdminFeedback(null, "");
@@ -10211,7 +10218,11 @@ async function unlockAdminPanel() {
     const res = await fetch(`${API_BASE}/api/admin/session`, { method: "GET", headers, cache: "no-store" });
     const data = await res.json().catch(() => null);
     if (!res.ok || !data || !data.ok) {
-      throw new Error((data && data.message) || "Invalid admin credentials.");
+      let errMsg = (data && data.message) || "Invalid admin credentials.";
+      if (res.status === 401 && !API_BASE) {
+        errMsg = "Invalid or missing admin credentials on AI Studio Preview (local server.js). Set AI Studio's ADMIN_SECRET secret to match your key, or open Preview with ?api=https://zenith-backend.hamidalipq.workers.dev to use your Cloudflare Worker.";
+      }
+      throw new Error(errMsg);
     }
     adminSessionSecret = secret;
     adminSessionMeta = data;

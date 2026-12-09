@@ -1,14 +1,28 @@
 {
   "363361802": {
     "userId": "363361802",
+    "username": null,
+    "firstName": null,
+    "status": "active",
+    "miningDisabled": false,
     "balance": 0,
+    "lockedBalance": 0,
+    "reservedBalance": 0,
     "totalEarned": 0,
+    "miningEarnings": 0,
+    "referralEarnings": 0,
     "totalReferrals": 0,
     "miningPower": 0,
     "wallet": null,
     "createdAt": 1791038714943,
+    "nextFreeMiningClaimAt": null,
+    "lastFreeMiningClaimAt": null,
     "claimedTasks": [],
     "rewardHistory": [],
+    "balanceAdjustments": [],
+    "redeemedGiftCodes": [],
+    "withdrawals": [],
+    "deposits": [],
     "referralData": {
       "referredBy": null,
       "referrals": []
@@ -203,5 +217,75 @@
         "claimed": true
       }
     }
-  }
+  },
+  "zenivora:user:363361802": {
+    "userId": "363361802",
+    "username": null,
+    "firstName": null,
+    "status": "active",
+    "miningDisabled": false,
+    "balance": 0,
+    "lockedBalance": 0,
+    "reservedBalance": 0,
+    "totalEarned": 0,
+    "miningEarnings": 0,
+    "referralEarnings": 0,
+    "totalReferrals": 0,
+    "miningPower": 0,
+    "wallet": null,
+    "createdAt": 1791038714943,
+    "nextFreeMiningClaimAt": null,
+    "lastFreeMiningClaimAt": null,
+    "claimedTasks": [],
+    "rewardHistory": [],
+    "balanceAdjustments": [],
+    "redeemedGiftCodes": [],
+    "withdrawals": [],
+    "deposits": [],
+    "referralData": {
+      "referredBy": null,
+      "referrals": []
+    },
+    "tasks": {
+      "task_channel": {
+        "verified": false,
+        "claimed": false
+      },
+      "task_group": {
+        "verified": false,
+        "claimed": false
+      },
+      "task_payout": {
+        "verified": false,
+        "claimed": false
+      }
+    }
+  },
+  "zenivora:users:index": [
+    "363361802"
+  ],
+  "zenivora:tasks:config": [
+    {
+      "id": "task_channel",
+      "title": "Join Our Telegram Channel",
+      "description": "Join the official update channel for news",
+      "reward": 0.01,
+      "url": "https://t.me/ZenivoraUpdate",
+      "verificationType": "telegram_channel",
+      "chatTarget": "@ZenivoraUpdate",
+      "enabled": true,
+      "createdAt": 1700000000000
+    },
+    {
+      "id": "task_group",
+      "title": "Join Our Telegram Group",
+      "description": "Join our official community group chat",
+      "reward": 0.01,
+      "url": "https://t.me/ZenivoraCommunity",
+      "verificationType": "telegram_group",
+      "chatTarget": "@ZenivoraCommunity",
+      "enabled": true,
+      "createdAt": 1700000000001
+    }
+  ]
 }
