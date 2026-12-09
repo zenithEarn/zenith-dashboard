@@ -7050,15 +7050,25 @@ function zenivoraReferralHistory() {
 
 <script>
 // Backend API Configuration:
-// When deployed on GitHub Pages, automatically routes to production Cloudflare Worker:
+// External static deployments (GitHub Pages / custom domains) automatically route to production Cloudflare Worker;
+// Localhost, AI Studio Preview (*.run.app), and Cloudflare Pages/Workers same-origin stay on relative origin unless overridden.
 const WORKER_PROD_URL = "https://zenith-backend.hamidalipq.workers.dev";
-const API_BASE = (
-  window.ZENIVORA_API_BASE ||
-  window.API_BASE ||
-  (typeof window !== "undefined" && window.location ? new URLSearchParams(window.location.search).get("api") : "") ||
-  (typeof localStorage !== "undefined" ? localStorage.getItem("zenivora_api_base") : "") ||
-  (typeof window !== "undefined" && (window.location.hostname.includes("github.io") || window.location.hostname === "") ? WORKER_PROD_URL : "")
-).replace(/\/$/, "");
+const API_BASE = (() => {
+  const explicit = (
+    window.ZENIVORA_API_BASE ||
+    window.API_BASE ||
+    (typeof window !== "undefined" && window.location ? new URLSearchParams(window.location.search).get("api") : "") ||
+    (typeof localStorage !== "undefined" ? localStorage.getItem("zenivora_api_base") : "") ||
+    ""
+  ).trim();
+  if (explicit) return explicit.replace(/\/$/, "");
+  if (typeof window === "undefined" || !window.location) return "";
+  const host = String(window.location.hostname || "").toLowerCase();
+  if (!host || host === "localhost" || host === "127.0.0.1" || host.endsWith(".run.app") || host.endsWith(".pages.dev") || host.endsWith(".workers.dev")) {
+    return host === "" ? WORKER_PROD_URL : "";
+  }
+  return WORKER_PROD_URL;
+})();
 
 // Telegram WebApp Initialization
 if (window.Telegram && window.Telegram.WebApp) {
@@ -8393,9 +8403,23 @@ function getActiveTelegramUserId() {
 }
 
 function getTelegramInitData() {
-  if (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) {
-    return window.Telegram.WebApp.initData;
-  }
+  try {
+    if (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) {
+      return window.Telegram.WebApp.initData;
+    }
+    const hash = String(window.location.hash || "");
+    if (hash.includes("tgWebAppData=")) {
+      const val = new URLSearchParams(hash.replace(/^#/, "")).get("tgWebAppData");
+      if (val) return val;
+    }
+    const searchVal = new URLSearchParams(window.location.search || "").get("tgWebAppData");
+    if (searchVal) return searchVal;
+    const rawParams = sessionStorage.getItem("__telegram__initParams");
+    if (rawParams) {
+      const parsed = JSON.parse(rawParams);
+      if (parsed && parsed.tgWebAppData) return String(parsed.tgWebAppData);
+    }
+  } catch (e) {}
   return "";
 }
 
@@ -11638,6 +11662,9 @@ function filterAdminAuditLogs() {
 (function initAdminTriggerFromUrl() {
   try {
     refreshProfileAdminAccess();
+    setTimeout(() => {
+      if (!adminUnlocked) refreshProfileAdminAccess();
+    }, 500);
     const params = new URLSearchParams(window.location.search || "");
     if (params.get("admin") === "1" || window.location.hash === "#admin") {
       setTimeout(() => openAdminReviewModal(), 250);

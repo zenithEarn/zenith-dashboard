@@ -618,8 +618,9 @@ function safeTimingEqual(a, b) {
 }
 
 function getConfiguredAdminIds(env) {
-  return String(env?.ADMIN_TELEGRAM_IDS || '')
-    .split(/[\s,;]+/)
+  const rawIds = env?.ADMIN_TELEGRAM_IDS ?? env?.ADMIN_TELEGRAM_ID ?? '';
+  return String(rawIds)
+    .split(/[\s,;'"\[\]{}]+/)
     .map(s => cleanUserIdStr(s))
     .filter(s => /^\d+$/.test(s));
 }
@@ -694,7 +695,7 @@ async function verifyTelegramInitData(initDataRaw, botToken) {
 
 async function verifyAdminRequest(request, env) {
   const configuredSecret = String(env?.ADMIN_SECRET || '').trim();
-  const botToken = String(env?.TELEGRAM_BOT_TOKEN || env?.BOT_TOKEN || '').trim();
+  const botToken = String(env?.TELEGRAM_BOT_TOKEN || env?.BOT_TOKEN || '').trim().replace(/^["']+|["']+$/g, '');
   const adminIds = getConfiguredAdminIds(env);
 
   if (!configuredSecret && !(botToken && adminIds.length > 0)) {
@@ -702,23 +703,35 @@ async function verifyAdminRequest(request, env) {
       ok: false,
       status: 503,
       error: 'ADMIN_NOT_CONFIGURED',
-      message: 'Neither ADMIN_SECRET nor ADMIN_TELEGRAM_IDS is configured on the Worker.'
+      message: 'Neither ADMIN_SECRET nor ADMIN_TELEGRAM_IDS is configured on the Worker.',
+      telegramCheckReason: !botToken ? 'MISSING_BOT_TOKEN' : 'MISSING_ADMIN_IDS'
     };
   }
 
   const initDataHeader = request.headers.get('X-Telegram-Init-Data') || request.headers.get('x-telegram-init-data');
   let verifiedTgUser = null;
-  if (initDataHeader && botToken) {
-    const tgCheck = await verifyTelegramInitData(initDataHeader, botToken);
-    if (tgCheck.ok) {
-      verifiedTgUser = tgCheck;
-      if (adminIds.includes(tgCheck.userId)) {
-        return {
-          ok: true,
-          adminId: tgCheck.userId,
-          username: tgCheck.username || null,
-          authMethod: 'telegram_init_data'
-        };
+  let telegramCheckReason = initDataHeader ? 'OK' : 'NO_INIT_DATA';
+  if (initDataHeader) {
+    if (!botToken) {
+      telegramCheckReason = 'MISSING_BOT_TOKEN';
+    } else {
+      const tgCheck = await verifyTelegramInitData(initDataHeader, botToken);
+      if (tgCheck.ok) {
+        verifiedTgUser = tgCheck;
+        if (adminIds.length === 0) {
+          telegramCheckReason = 'MISSING_ADMIN_IDS';
+        } else if (adminIds.includes(tgCheck.userId)) {
+          return {
+            ok: true,
+            adminId: tgCheck.userId,
+            username: tgCheck.username || null,
+            authMethod: 'telegram_init_data'
+          };
+        } else {
+          telegramCheckReason = 'NOT_IN_ADMIN_IDS';
+        }
+      } else {
+        telegramCheckReason = tgCheck.reason || 'INVALID_INIT_DATA';
       }
     }
   }
@@ -739,12 +752,13 @@ async function verifyAdminRequest(request, env) {
     };
   }
 
-  if (verifiedTgUser && !adminIds.includes(verifiedTgUser.userId)) {
+  if (verifiedTgUser && adminIds.length > 0 && !adminIds.includes(verifiedTgUser.userId)) {
     return {
       ok: false,
       status: 403,
       error: 'FORBIDDEN_ADMIN',
-      message: 'Your Telegram account is not listed in ADMIN_TELEGRAM_IDS.'
+      message: 'Your Telegram account is not listed in ADMIN_TELEGRAM_IDS.',
+      telegramCheckReason: 'NOT_IN_ADMIN_IDS'
     };
   }
 
@@ -752,7 +766,8 @@ async function verifyAdminRequest(request, env) {
     ok: false,
     status: 401,
     error: 'UNAUTHORIZED',
-    message: 'Invalid or missing admin credentials.'
+    message: 'Invalid or missing admin credentials.',
+    telegramCheckReason
   };
 }
 
@@ -2026,19 +2041,30 @@ export default {
           }
           const configuredSecret = Boolean(String(env?.ADMIN_SECRET || '').trim());
           const botTokenConfigured = Boolean(String(env?.TELEGRAM_BOT_TOKEN || env?.BOT_TOKEN || '').trim());
-          const telegramAdminConfigured = getConfiguredAdminIds(env).length > 0;
+          const rawAdminIdsEnv = String(env?.ADMIN_TELEGRAM_IDS ?? env?.ADMIN_TELEGRAM_ID ?? '').trim();
+          const parsedAdminIds = getConfiguredAdminIds(env);
+          const telegramAdminConfigured = parsedAdminIds.length > 0;
           return jsonResponse({
             ok: false,
             success: false,
             authorized: false,
             error: auth.error,
             message: auth.message,
+            telegramCheckReason: auth.telegramCheckReason || null,
             telegramInitProvided: Boolean(
               request.headers.get('X-Telegram-Init-Data') || request.headers.get('x-telegram-init-data')
             ),
             secretAuthAvailable: configuredSecret,
             telegramAuthAvailable: Boolean(botTokenConfigured && telegramAdminConfigured),
-            adminIdsConfigured: telegramAdminConfigured
+            adminIdsConfigured: telegramAdminConfigured,
+            diagnostics: {
+              hasAdminSecret: configuredSecret,
+              hasTelegramBotToken: botTokenConfigured,
+              hasAdminTelegramIds: Boolean(rawAdminIdsEnv),
+              adminIdsCount: parsedAdminIds.length,
+              telegramAuthAvailable: Boolean(botTokenConfigured && telegramAdminConfigured),
+              workerVersion: '2026-12-08-admin-v2'
+            }
           }, auth.status);
         }
         return jsonResponse({
@@ -2047,7 +2073,15 @@ export default {
           authorized: true,
           adminId: auth.adminId,
           username: auth.username || null,
-          authMethod: auth.authMethod
+          authMethod: auth.authMethod,
+          diagnostics: {
+            hasAdminSecret: Boolean(String(env?.ADMIN_SECRET || '').trim()),
+            hasTelegramBotToken: Boolean(String(env?.TELEGRAM_BOT_TOKEN || env?.BOT_TOKEN || '').trim()),
+            hasAdminTelegramIds: Boolean(String(env?.ADMIN_TELEGRAM_IDS ?? env?.ADMIN_TELEGRAM_ID ?? '').trim()),
+            adminIdsCount: getConfiguredAdminIds(env).length,
+            telegramAuthAvailable: true,
+            workerVersion: '2026-12-08-admin-v2'
+          }
         }, 200);
       }
 

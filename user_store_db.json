@@ -42,6 +42,84 @@
       }
     }
   },
+  "888000222": {
+    "userId": "888000222",
+    "username": null,
+    "firstName": null,
+    "status": "active",
+    "miningDisabled": false,
+    "balance": 0,
+    "lockedBalance": 0,
+    "reservedBalance": 0,
+    "totalEarned": 0,
+    "miningEarnings": 0,
+    "referralEarnings": 0,
+    "totalReferrals": 0,
+    "miningPower": 0,
+    "wallet": null,
+    "createdAt": 1796789559918,
+    "nextFreeMiningClaimAt": null,
+    "lastFreeMiningClaimAt": null,
+    "claimedTasks": [],
+    "rewardHistory": [],
+    "balanceAdjustments": [],
+    "redeemedGiftCodes": [],
+    "withdrawals": [],
+    "deposits": [],
+    "referralData": {
+      "referredBy": null,
+      "referrals": []
+    },
+    "tasks": {
+      "task_channel": {
+        "verified": false,
+        "claimed": false
+      },
+      "task_group": {
+        "verified": false,
+        "claimed": false
+      }
+    }
+  },
+  "999000111": {
+    "userId": "999000111",
+    "username": null,
+    "firstName": null,
+    "status": "active",
+    "miningDisabled": false,
+    "balance": 0,
+    "lockedBalance": 0,
+    "reservedBalance": 0,
+    "totalEarned": 0,
+    "miningEarnings": 0,
+    "referralEarnings": 0,
+    "totalReferrals": 0,
+    "miningPower": 0,
+    "wallet": null,
+    "createdAt": 1796789557171,
+    "nextFreeMiningClaimAt": null,
+    "lastFreeMiningClaimAt": null,
+    "claimedTasks": [],
+    "rewardHistory": [],
+    "balanceAdjustments": [],
+    "redeemedGiftCodes": [],
+    "withdrawals": [],
+    "deposits": [],
+    "referralData": {
+      "referredBy": null,
+      "referrals": []
+    },
+    "tasks": {
+      "task_channel": {
+        "verified": false,
+        "claimed": false
+      },
+      "task_group": {
+        "verified": false,
+        "claimed": false
+      }
+    }
+  },
   "test_user_persisted_1791019338774": {
     "userId": "test_user_persisted_1791019338774",
     "balance": 0,
@@ -262,7 +340,9 @@
     }
   },
   "zenivora:users:index": [
-    "363361802"
+    "363361802",
+    "999000111",
+    "888000222"
   ],
   "zenivora:tasks:config": [
     {
@@ -287,5 +367,83 @@
       "enabled": true,
       "createdAt": 1700000000001
     }
-  ]
+  ],
+  "zenivora:user:999000111": {
+    "userId": "999000111",
+    "username": null,
+    "firstName": null,
+    "status": "active",
+    "miningDisabled": false,
+    "balance": 0,
+    "lockedBalance": 0,
+    "reservedBalance": 0,
+    "totalEarned": 0,
+    "miningEarnings": 0,
+    "referralEarnings": 0,
+    "totalReferrals": 0,
+    "miningPower": 0,
+    "wallet": null,
+    "createdAt": 1796789557171,
+    "nextFreeMiningClaimAt": null,
+    "lastFreeMiningClaimAt": null,
+    "claimedTasks": [],
+    "rewardHistory": [],
+    "balanceAdjustments": [],
+    "redeemedGiftCodes": [],
+    "withdrawals": [],
+    "deposits": [],
+    "referralData": {
+      "referredBy": null,
+      "referrals": []
+    },
+    "tasks": {
+      "task_channel": {
+        "verified": false,
+        "claimed": false
+      },
+      "task_group": {
+        "verified": false,
+        "claimed": false
+      }
+    }
+  },
+  "zenivora:user:888000222": {
+    "userId": "888000222",
+    "username": null,
+    "firstName": null,
+    "status": "active",
+    "miningDisabled": false,
+    "balance": 0,
+    "lockedBalance": 0,
+    "reservedBalance": 0,
+    "totalEarned": 0,
+    "miningEarnings": 0,
+    "referralEarnings": 0,
+    "totalReferrals": 0,
+    "miningPower": 0,
+    "wallet": null,
+    "createdAt": 1796789559918,
+    "nextFreeMiningClaimAt": null,
+    "lastFreeMiningClaimAt": null,
+    "claimedTasks": [],
+    "rewardHistory": [],
+    "balanceAdjustments": [],
+    "redeemedGiftCodes": [],
+    "withdrawals": [],
+    "deposits": [],
+    "referralData": {
+      "referredBy": null,
+      "referrals": []
+    },
+    "tasks": {
+      "task_channel": {
+        "verified": false,
+        "claimed": false
+      },
+      "task_group": {
+        "verified": false,
+        "claimed": false
+      }
+    }
+  }
 }
