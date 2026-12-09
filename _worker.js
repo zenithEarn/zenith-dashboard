@@ -1,10 +1,52 @@
-// Cloudflare Worker for Zenivora Telegram Task Verification
+// Cloudflare Worker for Zenivora Mini App & Complete Admin Panel
 // Production Worker URL: https://zenith-backend.hamidalipq.workers.dev
 
-const TASK_CHANNELS = {
-  task_channel: '@ZenivoraUpdate',
-  task_group: '@ZenivoraCommunity'
+const INITIAL_TASKS = [
+  {
+    id: 'task_channel',
+    title: 'Join Our Telegram Channel',
+    description: 'Join the official update channel for news',
+    reward: 0.01,
+    url: 'https://t.me/ZenivoraUpdate',
+    verificationType: 'telegram_channel',
+    chatTarget: '@ZenivoraUpdate',
+    enabled: true,
+    createdAt: 1700000000000
+  },
+  {
+    id: 'task_group',
+    title: 'Join Our Telegram Group',
+    description: 'Join our official community group chat',
+    reward: 0.01,
+    url: 'https://t.me/ZenivoraCommunity',
+    verificationType: 'telegram_group',
+    chatTarget: '@ZenivoraCommunity',
+    enabled: true,
+    createdAt: 1700000000001
+  }
+];
+
+const DEFAULT_MINING_TIERS = [
+  { id: 'starter', name: 'Starter', minAmount: 3, maxAmount: 14.99, dailyRate: 2.5, enabled: true },
+  { id: 'bronze', name: 'Bronze', minAmount: 15, maxAmount: 24.99, dailyRate: 3.0, enabled: true },
+  { id: 'silver', name: 'Silver', minAmount: 25, maxAmount: 49.99, dailyRate: 3.5, enabled: true },
+  { id: 'gold', name: 'Gold', minAmount: 50, maxAmount: 99.99, dailyRate: 4.0, enabled: true },
+  { id: 'vip', name: 'VIP', minAmount: 100, maxAmount: null, dailyRate: 4.5, enabled: true }
+];
+
+const DEFAULT_REFERRAL_RATES = {
+  level1: 10,
+  level2: 3,
+  level3: 2,
+  level4: 1,
+  level5: 1
 };
+
+const APP_CONFIG_KEY = 'zenivora:config:app';
+const TASKS_CONFIG_KEY = 'zenivora:tasks:config';
+const GIFTS_CONFIG_KEY = 'zenivora:gifts:config';
+const AUDIT_LOG_KEY = 'zenivora:audit:logs';
+const USER_INDEX_KEY = 'zenivora:users:index';
 
 function getKV(env) {
   if (env) {
@@ -21,10 +63,12 @@ function getKV(env) {
   return null;
 }
 
-// Canonical KV key format: zenivora:user:<telegramUserId>
+function cleanUserIdStr(userId) {
+  return String(userId || '').trim().replace(/^tg_/, '').replace(/_tg$/, '');
+}
+
 function getCanonicalUserKey(userId) {
-  const cleanId = String(userId || '').trim().replace(/^tg_/, '').replace(/_tg$/, '');
-  return `zenivora:user:${cleanId}`;
+  return `zenivora:user:${cleanUserIdStr(userId)}`;
 }
 
 const FREE_MINING_COOLDOWN_MS = 24 * 60 * 60 * 1000;
@@ -69,7 +113,240 @@ function formatUsdtFromWei(weiBigInt) {
   return frac ? `${whole}.${frac}` : `${whole}.00`;
 }
 
-function normalizeDeposits(list) {
+function getDefaultAppConfig(env) {
+  const envMinW = parseFloat(env?.MIN_WITHDRAW_AMOUNT);
+  const envFeeW = parseFloat(env?.WITHDRAW_FEE);
+  return {
+    maintenanceMode: false,
+    maintenanceMessage: 'Zenivora is undergoing scheduled maintenance. Please check back shortly.',
+    minDeposit: MIN_DEPOSIT_AMOUNT,
+    minWithdrawal: Number.isFinite(envMinW) && envMinW > 0 ? roundUsd(envMinW) : DEFAULT_MIN_WITHDRAWAL,
+    withdrawalFee: Number.isFinite(envFeeW) && envFeeW >= 0 ? roundUsd(envFeeW) : DEFAULT_WITHDRAWAL_FEE,
+    depositAddress: SHARED_DEPOSIT_ADDRESS,
+    payoutChannelUrl: 'https://t.me/zenivorapay',
+    supportUrl: 'https://t.me/ZenivoraCommunity',
+    telegramNotifications: {
+      deposits: true,
+      withdrawals: true,
+      adminActions: true
+    },
+    miningEnabled: true,
+    freeMiningReward: FREE_MINING_REWARD,
+    miningTiers: DEFAULT_MINING_TIERS.map(t => ({ ...t })),
+    referralRates: { ...DEFAULT_REFERRAL_RATES },
+    announcement: {
+      title: '',
+      text: '',
+      published: false,
+      expiresAt: null,
+      updatedAt: null
+    },
+    updatedAt: 0
+  };
+}
+
+function normalizeMiningTiers(tiers) {
+  if (!Array.isArray(tiers) || tiers.length === 0) {
+    return DEFAULT_MINING_TIERS.map(t => ({ ...t }));
+  }
+  return tiers
+    .filter(t => t && typeof t === 'object')
+    .map((t, idx) => ({
+      id: String(t.id || `tier_${idx + 1}`).trim(),
+      name: String(t.name || `Tier ${idx + 1}`).trim(),
+      minAmount: roundUsd(t.minAmount),
+      maxAmount: t.maxAmount !== null && t.maxAmount !== undefined && t.maxAmount !== '' ? roundUsd(t.maxAmount) : null,
+      dailyRate: Math.round((Number(t.dailyRate) || 0) * 100) / 100,
+      enabled: t.enabled !== false
+    }))
+    .sort((a, b) => a.minAmount - b.minAmount);
+}
+
+async function getAppConfig(env) {
+  const kv = getKV(env);
+  const base = getDefaultAppConfig(env);
+  if (!kv) return base;
+  try {
+    const raw = await kv.get(APP_CONFIG_KEY);
+    if (!raw) return base;
+    const saved = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!saved || typeof saved !== 'object') return base;
+    return {
+      ...base,
+      ...saved,
+      minDeposit: Number.isFinite(Number(saved.minDeposit)) && Number(saved.minDeposit) > 0 ? roundUsd(saved.minDeposit) : base.minDeposit,
+      minWithdrawal: Number.isFinite(Number(saved.minWithdrawal)) && Number(saved.minWithdrawal) > 0 ? roundUsd(saved.minWithdrawal) : base.minWithdrawal,
+      withdrawalFee: Number.isFinite(Number(saved.withdrawalFee)) && Number(saved.withdrawalFee) >= 0 ? roundUsd(saved.withdrawalFee) : base.withdrawalFee,
+      depositAddress: /^0x[a-fA-F0-9]{40}$/.test(String(saved.depositAddress || '').trim()) ? String(saved.depositAddress).trim() : base.depositAddress,
+      miningEnabled: saved.miningEnabled !== false,
+      freeMiningReward: Number.isFinite(Number(saved.freeMiningReward)) && Number(saved.freeMiningReward) >= 0 ? roundUsd(saved.freeMiningReward) : base.freeMiningReward,
+      miningTiers: normalizeMiningTiers(saved.miningTiers),
+      referralRates: {
+        level1: Number.isFinite(Number(saved.referralRates?.level1)) ? Number(saved.referralRates.level1) : base.referralRates.level1,
+        level2: Number.isFinite(Number(saved.referralRates?.level2)) ? Number(saved.referralRates.level2) : base.referralRates.level2,
+        level3: Number.isFinite(Number(saved.referralRates?.level3)) ? Number(saved.referralRates.level3) : base.referralRates.level3,
+        level4: Number.isFinite(Number(saved.referralRates?.level4)) ? Number(saved.referralRates.level4) : base.referralRates.level4,
+        level5: Number.isFinite(Number(saved.referralRates?.level5)) ? Number(saved.referralRates.level5) : base.referralRates.level5
+      },
+      telegramNotifications: {
+        deposits: saved.telegramNotifications?.deposits !== false,
+        withdrawals: saved.telegramNotifications?.withdrawals !== false,
+        adminActions: saved.telegramNotifications?.adminActions !== false
+      },
+      announcement: {
+        title: String(saved.announcement?.title || ''),
+        text: String(saved.announcement?.text || ''),
+        published: Boolean(saved.announcement?.published),
+        expiresAt: saved.announcement?.expiresAt ? Number(saved.announcement.expiresAt) : null,
+        updatedAt: saved.announcement?.updatedAt ? Number(saved.announcement.updatedAt) : null
+      }
+    };
+  } catch (e) {
+    return base;
+  }
+}
+
+async function saveAppConfig(nextConfig, env) {
+  const kv = getKV(env);
+  if (!kv) throw new Error('KV_NOT_BOUND');
+  const payload = { ...nextConfig, updatedAt: Date.now() };
+  await kv.put(APP_CONFIG_KEY, JSON.stringify(payload));
+  return payload;
+}
+
+function extractChatTargetFromUrl(urlStr) {
+  const raw = String(urlStr || '').trim();
+  const m = raw.match(/t\.me\/([A-Za-z0-9_]+)/i);
+  if (m && m[1]) return `@${m[1]}`;
+  if (raw.startsWith('@')) return raw;
+  return '';
+}
+
+function normalizeTaskList(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter(t => t && typeof t === 'object' && t.id)
+    .map(t => ({
+      id: String(t.id).trim(),
+      title: String(t.title || '').trim(),
+      description: String(t.description || '').trim(),
+      reward: roundUsd(Number(t.reward) >= 0 ? Number(t.reward) : 0.01),
+      url: String(t.url || '').trim(),
+      verificationType: ['telegram_channel', 'telegram_group', 'link_visit', 'manual'].includes(t.verificationType)
+        ? t.verificationType
+        : 'telegram_channel',
+      chatTarget: String(t.chatTarget || extractChatTargetFromUrl(t.url) || '').trim(),
+      enabled: t.enabled !== false,
+      createdAt: Number(t.createdAt) || Date.now(),
+      updatedAt: Number(t.updatedAt) || Number(t.createdAt) || Date.now()
+    }));
+}
+
+async function getTasksConfig(env) {
+  const kv = getKV(env);
+  if (!kv) return INITIAL_TASKS.map(t => ({ ...t }));
+  const raw = await kv.get(TASKS_CONFIG_KEY);
+  if (!raw) {
+    const seeded = INITIAL_TASKS.map(t => ({ ...t }));
+    await kv.put(TASKS_CONFIG_KEY, JSON.stringify(seeded));
+    return seeded;
+  }
+  const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  if (!Array.isArray(parsed)) return INITIAL_TASKS.map(t => ({ ...t }));
+  return normalizeTaskList(parsed);
+}
+
+async function saveTasksConfig(list, env) {
+  const kv = getKV(env);
+  if (!kv) throw new Error('KV_NOT_BOUND');
+  const normalized = normalizeTaskList(list);
+  await kv.put(TASKS_CONFIG_KEY, JSON.stringify(normalized));
+  return normalized;
+}
+
+function normalizeGiftList(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter(g => g && typeof g === 'object' && g.code)
+    .map(g => ({
+      id: String(g.id || g.code),
+      code: String(g.code).trim().toUpperCase(),
+      reward: roundUsd(g.reward),
+      maxUses: Math.max(1, parseInt(g.maxUses, 10) || 1),
+      usedCount: Math.max(0, parseInt(g.usedCount, 10) || (Array.isArray(g.redeemedBy) ? g.redeemedBy.length : 0)),
+      expiresAt: g.expiresAt ? Number(g.expiresAt) : null,
+      enabled: g.enabled !== false,
+      redeemedBy: Array.isArray(g.redeemedBy) ? g.redeemedBy : [],
+      createdAt: Number(g.createdAt) || Date.now(),
+      updatedAt: Number(g.updatedAt) || Number(g.createdAt) || Date.now()
+    }))
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+}
+
+async function getGiftsConfig(env) {
+  const kv = getKV(env);
+  if (!kv) return [];
+  const raw = await kv.get(GIFTS_CONFIG_KEY);
+  if (!raw) return [];
+  const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  return normalizeGiftList(parsed);
+}
+
+async function saveGiftsConfig(list, env) {
+  const kv = getKV(env);
+  if (!kv) throw new Error('KV_NOT_BOUND');
+  const normalized = normalizeGiftList(list);
+  await kv.put(GIFTS_CONFIG_KEY, JSON.stringify(normalized));
+  return normalized;
+}
+
+async function getAuditLogs(env) {
+  const kv = getKV(env);
+  if (!kv) return [];
+  const raw = await kv.get(AUDIT_LOG_KEY);
+  if (!raw) return [];
+  const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  if (!Array.isArray(parsed)) return [];
+  return parsed
+    .filter(item => item && typeof item === 'object')
+    .sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0));
+}
+
+async function appendAuditLog({ adminId, authMethod, action, target, previousValue, newValue, reason }, env) {
+  const kv = getKV(env);
+  if (!kv) return null;
+  const current = await getAuditLogs(env);
+  const entry = {
+    id: `AUD-${Date.now()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
+    adminId: String(adminId || 'admin'),
+    authMethod: String(authMethod || 'admin_secret'),
+    action: String(action || 'ADMIN_ACTION'),
+    target: String(target || ''),
+    previousValue: previousValue !== undefined ? previousValue : null,
+    newValue: newValue !== undefined ? newValue : null,
+    reason: reason ? String(reason).trim() : null,
+    timestamp: Date.now()
+  };
+  current.unshift(entry);
+  if (current.length > 1000) current.length = 1000;
+  await kv.put(AUDIT_LOG_KEY, JSON.stringify(current));
+  return entry;
+}
+
+function getActiveAnnouncement(appConfig) {
+  const ann = appConfig?.announcement;
+  if (!ann || !ann.published || !ann.text) return null;
+  if (ann.expiresAt && Date.now() > Number(ann.expiresAt)) return null;
+  return {
+    title: ann.title || 'Announcement',
+    text: ann.text,
+    published: true,
+    expiresAt: ann.expiresAt || null,
+    updatedAt: ann.updatedAt || null
+  };
+}
+
+function normalizeDeposits(list, depositAddressFallback = SHARED_DEPOSIT_ADDRESS) {
   if (!Array.isArray(list)) return [];
   return list
     .filter(item => item && typeof item === 'object' && item.id)
@@ -78,7 +355,7 @@ function normalizeDeposits(list) {
       userId: String(item.userId || ''),
       amount: roundUsd(item.amount),
       txid: String(item.txid || '').toLowerCase(),
-      depositAddress: SHARED_DEPOSIT_ADDRESS,
+      depositAddress: item.depositAddress ? String(item.depositAddress) : depositAddressFallback,
       network: 'BNB Smart Chain (BEP20)',
       token: 'USDT',
       status: ALLOWED_DEPOSIT_STATUSES.includes(item.status) ? item.status : 'Pending Review',
@@ -98,6 +375,29 @@ function normalizeDeposits(list) {
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 }
 
+function normalizeWithdrawals(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter(item => item && typeof item === 'object' && item.id)
+    .map(item => ({
+      id: String(item.id),
+      requestId: item.requestId ? String(item.requestId) : null,
+      userId: String(item.userId || ''),
+      amount: roundUsd(item.amount),
+      fee: roundUsd(item.fee || 0),
+      netAmount: roundUsd(item.netAmount !== undefined ? item.netAmount : (roundUsd(item.amount) - roundUsd(item.fee || 0))),
+      wallet: String(item.wallet || ''),
+      status: ALLOWED_WITHDRAWAL_STATUSES.includes(item.status) ? item.status : 'Pending',
+      txHash: item.txHash ? String(item.txHash) : null,
+      adminNote: item.adminNote ? String(item.adminNote) : null,
+      createdAt: Number(item.createdAt) || Date.now(),
+      updatedAt: Number(item.updatedAt) || Number(item.createdAt) || Date.now(),
+      paidAt: item.paidAt ? Number(item.paidAt) : null,
+      refunded: Boolean(item.refunded)
+    }))
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+}
+
 function runInBackground(ctx, promise) {
   const safePromise = Promise.resolve(promise).catch(() => {});
   if (ctx && typeof ctx.waitUntil === 'function') {
@@ -106,7 +406,18 @@ function runInBackground(ctx, promise) {
   return safePromise;
 }
 
-async function sendTelegramNotification({ eventTitle, userId, amount, txid, status, note }, env) {
+async function sendTelegramNotification({ eventTitle, userId, amount, txid, status, note, category = 'deposits' }, env) {
+  const cfg = await getAppConfig(env);
+  if (category === 'deposits' && cfg.telegramNotifications?.deposits === false) {
+    return { sent: false, reason: 'DISABLED_BY_SETTINGS' };
+  }
+  if (category === 'withdrawals' && cfg.telegramNotifications?.withdrawals === false) {
+    return { sent: false, reason: 'DISABLED_BY_SETTINGS' };
+  }
+  if (category === 'admin' && cfg.telegramNotifications?.adminActions === false) {
+    return { sent: false, reason: 'DISABLED_BY_SETTINGS' };
+  }
+
   const botToken = String(env?.TELEGRAM_BOT_TOKEN || env?.BOT_TOKEN || '').trim();
   const chatId = String(
     env?.TELEGRAM_NOTIFICATION_CHAT_ID ||
@@ -120,13 +431,17 @@ async function sendTelegramNotification({ eventTitle, userId, amount, txid, stat
 
   const lines = [
     `<b>${eventTitle}</b>`,
-    `User ID: <code>${String(userId || '')}</code>`,
-    `Amount: <b>$${roundUsd(amount).toFixed(2)} USDT</b>`
+    `User ID: <code>${String(userId || '')}</code>`
   ];
+  if (amount !== undefined && amount !== null) {
+    lines.push(`Amount: <b>$${roundUsd(amount).toFixed(2)} USDT</b>`);
+  }
   if (txid) {
     lines.push(`TXID: <code>${String(txid)}</code>`);
   }
-  lines.push(`Status: <b>${String(status || '')}</b>`);
+  if (status) {
+    lines.push(`Status: <b>${String(status)}</b>`);
+  }
   if (note) {
     lines.push(`Note: ${String(note).replace(/[<>&]/g, '')}`);
   }
@@ -153,7 +468,7 @@ async function sendTelegramNotification({ eventTitle, userId, amount, txid, stat
   }
 }
 
-async function verifyBscUsdtDepositOnChain(txid, expectedAmount, env) {
+async function verifyBscUsdtDepositOnChain(txid, expectedAmount, env, expectedDepositAddress = SHARED_DEPOSIT_ADDRESS) {
   const rpcUrl = String(env?.BSC_RPC_URL || DEFAULT_BSC_RPC_URL).trim();
   const parsedMinConf = parseInt(env?.BSC_MIN_CONFIRMATIONS, 10);
   const minConfirmations = Math.max(1, Number.isFinite(parsedMinConf) ? parsedMinConf : DEFAULT_BSC_MIN_CONFIRMATIONS);
@@ -230,7 +545,7 @@ async function verifyBscUsdtDepositOnChain(txid, expectedAmount, env) {
     };
   }
 
-  const targetAddrLower = SHARED_DEPOSIT_ADDRESS.toLowerCase();
+  const targetAddrLower = String(expectedDepositAddress || SHARED_DEPOSIT_ADDRESS).toLowerCase();
   const logs = Array.isArray(receipt.logs) ? receipt.logs : [];
   let transferredWei = 0n;
   let fromAddress = null;
@@ -265,7 +580,7 @@ async function verifyBscUsdtDepositOnChain(txid, expectedAmount, env) {
       ok: false,
       status: 400,
       error: 'INVALID_TRANSFER',
-      message: `No USDT (BEP20) transfer to ${SHARED_DEPOSIT_ADDRESS} found in this transaction.`
+      message: `No USDT (BEP20) transfer to ${expectedDepositAddress} found in this transaction.`
     };
   }
 
@@ -291,36 +606,6 @@ async function verifyBscUsdtDepositOnChain(txid, expectedAmount, env) {
   };
 }
 
-function getWithdrawalConfig(env) {
-  const envMin = parseFloat(env?.MIN_WITHDRAW_AMOUNT);
-  const envFee = parseFloat(env?.WITHDRAW_FEE);
-  const minWithdrawal = Number.isFinite(envMin) && envMin > 0 ? roundUsd(envMin) : DEFAULT_MIN_WITHDRAWAL;
-  const withdrawalFee = Number.isFinite(envFee) && envFee >= 0 ? roundUsd(envFee) : DEFAULT_WITHDRAWAL_FEE;
-  return { minWithdrawal, withdrawalFee };
-}
-
-function normalizeWithdrawals(list) {
-  if (!Array.isArray(list)) return [];
-  return list
-    .filter(item => item && typeof item === 'object' && item.id)
-    .map(item => ({
-      id: String(item.id),
-      requestId: item.requestId ? String(item.requestId) : null,
-      userId: String(item.userId || ''),
-      amount: roundUsd(item.amount),
-      fee: roundUsd(item.fee || 0),
-      netAmount: roundUsd(item.netAmount !== undefined ? item.netAmount : (roundUsd(item.amount) - roundUsd(item.fee || 0))),
-      wallet: String(item.wallet || ''),
-      status: ALLOWED_WITHDRAWAL_STATUSES.includes(item.status) ? item.status : 'Pending',
-      txHash: item.txHash ? String(item.txHash) : null,
-      adminNote: item.adminNote ? String(item.adminNote) : null,
-      createdAt: Number(item.createdAt) || Date.now(),
-      updatedAt: Number(item.updatedAt) || Number(item.createdAt) || Date.now(),
-      refunded: Boolean(item.refunded)
-    }))
-    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-}
-
 function safeTimingEqual(a, b) {
   const strA = String(a || '');
   const strB = String(b || '');
@@ -332,38 +617,148 @@ function safeTimingEqual(a, b) {
   return diff === 0;
 }
 
-function verifyAdminRequest(request, env) {
-  const configured = String(env?.ADMIN_SECRET || '').trim();
-  if (!configured) {
+function getConfiguredAdminIds(env) {
+  return String(env?.ADMIN_TELEGRAM_IDS || '')
+    .split(/[\s,;]+/)
+    .map(s => cleanUserIdStr(s))
+    .filter(s => /^\d+$/.test(s));
+}
+
+async function hmacSha256Bytes(keyBytes, messageStr) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    typeof keyBytes === 'string' ? enc.encode(keyBytes) : keyBytes,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(messageStr));
+  return new Uint8Array(sig);
+}
+
+function bytesToHex(bytes) {
+  return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function verifyTelegramInitData(initDataRaw, botToken) {
+  const raw = String(initDataRaw || '').trim();
+  const token = String(botToken || '').trim();
+  if (!raw || !token) return { ok: false, reason: 'MISSING_INIT_DATA_OR_TOKEN' };
+
+  try {
+    const params = new URLSearchParams(raw);
+    const hash = params.get('hash');
+    if (!hash || !/^[a-fA-F0-9]{64}$/.test(hash)) {
+      return { ok: false, reason: 'INVALID_HASH_FORMAT' };
+    }
+
+    const authDate = parseInt(params.get('auth_date') || '0', 10);
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (!Number.isFinite(authDate) || authDate <= 0 || (nowSec - authDate) > 86400) {
+      return { ok: false, reason: 'EXPIRED_INIT_DATA' };
+    }
+
+    const pairs = [];
+    params.forEach((value, key) => {
+      if (key !== 'hash') pairs.push(`${key}=${value}`);
+    });
+    pairs.sort();
+    const dataCheckString = pairs.join('\n');
+
+    const secretKey = await hmacSha256Bytes('WebAppData', token);
+    const computedBytes = await hmacSha256Bytes(secretKey, dataCheckString);
+    const computedHash = bytesToHex(computedBytes);
+
+    if (!safeTimingEqual(computedHash.toLowerCase(), hash.toLowerCase())) {
+      return { ok: false, reason: 'HASH_MISMATCH' };
+    }
+
+    const userRaw = params.get('user');
+    const user = userRaw ? JSON.parse(userRaw) : null;
+    const uid = user && user.id ? cleanUserIdStr(user.id) : '';
+    if (!uid || !/^\d+$/.test(uid)) {
+      return { ok: false, reason: 'MISSING_TELEGRAM_USER' };
+    }
+
+    return {
+      ok: true,
+      userId: uid,
+      username: user.username ? String(user.username).replace(/^@/, '') : null,
+      firstName: user.first_name ? String(user.first_name) : null
+    };
+  } catch (err) {
+    return { ok: false, reason: 'INIT_DATA_PARSE_ERROR' };
+  }
+}
+
+async function verifyAdminRequest(request, env) {
+  const configuredSecret = String(env?.ADMIN_SECRET || '').trim();
+  const botToken = String(env?.TELEGRAM_BOT_TOKEN || env?.BOT_TOKEN || '').trim();
+  const adminIds = getConfiguredAdminIds(env);
+
+  if (!configuredSecret && !(botToken && adminIds.length > 0)) {
     return {
       ok: false,
       status: 503,
       error: 'ADMIN_NOT_CONFIGURED',
-      message: 'ADMIN_SECRET is not configured on the Worker.'
+      message: 'Neither ADMIN_SECRET nor ADMIN_TELEGRAM_IDS is configured on the Worker.'
     };
   }
+
+  const initDataHeader = request.headers.get('X-Telegram-Init-Data') || request.headers.get('x-telegram-init-data');
+  let verifiedTgUser = null;
+  if (initDataHeader && botToken) {
+    const tgCheck = await verifyTelegramInitData(initDataHeader, botToken);
+    if (tgCheck.ok) {
+      verifiedTgUser = tgCheck;
+      if (adminIds.includes(tgCheck.userId)) {
+        return {
+          ok: true,
+          adminId: tgCheck.userId,
+          username: tgCheck.username || null,
+          authMethod: 'telegram_init_data'
+        };
+      }
+    }
+  }
+
   const headerSecret = request.headers.get('X-Admin-Secret') || request.headers.get('x-admin-secret');
   const authHeader = request.headers.get('Authorization') || request.headers.get('authorization') || '';
   const bearerSecret = authHeader.toLowerCase().startsWith('bearer ')
     ? authHeader.slice(7).trim()
     : '';
-  const provided = String(headerSecret || bearerSecret || '').trim();
-  if (!safeTimingEqual(provided, configured)) {
+  const providedSecret = String(headerSecret || bearerSecret || '').trim();
+
+  if (configuredSecret && providedSecret && safeTimingEqual(providedSecret, configuredSecret)) {
     return {
-      ok: false,
-      status: 401,
-      error: 'UNAUTHORIZED',
-      message: 'Invalid or missing admin credentials.'
+      ok: true,
+      adminId: verifiedTgUser ? verifiedTgUser.userId : 'admin_secret',
+      username: verifiedTgUser?.username || null,
+      authMethod: 'admin_secret'
     };
   }
-  return { ok: true };
+
+  if (verifiedTgUser && !adminIds.includes(verifiedTgUser.userId)) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'FORBIDDEN_ADMIN',
+      message: 'Your Telegram account is not listed in ADMIN_TELEGRAM_IDS.'
+    };
+  }
+
+  return {
+    ok: false,
+    status: 401,
+    error: 'UNAUTHORIZED',
+    message: 'Invalid or missing admin credentials.'
+  };
 }
 
 async function getGlobalWithdrawals(env) {
   const kv = getKV(env);
-  if (!kv) {
-    throw new Error('KV_NOT_BOUND: Cloudflare KV binding ZENIVORA_KV is unavailable.');
-  }
+  if (!kv) throw new Error('KV_NOT_BOUND: Cloudflare KV binding ZENIVORA_KV is unavailable.');
   const raw = await kv.get(WITHDRAWAL_INDEX_KEY);
   if (!raw) return [];
   const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
@@ -372,9 +767,7 @@ async function getGlobalWithdrawals(env) {
 
 async function saveWithdrawalRecord(record, env) {
   const kv = getKV(env);
-  if (!kv) {
-    throw new Error('KV_NOT_BOUND: Cloudflare KV binding ZENIVORA_KV is unavailable.');
-  }
+  if (!kv) throw new Error('KV_NOT_BOUND: Cloudflare KV binding ZENIVORA_KV is unavailable.');
   await kv.put(`zenivora:withdrawal:${record.id}`, JSON.stringify(record));
   const list = await getGlobalWithdrawals(env);
   const idx = list.findIndex(item => item.id === record.id);
@@ -388,9 +781,7 @@ async function saveWithdrawalRecord(record, env) {
 
 async function getGlobalDeposits(env) {
   const kv = getKV(env);
-  if (!kv) {
-    throw new Error('KV_NOT_BOUND: Cloudflare KV binding ZENIVORA_KV is unavailable.');
-  }
+  if (!kv) throw new Error('KV_NOT_BOUND: Cloudflare KV binding ZENIVORA_KV is unavailable.');
   const raw = await kv.get(DEPOSIT_INDEX_KEY);
   if (!raw) return [];
   const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
@@ -399,9 +790,7 @@ async function getGlobalDeposits(env) {
 
 async function saveDepositRecord(record, env) {
   const kv = getKV(env);
-  if (!kv) {
-    throw new Error('KV_NOT_BOUND: Cloudflare KV binding ZENIVORA_KV is unavailable.');
-  }
+  if (!kv) throw new Error('KV_NOT_BOUND: Cloudflare KV binding ZENIVORA_KV is unavailable.');
   await kv.put(`zenivora:deposit:${record.id}`, JSON.stringify(record));
   if (record.txid) {
     await kv.put(`zenivora:deposit:tx:${record.txid.toLowerCase()}`, record.id);
@@ -535,46 +924,73 @@ function getFreeMiningTiming(state, now = Date.now()) {
   };
 }
 
-function createDefaultUserState(cleanId) {
+function hydrateUserState(rawState, cleanId) {
+  const data = rawState && typeof rawState === 'object' ? rawState : {};
+  const claimedTasks = Array.isArray(data.claimedTasks) ? [...data.claimedTasks] : [];
+  const tasks = data.tasks && typeof data.tasks === 'object' ? { ...data.tasks } : {};
+  if (!tasks.task_channel) tasks.task_channel = { verified: false, claimed: false };
+  if (!tasks.task_group) tasks.task_group = { verified: false, claimed: false };
+  Object.keys(tasks).forEach(tId => {
+    if (tasks[tId]?.claimed && !claimedTasks.includes(tId)) {
+      claimedTasks.push(tId);
+    }
+  });
+
+  const rewardHistory = Array.isArray(data.rewardHistory) ? data.rewardHistory : [];
+  const computedMining = rewardHistory
+    .filter(r => r && (r.type === 'free_mining' || r.taskId === 'free_mining'))
+    .reduce((acc, r) => acc + (Number(r.amount) || 0), 0);
+
   return {
     userId: cleanId,
-    balance: 0.00,
-    lockedBalance: 0.00,
-    reservedBalance: 0.00,
-    totalEarned: 0.00,
-    totalReferrals: 0,
-    miningPower: 0.00,
-    wallet: null,
-    createdAt: Date.now(),
-    nextFreeMiningClaimAt: null,
-    lastFreeMiningClaimAt: null,
-    claimedTasks: [],
-    rewardHistory: [],
-    withdrawals: [],
-    deposits: [],
-    referralData: {
-      referredBy: null,
-      referrals: []
-    },
-    tasks: {
-      task_channel: { verified: false, claimed: false },
-      task_group: { verified: false, claimed: false }
-    }
+    username: data.username ? String(data.username).replace(/^@/, '') : null,
+    firstName: data.firstName ? String(data.firstName) : null,
+    status: data.status === 'suspended' ? 'suspended' : 'active',
+    miningDisabled: Boolean(data.miningDisabled),
+    balance: roundUsd(typeof data.balance === 'number' ? data.balance : (parseFloat(data.balance) || 0.00)),
+    lockedBalance: roundUsd(typeof data.lockedBalance === 'number' ? data.lockedBalance : (parseFloat(data.lockedBalance) || 0.00)),
+    reservedBalance: roundUsd(typeof data.reservedBalance === 'number' ? data.reservedBalance : (parseFloat(data.reservedBalance) || 0.00)),
+    totalEarned: roundUsd(typeof data.totalEarned === 'number' ? data.totalEarned : (parseFloat(data.totalEarned) || 0.00)),
+    miningEarnings: roundUsd(typeof data.miningEarnings === 'number' ? data.miningEarnings : computedMining),
+    referralEarnings: roundUsd(typeof data.referralEarnings === 'number' ? data.referralEarnings : 0.00),
+    totalReferrals: typeof data.totalReferrals === 'number' ? data.totalReferrals : (parseInt(data.totalReferrals, 10) || 0),
+    miningPower: typeof data.miningPower === 'number' ? data.miningPower : (parseFloat(data.miningPower) || 0.00),
+    wallet: data.wallet || null,
+    createdAt: Number(data.createdAt || data.created_at) || Date.now(),
+    nextFreeMiningClaimAt: typeof data.nextFreeMiningClaimAt === 'number' ? data.nextFreeMiningClaimAt : null,
+    lastFreeMiningClaimAt: typeof data.lastFreeMiningClaimAt === 'number' ? data.lastFreeMiningClaimAt : null,
+    claimedTasks,
+    rewardHistory,
+    balanceAdjustments: Array.isArray(data.balanceAdjustments) ? data.balanceAdjustments : [],
+    redeemedGiftCodes: Array.isArray(data.redeemedGiftCodes) ? data.redeemedGiftCodes : [],
+    withdrawals: normalizeWithdrawals(data.withdrawals),
+    deposits: normalizeDeposits(data.deposits),
+    referralData: data.referralData || { referredBy: null, referrals: [] },
+    tasks
   };
 }
 
-// Canonical persistent user state reader via Cloudflare KV (ZENIVORA_KV)
-async function getUserState(userId, env) {
-  const cleanId = String(userId || '').trim().replace(/^tg_/, '').replace(/_tg$/, '');
+async function ensureUserInIndex(cleanId, kv) {
+  try {
+    const rawIdx = await kv.get(USER_INDEX_KEY);
+    const list = rawIdx ? (typeof rawIdx === 'string' ? JSON.parse(rawIdx) : rawIdx) : [];
+    const arr = Array.isArray(list) ? list : [];
+    if (!arr.includes(cleanId)) {
+      arr.push(cleanId);
+      await kv.put(USER_INDEX_KEY, JSON.stringify(arr));
+    }
+  } catch (e) {}
+}
+
+async function getUserState(userId, env, createIfMissing = false) {
+  const cleanId = cleanUserIdStr(userId);
   if (!cleanId || cleanId === 'anonymous' || cleanId === 'undefined' || cleanId === 'null') {
     throw new Error('INVALID_USER_ID: A valid Telegram user ID is required.');
   }
 
   const kvKey = getCanonicalUserKey(cleanId);
   const kv = getKV(env);
-
   if (!kv) {
-    console.error('[CRITICAL] ZENIVORA_KV binding is missing in environment.');
     throw new Error('KV_NOT_BOUND: Cloudflare KV binding ZENIVORA_KV is unavailable.');
   }
 
@@ -582,113 +998,129 @@ async function getUserState(userId, env) {
   try {
     raw = await kv.get(kvKey);
   } catch (err) {
-    console.error(`[CRITICAL KV READ ERROR for ${cleanId}]:`, err);
     throw new Error(`KV_READ_ERROR: Failed to read persistent user data from KV: ${err.message}`);
   }
 
-  // Brand-new user: key does not exist yet in KV
   if (!raw) {
-    return createDefaultUserState(cleanId);
+    const fresh = hydrateUserState({}, cleanId);
+    if (createIfMissing) {
+      await kv.put(kvKey, JSON.stringify(fresh));
+      await ensureUserInIndex(cleanId, kv);
+    }
+    return fresh;
   }
 
-  let data;
-  try {
-    data = typeof raw === 'string' ? JSON.parse(raw) : raw;
-  } catch (parseErr) {
-    console.error(`[CRITICAL KV JSON CORRUPT for ${cleanId}]:`, parseErr);
-    throw new Error('KV_DATA_CORRUPT: Failed to parse user data from KV.');
-  }
-
+  const data = typeof raw === 'string' ? JSON.parse(raw) : raw;
   if (!data || typeof data !== 'object') {
     throw new Error('KV_DATA_INVALID: Unexpected data structure in KV.');
   }
 
-  const claimedTasks = Array.isArray(data.claimedTasks) ? [...data.claimedTasks] : [];
-
-  const tasks = {
-    task_channel: {
-      verified: Boolean(data.tasks?.task_channel?.verified || claimedTasks.includes('task_channel')),
-      claimed: Boolean(data.tasks?.task_channel?.claimed || claimedTasks.includes('task_channel'))
-    },
-    task_group: {
-      verified: Boolean(data.tasks?.task_group?.verified || claimedTasks.includes('task_group')),
-      claimed: Boolean(data.tasks?.task_group?.claimed || claimedTasks.includes('task_group'))
-    },
-    task_payout: {
-      verified: Boolean(data.tasks?.task_payout?.verified || claimedTasks.includes('task_payout')),
-      claimed: Boolean(data.tasks?.task_payout?.claimed || claimedTasks.includes('task_payout'))
-    }
-  };
-
-  ['task_channel', 'task_group', 'task_payout'].forEach(tId => {
-    if (tasks[tId].claimed && !claimedTasks.includes(tId)) {
-      claimedTasks.push(tId);
-    }
-  });
-
-  return {
-    userId: cleanId,
-    balance: roundUsd(typeof data.balance === 'number' ? data.balance : (parseFloat(data.balance) || 0.00)),
-    lockedBalance: roundUsd(typeof data.lockedBalance === 'number' ? data.lockedBalance : (parseFloat(data.lockedBalance) || 0.00)),
-    reservedBalance: roundUsd(typeof data.reservedBalance === 'number' ? data.reservedBalance : (parseFloat(data.reservedBalance) || 0.00)),
-    totalEarned: typeof data.totalEarned === 'number' ? data.totalEarned : (parseFloat(data.totalEarned) || (typeof data.balance === 'number' ? data.balance : 0.00)),
-    totalReferrals: typeof data.totalReferrals === 'number' ? data.totalReferrals : (parseInt(data.totalReferrals) || 0),
-    miningPower: typeof data.miningPower === 'number' ? data.miningPower : (parseFloat(data.miningPower) || 0.00),
-    wallet: data.wallet || null,
-    createdAt: data.createdAt || data.created_at || Date.now(),
-    nextFreeMiningClaimAt: typeof data.nextFreeMiningClaimAt === 'number' ? data.nextFreeMiningClaimAt : null,
-    lastFreeMiningClaimAt: typeof data.lastFreeMiningClaimAt === 'number' ? data.lastFreeMiningClaimAt : null,
-    claimedTasks: claimedTasks,
-    rewardHistory: Array.isArray(data.rewardHistory) ? data.rewardHistory : [],
-    withdrawals: normalizeWithdrawals(data.withdrawals),
-    deposits: normalizeDeposits(data.deposits),
-    referralData: data.referralData || { referredBy: null, referrals: [] },
-    tasks: tasks
-  };
+  return hydrateUserState(data, cleanId);
 }
 
-// Canonical persistent user state writer via Cloudflare KV (ZENIVORA_KV)
 async function saveUserState(userId, state, env) {
-  const cleanId = String(userId || '').trim().replace(/^tg_/, '').replace(/_tg$/, '');
+  const cleanId = cleanUserIdStr(userId);
   if (!cleanId || cleanId === 'anonymous' || cleanId === 'undefined' || cleanId === 'null') {
     throw new Error('INVALID_USER_ID: A valid Telegram user ID is required.');
   }
 
   const kvKey = getCanonicalUserKey(cleanId);
   const kv = getKV(env);
-
   if (!kv) {
-    console.error('[CRITICAL] ZENIVORA_KV binding is missing in environment.');
     throw new Error('KV_NOT_BOUND: Cloudflare KV binding ZENIVORA_KV is unavailable.');
   }
 
-  if (!state.userId) state.userId = cleanId;
-  if (!state.createdAt) state.createdAt = Date.now();
-  state.balance = roundUsd(typeof state.balance === 'number' ? state.balance : (parseFloat(state.balance) || 0.00));
-  state.lockedBalance = roundUsd(typeof state.lockedBalance === 'number' ? state.lockedBalance : (parseFloat(state.lockedBalance) || 0.00));
-  state.reservedBalance = roundUsd(typeof state.reservedBalance === 'number' ? state.reservedBalance : (parseFloat(state.reservedBalance) || 0.00));
-  if (typeof state.totalEarned !== 'number') state.totalEarned = parseFloat(state.totalEarned) || state.balance;
-  state.withdrawals = normalizeWithdrawals(state.withdrawals);
-  state.deposits = normalizeDeposits(state.deposits);
-  if (!Array.isArray(state.claimedTasks)) {
-    state.claimedTasks = [];
-    ['task_channel', 'task_group', 'task_payout'].forEach(tId => {
-      if (state.tasks?.[tId]?.claimed) state.claimedTasks.push(tId);
-    });
+  const normalized = hydrateUserState(state, cleanId);
+  await kv.put(kvKey, JSON.stringify(normalized));
+  await ensureUserInIndex(cleanId, kv);
+  return normalized;
+}
+
+async function listAllUsersFromKV(env) {
+  const kv = getKV(env);
+  if (!kv) throw new Error('KV_NOT_BOUND');
+
+  const idsSet = new Set();
+  try {
+    const rawIdx = await kv.get(USER_INDEX_KEY);
+    if (rawIdx) {
+      const parsed = typeof rawIdx === 'string' ? JSON.parse(rawIdx) : rawIdx;
+      if (Array.isArray(parsed)) {
+        parsed.forEach(id => {
+          const clean = cleanUserIdStr(id);
+          if (clean) idsSet.add(clean);
+        });
+      }
+    }
+  } catch (e) {}
+
+  try {
+    let cursor;
+    for (let page = 0; page < 10; page++) {
+      const res = await kv.list({ prefix: 'zenivora:user:', cursor, limit: 1000 });
+      const keys = Array.isArray(res?.keys) ? res.keys : [];
+      keys.forEach(k => {
+        if (k && k.name && k.name.startsWith('zenivora:user:')) {
+          const clean = cleanUserIdStr(k.name.slice('zenivora:user:'.length));
+          if (clean) idsSet.add(clean);
+        }
+      });
+      if (!res || res.list_complete || !res.cursor) break;
+      cursor = res.cursor;
+    }
+  } catch (e) {}
+
+  const ids = Array.from(idsSet);
+  const users = [];
+  const batchSize = 25;
+  for (let i = 0; i < ids.length; i += batchSize) {
+    const slice = ids.slice(i, i + batchSize);
+    const loaded = await Promise.all(
+      slice.map(async uid => {
+        try {
+          const raw = await kv.get(getCanonicalUserKey(uid));
+          if (!raw) return null;
+          const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+          return hydrateUserState(parsed, uid);
+        } catch (e) {
+          return null;
+        }
+      })
+    );
+    loaded.forEach(u => { if (u) users.push(u); });
   }
 
-  // Atomically await PUT directly: response must NOT return before write succeeds
-  await kv.put(kvKey, JSON.stringify(state));
+  return users.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+}
+
+async function syncUserProfileFromRequest(request, state, env, bodyInitData) {
+  const initDataHeader = request.headers.get('X-Telegram-Init-Data') || request.headers.get('x-telegram-init-data') || bodyInitData;
+  const botToken = String(env?.TELEGRAM_BOT_TOKEN || env?.BOT_TOKEN || '').trim();
+  if (!initDataHeader || !botToken) return false;
+  const tg = await verifyTelegramInitData(initDataHeader, botToken);
+  if (!tg.ok || tg.userId !== state.userId) return false;
+  let changed = false;
+  if (tg.username && tg.username !== state.username) {
+    state.username = tg.username;
+    changed = true;
+  }
+  if (tg.firstName && tg.firstName !== state.firstName) {
+    state.firstName = tg.firstName;
+    changed = true;
+  }
+  if (changed) {
+    await saveUserState(state.userId, state, env);
+  }
+  return changed;
 }
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, X-Admin-Secret',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, X-Admin-Secret, X-Telegram-Init-Data',
   'Content-Type': 'application/json'
 };
 
-// Safe JSON Response Helper: Guaranteed to ALWAYS return a valid Response instance
 function jsonResponse(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
@@ -696,8 +1128,16 @@ function jsonResponse(data, status = 200) {
   });
 }
 
+function authFailResponse(auth) {
+  return jsonResponse({
+    ok: false,
+    success: false,
+    error: auth.error,
+    message: auth.message
+  }, auth.status);
+}
+
 async function verifyTelegramMembershipWithBot(channelUsername, userId, botToken) {
-  // Check secret configuration
   if (!botToken) {
     return {
       status: 'CONFIG_ERROR',
@@ -706,8 +1146,7 @@ async function verifyTelegramMembershipWithBot(channelUsername, userId, botToken
     };
   }
 
-  // Check valid user ID
-  const cleanUserId = String(userId || '').trim().replace(/^tg_/, '').replace(/_tg$/, '');
+  const cleanUserId = cleanUserIdStr(userId);
   if (!cleanUserId || !/^\d+$/.test(cleanUserId)) {
     return {
       status: 'INVALID_USER',
@@ -755,7 +1194,6 @@ async function verifyTelegramMembershipWithBot(channelUsername, userId, botToken
       }
     } else {
       const description = (data.description || '').toLowerCase();
-      // Telegram returns "user not found" or "PARTICIPANT_ID_INVALID" when the user has never joined
       if (description.includes('user not found') || description.includes('participant') || description.includes('not a member')) {
         return {
           status: 'NOT_JOINED',
@@ -765,7 +1203,6 @@ async function verifyTelegramMembershipWithBot(channelUsername, userId, botToken
         };
       }
 
-      // Safe diagnostic error without exposing bot token
       const safeDesc = (data.description || 'Unknown Telegram API error').replace(/bot\d+:[a-zA-Z0-9_-]+/gi, 'bot[REDACTED]');
       return {
         status: 'TELEGRAM_ERROR',
@@ -792,16 +1229,54 @@ async function verifyTelegramMembershipWithBot(channelUsername, userId, botToken
   }
 }
 
+async function buildPublicAppConfigPayload(env) {
+  const cfg = await getAppConfig(env);
+  const tasks = (await getTasksConfig(env)).filter(t => t.enabled);
+  const announcement = getActiveAnnouncement(cfg);
+  return {
+    ok: true,
+    success: true,
+    maintenanceMode: Boolean(cfg.maintenanceMode),
+    maintenanceMessage: cfg.maintenanceMessage,
+    minDeposit: cfg.minDeposit,
+    minWithdrawal: cfg.minWithdrawal,
+    withdrawalFee: cfg.withdrawalFee,
+    depositAddress: cfg.depositAddress,
+    payoutChannelUrl: cfg.payoutChannelUrl,
+    supportUrl: cfg.supportUrl,
+    miningEnabled: Boolean(cfg.miningEnabled),
+    freeMiningReward: cfg.freeMiningReward,
+    miningTiers: cfg.miningTiers.filter(t => t.enabled),
+    referralRates: cfg.referralRates,
+    announcement,
+    tasks,
+    serverTime: Date.now()
+  };
+}
+
+async function resolveTaskDefinition(rawKey, env) {
+  const key = String(rawKey || '').trim();
+  const aliasMap = { '1': 'task_channel', '2': 'task_group' };
+  const resolvedId = aliasMap[key] || key || 'task_channel';
+  const tasks = await getTasksConfig(env);
+  return tasks.find(t => t.id === resolvedId) || null;
+}
+
 export default {
   async fetch(request, env, ctx) {
     try {
-      // 1. Guaranteed OPTIONS handling for CORS preflight
       if (request.method === 'OPTIONS') {
         return new Response(null, { status: 204, headers: corsHeaders });
       }
 
       const url = new URL(request.url);
       const pathname = url.pathname.replace(/\/$/, '') || '/';
+
+      // 1. GET /api/app/config
+      if (pathname === '/api/app/config' && request.method === 'GET') {
+        const payload = await buildPublicAppConfigPayload(env);
+        return jsonResponse(payload, 200);
+      }
 
       // 2. GET /api/tasks/status
       if (pathname === '/api/tasks/status' && request.method === 'GET') {
@@ -815,35 +1290,34 @@ export default {
           }, 400);
         }
 
-        let state;
-        try {
-          state = await getUserState(userId, env);
-          await unlockMatureDepositsForUser(state, env);
-        } catch (err) {
-          console.error('[Status Route Error]:', err);
-          return jsonResponse({
-            success: false,
-            ok: false,
-            error: 'STORAGE_ERROR',
-            message: `Failed to load user state: ${err.message}`
-          }, 500);
-        }
+        const state = await getUserState(userId, env, true);
+        await syncUserProfileFromRequest(request, state, env);
+        await unlockMatureDepositsForUser(state, env);
 
         const freeMining = getFreeMiningTiming(state);
+        const appConfig = await buildPublicAppConfigPayload(env);
         return jsonResponse({
           success: true,
           ok: true,
           userId: state.userId,
+          username: state.username,
+          firstName: state.firstName,
+          status: state.status,
+          miningDisabled: state.miningDisabled,
           tasks: state.tasks,
           balance: state.balance,
           lockedBalance: state.lockedBalance || 0.00,
           reservedBalance: state.reservedBalance || 0.00,
           totalEarned: state.totalEarned,
+          miningEarnings: state.miningEarnings || 0.00,
+          referralEarnings: state.referralEarnings || 0.00,
           totalReferrals: state.totalReferrals,
           miningPower: state.miningPower,
           wallet: state.wallet || null,
           createdAt: state.createdAt || null,
           claimedTasks: state.claimedTasks || [],
+          redeemedGiftCodes: state.redeemedGiftCodes || [],
+          appConfig,
           ...freeMining
         }, 200);
       }
@@ -860,18 +1334,8 @@ export default {
           }, 400);
         }
 
-        let state;
-        try {
-          state = await getUserState(userId, env);
-        } catch (err) {
-          return jsonResponse({
-            success: false,
-            ok: false,
-            error: 'STORAGE_ERROR',
-            message: `Failed to load user state: ${err.message}`
-          }, 500);
-        }
-
+        const state = await getUserState(userId, env);
+        const cfg = await getAppConfig(env);
         const freeMining = getFreeMiningTiming(state);
         return jsonResponse({
           success: true,
@@ -879,15 +1343,27 @@ export default {
           userId: state.userId,
           balance: state.balance,
           totalEarned: state.totalEarned,
+          miningEnabled: Boolean(cfg.miningEnabled && !state.miningDisabled),
+          freeMiningReward: cfg.freeMiningReward,
           ...freeMining
         }, 200);
       }
 
       // 2a-2. POST /api/mining/free/claim
       if (pathname === '/api/mining/free/claim' && request.method === 'POST') {
+        const cfg = await getAppConfig(env);
+        if (cfg.maintenanceMode) {
+          return jsonResponse({
+            success: false,
+            ok: false,
+            claimed: false,
+            error: 'MAINTENANCE_MODE',
+            message: cfg.maintenanceMessage
+          }, 503);
+        }
+
         const body = await request.json().catch(() => ({}));
-        const { userId } = body;
-        const cleanId = String(userId || '').trim().replace(/^tg_/, '').replace(/_tg$/, '');
+        const cleanId = cleanUserIdStr(body.userId);
 
         if (!cleanId || cleanId === 'anonymous' || cleanId === 'undefined' || cleanId === 'null') {
           return jsonResponse({
@@ -910,11 +1386,28 @@ export default {
         }
 
         activeFreeMiningClaims.add(cleanId);
-
         try {
           const state = await getUserState(cleanId, env);
-          const now = Date.now();
+          if (state.status === 'suspended') {
+            return jsonResponse({
+              success: false,
+              ok: false,
+              claimed: false,
+              error: 'USER_SUSPENDED',
+              message: 'Your account is suspended. Please contact support.'
+            }, 403);
+          }
+          if (!cfg.miningEnabled || state.miningDisabled) {
+            return jsonResponse({
+              success: false,
+              ok: false,
+              claimed: false,
+              error: 'MINING_DISABLED',
+              message: 'Mining is currently paused.'
+            }, 403);
+          }
 
+          const now = Date.now();
           const timingCheck = getFreeMiningTiming(state, now);
           if (timingCheck.nextFreeMiningClaimAt && now < timingCheck.nextFreeMiningClaimAt) {
             return jsonResponse({
@@ -929,52 +1422,33 @@ export default {
             }, 429);
           }
 
+          const reward = roundUsd(cfg.freeMiningReward);
           state.lastFreeMiningClaimAt = now;
           state.nextFreeMiningClaimAt = now + FREE_MINING_COOLDOWN_MS;
-          state.balance = parseFloat((state.balance + FREE_MINING_REWARD).toFixed(2));
-          state.totalEarned = parseFloat(((state.totalEarned || 0) + FREE_MINING_REWARD).toFixed(2));
+          state.balance = roundUsd(state.balance + reward);
+          state.totalEarned = roundUsd((state.totalEarned || 0) + reward);
+          state.miningEarnings = roundUsd((state.miningEarnings || 0) + reward);
           if (!Array.isArray(state.rewardHistory)) state.rewardHistory = [];
           state.rewardHistory.push({
             type: 'free_mining',
             taskId: 'free_mining',
-            amount: FREE_MINING_REWARD,
+            amount: reward,
             claimedAt: now,
             nextClaimAt: state.nextFreeMiningClaimAt
           });
 
-          try {
-            await saveUserState(cleanId, state, env);
-          } catch (writeErr) {
-            console.error(`[CRITICAL KV WRITE FAILURE on free mining claim for ${cleanId}]:`, writeErr);
-            return jsonResponse({
-              success: false,
-              ok: false,
-              claimed: false,
-              error: 'PERSISTENCE_FAILED',
-              message: 'Failed to write free mining claim to persistent storage. Reward was not credited.'
-            }, 500);
-          }
-
+          await saveUserState(cleanId, state, env);
           const timing = getFreeMiningTiming(state, now);
           return jsonResponse({
             success: true,
             ok: true,
             claimed: true,
-            reward: FREE_MINING_REWARD,
+            reward,
             newBalance: state.balance,
             balance: state.balance,
             totalEarned: state.totalEarned,
             ...timing
           }, 200);
-        } catch (err) {
-          console.error('[Free Mining Claim Error]:', err);
-          return jsonResponse({
-            success: false,
-            ok: false,
-            claimed: false,
-            error: 'STORAGE_ERROR',
-            message: `Failed to process free mining claim: ${err.message}`
-          }, 500);
         } finally {
           activeFreeMiningClaims.delete(cleanId);
         }
@@ -986,12 +1460,7 @@ export default {
         if (!userId || String(userId).trim() === '' || String(userId).trim() === 'anonymous') {
           return jsonResponse({ ok: false, error: 'INVALID_USER_ID', message: 'Valid Telegram user ID is required.' }, 400);
         }
-        let state;
-        try {
-          state = await getUserState(userId, env);
-        } catch (err) {
-          return jsonResponse({ ok: false, error: 'STORAGE_ERROR', message: err.message }, 500);
-        }
+        const state = await getUserState(userId, env);
         return jsonResponse({
           ok: true,
           wallet: state.wallet || null,
@@ -1008,17 +1477,22 @@ export default {
         if (!wallet || typeof wallet !== 'string') {
           return jsonResponse({ ok: false, error: 'Invalid wallet address' }, 400);
         }
+        const trimmed = wallet.trim();
+        if (!/^0x[a-fA-F0-9]{40}$/.test(trimmed)) {
+          return jsonResponse({
+            ok: false,
+            error: 'Invalid BEP20 address. Must start with 0x and contain exactly 40 hexadecimal characters (42 total).'
+          }, 400);
+        }
         if (!userId || String(userId).trim() === '' || String(userId).trim() === 'anonymous') {
           return jsonResponse({ ok: false, error: 'INVALID_USER_ID', message: 'Valid Telegram user ID is required.' }, 400);
         }
-        let state;
-        try {
-          state = await getUserState(userId, env);
-          state.wallet = wallet.trim();
-          await saveUserState(userId, state, env);
-        } catch (err) {
-          return jsonResponse({ ok: false, error: 'STORAGE_ERROR', message: err.message }, 500);
+        const state = await getUserState(userId, env);
+        if (state.status === 'suspended') {
+          return jsonResponse({ ok: false, error: 'Account suspended.' }, 403);
         }
+        state.wallet = trimmed;
+        await saveUserState(userId, state, env);
         return jsonResponse({
           ok: true,
           wallet: state.wallet,
@@ -1028,33 +1502,89 @@ export default {
         }, 200);
       }
 
+      // 2c-2. POST /api/gifts/redeem
+      if (pathname === '/api/gifts/redeem' && request.method === 'POST') {
+        const cfg = await getAppConfig(env);
+        if (cfg.maintenanceMode) {
+          return jsonResponse({ ok: false, success: false, error: 'MAINTENANCE_MODE', message: cfg.maintenanceMessage }, 503);
+        }
+        const body = await request.json().catch(() => ({}));
+        const cleanId = cleanUserIdStr(body.userId);
+        if (!cleanId || cleanId === 'anonymous' || cleanId === 'undefined' || cleanId === 'null') {
+          return jsonResponse({ ok: false, success: false, error: 'INVALID_USER_ID', message: 'Valid Telegram user ID is required.' }, 400);
+        }
+        const code = String(body.code || '').trim().toUpperCase();
+        if (!code || code.length < 3 || code.length > 40) {
+          return jsonResponse({ ok: false, success: false, error: 'INVALID_CODE', message: 'Please enter a valid gift code.' }, 400);
+        }
+
+        const state = await getUserState(cleanId, env);
+        if (state.status === 'suspended') {
+          return jsonResponse({ ok: false, success: false, error: 'USER_SUSPENDED', message: 'Your account is suspended.' }, 403);
+        }
+
+        const gifts = await getGiftsConfig(env);
+        const giftIdx = gifts.findIndex(g => g.code === code);
+        if (giftIdx < 0) {
+          return jsonResponse({ ok: false, success: false, error: 'GIFT_NOT_FOUND', message: 'Gift code not found.' }, 404);
+        }
+
+        const gift = gifts[giftIdx];
+        if (!gift.enabled) {
+          return jsonResponse({ ok: false, success: false, error: 'GIFT_DISABLED', message: 'This gift code is no longer active.' }, 400);
+        }
+        const now = Date.now();
+        if (gift.expiresAt && now > gift.expiresAt) {
+          return jsonResponse({ ok: false, success: false, error: 'GIFT_EXPIRED', message: 'This gift code has expired.' }, 400);
+        }
+        if (gift.usedCount >= gift.maxUses) {
+          return jsonResponse({ ok: false, success: false, error: 'GIFT_LIMIT_REACHED', message: 'This gift code has reached its maximum redemptions.' }, 400);
+        }
+
+        const alreadyRedeemed =
+          (Array.isArray(state.redeemedGiftCodes) && state.redeemedGiftCodes.includes(code)) ||
+          (Array.isArray(gift.redeemedBy) && gift.redeemedBy.some(r => String(r.userId) === cleanId));
+        if (alreadyRedeemed) {
+          return jsonResponse({ ok: false, success: false, error: 'ALREADY_REDEEMED', message: 'You have already redeemed this gift code.' }, 409);
+        }
+
+        const reward = roundUsd(gift.reward);
+        state.balance = roundUsd(state.balance + reward);
+        state.totalEarned = roundUsd((state.totalEarned || 0) + reward);
+        if (!Array.isArray(state.redeemedGiftCodes)) state.redeemedGiftCodes = [];
+        state.redeemedGiftCodes.push(code);
+        if (!Array.isArray(state.rewardHistory)) state.rewardHistory = [];
+        state.rewardHistory.push({ type: 'gift_code', taskId: `gift:${code}`, code, amount: reward, claimedAt: now });
+
+        gift.usedCount += 1;
+        gift.redeemedBy.unshift({ userId: cleanId, username: state.username || null, amount: reward, redeemedAt: now });
+        gift.updatedAt = now;
+        gifts[giftIdx] = gift;
+
+        await saveUserState(cleanId, state, env);
+        await saveGiftsConfig(gifts, env);
+
+        return jsonResponse({
+          ok: true,
+          success: true,
+          code,
+          reward,
+          newBalance: state.balance,
+          totalEarned: state.totalEarned,
+          message: `Gift code redeemed! +$${reward.toFixed(2)} USDT added to your Main Balance.`
+        }, 200);
+      }
+
       // 2d. GET /api/withdrawals
       if (pathname === '/api/withdrawals' && request.method === 'GET') {
-        const userId = url.searchParams.get('userId');
-        const cleanId = String(userId || '').trim().replace(/^tg_/, '').replace(/_tg$/, '');
+        const cleanId = cleanUserIdStr(url.searchParams.get('userId'));
         if (!cleanId || cleanId === 'anonymous' || cleanId === 'undefined' || cleanId === 'null') {
-          return jsonResponse({
-            ok: false,
-            success: false,
-            error: 'INVALID_USER_ID',
-            message: 'Valid Telegram user ID is required.'
-          }, 400);
+          return jsonResponse({ ok: false, success: false, error: 'INVALID_USER_ID', message: 'Valid Telegram user ID is required.' }, 400);
         }
 
-        let state;
-        try {
-          state = await getUserState(cleanId, env);
-          await unlockMatureDepositsForUser(state, env);
-        } catch (err) {
-          return jsonResponse({
-            ok: false,
-            success: false,
-            error: 'STORAGE_ERROR',
-            message: `Failed to load withdrawal data: ${err.message}`
-          }, 500);
-        }
-
-        const { minWithdrawal, withdrawalFee } = getWithdrawalConfig(env);
+        const state = await getUserState(cleanId, env);
+        await unlockMatureDepositsForUser(state, env);
+        const cfg = await getAppConfig(env);
         return jsonResponse({
           ok: true,
           success: true,
@@ -1064,41 +1594,39 @@ export default {
           reservedBalance: state.reservedBalance || 0.00,
           totalEarned: state.totalEarned,
           wallet: state.wallet || null,
-          minWithdrawal,
-          withdrawalFee,
+          minWithdrawal: cfg.minWithdrawal,
+          withdrawalFee: cfg.withdrawalFee,
           withdrawals: normalizeWithdrawals(state.withdrawals)
         }, 200);
       }
 
       // 2e. POST /api/withdrawals/request
       if (pathname === '/api/withdrawals/request' && request.method === 'POST') {
+        const cfg = await getAppConfig(env);
+        if (cfg.maintenanceMode) {
+          return jsonResponse({ ok: false, success: false, error: 'MAINTENANCE_MODE', message: cfg.maintenanceMessage }, 503);
+        }
+
         const body = await request.json().catch(() => ({}));
         const { userId, amount: rawAmount, wallet: rawWallet, requestId } = body;
-        const cleanId = String(userId || '').trim().replace(/^tg_/, '').replace(/_tg$/, '');
-
+        const cleanId = cleanUserIdStr(userId);
         if (!cleanId || cleanId === 'anonymous' || cleanId === 'undefined' || cleanId === 'null') {
-          return jsonResponse({
-            ok: false,
-            success: false,
-            error: 'INVALID_USER_ID',
-            message: 'Valid Telegram user ID is required.'
-          }, 400);
+          return jsonResponse({ ok: false, success: false, error: 'INVALID_USER_ID', message: 'Valid Telegram user ID is required.' }, 400);
         }
 
         if (activeWithdrawalRequests.has(cleanId)) {
-          return jsonResponse({
-            ok: false,
-            success: false,
-            error: 'WITHDRAWAL_IN_PROGRESS',
-            message: 'Another withdrawal request is currently processing. Please wait.'
-          }, 429);
+          return jsonResponse({ ok: false, success: false, error: 'WITHDRAWAL_IN_PROGRESS', message: 'Another withdrawal request is currently processing. Please wait.' }, 429);
         }
 
         activeWithdrawalRequests.add(cleanId);
         try {
           const state = await getUserState(cleanId, env);
+          if (state.status === 'suspended') {
+            return jsonResponse({ ok: false, success: false, error: 'USER_SUSPENDED', message: 'Your account is suspended. Withdrawals are disabled.' }, 403);
+          }
           await unlockMatureDepositsForUser(state, env);
-          const { minWithdrawal, withdrawalFee } = getWithdrawalConfig(env);
+          const minWithdrawal = cfg.minWithdrawal;
+          const withdrawalFee = cfg.withdrawalFee;
           const cleanRequestId = requestId ? String(requestId).trim().slice(0, 80) : null;
 
           if (cleanRequestId) {
@@ -1121,59 +1649,26 @@ export default {
 
           const trimmedWallet = typeof rawWallet === 'string' ? rawWallet.trim() : '';
           if (!/^0x[a-fA-F0-9]{40}$/.test(trimmedWallet)) {
-            return jsonResponse({
-              ok: false,
-              success: false,
-              error: 'INVALID_WALLET',
-              message: 'Invalid BEP20 wallet address. Must start with 0x and be 42 characters long.'
-            }, 400);
+            return jsonResponse({ ok: false, success: false, error: 'INVALID_WALLET', message: 'Invalid BEP20 wallet address. Must start with 0x and be 42 characters long.' }, 400);
           }
 
           const parsedAmount = Number(rawAmount);
           if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-            return jsonResponse({
-              ok: false,
-              success: false,
-              error: 'INVALID_AMOUNT',
-              message: 'Please enter a valid withdrawal amount.'
-            }, 400);
+            return jsonResponse({ ok: false, success: false, error: 'INVALID_AMOUNT', message: 'Please enter a valid withdrawal amount.' }, 400);
           }
 
           const amount = roundUsd(parsedAmount);
           if (Math.abs(parsedAmount - amount) > 0.0001) {
-            return jsonResponse({
-              ok: false,
-              success: false,
-              error: 'INVALID_AMOUNT_PRECISION',
-              message: 'Withdrawal amount can have at most 2 decimal places.'
-            }, 400);
+            return jsonResponse({ ok: false, success: false, error: 'INVALID_AMOUNT_PRECISION', message: 'Withdrawal amount can have at most 2 decimal places.' }, 400);
           }
-
           if (amount < minWithdrawal) {
-            return jsonResponse({
-              ok: false,
-              success: false,
-              error: 'BELOW_MINIMUM',
-              message: `Minimum withdrawal amount is $${minWithdrawal.toFixed(2)} USDT.`
-            }, 400);
+            return jsonResponse({ ok: false, success: false, error: 'BELOW_MINIMUM', message: `Minimum withdrawal amount is $${minWithdrawal.toFixed(2)} USDT.` }, 400);
           }
-
           if (amount <= withdrawalFee) {
-            return jsonResponse({
-              ok: false,
-              success: false,
-              error: 'AMOUNT_TOO_LOW',
-              message: `Withdrawal amount must exceed the $${withdrawalFee.toFixed(2)} USDT fee.`
-            }, 400);
+            return jsonResponse({ ok: false, success: false, error: 'AMOUNT_TOO_LOW', message: `Withdrawal amount must exceed the $${withdrawalFee.toFixed(2)} USDT fee.` }, 400);
           }
-
           if (amount > state.balance) {
-            return jsonResponse({
-              ok: false,
-              success: false,
-              error: 'INSUFFICIENT_BALANCE',
-              message: `Insufficient available balance. Available: $${state.balance.toFixed(2)} USDT.`
-            }, 400);
+            return jsonResponse({ ok: false, success: false, error: 'INSUFFICIENT_BALANCE', message: `Insufficient available balance. Available: $${state.balance.toFixed(2)} USDT.` }, 400);
           }
 
           const now = Date.now();
@@ -1184,13 +1679,7 @@ export default {
             (now - w.createdAt) < 10000
           );
           if (rapidDup) {
-            return jsonResponse({
-              ok: false,
-              success: false,
-              error: 'DUPLICATE_WITHDRAWAL',
-              message: 'A matching pending withdrawal was just submitted. Please wait before retrying.',
-              withdrawal: rapidDup
-            }, 409);
+            return jsonResponse({ ok: false, success: false, error: 'DUPLICATE_WITHDRAWAL', message: 'A matching pending withdrawal was just submitted. Please wait before retrying.', withdrawal: rapidDup }, 409);
           }
 
           const netAmount = roundUsd(amount - withdrawalFee);
@@ -1208,34 +1697,24 @@ export default {
             adminNote: null,
             createdAt: now,
             updatedAt: now,
+            paidAt: null,
             refunded: false
           };
 
           state.balance = roundUsd(state.balance - amount);
           state.reservedBalance = roundUsd((state.reservedBalance || 0) + amount);
-          if (!state.wallet) {
-            state.wallet = trimmedWallet;
-          }
+          if (!state.wallet) state.wallet = trimmedWallet;
           state.withdrawals = [withdrawal, ...normalizeWithdrawals(state.withdrawals)];
 
-          try {
-            await saveUserState(cleanId, state, env);
-            await saveWithdrawalRecord(withdrawal, env);
-          } catch (writeErr) {
-            console.error(`[CRITICAL KV WRITE FAILURE on withdrawal for ${cleanId}]:`, writeErr);
-            return jsonResponse({
-              ok: false,
-              success: false,
-              error: 'PERSISTENCE_FAILED',
-              message: 'Failed to save withdrawal request to persistent storage. Balance was not deducted.'
-            }, 500);
-          }
+          await saveUserState(cleanId, state, env);
+          await saveWithdrawalRecord(withdrawal, env);
 
           runInBackground(ctx, sendTelegramNotification({
             eventTitle: 'New Withdrawal Request',
             userId: state.userId,
             amount: withdrawal.amount,
-            status: withdrawal.status
+            status: withdrawal.status,
+            category: 'withdrawals'
           }, env));
 
           return jsonResponse({
@@ -1251,303 +1730,95 @@ export default {
             withdrawal,
             withdrawals: state.withdrawals
           }, 201);
-        } catch (err) {
-          console.error('[Withdrawal Request Error]:', err);
-          return jsonResponse({
-            ok: false,
-            success: false,
-            error: 'STORAGE_ERROR',
-            message: `Failed to process withdrawal request: ${err.message}`
-          }, 500);
         } finally {
           activeWithdrawalRequests.delete(cleanId);
         }
       }
 
-      // 2f. GET /api/admin/withdrawals (secured via ADMIN_SECRET)
-      if (pathname === '/api/admin/withdrawals' && request.method === 'GET') {
-        const auth = verifyAdminRequest(request, env);
-        if (!auth.ok) {
-          return jsonResponse({
-            ok: false,
-            success: false,
-            error: auth.error,
-            message: auth.message
-          }, auth.status);
-        }
-
-        try {
-          const statusFilter = (url.searchParams.get('status') || '').trim();
-          let list = await getGlobalWithdrawals(env);
-          if (statusFilter) {
-            if (!ALLOWED_WITHDRAWAL_STATUSES.includes(statusFilter)) {
-              return jsonResponse({
-                ok: false,
-                success: false,
-                error: 'INVALID_STATUS',
-                message: `Status must be one of: ${ALLOWED_WITHDRAWAL_STATUSES.join(', ')}.`
-              }, 400);
-            }
-            list = list.filter(w => w.status === statusFilter);
-          }
-          return jsonResponse({
-            ok: true,
-            success: true,
-            count: list.length,
-            withdrawals: list
-          }, 200);
-        } catch (err) {
-          return jsonResponse({
-            ok: false,
-            success: false,
-            error: 'STORAGE_ERROR',
-            message: `Failed to load admin withdrawals: ${err.message}`
-          }, 500);
-        }
-      }
-
-      // 2g. POST /api/admin/withdrawals/status (secured via ADMIN_SECRET)
-      if (pathname === '/api/admin/withdrawals/status' && request.method === 'POST') {
-        const auth = verifyAdminRequest(request, env);
-        if (!auth.ok) {
-          return jsonResponse({
-            ok: false,
-            success: false,
-            error: auth.error,
-            message: auth.message
-          }, auth.status);
-        }
-
-        const body = await request.json().catch(() => ({}));
-        const { withdrawalId, status: nextStatus, txHash, adminNote } = body;
-        const cleanWithdrawalId = String(withdrawalId || '').trim();
-        if (!cleanWithdrawalId) {
-          return jsonResponse({
-            ok: false,
-            success: false,
-            error: 'MISSING_WITHDRAWAL_ID',
-            message: 'withdrawalId is required.'
-          }, 400);
-        }
-
-        if (!ALLOWED_WITHDRAWAL_STATUSES.includes(nextStatus)) {
-          return jsonResponse({
-            ok: false,
-            success: false,
-            error: 'INVALID_STATUS',
-            message: `Status must be one of: ${ALLOWED_WITHDRAWAL_STATUSES.join(', ')}.`
-          }, 400);
-        }
-
-        try {
-          const kv = getKV(env);
-          if (!kv) {
-            throw new Error('KV_NOT_BOUND: Cloudflare KV binding ZENIVORA_KV is unavailable.');
-          }
-          let record = null;
-          const directRaw = await kv.get(`zenivora:withdrawal:${cleanWithdrawalId}`);
-          if (directRaw) {
-            record = typeof directRaw === 'string' ? JSON.parse(directRaw) : directRaw;
-          } else {
-            const allWithdrawals = await getGlobalWithdrawals(env);
-            record = allWithdrawals.find(w => w.id === cleanWithdrawalId) || null;
-          }
-
-          if (!record) {
-            return jsonResponse({
-              ok: false,
-              success: false,
-              error: 'WITHDRAWAL_NOT_FOUND',
-              message: 'Withdrawal request not found.'
-            }, 404);
-          }
-
-          const allowedNext = WITHDRAWAL_TRANSITIONS[record.status] || [];
-          if (!allowedNext.includes(nextStatus)) {
-            return jsonResponse({
-              ok: false,
-              success: false,
-              error: 'INVALID_STATUS_TRANSITION',
-              message: `Cannot change withdrawal status from ${record.status} to ${nextStatus}.`
-            }, 400);
-          }
-
-          const state = await getUserState(record.userId, env);
-          const now = Date.now();
-          const updatedRecord = {
-            ...record,
-            status: nextStatus,
-            txHash: txHash ? String(txHash).trim() : (record.txHash || null),
-            adminNote: adminNote !== undefined && adminNote !== null ? String(adminNote).trim() : (record.adminNote || null),
-            updatedAt: now
-          };
-
-          if (nextStatus === 'Rejected') {
-            if (!updatedRecord.refunded) {
-              state.balance = roundUsd(state.balance + roundUsd(updatedRecord.amount));
-              state.reservedBalance = roundUsd(Math.max(0, (state.reservedBalance || 0) - roundUsd(updatedRecord.amount)));
-              updatedRecord.refunded = true;
-            }
-          } else if (nextStatus === 'Paid') {
-            state.reservedBalance = roundUsd(Math.max(0, (state.reservedBalance || 0) - roundUsd(updatedRecord.amount)));
-          }
-
-          const userIdx = state.withdrawals.findIndex(w => w.id === cleanWithdrawalId);
-          if (userIdx >= 0) {
-            state.withdrawals[userIdx] = updatedRecord;
-          } else {
-            state.withdrawals.unshift(updatedRecord);
-          }
-
-          await saveUserState(record.userId, state, env);
-          await saveWithdrawalRecord(updatedRecord, env);
-
-          return jsonResponse({
-            ok: true,
-            success: true,
-            withdrawal: updatedRecord,
-            userBalance: state.balance,
-            userReservedBalance: state.reservedBalance
-          }, 200);
-        } catch (err) {
-          console.error('[Admin Withdrawal Status Error]:', err);
-          return jsonResponse({
-            ok: false,
-            success: false,
-            error: 'STORAGE_ERROR',
-            message: `Failed to update withdrawal status: ${err.message}`
-          }, 500);
-        }
-      }
-
       // 2h. GET /api/deposits
       if (pathname === '/api/deposits' && request.method === 'GET') {
-        const userId = url.searchParams.get('userId');
-        const cleanId = String(userId || '').trim().replace(/^tg_/, '').replace(/_tg$/, '');
+        const cleanId = cleanUserIdStr(url.searchParams.get('userId'));
         if (!cleanId || cleanId === 'anonymous' || cleanId === 'undefined' || cleanId === 'null') {
-          return jsonResponse({
-            ok: false,
-            success: false,
-            error: 'INVALID_USER_ID',
-            message: 'Valid Telegram user ID is required.'
-          }, 400);
+          return jsonResponse({ ok: false, success: false, error: 'INVALID_USER_ID', message: 'Valid Telegram user ID is required.' }, 400);
         }
 
-        try {
-          const state = await getUserState(cleanId, env);
-          await unlockMatureDepositsForUser(state, env);
-          const now = Date.now();
-          return jsonResponse({
-            ok: true,
-            success: true,
-            userId: state.userId,
-            balance: state.balance,
-            lockedBalance: state.lockedBalance || 0.00,
-            reservedBalance: state.reservedBalance || 0.00,
-            depositAddress: SHARED_DEPOSIT_ADDRESS,
-            network: 'BNB Smart Chain (BEP20)',
-            token: 'USDT',
-            minDeposit: MIN_DEPOSIT_AMOUNT,
-            lockHours: 120,
-            serverTime: now,
-            deposits: normalizeDeposits(state.deposits)
-          }, 200);
-        } catch (err) {
-          return jsonResponse({
-            ok: false,
-            success: false,
-            error: 'STORAGE_ERROR',
-            message: `Failed to load deposit data: ${err.message}`
-          }, 500);
-        }
+        const cfg = await getAppConfig(env);
+        const state = await getUserState(cleanId, env);
+        await unlockMatureDepositsForUser(state, env);
+        return jsonResponse({
+          ok: true,
+          success: true,
+          userId: state.userId,
+          balance: state.balance,
+          lockedBalance: state.lockedBalance || 0.00,
+          reservedBalance: state.reservedBalance || 0.00,
+          depositAddress: cfg.depositAddress,
+          network: 'BNB Smart Chain (BEP20)',
+          token: 'USDT',
+          minDeposit: cfg.minDeposit,
+          lockHours: 120,
+          serverTime: Date.now(),
+          deposits: normalizeDeposits(state.deposits, cfg.depositAddress)
+        }, 200);
       }
 
       // 2i. POST /api/deposits/request
       if (pathname === '/api/deposits/request' && request.method === 'POST') {
+        const cfg = await getAppConfig(env);
+        if (cfg.maintenanceMode) {
+          return jsonResponse({ ok: false, success: false, error: 'MAINTENANCE_MODE', message: cfg.maintenanceMessage }, 503);
+        }
+
         const body = await request.json().catch(() => ({}));
         const { userId, amount: rawAmount, txid: rawTxid } = body;
-        const cleanId = String(userId || '').trim().replace(/^tg_/, '').replace(/_tg$/, '');
-
+        const cleanId = cleanUserIdStr(userId);
         if (!cleanId || cleanId === 'anonymous' || cleanId === 'undefined' || cleanId === 'null') {
-          return jsonResponse({
-            ok: false,
-            success: false,
-            error: 'INVALID_USER_ID',
-            message: 'Valid Telegram user ID is required.'
-          }, 400);
+          return jsonResponse({ ok: false, success: false, error: 'INVALID_USER_ID', message: 'Valid Telegram user ID is required.' }, 400);
         }
 
         const trimmedTxid = typeof rawTxid === 'string' ? rawTxid.trim().toLowerCase() : '';
         if (!/^0x[a-f0-9]{64}$/.test(trimmedTxid)) {
-          return jsonResponse({
-            ok: false,
-            success: false,
-            error: 'INVALID_TXID',
-            message: 'Invalid TXID. Must be a 66-character BNB Smart Chain transaction hash starting with 0x.'
-          }, 400);
+          return jsonResponse({ ok: false, success: false, error: 'INVALID_TXID', message: 'Invalid TXID. Must be a 66-character BNB Smart Chain transaction hash starting with 0x.' }, 400);
         }
 
         const parsedAmount = Number(rawAmount);
         if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-          return jsonResponse({
-            ok: false,
-            success: false,
-            error: 'INVALID_AMOUNT',
-            message: 'Please enter a valid USDT deposit amount.'
-          }, 400);
+          return jsonResponse({ ok: false, success: false, error: 'INVALID_AMOUNT', message: 'Please enter a valid USDT deposit amount.' }, 400);
         }
 
         const amount = roundUsd(parsedAmount);
         if (Math.abs(parsedAmount - amount) > 0.0001) {
-          return jsonResponse({
-            ok: false,
-            success: false,
-            error: 'INVALID_AMOUNT_PRECISION',
-            message: 'Deposit amount can have at most 2 decimal places.'
-          }, 400);
+          return jsonResponse({ ok: false, success: false, error: 'INVALID_AMOUNT_PRECISION', message: 'Deposit amount can have at most 2 decimal places.' }, 400);
         }
 
-        if (amount < MIN_DEPOSIT_AMOUNT) {
-          return jsonResponse({
-            ok: false,
-            success: false,
-            error: 'BELOW_MINIMUM_DEPOSIT',
-            message: `Minimum deposit amount is $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT.`
-          }, 400);
+        const minDeposit = cfg.minDeposit || MIN_DEPOSIT_AMOUNT;
+        if (amount < minDeposit) {
+          return jsonResponse({ ok: false, success: false, error: 'BELOW_MINIMUM_DEPOSIT', message: `Minimum deposit amount is $${minDeposit.toFixed(2)} USDT.` }, 400);
         }
 
         if (activeDepositTxLocks.has(trimmedTxid)) {
-          return jsonResponse({
-            ok: false,
-            success: false,
-            error: 'DEPOSIT_IN_PROGRESS',
-            message: 'This transaction is already being processed. Please wait.'
-          }, 429);
+          return jsonResponse({ ok: false, success: false, error: 'DEPOSIT_IN_PROGRESS', message: 'This transaction is already being processed. Please wait.' }, 429);
         }
 
         activeDepositTxLocks.add(trimmedTxid);
         try {
           const kv = getKV(env);
-          if (!kv) {
-            throw new Error('KV_NOT_BOUND: Cloudflare KV binding ZENIVORA_KV is unavailable.');
+          if (!kv) throw new Error('KV_NOT_BOUND');
+
+          const state = await getUserState(cleanId, env);
+          if (state.status === 'suspended') {
+            return jsonResponse({ ok: false, success: false, error: 'USER_SUSPENDED', message: 'Your account is suspended. Deposits are disabled.' }, 403);
           }
+
           const existingTxId = await kv.get(`zenivora:deposit:tx:${trimmedTxid}`);
           const allDeposits = await getGlobalDeposits(env);
           const existingGlobal = existingTxId
             ? (allDeposits.find(d => d.id === existingTxId) || { id: existingTxId, txid: trimmedTxid })
             : allDeposits.find(d => d.txid === trimmedTxid);
-
           if (existingGlobal) {
-            return jsonResponse({
-              ok: false,
-              success: false,
-              error: 'DUPLICATE_TXID',
-              message: 'This TXID has already been submitted.',
-              deposit: existingGlobal
-            }, 409);
+            return jsonResponse({ ok: false, success: false, error: 'DUPLICATE_TXID', message: 'This TXID has already been submitted.', deposit: existingGlobal }, 409);
           }
 
-          const state = await getUserState(cleanId, env);
           const now = Date.now();
           const rand = Math.random().toString(36).slice(2, 8).toUpperCase();
           const deposit = {
@@ -1555,7 +1826,7 @@ export default {
             userId: state.userId,
             amount,
             txid: trimmedTxid,
-            depositAddress: SHARED_DEPOSIT_ADDRESS,
+            depositAddress: cfg.depositAddress || SHARED_DEPOSIT_ADDRESS,
             network: 'BNB Smart Chain (BEP20)',
             token: 'USDT',
             status: 'Pending Review',
@@ -1573,27 +1844,17 @@ export default {
             adminNote: null
           };
 
-          state.deposits = [deposit, ...normalizeDeposits(state.deposits)];
-
-          try {
-            await saveUserState(cleanId, state, env);
-            await saveDepositRecord(deposit, env);
-          } catch (writeErr) {
-            console.error(`[CRITICAL KV WRITE FAILURE on deposit for ${cleanId}]:`, writeErr);
-            return jsonResponse({
-              ok: false,
-              success: false,
-              error: 'PERSISTENCE_FAILED',
-              message: 'Failed to save deposit request to persistent storage.'
-            }, 500);
-          }
+          state.deposits = [deposit, ...normalizeDeposits(state.deposits, cfg.depositAddress)];
+          await saveUserState(cleanId, state, env);
+          await saveDepositRecord(deposit, env);
 
           runInBackground(ctx, sendTelegramNotification({
             eventTitle: 'New Deposit Request Submitted',
             userId: state.userId,
             amount: deposit.amount,
             txid: deposit.txid,
-            status: deposit.status
+            status: deposit.status,
+            category: 'deposits'
           }, env));
 
           return jsonResponse({
@@ -1606,103 +1867,517 @@ export default {
             deposit,
             deposits: state.deposits
           }, 201);
-        } catch (err) {
-          console.error('[Deposit Request Error]:', err);
-          return jsonResponse({
-            ok: false,
-            success: false,
-            error: 'STORAGE_ERROR',
-            message: `Failed to submit deposit request: ${err.message}`
-          }, 500);
         } finally {
           activeDepositTxLocks.delete(trimmedTxid);
         }
       }
 
-      // 2j. GET /api/admin/deposits (secured via ADMIN_SECRET)
-      if (pathname === '/api/admin/deposits' && request.method === 'GET') {
-        const auth = verifyAdminRequest(request, env);
-        if (!auth.ok) {
-          return jsonResponse({
-            ok: false,
-            success: false,
-            error: auth.error,
-            message: auth.message
-          }, auth.status);
+      // 3. POST /api/tasks/verify
+      if (pathname === '/api/tasks/verify' && request.method === 'POST') {
+        const cfg = await getAppConfig(env);
+        if (cfg.maintenanceMode) {
+          return jsonResponse({ success: false, joined: false, error: 'MAINTENANCE_MODE', message: cfg.maintenanceMessage }, 503);
+        }
+        const body = await request.json().catch(() => ({}));
+        const { taskId, task_id, userId } = body;
+        const taskDef = await resolveTaskDefinition(taskId || (task_id ? String(task_id) : 'task_channel'), env);
+        if (!taskDef || !taskDef.enabled) {
+          return jsonResponse({ success: false, joined: false, error: 'INVALID_TASK', message: 'Task not found or disabled.' }, 400);
+        }
+        if (!userId || String(userId).trim() === '' || String(userId).trim() === 'anonymous') {
+          return jsonResponse({ success: false, joined: false, error: 'INVALID_USER_ID', message: 'Valid Telegram user ID is required.' }, 400);
         }
 
-        try {
-          await processMatureDeposits(env);
-          const statusFilter = (url.searchParams.get('status') || '').trim();
-          let list = await getGlobalDeposits(env);
-          if (statusFilter) {
-            if (!ALLOWED_DEPOSIT_STATUSES.includes(statusFilter)) {
-              return jsonResponse({
-                ok: false,
-                success: false,
-                error: 'INVALID_STATUS',
-                message: `Status must be one of: ${ALLOWED_DEPOSIT_STATUSES.join(', ')}.`
-              }, 400);
-            }
-            list = list.filter(d => d.status === statusFilter);
-          }
-          return jsonResponse({
-            ok: true,
-            success: true,
-            count: list.length,
-            depositAddress: SHARED_DEPOSIT_ADDRESS,
-            serverTime: Date.now(),
-            deposits: list
-          }, 200);
-        } catch (err) {
-          return jsonResponse({
-            ok: false,
-            success: false,
-            error: 'STORAGE_ERROR',
-            message: `Failed to load admin deposits: ${err.message}`
-          }, 500);
+        const state = await getUserState(userId, env);
+        if (state.status === 'suspended') {
+          return jsonResponse({ success: false, joined: false, error: 'USER_SUSPENDED', message: 'Your account is suspended.' }, 403);
         }
+
+        const targetKey = taskDef.id;
+        if (!state.tasks[targetKey]) state.tasks[targetKey] = { verified: false, claimed: false };
+
+        if (state.tasks[targetKey].verified || state.tasks[targetKey].claimed || (Array.isArray(state.claimedTasks) && state.claimedTasks.includes(targetKey))) {
+          return jsonResponse({
+            success: true,
+            joined: true,
+            ok: true,
+            verified: true,
+            claimed: Boolean(state.tasks[targetKey].claimed || state.claimedTasks?.includes(targetKey))
+          }, 200);
+        }
+
+        if (taskDef.verificationType === 'link_visit' || taskDef.verificationType === 'manual') {
+          state.tasks[targetKey].verified = true;
+          await saveUserState(userId, state, env);
+          return jsonResponse({ success: true, joined: true, ok: true, verified: true, claimed: Boolean(state.tasks[targetKey].claimed) }, 200);
+        }
+
+        const channel = taskDef.chatTarget || extractChatTargetFromUrl(taskDef.url);
+        const botToken = env?.TELEGRAM_BOT_TOKEN || env?.BOT_TOKEN;
+        const result = await verifyTelegramMembershipWithBot(channel, userId, botToken);
+
+        if (result.status === 'SUCCESS' && result.joined) {
+          state.tasks[targetKey].verified = true;
+          await saveUserState(userId, state, env);
+          return jsonResponse({ success: true, joined: true, ok: true, verified: true, claimed: Boolean(state.tasks[targetKey].claimed) }, 200);
+        }
+
+        if (result.status === 'NOT_JOINED') {
+          return jsonResponse({ success: false, joined: false, error: 'NOT_JOINED', message: result.message || 'Please join the Telegram channel first.' }, 403);
+        }
+        if (result.status === 'CONFIG_ERROR') {
+          return jsonResponse({ success: false, joined: false, status: 'CONFIG_ERROR', error: 'CONFIG_ERROR', message: result.message }, 503);
+        }
+        if (result.status === 'INVALID_USER') {
+          return jsonResponse({ success: false, joined: false, status: 'INVALID_USER', error: 'INVALID_USER', message: result.message }, 400);
+        }
+        return jsonResponse({
+          success: false,
+          joined: false,
+          status: result.status || 'TELEGRAM_ERROR',
+          error: result.error || 'TELEGRAM_ERROR',
+          message: result.message || 'Telegram verification failed',
+          details: result.details || 'Unable to verify membership at this time.'
+        }, 502);
       }
 
-      // 2k. POST /api/admin/deposits/approve (secured via ADMIN_SECRET + BSC On-Chain Verification)
-      if (pathname === '/api/admin/deposits/approve' && request.method === 'POST') {
-        const auth = verifyAdminRequest(request, env);
+      // 4. POST /api/tasks/claim
+      if (pathname === '/api/tasks/claim' && request.method === 'POST') {
+        const cfg = await getAppConfig(env);
+        if (cfg.maintenanceMode) {
+          return jsonResponse({ success: false, claimed: false, error: 'MAINTENANCE_MODE', message: cfg.maintenanceMessage }, 503);
+        }
+
+        const body = await request.json().catch(() => ({}));
+        const { taskId, task_id, userId } = body;
+        const taskDef = await resolveTaskDefinition(taskId || (task_id ? String(task_id) : 'task_channel'), env);
+        if (!taskDef || !taskDef.enabled) {
+          return jsonResponse({ success: false, claimed: false, error: 'INVALID_TASK', message: 'Task not found or disabled.' }, 400);
+        }
+        if (!userId || String(userId).trim() === '' || String(userId).trim() === 'anonymous') {
+          return jsonResponse({ success: false, claimed: false, error: 'INVALID_USER_ID', message: 'Valid Telegram user ID is required to claim rewards.' }, 400);
+        }
+
+        const state = await getUserState(userId, env);
+        if (state.status === 'suspended') {
+          return jsonResponse({ success: false, claimed: false, error: 'USER_SUSPENDED', message: 'Your account is suspended.' }, 403);
+        }
+
+        const targetKey = taskDef.id;
+        if (!state.tasks[targetKey]) state.tasks[targetKey] = { verified: false, claimed: false };
+
+        if (state.tasks[targetKey].claimed || (Array.isArray(state.claimedTasks) && state.claimedTasks.includes(targetKey))) {
+          return jsonResponse({
+            success: true,
+            claimed: true,
+            alreadyClaimed: true,
+            message: 'Task reward has already been claimed.',
+            newBalance: state.balance,
+            totalEarned: state.totalEarned,
+            tasks: state.tasks,
+            claimedTasks: state.claimedTasks
+          }, 200);
+        }
+
+        if (!state.tasks[targetKey].verified) {
+          if (taskDef.verificationType === 'telegram_channel' || taskDef.verificationType === 'telegram_group') {
+            const channel = taskDef.chatTarget || extractChatTargetFromUrl(taskDef.url);
+            const botToken = env?.TELEGRAM_BOT_TOKEN || env?.BOT_TOKEN;
+            const result = await verifyTelegramMembershipWithBot(channel, userId, botToken);
+            if (result.status !== 'SUCCESS' || !result.joined) {
+              return jsonResponse({ success: false, claimed: false, error: 'NOT_VERIFIED', message: 'Please verify Telegram channel membership before claiming reward.' }, 400);
+            }
+            state.tasks[targetKey].verified = true;
+          } else {
+            return jsonResponse({ success: false, claimed: false, error: 'NOT_VERIFIED', message: 'Please verify task completion before claiming reward.' }, 400);
+          }
+        }
+
+        const reward = roundUsd(taskDef.reward >= 0 ? taskDef.reward : 0.01);
+        state.tasks[targetKey].claimed = true;
+        state.tasks[targetKey].verified = true;
+        if (!state.claimedTasks.includes(targetKey)) state.claimedTasks.push(targetKey);
+        state.balance = roundUsd(state.balance + reward);
+        state.totalEarned = roundUsd((state.totalEarned || 0) + reward);
+        if (!Array.isArray(state.rewardHistory)) state.rewardHistory = [];
+        state.rewardHistory.push({ type: 'task', taskId: targetKey, amount: reward, claimedAt: Date.now() });
+
+        await saveUserState(userId, state, env);
+        return jsonResponse({
+          success: true,
+          claimed: true,
+          reward,
+          newBalance: state.balance,
+          totalEarned: state.totalEarned,
+          tasks: state.tasks,
+          claimedTasks: state.claimedTasks
+        }, 200);
+      }
+
+      // =====================================================
+      // ADMIN API ROUTES (All protected by verifyAdminRequest)
+      // =====================================================
+
+      if (pathname === '/api/admin/session' && request.method === 'GET') {
+        const auth = await verifyAdminRequest(request, env);
         if (!auth.ok) {
+          if (auth.error === 'FORBIDDEN_ADMIN') {
+            return authFailResponse(auth);
+          }
+          const configuredSecret = Boolean(String(env?.ADMIN_SECRET || '').trim());
+          const botTokenConfigured = Boolean(String(env?.TELEGRAM_BOT_TOKEN || env?.BOT_TOKEN || '').trim());
+          const telegramAdminConfigured = getConfiguredAdminIds(env).length > 0;
           return jsonResponse({
             ok: false,
             success: false,
+            authorized: false,
             error: auth.error,
-            message: auth.message
+            message: auth.message,
+            telegramInitProvided: Boolean(
+              request.headers.get('X-Telegram-Init-Data') || request.headers.get('x-telegram-init-data')
+            ),
+            secretAuthAvailable: configuredSecret,
+            telegramAuthAvailable: Boolean(botTokenConfigured && telegramAdminConfigured),
+            adminIdsConfigured: telegramAdminConfigured
           }, auth.status);
         }
+        return jsonResponse({
+          ok: true,
+          success: true,
+          authorized: true,
+          adminId: auth.adminId,
+          username: auth.username || null,
+          authMethod: auth.authMethod
+        }, 200);
+      }
+
+      if (pathname === '/api/admin/dashboard' && request.method === 'GET') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+
+        await processMatureDeposits(env);
+        const [users, deposits, withdrawals, auditLogs] = await Promise.all([
+          listAllUsersFromKV(env),
+          getGlobalDeposits(env),
+          getGlobalWithdrawals(env),
+          getAuditLogs(env)
+        ]);
+
+        const activeUsers = users.filter(u => u.status !== 'suspended').length;
+        const suspendedUsers = users.filter(u => u.status === 'suspended').length;
+        const pendingDeposits = deposits.filter(d => d.status === 'Pending Review');
+        const approvedDeposits = deposits.filter(d => d.status === 'Locked (120h)' || d.status === 'Completed');
+        const pendingWithdrawals = withdrawals.filter(w => w.status === 'Pending' || w.status === 'Approved');
+        const completedWithdrawals = withdrawals.filter(w => w.status === 'Paid');
+
+        return jsonResponse({
+          ok: true,
+          success: true,
+          stats: {
+            totalUsers: users.length,
+            activeUsers,
+            suspendedUsers,
+            pendingDepositsCount: pendingDeposits.length,
+            pendingDepositsAmount: roundUsd(pendingDeposits.reduce((s, d) => s + (Number(d.amount) || 0), 0)),
+            approvedDepositsCount: approvedDeposits.length,
+            approvedDepositsAmount: roundUsd(approvedDeposits.reduce((s, d) => s + (Number(d.verifiedAmount ?? d.amount) || 0), 0)),
+            pendingWithdrawalsCount: pendingWithdrawals.length,
+            pendingWithdrawalsAmount: roundUsd(pendingWithdrawals.reduce((s, w) => s + (Number(w.amount) || 0), 0)),
+            completedWithdrawalsCount: completedWithdrawals.length,
+            completedWithdrawalsAmount: roundUsd(completedWithdrawals.reduce((s, w) => s + (Number(w.amount) || 0), 0)),
+            totalMainBalance: roundUsd(users.reduce((s, u) => s + (Number(u.balance) || 0), 0)),
+            totalLockedBalance: roundUsd(users.reduce((s, u) => s + (Number(u.lockedBalance) || 0), 0)),
+            totalReservedBalance: roundUsd(users.reduce((s, u) => s + (Number(u.reservedBalance) || 0), 0)),
+            totalMiningEarnings: roundUsd(users.reduce((s, u) => s + (Number(u.miningEarnings) || 0), 0)),
+            totalReferralEarnings: roundUsd(users.reduce((s, u) => s + (Number(u.referralEarnings) || 0), 0))
+          },
+          recent: {
+            registrations: users.slice(0, 6).map(u => ({
+              userId: u.userId,
+              username: u.username,
+              firstName: u.firstName,
+              status: u.status,
+              balance: u.balance,
+              lockedBalance: u.lockedBalance,
+              createdAt: u.createdAt
+            })),
+            deposits: deposits.slice(0, 6),
+            withdrawals: withdrawals.slice(0, 6),
+            adminActions: auditLogs.slice(0, 8)
+          },
+          serverTime: Date.now()
+        }, 200);
+      }
+
+      if (pathname === '/api/admin/users' && request.method === 'GET') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+
+        await processMatureDeposits(env);
+        const search = String(url.searchParams.get('search') || '').trim().toLowerCase();
+        const statusFilter = String(url.searchParams.get('status') || '').trim().toLowerCase();
+        const page = Math.max(1, parseInt(url.searchParams.get('page'), 10) || 1);
+        const limit = Math.min(100, Math.max(5, parseInt(url.searchParams.get('limit'), 10) || 20));
+
+        let users = await listAllUsersFromKV(env);
+        if (statusFilter === 'active' || statusFilter === 'suspended') {
+          users = users.filter(u => u.status === statusFilter);
+        }
+        if (search) {
+          users = users.filter(u =>
+            u.userId.toLowerCase().includes(search) ||
+            (u.username && u.username.toLowerCase().includes(search)) ||
+            (u.firstName && u.firstName.toLowerCase().includes(search))
+          );
+        }
+
+        const total = users.length;
+        const totalPages = Math.max(1, Math.ceil(total / limit));
+        const safePage = Math.min(page, totalPages);
+        const offset = (safePage - 1) * limit;
+        const paged = users.slice(offset, offset + limit).map(u => ({
+          userId: u.userId,
+          username: u.username,
+          firstName: u.firstName,
+          status: u.status,
+          miningDisabled: u.miningDisabled,
+          balance: u.balance,
+          lockedBalance: u.lockedBalance,
+          reservedBalance: u.reservedBalance,
+          totalEarned: u.totalEarned,
+          miningEarnings: u.miningEarnings,
+          referralEarnings: u.referralEarnings,
+          totalReferrals: u.totalReferrals,
+          wallet: u.wallet,
+          depositCount: u.deposits.length,
+          withdrawalCount: u.withdrawals.length,
+          createdAt: u.createdAt
+        }));
+
+        return jsonResponse({ ok: true, success: true, total, page: safePage, limit, totalPages, users: paged }, 200);
+      }
+
+      if (pathname.startsWith('/api/admin/users/') && request.method === 'GET' && !['status', 'balance'].includes(pathname.slice('/api/admin/users/'.length))) {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+
+        const cleanId = cleanUserIdStr(pathname.slice('/api/admin/users/'.length));
+        const kv = getKV(env);
+        const exists = await kv.get(getCanonicalUserKey(cleanId));
+        if (!exists) {
+          return jsonResponse({ ok: false, success: false, error: 'USER_NOT_FOUND', message: 'User not found.' }, 404);
+        }
+        const state = await getUserState(cleanId, env);
+        await unlockMatureDepositsForUser(state, env);
+        return jsonResponse({ ok: true, success: true, user: state }, 200);
+      }
+
+      if (pathname === '/api/admin/users/status' && request.method === 'POST') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+
+        const body = await request.json().catch(() => ({}));
+        const cleanId = cleanUserIdStr(body.userId);
+        if (!cleanId) {
+          return jsonResponse({ ok: false, success: false, error: 'INVALID_USER_ID', message: 'userId is required.' }, 400);
+        }
+        const state = await getUserState(cleanId, env);
+        const previous = { status: state.status, miningDisabled: state.miningDisabled };
+
+        if (body.status !== undefined) {
+          if (body.status !== 'active' && body.status !== 'suspended') {
+            return jsonResponse({ ok: false, success: false, error: 'INVALID_STATUS', message: 'Status must be active or suspended.' }, 400);
+          }
+          state.status = body.status;
+        }
+        if (body.miningDisabled !== undefined) {
+          state.miningDisabled = Boolean(body.miningDisabled);
+        }
+
+        await saveUserState(cleanId, state, env);
+        await appendAuditLog({
+          adminId: auth.adminId,
+          authMethod: auth.authMethod,
+          action: body.status !== undefined ? 'USER_STATUS_UPDATE' : 'USER_MINING_TOGGLE',
+          target: `user:${cleanId}`,
+          previousValue: previous,
+          newValue: { status: state.status, miningDisabled: state.miningDisabled },
+          reason: body.reason || (body.status === 'suspended' ? 'Suspended by admin' : 'Updated by admin')
+        }, env);
+
+        return jsonResponse({ ok: true, success: true, user: state }, 200);
+      }
+
+      if (pathname === '/api/admin/users/balance' && request.method === 'POST') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+
+        const body = await request.json().catch(() => ({}));
+        const { userId, balanceType, operation, amount: rawAmount, reason, idempotencyKey } = body;
+        const cleanId = cleanUserIdStr(userId);
+        if (!cleanId) {
+          return jsonResponse({ ok: false, success: false, error: 'INVALID_USER_ID', message: 'userId is required.' }, 400);
+        }
+        if (balanceType !== 'main' && balanceType !== 'locked') {
+          return jsonResponse({ ok: false, success: false, error: 'INVALID_BALANCE_TYPE', message: 'balanceType must be main or locked.' }, 400);
+        }
+        if (operation !== 'credit' && operation !== 'debit') {
+          return jsonResponse({ ok: false, success: false, error: 'INVALID_OPERATION', message: 'operation must be credit or debit.' }, 400);
+        }
+        const cleanReason = String(reason || '').trim();
+        if (cleanReason.length < 3) {
+          return jsonResponse({ ok: false, success: false, error: 'REASON_REQUIRED', message: 'A clear adjustment reason (min 3 characters) is required.' }, 400);
+        }
+        const parsedAmount = Number(rawAmount);
+        if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+          return jsonResponse({ ok: false, success: false, error: 'INVALID_AMOUNT', message: 'Amount must be a positive number.' }, 400);
+        }
+        const amount = roundUsd(parsedAmount);
+        if (Math.abs(parsedAmount - amount) > 0.0001 || amount <= 0) {
+          return jsonResponse({ ok: false, success: false, error: 'INVALID_AMOUNT_PRECISION', message: 'Amount can have at most 2 decimal places.' }, 400);
+        }
+
+        const kv = getKV(env);
+        const cleanIdem = idempotencyKey ? String(idempotencyKey).trim().slice(0, 80) : '';
+        if (cleanIdem) {
+          const existingRaw = await kv.get(`zenivora:admin:adj:${cleanIdem}`);
+          if (existingRaw) {
+            const existing = typeof existingRaw === 'string' ? JSON.parse(existingRaw) : existingRaw;
+            const currentState = await getUserState(cleanId, env);
+            return jsonResponse({ ok: true, success: true, duplicate: true, adjustment: existing, user: currentState }, 200);
+          }
+        }
+
+        const state = await getUserState(cleanId, env);
+        const field = balanceType === 'locked' ? 'lockedBalance' : 'balance';
+        const previousBalance = roundUsd(state[field] || 0);
+        const delta = operation === 'credit' ? amount : -amount;
+        const newBalance = roundUsd(previousBalance + delta);
+        if (newBalance < 0) {
+          return jsonResponse({
+            ok: false,
+            success: false,
+            error: 'NEGATIVE_BALANCE_FORBIDDEN',
+            message: `Cannot deduct $${amount.toFixed(2)}: user only has $${previousBalance.toFixed(2)} in ${balanceType === 'locked' ? 'Locked Balance' : 'Main Balance'}.`
+          }, 400);
+        }
+
+        state[field] = newBalance;
+        const adjRecord = {
+          id: `ADJ-${Date.now()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
+          idempotencyKey: cleanIdem || null,
+          balanceType,
+          operation,
+          amount,
+          previousBalance,
+          newBalance,
+          reason: cleanReason,
+          adminId: auth.adminId,
+          createdAt: Date.now()
+        };
+        if (!Array.isArray(state.balanceAdjustments)) state.balanceAdjustments = [];
+        state.balanceAdjustments.unshift(adjRecord);
+
+        await saveUserState(cleanId, state, env);
+        if (cleanIdem) {
+          await kv.put(`zenivora:admin:adj:${cleanIdem}`, JSON.stringify(adjRecord));
+        }
+
+        await appendAuditLog({
+          adminId: auth.adminId,
+          authMethod: auth.authMethod,
+          action: balanceType === 'locked' ? 'ADMIN_LOCKED_BALANCE_ADJUST' : 'ADMIN_MAIN_BALANCE_ADJUST',
+          target: `user:${cleanId}`,
+          previousValue: { [field]: previousBalance },
+          newValue: { [field]: newBalance, operation, amount },
+          reason: cleanReason
+        }, env);
+
+        runInBackground(ctx, sendTelegramNotification({
+          eventTitle: `Admin Balance Adjustment (${balanceType === 'locked' ? 'Locked' : 'Main'})`,
+          userId: cleanId,
+          amount,
+          status: `${operation.toUpperCase()} ($${previousBalance.toFixed(2)} → $${newBalance.toFixed(2)})`,
+          note: cleanReason,
+          category: 'admin'
+        }, env));
+
+        return jsonResponse({ ok: true, success: true, adjustment: adjRecord, user: state }, 200);
+      }
+
+      if (pathname === '/api/admin/deposits' && request.method === 'GET') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+
+        await processMatureDeposits(env);
+        const cfg = await getAppConfig(env);
+        const statusFilter = (url.searchParams.get('status') || '').trim();
+        const search = (url.searchParams.get('search') || '').trim().toLowerCase();
+        const page = Math.max(1, parseInt(url.searchParams.get('page'), 10) || 1);
+        const limit = Math.min(100, Math.max(5, parseInt(url.searchParams.get('limit'), 10) || 50));
+
+        const all = await getGlobalDeposits(env);
+        const statusCounts = {
+          total: all.length,
+          pendingReview: all.filter(d => d.status === 'Pending Review').length,
+          locked: all.filter(d => d.status === 'Locked (120h)').length,
+          completed: all.filter(d => d.status === 'Completed').length,
+          rejected: all.filter(d => d.status === 'Rejected').length
+        };
+
+        let list = all;
+        if (statusFilter) {
+          if (!ALLOWED_DEPOSIT_STATUSES.includes(statusFilter)) {
+            return jsonResponse({ ok: false, success: false, error: 'INVALID_STATUS', message: `Status must be one of: ${ALLOWED_DEPOSIT_STATUSES.join(', ')}.` }, 400);
+          }
+          list = list.filter(d => d.status === statusFilter);
+        }
+        if (search) {
+          list = list.filter(d =>
+            String(d.userId || '').toLowerCase().includes(search) ||
+            String(d.txid || '').toLowerCase().includes(search) ||
+            String(d.id || '').toLowerCase().includes(search)
+          );
+        }
+
+        const total = list.length;
+        const totalPages = Math.max(1, Math.ceil(total / limit));
+        const safePage = Math.min(page, totalPages);
+        const paged = list.slice((safePage - 1) * limit, safePage * limit);
+
+        return jsonResponse({
+          ok: true,
+          success: true,
+          count: total,
+          page: safePage,
+          limit,
+          totalPages,
+          statusCounts,
+          depositAddress: cfg.depositAddress,
+          serverTime: Date.now(),
+          deposits: paged
+        }, 200);
+      }
+
+      if (pathname === '/api/admin/deposits/approve' && request.method === 'POST') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
 
         const body = await request.json().catch(() => ({}));
         const { depositId, adminNote } = body;
         const cleanDepositId = String(depositId || '').trim();
         if (!cleanDepositId) {
-          return jsonResponse({
-            ok: false,
-            success: false,
-            error: 'MISSING_DEPOSIT_ID',
-            message: 'depositId is required.'
-          }, 400);
+          return jsonResponse({ ok: false, success: false, error: 'MISSING_DEPOSIT_ID', message: 'depositId is required.' }, 400);
         }
 
         if (activeAdminDepositLocks.has(cleanDepositId)) {
-          return jsonResponse({
-            ok: false,
-            success: false,
-            error: 'APPROVAL_IN_PROGRESS',
-            message: 'This deposit is currently being processed.'
-          }, 429);
+          return jsonResponse({ ok: false, success: false, error: 'APPROVAL_IN_PROGRESS', message: 'This deposit is currently being processed.' }, 429);
         }
 
         activeAdminDepositLocks.add(cleanDepositId);
         try {
           const kv = getKV(env);
-          if (!kv) {
-            throw new Error('KV_NOT_BOUND: Cloudflare KV binding ZENIVORA_KV is unavailable.');
-          }
+          if (!kv) throw new Error('KV_NOT_BOUND');
 
           let record = null;
           const directRaw = await kv.get(`zenivora:deposit:${cleanDepositId}`);
@@ -1712,48 +2387,25 @@ export default {
             const allDeposits = await getGlobalDeposits(env);
             record = allDeposits.find(d => d.id === cleanDepositId) || null;
           }
-
           if (!record) {
-            return jsonResponse({
-              ok: false,
-              success: false,
-              error: 'DEPOSIT_NOT_FOUND',
-              message: 'Deposit request not found.'
-            }, 404);
+            return jsonResponse({ ok: false, success: false, error: 'DEPOSIT_NOT_FOUND', message: 'Deposit request not found.' }, 404);
           }
-
           if (record.status !== 'Pending Review' || record.credited) {
-            return jsonResponse({
-              ok: false,
-              success: false,
-              error: 'ALREADY_PROCESSED',
-              message: `Deposit is already in status ${record.status}.`
-            }, 400);
+            return jsonResponse({ ok: false, success: false, error: 'ALREADY_PROCESSED', message: `Deposit is already in status ${record.status}.` }, 400);
           }
 
           const creditGuardKey = `zenivora:deposit:credited:${record.txid.toLowerCase()}`;
-          const alreadyCredited = await kv.get(creditGuardKey);
-          if (alreadyCredited) {
-            return jsonResponse({
-              ok: false,
-              success: false,
-              error: 'TXID_ALREADY_CREDITED',
-              message: 'This TXID has already been credited.'
-            }, 409);
+          if (await kv.get(creditGuardKey)) {
+            return jsonResponse({ ok: false, success: false, error: 'TXID_ALREADY_CREDITED', message: 'This TXID has already been credited.' }, 409);
           }
 
-          // Verify transaction directly on BNB Smart Chain before crediting
-          const chainCheck = await verifyBscUsdtDepositOnChain(record.txid, record.amount, env);
+          const chainCheck = await verifyBscUsdtDepositOnChain(record.txid, record.amount, env, record.depositAddress || SHARED_DEPOSIT_ADDRESS);
           if (!chainCheck.ok) {
-            return jsonResponse({
-              ok: false,
-              success: false,
-              error: chainCheck.error,
-              message: chainCheck.message
-            }, chainCheck.status || 400);
+            return jsonResponse({ ok: false, success: false, error: chainCheck.error, message: chainCheck.message }, chainCheck.status || 400);
           }
 
           const state = await getUserState(record.userId, env);
+          const prevLocked = roundUsd(state.lockedBalance || 0);
           const now = Date.now();
           const unlockAt = now + DEPOSIT_LOCK_MS;
           const updatedRecord = {
@@ -1771,22 +2423,24 @@ export default {
             adminNote: adminNote !== undefined && adminNote !== null ? String(adminNote).trim() : (record.adminNote || null)
           };
 
-          state.lockedBalance = roundUsd((state.lockedBalance || 0) + chainCheck.verifiedAmount);
+          state.lockedBalance = roundUsd(prevLocked + chainCheck.verifiedAmount);
           const idx = state.deposits.findIndex(d => d.id === cleanDepositId);
-          if (idx >= 0) {
-            state.deposits[idx] = updatedRecord;
-          } else {
-            state.deposits.unshift(updatedRecord);
-          }
+          if (idx >= 0) state.deposits[idx] = updatedRecord;
+          else state.deposits.unshift(updatedRecord);
 
-          await kv.put(creditGuardKey, JSON.stringify({
-            depositId: cleanDepositId,
-            userId: record.userId,
-            amount: chainCheck.verifiedAmount,
-            creditedAt: now
-          }));
+          await kv.put(creditGuardKey, JSON.stringify({ depositId: cleanDepositId, userId: record.userId, amount: chainCheck.verifiedAmount, creditedAt: now }));
           await saveUserState(record.userId, state, env);
           await saveDepositRecord(updatedRecord, env);
+
+          await appendAuditLog({
+            adminId: auth.adminId,
+            authMethod: auth.authMethod,
+            action: 'DEPOSIT_APPROVE',
+            target: `deposit:${cleanDepositId} (user:${record.userId})`,
+            previousValue: { status: record.status, lockedBalance: prevLocked },
+            newValue: { status: updatedRecord.status, lockedBalance: state.lockedBalance, amount: chainCheck.verifiedAmount },
+            reason: updatedRecord.adminNote || 'BSC on-chain verified and approved'
+          }, env);
 
           runInBackground(ctx, sendTelegramNotification({
             eventTitle: 'Deposit Approved (Locked 120h)',
@@ -1794,68 +2448,39 @@ export default {
             amount: updatedRecord.amount,
             txid: updatedRecord.txid,
             status: updatedRecord.status,
-            note: updatedRecord.adminNote
+            note: updatedRecord.adminNote,
+            category: 'deposits'
           }, env));
 
-          return jsonResponse({
-            ok: true,
-            success: true,
-            deposit: updatedRecord,
-            userBalance: state.balance,
-            userLockedBalance: state.lockedBalance
-          }, 200);
-        } catch (err) {
-          console.error('[Admin Deposit Approve Error]:', err);
-          return jsonResponse({
-            ok: false,
-            success: false,
-            error: 'STORAGE_ERROR',
-            message: `Failed to approve deposit: ${err.message}`
-          }, 500);
+          return jsonResponse({ ok: true, success: true, deposit: updatedRecord, userBalance: state.balance, userLockedBalance: state.lockedBalance }, 200);
         } finally {
           activeAdminDepositLocks.delete(cleanDepositId);
         }
       }
 
-      // 2l. POST /api/admin/deposits/reject (secured via ADMIN_SECRET)
       if (pathname === '/api/admin/deposits/reject' && request.method === 'POST') {
-        const auth = verifyAdminRequest(request, env);
-        if (!auth.ok) {
-          return jsonResponse({
-            ok: false,
-            success: false,
-            error: auth.error,
-            message: auth.message
-          }, auth.status);
-        }
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
 
         const body = await request.json().catch(() => ({}));
-        const { depositId, adminNote } = body;
+        const { depositId, adminNote, reason } = body;
         const cleanDepositId = String(depositId || '').trim();
         if (!cleanDepositId) {
-          return jsonResponse({
-            ok: false,
-            success: false,
-            error: 'MISSING_DEPOSIT_ID',
-            message: 'depositId is required.'
-          }, 400);
+          return jsonResponse({ ok: false, success: false, error: 'MISSING_DEPOSIT_ID', message: 'depositId is required.' }, 400);
+        }
+        const rejectionReason = String(reason !== undefined ? reason : (adminNote || '')).trim();
+        if (rejectionReason.length < 3) {
+          return jsonResponse({ ok: false, success: false, error: 'REASON_REQUIRED', message: 'Rejection reason (minimum 3 characters) is required.' }, 400);
         }
 
         if (activeAdminDepositLocks.has(cleanDepositId)) {
-          return jsonResponse({
-            ok: false,
-            success: false,
-            error: 'REJECT_IN_PROGRESS',
-            message: 'This deposit is currently being processed.'
-          }, 429);
+          return jsonResponse({ ok: false, success: false, error: 'REJECT_IN_PROGRESS', message: 'This deposit is currently being processed.' }, 429);
         }
 
         activeAdminDepositLocks.add(cleanDepositId);
         try {
           const kv = getKV(env);
-          if (!kv) {
-            throw new Error('KV_NOT_BOUND: Cloudflare KV binding ZENIVORA_KV is unavailable.');
-          }
+          if (!kv) throw new Error('KV_NOT_BOUND');
 
           let record = null;
           const directRaw = await kv.get(`zenivora:deposit:${cleanDepositId}`);
@@ -1865,23 +2490,11 @@ export default {
             const allDeposits = await getGlobalDeposits(env);
             record = allDeposits.find(d => d.id === cleanDepositId) || null;
           }
-
           if (!record) {
-            return jsonResponse({
-              ok: false,
-              success: false,
-              error: 'DEPOSIT_NOT_FOUND',
-              message: 'Deposit request not found.'
-            }, 404);
+            return jsonResponse({ ok: false, success: false, error: 'DEPOSIT_NOT_FOUND', message: 'Deposit request not found.' }, 404);
           }
-
           if (record.status !== 'Pending Review' || record.credited) {
-            return jsonResponse({
-              ok: false,
-              success: false,
-              error: 'ALREADY_PROCESSED',
-              message: `Deposit is already in status ${record.status}.`
-            }, 400);
+            return jsonResponse({ ok: false, success: false, error: 'ALREADY_PROCESSED', message: `Deposit is already in status ${record.status}.` }, 400);
           }
 
           const state = await getUserState(record.userId, env);
@@ -1890,18 +2503,25 @@ export default {
             ...record,
             status: 'Rejected',
             updatedAt: now,
-            adminNote: adminNote !== undefined && adminNote !== null ? String(adminNote).trim() : (record.adminNote || null)
+            adminNote: rejectionReason
           };
 
           const idx = state.deposits.findIndex(d => d.id === cleanDepositId);
-          if (idx >= 0) {
-            state.deposits[idx] = updatedRecord;
-          } else {
-            state.deposits.unshift(updatedRecord);
-          }
+          if (idx >= 0) state.deposits[idx] = updatedRecord;
+          else state.deposits.unshift(updatedRecord);
 
           await saveUserState(record.userId, state, env);
           await saveDepositRecord(updatedRecord, env);
+
+          await appendAuditLog({
+            adminId: auth.adminId,
+            authMethod: auth.authMethod,
+            action: 'DEPOSIT_REJECT',
+            target: `deposit:${cleanDepositId} (user:${record.userId})`,
+            previousValue: { status: record.status },
+            newValue: { status: 'Rejected' },
+            reason: rejectionReason
+          }, env);
 
           runInBackground(ctx, sendTelegramNotification({
             eventTitle: 'Deposit Rejected',
@@ -1909,269 +2529,656 @@ export default {
             amount: updatedRecord.amount,
             txid: updatedRecord.txid,
             status: updatedRecord.status,
-            note: updatedRecord.adminNote
+            note: rejectionReason,
+            category: 'deposits'
           }, env));
 
-          return jsonResponse({
-            ok: true,
-            success: true,
-            deposit: updatedRecord,
-            userBalance: state.balance,
-            userLockedBalance: state.lockedBalance || 0.00
-          }, 200);
-        } catch (err) {
-          console.error('[Admin Deposit Reject Error]:', err);
-          return jsonResponse({
-            ok: false,
-            success: false,
-            error: 'STORAGE_ERROR',
-            message: `Failed to reject deposit: ${err.message}`
-          }, 500);
+          return jsonResponse({ ok: true, success: true, deposit: updatedRecord, userBalance: state.balance, userLockedBalance: state.lockedBalance || 0.00 }, 200);
         } finally {
           activeAdminDepositLocks.delete(cleanDepositId);
         }
       }
 
-      // 3. POST /api/tasks/verify
-      if (pathname === '/api/tasks/verify' && request.method === 'POST') {
-        const body = await request.json().catch(() => ({}));
-        const { taskId, task_id, userId } = body;
-        const key = taskId || (task_id ? String(task_id) : 'task_channel');
+      if (pathname === '/api/admin/withdrawals' && request.method === 'GET') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
 
-        const taskMap = {
-          '1': 'task_channel',
-          '2': 'task_group',
-          'task_channel': 'task_channel',
-          'task_group': 'task_group'
+        const statusFilter = (url.searchParams.get('status') || '').trim();
+        const search = (url.searchParams.get('search') || '').trim().toLowerCase();
+        const page = Math.max(1, parseInt(url.searchParams.get('page'), 10) || 1);
+        const limit = Math.min(100, Math.max(5, parseInt(url.searchParams.get('limit'), 10) || 50));
+
+        const all = await getGlobalWithdrawals(env);
+        const statusCounts = {
+          total: all.length,
+          pending: all.filter(w => w.status === 'Pending').length,
+          approved: all.filter(w => w.status === 'Approved').length,
+          paid: all.filter(w => w.status === 'Paid').length,
+          rejected: all.filter(w => w.status === 'Rejected').length
         };
-        const targetKey = taskMap[key];
-        if (!targetKey) {
-          return jsonResponse({
-            success: false,
-            joined: false,
-            error: 'INVALID_TASK',
-            message: 'Invalid task identifier.'
-          }, 400);
-        }
 
-        if (!userId || String(userId).trim() === '' || String(userId).trim() === 'anonymous') {
-          return jsonResponse({
-            success: false,
-            joined: false,
-            error: 'INVALID_USER_ID',
-            message: 'Valid Telegram user ID is required.'
-          }, 400);
-        }
-
-        let state;
-        try {
-          state = await getUserState(userId, env);
-        } catch (err) {
-          return jsonResponse({
-            success: false,
-            joined: false,
-            error: 'STORAGE_ERROR',
-            message: `Failed to load user state: ${err.message}`
-          }, 500);
-        }
-
-        // If already verified or claimed, return success immediately
-        if (state.tasks[targetKey].verified || state.tasks[targetKey].claimed || (Array.isArray(state.claimedTasks) && state.claimedTasks.includes(targetKey))) {
-          return jsonResponse({
-            success: true,
-            joined: true,
-            ok: true,
-            verified: true,
-            claimed: Boolean(state.tasks[targetKey].claimed || state.claimedTasks?.includes(targetKey))
-          }, 200);
-        }
-
-        const channel = TASK_CHANNELS[targetKey];
-        const botToken = env?.TELEGRAM_BOT_TOKEN || env?.BOT_TOKEN;
-        const result = await verifyTelegramMembershipWithBot(channel, userId, botToken);
-
-        if (result.status === 'SUCCESS' && result.joined) {
-          state.tasks[targetKey].verified = true;
-          try {
-            await saveUserState(userId, state, env);
-          } catch (writeErr) {
-            console.error('[Verify write error]:', writeErr);
+        let list = all;
+        if (statusFilter) {
+          if (!ALLOWED_WITHDRAWAL_STATUSES.includes(statusFilter)) {
+            return jsonResponse({ ok: false, success: false, error: 'INVALID_STATUS', message: `Status must be one of: ${ALLOWED_WITHDRAWAL_STATUSES.join(', ')}.` }, 400);
           }
-          return jsonResponse({
-            success: true,
-            joined: true,
-            ok: true,
-            verified: true,
-            claimed: Boolean(state.tasks[targetKey].claimed)
-          }, 200);
+          list = list.filter(w => w.status === statusFilter);
+        }
+        if (search) {
+          list = list.filter(w =>
+            String(w.userId || '').toLowerCase().includes(search) ||
+            String(w.wallet || '').toLowerCase().includes(search) ||
+            String(w.id || '').toLowerCase().includes(search) ||
+            String(w.txHash || '').toLowerCase().includes(search)
+          );
         }
 
-        if (result.status === 'NOT_JOINED') {
-          return jsonResponse({
-            success: false,
-            joined: false,
-            error: 'NOT_JOINED',
-            message: result.message || 'Please join the Telegram channel first.'
-          }, 403);
-        }
+        const total = list.length;
+        const totalPages = Math.max(1, Math.ceil(total / limit));
+        const safePage = Math.min(page, totalPages);
+        const paged = list.slice((safePage - 1) * limit, safePage * limit);
 
-        if (result.status === 'CONFIG_ERROR') {
-          return jsonResponse({
-            success: false,
-            joined: false,
-            status: 'CONFIG_ERROR',
-            error: 'CONFIG_ERROR',
-            message: result.message
-          }, 503);
-        }
-
-        if (result.status === 'INVALID_USER') {
-          return jsonResponse({
-            success: false,
-            joined: false,
-            status: 'INVALID_USER',
-            error: 'INVALID_USER',
-            message: result.message
-          }, 400);
-        }
-
-        // TELEGRAM_ERROR / other failure
-        return jsonResponse({
-          success: false,
-          joined: false,
-          status: result.status || 'TELEGRAM_ERROR',
-          error: result.error || 'TELEGRAM_ERROR',
-          message: result.message || 'Telegram verification failed',
-          details: result.details || 'Unable to verify membership at this time.'
-        }, 502);
+        return jsonResponse({ ok: true, success: true, count: total, page: safePage, limit, totalPages, statusCounts, withdrawals: paged }, 200);
       }
 
-      // 4. POST /api/tasks/claim
-      if (pathname === '/api/tasks/claim' && request.method === 'POST') {
+      if (pathname === '/api/admin/withdrawals/status' && request.method === 'POST') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+
         const body = await request.json().catch(() => ({}));
-        const { taskId, task_id, userId } = body;
-        const key = taskId || (task_id ? String(task_id) : 'task_channel');
+        const { withdrawalId, status: nextStatus, txHash, adminNote, reason } = body;
+        const cleanWithdrawalId = String(withdrawalId || '').trim();
+        if (!cleanWithdrawalId) {
+          return jsonResponse({ ok: false, success: false, error: 'MISSING_WITHDRAWAL_ID', message: 'withdrawalId is required.' }, 400);
+        }
+        if (!ALLOWED_WITHDRAWAL_STATUSES.includes(nextStatus)) {
+          return jsonResponse({ ok: false, success: false, error: 'INVALID_STATUS', message: `Status must be one of: ${ALLOWED_WITHDRAWAL_STATUSES.join(', ')}.` }, 400);
+        }
+        const noteStr = String(reason !== undefined ? reason : (adminNote || '')).trim();
+        if (nextStatus === 'Rejected' && noteStr.length < 3) {
+          return jsonResponse({ ok: false, success: false, error: 'REASON_REQUIRED', message: 'Rejection reason (minimum 3 characters) is required.' }, 400);
+        }
+        const cleanTxHash = txHash !== undefined && txHash !== null ? String(txHash).trim() : '';
+        if (cleanTxHash && !/^0x[a-fA-F0-9]{64}$/.test(cleanTxHash)) {
+          return jsonResponse({ ok: false, success: false, error: 'INVALID_TXHASH', message: 'Invalid transaction hash. Must start with 0x and be 66 hex characters.' }, 400);
+        }
 
-        const taskMap = {
-          '1': 'task_channel',
-          '2': 'task_group',
-          'task_channel': 'task_channel',
-          'task_group': 'task_group'
+        const kv = getKV(env);
+        let record = null;
+        const directRaw = await kv.get(`zenivora:withdrawal:${cleanWithdrawalId}`);
+        if (directRaw) record = typeof directRaw === 'string' ? JSON.parse(directRaw) : directRaw;
+        else record = (await getGlobalWithdrawals(env)).find(w => w.id === cleanWithdrawalId) || null;
+
+        if (!record) {
+          return jsonResponse({ ok: false, success: false, error: 'WITHDRAWAL_NOT_FOUND', message: 'Withdrawal request not found.' }, 404);
+        }
+        const allowedNext = WITHDRAWAL_TRANSITIONS[record.status] || [];
+        if (!allowedNext.includes(nextStatus)) {
+          return jsonResponse({ ok: false, success: false, error: 'INVALID_STATUS_TRANSITION', message: `Cannot change withdrawal status from ${record.status} to ${nextStatus}.` }, 400);
+        }
+
+        const state = await getUserState(record.userId, env);
+        const prevBal = state.balance;
+        const prevRes = state.reservedBalance;
+        const now = Date.now();
+        const updatedRecord = {
+          ...record,
+          status: nextStatus,
+          txHash: cleanTxHash || (record.txHash || null),
+          adminNote: noteStr || (record.adminNote || null),
+          updatedAt: now,
+          paidAt: nextStatus === 'Paid' ? now : (record.paidAt || null)
         };
-        const targetKey = taskMap[key];
-        if (!targetKey) {
-          return jsonResponse({
-            success: false,
-            claimed: false,
-            error: 'INVALID_TASK',
-            message: 'Invalid task identifier.'
-          }, 400);
-        }
 
-        if (!userId || String(userId).trim() === '' || String(userId).trim() === 'anonymous') {
-          return jsonResponse({
-            success: false,
-            claimed: false,
-            error: 'INVALID_USER_ID',
-            message: 'Valid Telegram user ID is required to claim rewards.'
-          }, 400);
-        }
-
-        let state;
-        try {
-          state = await getUserState(userId, env);
-        } catch (err) {
-          console.error('[Claim getUserState error]:', err);
-          return jsonResponse({
-            success: false,
-            claimed: false,
-            error: 'STORAGE_ERROR',
-            message: `Could not retrieve user state: ${err.message}`
-          }, 500);
-        }
-
-        // Strict duplicate claim protection: NEVER allow double claim
-        if (state.tasks[targetKey].claimed || (Array.isArray(state.claimedTasks) && state.claimedTasks.includes(targetKey))) {
-          return jsonResponse({
-            success: true,
-            claimed: true,
-            alreadyClaimed: true,
-            message: 'Task reward has already been claimed.',
-            newBalance: state.balance,
-            totalEarned: state.totalEarned,
-            tasks: state.tasks,
-            claimedTasks: state.claimedTasks
-          }, 200);
-        }
-
-        // Require membership verification before claim
-        if (!state.tasks[targetKey].verified) {
-          const channel = TASK_CHANNELS[targetKey];
-          const botToken = env?.TELEGRAM_BOT_TOKEN || env?.BOT_TOKEN;
-          const result = await verifyTelegramMembershipWithBot(channel, userId, botToken);
-          if (result.status !== 'SUCCESS' || !result.joined) {
-            return jsonResponse({
-              success: false,
-              claimed: false,
-              error: 'NOT_VERIFIED',
-              message: 'Please verify Telegram channel membership before claiming reward.'
-            }, 400);
+        if (nextStatus === 'Rejected') {
+          if (!updatedRecord.refunded) {
+            state.balance = roundUsd(state.balance + roundUsd(updatedRecord.amount));
+            state.reservedBalance = roundUsd(Math.max(0, (state.reservedBalance || 0) - roundUsd(updatedRecord.amount)));
+            updatedRecord.refunded = true;
           }
-          state.tasks[targetKey].verified = true;
+        } else if (nextStatus === 'Paid') {
+          state.reservedBalance = roundUsd(Math.max(0, (state.reservedBalance || 0) - roundUsd(updatedRecord.amount)));
         }
 
-        // Atomically prepare reward update
-        state.tasks[targetKey].claimed = true;
-        state.tasks[targetKey].verified = true;
-        if (!state.claimedTasks.includes(targetKey)) {
-          state.claimedTasks.push(targetKey);
-        }
-        state.balance = parseFloat((state.balance + 0.01).toFixed(2));
-        state.totalEarned = parseFloat(((state.totalEarned || 0) + 0.01).toFixed(2));
-        if (!Array.isArray(state.rewardHistory)) state.rewardHistory = [];
-        state.rewardHistory.push({
-          taskId: targetKey,
-          amount: 0.01,
-          claimedAt: Date.now()
-        });
+        const userIdx = state.withdrawals.findIndex(w => w.id === cleanWithdrawalId);
+        if (userIdx >= 0) state.withdrawals[userIdx] = updatedRecord;
+        else state.withdrawals.unshift(updatedRecord);
 
-        // The response MUST ONLY say credited after persistent write succeeds!
-        try {
-          await saveUserState(userId, state, env);
-        } catch (writeErr) {
-          console.error(`[CRITICAL KV WRITE FAILURE on claim for ${userId}]:`, writeErr);
-          return jsonResponse({
-            success: false,
-            claimed: false,
-            error: 'PERSISTENCE_FAILED',
-            message: 'Failed to write claim to persistent storage. Reward was not credited.'
-          }, 500);
+        await saveUserState(record.userId, state, env);
+        await saveWithdrawalRecord(updatedRecord, env);
+
+        await appendAuditLog({
+          adminId: auth.adminId,
+          authMethod: auth.authMethod,
+          action: `WITHDRAWAL_${nextStatus.toUpperCase()}`,
+          target: `withdrawal:${cleanWithdrawalId} (user:${record.userId})`,
+          previousValue: { status: record.status, balance: prevBal, reservedBalance: prevRes },
+          newValue: { status: nextStatus, balance: state.balance, reservedBalance: state.reservedBalance, txHash: updatedRecord.txHash },
+          reason: noteStr || `Withdrawal marked ${nextStatus}`
+        }, env);
+
+        runInBackground(ctx, sendTelegramNotification({
+          eventTitle: `Withdrawal ${nextStatus}`,
+          userId: record.userId,
+          amount: updatedRecord.amount,
+          txid: updatedRecord.txHash,
+          status: updatedRecord.status,
+          note: updatedRecord.adminNote,
+          category: 'withdrawals'
+        }, env));
+
+        return jsonResponse({ ok: true, success: true, withdrawal: updatedRecord, userBalance: state.balance, userReservedBalance: state.reservedBalance }, 200);
+      }
+
+      if (pathname === '/api/admin/withdrawals/txhash' && request.method === 'POST') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+
+        const body = await request.json().catch(() => ({}));
+        const cleanId = String(body.withdrawalId || '').trim();
+        if (!cleanId) {
+          return jsonResponse({ ok: false, success: false, error: 'MISSING_WITHDRAWAL_ID', message: 'withdrawalId is required.' }, 400);
         }
+        const cleanTxHash = String(body.txHash || '').trim();
+        if (cleanTxHash && !/^0x[a-fA-F0-9]{64}$/.test(cleanTxHash)) {
+          return jsonResponse({ ok: false, success: false, error: 'INVALID_TXHASH', message: 'Invalid transaction hash. Must start with 0x and be 66 hex characters.' }, 400);
+        }
+
+        const kv = getKV(env);
+        let record = null;
+        const directRaw = await kv.get(`zenivora:withdrawal:${cleanId}`);
+        if (directRaw) record = typeof directRaw === 'string' ? JSON.parse(directRaw) : directRaw;
+        else record = (await getGlobalWithdrawals(env)).find(w => w.id === cleanId) || null;
+        if (!record) {
+          return jsonResponse({ ok: false, success: false, error: 'WITHDRAWAL_NOT_FOUND', message: 'Withdrawal not found.' }, 404);
+        }
+
+        const prevHash = record.txHash || null;
+        const updatedRecord = { ...record, txHash: cleanTxHash || null, updatedAt: Date.now() };
+        const state = await getUserState(record.userId, env);
+        const userIdx = state.withdrawals.findIndex(w => w.id === cleanId);
+        if (userIdx >= 0) state.withdrawals[userIdx] = updatedRecord;
+        await saveUserState(record.userId, state, env);
+        await saveWithdrawalRecord(updatedRecord, env);
+
+        await appendAuditLog({
+          adminId: auth.adminId,
+          authMethod: auth.authMethod,
+          action: 'WITHDRAWAL_TXHASH_UPDATE',
+          target: `withdrawal:${cleanId}`,
+          previousValue: { txHash: prevHash },
+          newValue: { txHash: updatedRecord.txHash },
+          reason: 'Updated payout transaction hash'
+        }, env);
+
+        return jsonResponse({ ok: true, success: true, withdrawal: updatedRecord }, 200);
+      }
+
+      if (pathname === '/api/admin/mining-settings' && request.method === 'POST') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+
+        const body = await request.json().catch(() => ({}));
+        const cfg = await getAppConfig(env);
+        const previous = { miningEnabled: cfg.miningEnabled, freeMiningReward: cfg.freeMiningReward, miningTiers: cfg.miningTiers };
+
+        const nextMiningEnabled = body.miningEnabled !== undefined ? Boolean(body.miningEnabled) : cfg.miningEnabled;
+        const nextFreeReward = body.freeMiningReward !== undefined ? Number(body.freeMiningReward) : cfg.freeMiningReward;
+        if (!Number.isFinite(nextFreeReward) || nextFreeReward < 0 || nextFreeReward > 100) {
+          return jsonResponse({ ok: false, success: false, error: 'INVALID_REWARD', message: 'Daily free mining amount must be between $0.00 and $100.00.' }, 400);
+        }
+
+        const miningTiers = body.miningTiers;
+        if (!Array.isArray(miningTiers) || miningTiers.length === 0) {
+          return jsonResponse({ ok: false, success: false, error: 'INVALID_TIERS', message: 'At least one mining tier is required.' }, 400);
+        }
+
+        const sanitizedTiers = [];
+        for (let i = 0; i < miningTiers.length; i++) {
+          const t = miningTiers[i] || {};
+          const name = String(t.name || '').trim();
+          const minAmount = Number(t.minAmount);
+          const maxAmount = t.maxAmount === null || t.maxAmount === undefined || t.maxAmount === '' ? null : Number(t.maxAmount);
+          const dailyRate = Number(t.dailyRate);
+
+          if (!name) return jsonResponse({ ok: false, success: false, error: 'INVALID_TIER_NAME', message: `Tier #${i + 1} must have a name.` }, 400);
+          if (!Number.isFinite(minAmount) || minAmount <= 0) return jsonResponse({ ok: false, success: false, error: 'INVALID_TIER_MIN', message: `Tier "${name}" minimum amount must be greater than 0.` }, 400);
+          if (maxAmount !== null && (!Number.isFinite(maxAmount) || maxAmount <= minAmount)) return jsonResponse({ ok: false, success: false, error: 'INVALID_TIER_MAX', message: `Tier "${name}" max amount must exceed min amount.` }, 400);
+          if (!Number.isFinite(dailyRate) || dailyRate <= 0 || dailyRate > 100) return jsonResponse({ ok: false, success: false, error: 'INVALID_TIER_RATE', message: `Tier "${name}" daily rate must be between 0.01% and 100%.` }, 400);
+
+          sanitizedTiers.push({
+            id: String(t.id || name.toLowerCase().replace(/[^a-z0-9]+/g, '_')).trim(),
+            name,
+            minAmount: roundUsd(minAmount),
+            maxAmount: maxAmount !== null ? roundUsd(maxAmount) : null,
+            dailyRate: Math.round(dailyRate * 100) / 100,
+            enabled: t.enabled !== false
+          });
+        }
+
+        const enabledSorted = sanitizedTiers.filter(t => t.enabled).sort((a, b) => a.minAmount - b.minAmount);
+        for (let i = 0; i < enabledSorted.length - 1; i++) {
+          const cur = enabledSorted[i];
+          const next = enabledSorted[i + 1];
+          if (cur.maxAmount === null || cur.maxAmount >= next.minAmount) {
+            return jsonResponse({ ok: false, success: false, error: 'OVERLAPPING_TIERS', message: `Enabled tier "${cur.name}" overlaps with "${next.name}". Set non-overlapping min/max ranges.` }, 400);
+          }
+        }
+
+        const updated = await saveAppConfig({
+          ...cfg,
+          miningEnabled: nextMiningEnabled,
+          freeMiningReward: roundUsd(nextFreeReward),
+          miningTiers: sanitizedTiers.sort((a, b) => a.minAmount - b.minAmount)
+        }, env);
+
+        await appendAuditLog({
+          adminId: auth.adminId,
+          authMethod: auth.authMethod,
+          action: 'MINING_SETTINGS_UPDATE',
+          target: 'config:mining',
+          previousValue: previous,
+          newValue: { miningEnabled: updated.miningEnabled, freeMiningReward: updated.freeMiningReward, miningTiers: updated.miningTiers },
+          reason: 'Updated mining & farm configuration'
+        }, env);
+
+        return jsonResponse({ ok: true, success: true, config: updated }, 200);
+      }
+
+      if (pathname === '/api/admin/tasks' && request.method === 'GET') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+        const tasks = await getTasksConfig(env);
+        return jsonResponse({ ok: true, success: true, tasks }, 200);
+      }
+
+      if (pathname === '/api/admin/tasks/save' && request.method === 'POST') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+
+        const body = await request.json().catch(() => ({}));
+        const { id, title, description, reward, url: taskUrl, verificationType, chatTarget, enabled } = body;
+        const cleanTitle = String(title || '').trim();
+        const cleanDesc = String(description || '').trim();
+        const cleanUrl = String(taskUrl || '').trim();
+        const parsedReward = Number(reward);
+
+        if (!cleanTitle) return jsonResponse({ ok: false, success: false, error: 'INVALID_TITLE', message: 'Task title is required.' }, 400);
+        if (!cleanUrl || !/^https?:\/\/.+/i.test(cleanUrl)) return jsonResponse({ ok: false, success: false, error: 'INVALID_URL', message: 'Valid http/https destination URL is required.' }, 400);
+        if (!Number.isFinite(parsedReward) || parsedReward < 0 || parsedReward > 100) return jsonResponse({ ok: false, success: false, error: 'INVALID_REWARD', message: 'Task reward must be between 0 and 100 USDT.' }, 400);
+
+        const tasks = await getTasksConfig(env);
+        const cleanId = id ? String(id).trim() : `task_${Date.now().toString(36)}`;
+        const idx = tasks.findIndex(t => t.id === cleanId);
+        const vType = ['telegram_channel', 'telegram_group', 'link_visit', 'manual'].includes(verificationType) ? verificationType : 'telegram_channel';
+        const resolvedChat = String(chatTarget || extractChatTargetFromUrl(cleanUrl) || '').trim();
+
+        if ((vType === 'telegram_channel' || vType === 'telegram_group') && !resolvedChat) {
+          return jsonResponse({ ok: false, success: false, error: 'INVALID_CHAT_TARGET', message: 'A Telegram @channel/group handle or t.me link is required for Telegram verification.' }, 400);
+        }
+
+        const now = Date.now();
+        const prevTask = idx >= 0 ? { ...tasks[idx] } : null;
+        const savedTask = {
+          id: cleanId,
+          title: cleanTitle,
+          description: cleanDesc,
+          reward: roundUsd(parsedReward),
+          url: cleanUrl,
+          verificationType: vType,
+          chatTarget: resolvedChat,
+          enabled: enabled !== false,
+          createdAt: prevTask ? prevTask.createdAt : now,
+          updatedAt: now
+        };
+
+        if (idx >= 0) tasks[idx] = savedTask;
+        else tasks.push(savedTask);
+
+        const allSaved = await saveTasksConfig(tasks, env);
+        await appendAuditLog({
+          adminId: auth.adminId,
+          authMethod: auth.authMethod,
+          action: prevTask ? 'TASK_UPDATE' : 'TASK_CREATE',
+          target: `task:${cleanId}`,
+          previousValue: prevTask,
+          newValue: savedTask,
+          reason: prevTask ? `Updated task "${cleanTitle}"` : `Created task "${cleanTitle}"`
+        }, env);
+
+        return jsonResponse({ ok: true, success: true, task: savedTask, tasks: allSaved }, 200);
+      }
+
+      if (pathname === '/api/admin/tasks/delete' && request.method === 'POST') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+
+        const body = await request.json().catch(() => ({}));
+        const cleanId = String(body.id || '').trim();
+        if (!cleanId) return jsonResponse({ ok: false, success: false, error: 'MISSING_TASK_ID', message: 'Task id is required.' }, 400);
+        const tasks = await getTasksConfig(env);
+        const existing = tasks.find(t => t.id === cleanId);
+        if (!existing) return jsonResponse({ ok: false, success: false, error: 'TASK_NOT_FOUND', message: 'Task not found.' }, 404);
+        const remaining = tasks.filter(t => t.id !== cleanId);
+        await saveTasksConfig(remaining, env);
+        await appendAuditLog({
+          adminId: auth.adminId,
+          authMethod: auth.authMethod,
+          action: 'TASK_DELETE',
+          target: `task:${cleanId}`,
+          previousValue: existing,
+          newValue: null,
+          reason: `Deleted task "${existing.title}"`
+        }, env);
+        return jsonResponse({ ok: true, success: true, tasks: remaining }, 200);
+      }
+
+      if (pathname === '/api/admin/referrals' && request.method === 'GET') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+
+        const [cfg, users] = await Promise.all([getAppConfig(env), listAllUsersFromKV(env)]);
+        const totalReferralCount = users.reduce((s, u) => s + (Number(u.totalReferrals) || 0), 0);
+        const totalReferralEarnings = roundUsd(users.reduce((s, u) => s + (Number(u.referralEarnings) || 0), 0));
+        const referrers = users
+          .filter(u => (u.totalReferrals || 0) > 0 || (u.referralEarnings || 0) > 0 || (u.referralData?.referrals?.length || 0) > 0)
+          .sort((a, b) => (b.referralEarnings || 0) - (a.referralEarnings || 0) || (b.totalReferrals || 0) - (a.totalReferrals || 0))
+          .slice(0, 50)
+          .map(u => ({
+            userId: u.userId,
+            username: u.username,
+            totalReferrals: u.totalReferrals || (u.referralData?.referrals?.length || 0),
+            referralEarnings: roundUsd(u.referralEarnings || 0),
+            referredBy: u.referralData?.referredBy || null,
+            referrals: Array.isArray(u.referralData?.referrals) ? u.referralData.referrals.slice(0, 20) : []
+          }));
 
         return jsonResponse({
+          ok: true,
           success: true,
-          claimed: true,
-          newBalance: state.balance,
-          totalEarned: state.totalEarned,
-          tasks: state.tasks,
-          claimedTasks: state.claimedTasks
+          referralRates: cfg.referralRates,
+          stats: { totalReferrers: referrers.length, totalReferrals: totalReferralCount, totalReferralEarnings },
+          referrers
         }, 200);
       }
 
-      // 5. Pass through to assets if on Cloudflare Pages
+      if (pathname === '/api/admin/referral-settings' && request.method === 'POST') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+
+        const body = await request.json().catch(() => ({}));
+        const rates = {
+          level1: Number(body.level1),
+          level2: Number(body.level2),
+          level3: Number(body.level3),
+          level4: Number(body.level4),
+          level5: Number(body.level5)
+        };
+        for (const [k, v] of Object.entries(rates)) {
+          if (!Number.isFinite(v) || v < 0 || v > 100) {
+            return jsonResponse({ ok: false, success: false, error: 'INVALID_RATE', message: `${k} rate must be between 0% and 100%.` }, 400);
+          }
+          rates[k] = Math.round(v * 100) / 100;
+        }
+        const cfg = await getAppConfig(env);
+        const prevRates = { ...cfg.referralRates };
+        const updated = await saveAppConfig({ ...cfg, referralRates: rates }, env);
+        await appendAuditLog({
+          adminId: auth.adminId,
+          authMethod: auth.authMethod,
+          action: 'REFERRAL_SETTINGS_UPDATE',
+          target: 'config:referrals',
+          previousValue: prevRates,
+          newValue: updated.referralRates,
+          reason: 'Updated 5-level referral commission rates'
+        }, env);
+        return jsonResponse({ ok: true, success: true, referralRates: updated.referralRates }, 200);
+      }
+
+      if (pathname === '/api/admin/gifts' && request.method === 'GET') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+        const gifts = await getGiftsConfig(env);
+        return jsonResponse({ ok: true, success: true, gifts }, 200);
+      }
+
+      if (pathname === '/api/admin/gifts/save' && request.method === 'POST') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+
+        const body = await request.json().catch(() => ({}));
+        const { id, code: rawCode, reward, maxUses, expiresAt, enabled } = body;
+        const code = String(rawCode || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+        if (!code || code.length < 3 || code.length > 32) {
+          return jsonResponse({ ok: false, success: false, error: 'INVALID_CODE', message: 'Gift code must be 3–32 alphanumeric characters.' }, 400);
+        }
+        const parsedReward = Number(reward);
+        if (!Number.isFinite(parsedReward) || parsedReward <= 0 || parsedReward > 10000) {
+          return jsonResponse({ ok: false, success: false, error: 'INVALID_REWARD', message: 'Gift reward must be greater than $0.00.' }, 400);
+        }
+        const parsedMax = parseInt(maxUses, 10);
+        if (!Number.isFinite(parsedMax) || parsedMax < 1) {
+          return jsonResponse({ ok: false, success: false, error: 'INVALID_MAX_USES', message: 'Max uses must be at least 1.' }, 400);
+        }
+        const parsedExpiry = expiresAt ? Number(expiresAt) : null;
+        if (parsedExpiry !== null && !Number.isFinite(parsedExpiry)) {
+          return jsonResponse({ ok: false, success: false, error: 'INVALID_EXPIRY', message: 'Invalid expiry timestamp.' }, 400);
+        }
+
+        const gifts = await getGiftsConfig(env);
+        const targetId = id ? String(id).trim() : code;
+        const existingIdx = gifts.findIndex(g => g.id === targetId || g.code === code);
+        const prev = existingIdx >= 0 ? { ...gifts[existingIdx] } : null;
+        const now = Date.now();
+        const savedGift = {
+          id: prev ? prev.id : `GIFT-${now.toString(36).toUpperCase()}`,
+          code,
+          reward: roundUsd(parsedReward),
+          maxUses: parsedMax,
+          usedCount: prev ? prev.usedCount : 0,
+          expiresAt: parsedExpiry,
+          enabled: enabled !== false,
+          redeemedBy: prev ? prev.redeemedBy : [],
+          createdAt: prev ? prev.createdAt : now,
+          updatedAt: now
+        };
+        if (existingIdx >= 0) gifts[existingIdx] = savedGift;
+        else gifts.unshift(savedGift);
+
+        const allSaved = await saveGiftsConfig(gifts, env);
+        await appendAuditLog({
+          adminId: auth.adminId,
+          authMethod: auth.authMethod,
+          action: prev ? 'GIFT_UPDATE' : 'GIFT_CREATE',
+          target: `gift:${savedGift.code}`,
+          previousValue: prev ? { code: prev.code, reward: prev.reward, maxUses: prev.maxUses, enabled: prev.enabled } : null,
+          newValue: { code: savedGift.code, reward: savedGift.reward, maxUses: savedGift.maxUses, enabled: savedGift.enabled },
+          reason: prev ? `Updated gift code ${savedGift.code}` : `Created gift code ${savedGift.code}`
+        }, env);
+
+        return jsonResponse({ ok: true, success: true, gift: savedGift, gifts: allSaved }, 200);
+      }
+
+      if (pathname === '/api/admin/gifts/delete' && request.method === 'POST') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+
+        const body = await request.json().catch(() => ({}));
+        const cleanId = String(body.id || '').trim();
+        const gifts = await getGiftsConfig(env);
+        const existing = gifts.find(g => g.id === cleanId || g.code === cleanId);
+        if (!existing) return jsonResponse({ ok: false, success: false, error: 'GIFT_NOT_FOUND', message: 'Gift code not found.' }, 404);
+        const remaining = gifts.filter(g => g.id !== existing.id);
+        await saveGiftsConfig(remaining, env);
+        await appendAuditLog({
+          adminId: auth.adminId,
+          authMethod: auth.authMethod,
+          action: 'GIFT_DELETE',
+          target: `gift:${existing.code}`,
+          previousValue: { code: existing.code, reward: existing.reward, usedCount: existing.usedCount },
+          newValue: null,
+          reason: `Deleted gift code ${existing.code}`
+        }, env);
+        return jsonResponse({ ok: true, success: true, gifts: remaining }, 200);
+      }
+
+      if (pathname === '/api/admin/settings' && request.method === 'GET') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+
+        const cfg = await getAppConfig(env);
+        const rawChatId = String(env?.TELEGRAM_NOTIFICATION_CHAT_ID || env?.TELEGRAM_ADMIN_CHAT_ID || '').trim();
+        const parsedMinConf = parseInt(env?.BSC_MIN_CONFIRMATIONS, 10);
+        return jsonResponse({
+          ok: true,
+          success: true,
+          config: cfg,
+          integrations: {
+            telegramBotConfigured: Boolean(String(env?.TELEGRAM_BOT_TOKEN || env?.BOT_TOKEN || '').trim()),
+            notificationChatConfigured: Boolean(rawChatId),
+            notificationChatMasked: rawChatId ? `${rawChatId.slice(0, 3)}***${rawChatId.slice(-2)}` : '',
+            adminIdsCount: getConfiguredAdminIds(env).length,
+            bscMinConfirmations: Math.max(1, Number.isFinite(parsedMinConf) ? parsedMinConf : DEFAULT_BSC_MIN_CONFIRMATIONS)
+          }
+        }, 200);
+      }
+
+      if (pathname === '/api/admin/settings' && request.method === 'POST') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+
+        const cfg = await getAppConfig(env);
+        const body = await request.json().catch(() => ({}));
+        const nextMinDep = body.minDeposit !== undefined ? Number(body.minDeposit) : cfg.minDeposit;
+        const nextMinWd = body.minWithdrawal !== undefined ? Number(body.minWithdrawal) : cfg.minWithdrawal;
+        const nextFeeWd = body.withdrawalFee !== undefined ? Number(body.withdrawalFee) : cfg.withdrawalFee;
+        const nextAddress = body.depositAddress !== undefined ? String(body.depositAddress).trim() : cfg.depositAddress;
+
+        if (!Number.isFinite(nextMinDep) || nextMinDep <= 0) return jsonResponse({ ok: false, success: false, error: 'INVALID_MIN_DEPOSIT', message: 'Minimum deposit must exceed $0.00.' }, 400);
+        if (!Number.isFinite(nextMinWd) || nextMinWd <= 0) return jsonResponse({ ok: false, success: false, error: 'INVALID_MIN_WITHDRAWAL', message: 'Minimum withdrawal must exceed $0.00.' }, 400);
+        if (!Number.isFinite(nextFeeWd) || nextFeeWd < 0) return jsonResponse({ ok: false, success: false, error: 'INVALID_WITHDRAWAL_FEE', message: 'Withdrawal fee cannot be negative.' }, 400);
+        if (!/^0x[a-fA-F0-9]{40}$/.test(nextAddress)) return jsonResponse({ ok: false, success: false, error: 'INVALID_DEPOSIT_ADDRESS', message: 'Deposit BEP20 address must be valid 42-char 0x address.' }, 400);
+
+        const prevSnapshot = {
+          maintenanceMode: cfg.maintenanceMode,
+          minDeposit: cfg.minDeposit,
+          minWithdrawal: cfg.minWithdrawal,
+          withdrawalFee: cfg.withdrawalFee,
+          depositAddress: cfg.depositAddress,
+          payoutChannelUrl: cfg.payoutChannelUrl,
+          supportUrl: cfg.supportUrl
+        };
+
+        const updated = await saveAppConfig({
+          ...cfg,
+          maintenanceMode: body.maintenanceMode !== undefined ? Boolean(body.maintenanceMode) : cfg.maintenanceMode,
+          maintenanceMessage: body.maintenanceMessage !== undefined ? String(body.maintenanceMessage).trim() : cfg.maintenanceMessage,
+          minDeposit: roundUsd(nextMinDep),
+          minWithdrawal: roundUsd(nextMinWd),
+          withdrawalFee: roundUsd(nextFeeWd),
+          depositAddress: nextAddress,
+          payoutChannelUrl: body.payoutChannelUrl !== undefined ? String(body.payoutChannelUrl).trim() : cfg.payoutChannelUrl,
+          supportUrl: body.supportUrl !== undefined ? String(body.supportUrl).trim() : cfg.supportUrl,
+          telegramNotifications: body.telegramNotifications && typeof body.telegramNotifications === 'object'
+            ? {
+                deposits: body.telegramNotifications.deposits !== false,
+                withdrawals: body.telegramNotifications.withdrawals !== false,
+                adminActions: body.telegramNotifications.adminActions !== false
+              }
+            : cfg.telegramNotifications
+        }, env);
+
+        await appendAuditLog({
+          adminId: auth.adminId,
+          authMethod: auth.authMethod,
+          action: 'APP_SETTINGS_UPDATE',
+          target: 'config:app',
+          previousValue: prevSnapshot,
+          newValue: {
+            maintenanceMode: updated.maintenanceMode,
+            minDeposit: updated.minDeposit,
+            minWithdrawal: updated.minWithdrawal,
+            withdrawalFee: updated.withdrawalFee,
+            depositAddress: updated.depositAddress,
+            payoutChannelUrl: updated.payoutChannelUrl,
+            supportUrl: updated.supportUrl
+          },
+          reason: 'Updated global application settings'
+        }, env);
+
+        return jsonResponse({ ok: true, success: true, config: updated }, 200);
+      }
+
+      if (pathname === '/api/admin/announcements' && request.method === 'GET') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+        const cfg = await getAppConfig(env);
+        return jsonResponse({ ok: true, success: true, announcement: cfg.announcement }, 200);
+      }
+
+      if (pathname === '/api/admin/announcements/save' && request.method === 'POST') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+
+        const body = await request.json().catch(() => ({}));
+        const cleanText = String(body.text || '').trim();
+        if (body.published && !cleanText) {
+          return jsonResponse({ ok: false, success: false, error: 'TEXT_REQUIRED', message: 'Announcement text is required before publishing.' }, 400);
+        }
+        const cfg = await getAppConfig(env);
+        const prevAnn = { ...cfg.announcement };
+        const nextAnn = {
+          title: String(body.title || '').trim(),
+          text: cleanText,
+          published: Boolean(body.published),
+          expiresAt: body.expiresAt ? Number(body.expiresAt) : null,
+          updatedAt: Date.now()
+        };
+        await saveAppConfig({ ...cfg, announcement: nextAnn }, env);
+        await appendAuditLog({
+          adminId: auth.adminId,
+          authMethod: auth.authMethod,
+          action: nextAnn.published ? 'ANNOUNCEMENT_PUBLISH' : 'ANNOUNCEMENT_UNPUBLISH',
+          target: 'config:announcement',
+          previousValue: prevAnn,
+          newValue: nextAnn,
+          reason: nextAnn.published ? 'Published announcement banner' : 'Unpublished/saved announcement'
+        }, env);
+        return jsonResponse({ ok: true, success: true, announcement: nextAnn }, 200);
+      }
+
+      if (pathname === '/api/admin/audit-logs' && request.method === 'GET') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+
+        const actionFilter = String(url.searchParams.get('action') || '').trim().toUpperCase();
+        const adminFilter = String(url.searchParams.get('adminId') || '').trim().toLowerCase();
+        const fromDate = url.searchParams.get('fromDate') ? Date.parse(String(url.searchParams.get('fromDate'))) : null;
+        const toDate = url.searchParams.get('toDate') ? Date.parse(String(url.searchParams.get('toDate'))) : null;
+        const page = Math.max(1, parseInt(url.searchParams.get('page'), 10) || 1);
+        const limit = Math.min(100, Math.max(5, parseInt(url.searchParams.get('limit'), 10) || 25));
+
+        let logs = await getAuditLogs(env);
+        if (actionFilter) logs = logs.filter(l => String(l.action || '').toUpperCase().includes(actionFilter));
+        if (adminFilter) logs = logs.filter(l => String(l.adminId || '').toLowerCase().includes(adminFilter));
+        if (fromDate && Number.isFinite(fromDate)) logs = logs.filter(l => (Number(l.timestamp) || 0) >= fromDate);
+        if (toDate && Number.isFinite(toDate)) logs = logs.filter(l => (Number(l.timestamp) || 0) <= (toDate + 86399999));
+
+        const total = logs.length;
+        const totalPages = Math.max(1, Math.ceil(total / limit));
+        const safePage = Math.min(page, totalPages);
+        const paged = logs.slice((safePage - 1) * limit, safePage * limit);
+
+        return jsonResponse({ ok: true, success: true, total, page: safePage, limit, totalPages, logs: paged }, 200);
+      }
+
+      // Pass through to assets if on Cloudflare Pages
       if (env?.ASSETS?.fetch) {
         return env.ASSETS.fetch(request);
       }
 
-      // 6. Guaranteed 404 Response for unmatched routes
-      return jsonResponse({
-        success: false,
-        error: 'NOT_FOUND',
-        message: 'Endpoint not found'
-      }, 404);
-
+      return jsonResponse({ success: false, error: 'NOT_FOUND', message: 'Endpoint not found' }, 404);
     } catch (unhandledError) {
-      // 7. Catastrophic catch: ALWAYS returns a Response object!
       return jsonResponse({
         success: false,
         status: 'SERVER_ERROR',

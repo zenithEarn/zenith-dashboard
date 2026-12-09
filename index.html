@@ -2526,6 +2526,62 @@ button:active {
   }
 }
 
+.profile-admin-entry-wrap {
+  margin-top: 10px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.profile-admin-card {
+  width: 100%;
+  height: auto;
+  min-height: 54px;
+  max-height: none;
+  padding: 10px 12px;
+  background: linear-gradient(135deg, rgba(239, 246, 255, 0.98) 0%, rgba(219, 234, 254, 0.85) 100%);
+  border: 1px solid rgba(147, 197, 253, 0.95);
+  box-shadow: 0 3px 10px -2px rgba(2, 132, 199, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+.profile-admin-pill {
+  background: #0284c7;
+  color: #ffffff;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  padding: 3px 7px;
+  border-radius: 6px;
+}
+
+.profile-admin-notice {
+  background: linear-gradient(135deg, rgba(240, 249, 255, 0.98) 0%, rgba(224, 242, 254, 0.72) 100%);
+  border: 1px solid rgba(186, 230, 253, 0.95);
+  border-radius: 14px;
+  padding: 11px 12px;
+  box-shadow: 0 2px 8px -2px rgba(2, 132, 199, 0.08);
+  box-sizing: border-box;
+}
+
+.profile-admin-notice-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.profile-admin-notice-text {
+  display: block;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #334e68;
+  margin-top: 2px;
+}
+
+.profile-admin-notice-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 9px;
+}
+
 /* WALLET ADDRESS INPUT MODAL */
 .wallet-modal-overlay {
   position: fixed;
@@ -3679,68 +3735,546 @@ button:active {
   border-radius: 12px;
 }
 
-.admin-tabs-row {
+/* ANNOUNCEMENT BANNER, MAINTENANCE OVERLAY & GIFT CODE REDEEM */
+.zenivora-announcement-banner {
+  background: linear-gradient(135deg, #e0f2fe 0%, #f0f9ff 100%);
+  border: 1.5px solid #7dd3fc;
+  border-radius: 16px;
+  padding: 11px 14px;
+  margin-bottom: 12px;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  box-shadow: 0 4px 14px rgba(2, 132, 199, 0.1);
+}
+
+.zenivora-announcement-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  background: #0284c7;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.zenivora-announcement-title {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #092244;
+  line-height: 1.25;
+}
+
+.zenivora-announcement-text {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #334e68;
+  margin-top: 2px;
+  line-height: 1.4;
+}
+
+.zenivora-maintenance-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9990;
+  background: linear-gradient(180deg, #e6f2ff 0%, #f5f9ff 60%, #ffffff 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.zenivora-maintenance-card {
+  width: 100%;
+  max-width: 390px;
+  background: #ffffff;
+  border: 1.5px solid #bae6fd;
+  border-radius: 22px;
+  padding: 26px 20px;
+  text-align: center;
+  box-shadow: 0 18px 40px rgba(2, 132, 199, 0.16);
+}
+
+.gift-redeem-row {
   display: flex;
   gap: 8px;
-  margin-bottom: 10px;
+  align-items: center;
+  margin-top: 10px;
 }
 
-.admin-tab-btn {
+.gift-redeem-input {
   flex: 1;
-  height: 36px;
-  border-radius: 10px;
-  border: 1px solid #cbd5e1;
+  min-width: 0;
+  height: 42px;
+  border-radius: 12px;
+  border: 1.5px solid #cbd5e1;
   background: #f8fafc;
-  color: #475569;
-  font-size: 12px;
+  padding: 0 12px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #092244;
+  text-transform: uppercase;
+  outline: none;
+}
+
+.gift-redeem-input:focus {
+  border-color: #0284c7;
+  background: #ffffff;
+}
+
+.gift-redeem-btn {
+  height: 42px;
+  padding: 0 16px;
+  border-radius: 12px;
+  border: none;
+  background: linear-gradient(135deg, #0ea5e9, #0284c7);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(2, 132, 199, 0.25);
+}
+
+.gift-redeem-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+/* ZENIVORA ADMIN CONSOLE SHELL */
+.admin-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10020;
+  background: rgba(9, 34, 68, 0.56);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px;
+  box-sizing: border-box;
+}
+
+.admin-shell-dialog {
+  width: 100%;
+  max-width: 1180px;
+  height: 92vh;
+  max-height: 92vh;
+  background: #f4f8fd;
+  border: 1.5px solid #bae6fd;
+  border-radius: 22px;
+  box-shadow: 0 24px 60px rgba(9, 34, 68, 0.34);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.admin-shell-dialog.is-auth-only {
+  max-width: 440px;
+  height: auto;
+  max-height: 90vh;
+  background: #ffffff;
+  padding: 16px;
+}
+
+.admin-topbar {
+  background: linear-gradient(135deg, #ffffff 0%, #eff6ff 100%);
+  border-bottom: 1px solid #dbeafe;
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.admin-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.admin-topbar-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  color: #092244;
+  line-height: 1.2;
+}
+
+.admin-topbar-sub {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  color: #627d98;
+  font-weight: 600;
+}
+
+.admin-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.admin-top-pill-btn {
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 9px;
+  border: 1px solid #bfdbfe;
+  background: #ffffff;
+  color: #0369a1;
+  font-size: 11.5px;
   font-weight: 700;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 
-.admin-tab-btn.active {
-  background: #0084ff;
-  border-color: #0084ff;
+.admin-top-pill-btn.is-primary {
+  background: #0284c7;
+  border-color: #0284c7;
   color: #ffffff;
 }
+
+.admin-top-pill-btn.is-danger {
+  background: #fff1f2;
+  border-color: #fecdd3;
+  color: #be123c;
+}
+
+.admin-workspace {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.admin-sidebar {
+  width: 232px;
+  flex-shrink: 0;
+  background: #ffffff;
+  border-right: 1px solid #dbeafe;
+  padding: 12px 10px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.admin-nav-btn {
+  width: 100%;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #334e68;
+  border-radius: 11px;
+  padding: 9px 11px;
+  font-size: 12.5px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.admin-nav-btn:hover {
+  background: #f0f9ff;
+  color: #0284c7;
+}
+
+.admin-nav-btn.active {
+  background: linear-gradient(135deg, #0ea5e9 0%, #0284c7 100%);
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(2, 132, 199, 0.25);
+}
+
+.admin-nav-badge {
+  margin-left: auto;
+  background: #ef4444;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.admin-nav-btn.active .admin-nav-badge {
+  background: #ffffff;
+  color: #0284c7;
+}
+
+.admin-mobile-nav {
+  display: none;
+  background: #ffffff;
+  border-bottom: 1px solid #dbeafe;
+  padding: 8px 10px;
+  gap: 6px;
+  overflow-x: auto;
+  flex-shrink: 0;
+  -webkit-overflow-scrolling: touch;
+}
+
+.admin-mobile-nav-btn {
+  flex-shrink: 0;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 9px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334e68;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.admin-mobile-nav-btn.active {
+  background: #0284c7;
+  border-color: #0284c7;
+  color: #ffffff;
+}
+
+.admin-main-content {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 16px;
+  box-sizing: border-box;
+}
+
+.admin-section-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.admin-section-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 800;
+  color: #092244;
+}
+
+.admin-section-sub {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  color: #627d98;
+  font-weight: 600;
+}
+
+.admin-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.admin-kpi-card {
+  background: #ffffff;
+  border: 1px solid #dbeafe;
+  border-radius: 15px;
+  padding: 12px 13px;
+  box-shadow: 0 4px 12px rgba(2, 132, 199, 0.05);
+}
+
+.admin-kpi-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #627d98;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+.admin-kpi-val {
+  margin-top: 5px;
+  font-size: 19px;
+  font-weight: 800;
+  color: #092244;
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-kpi-sub {
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #0284c7;
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-activity-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.admin-panel-card {
+  background: #ffffff;
+  border: 1px solid #dbeafe;
+  border-radius: 16px;
+  padding: 14px;
+  box-shadow: 0 4px 14px rgba(2, 132, 199, 0.05);
+  margin-bottom: 12px;
+}
+
+.admin-panel-card-title {
+  margin: 0 0 10px;
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #092244;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.admin-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+  align-items: center;
+}
+
+.admin-input, .admin-select, .admin-textarea {
+  height: 38px;
+  border-radius: 10px;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  color: #092244;
+  padding: 0 11px;
+  font-size: 12.5px;
+  font-weight: 600;
+  outline: none;
+  box-sizing: border-box;
+  font-family: inherit;
+}
+
+.admin-input:focus, .admin-select:focus, .admin-textarea:focus {
+  border-color: #0284c7;
+}
+
+.admin-textarea {
+  height: auto;
+  min-height: 76px;
+  padding: 9px 11px;
+  width: 100%;
+  resize: vertical;
+}
+
+.admin-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.admin-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.admin-field label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #334e68;
+}
+
+.admin-record-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.admin-record-card {
+  background: #ffffff;
+  border: 1px solid #dbeafe;
+  border-radius: 14px;
+  padding: 12px 13px;
+}
+
+.admin-record-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.admin-record-meta {
+  font-size: 11.5px;
+  color: #486581;
+  margin-top: 4px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.admin-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.admin-badge.is-green { background: #dcfce7; color: #166534; }
+.admin-badge.is-blue { background: #dbeafe; color: #1d4ed8; }
+.admin-badge.is-amber { background: #fef3c7; color: #92400e; }
+.admin-badge.is-red { background: #fee2e2; color: #b91c1c; }
+.admin-badge.is-gray { background: #f1f5f9; color: #475569; }
 
 .admin-action-row {
   display: flex;
-  gap: 8px;
-  margin-top: 6px;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 9px;
 }
 
-.admin-approve-btn {
-  flex: 1;
-  height: 34px;
+.admin-btn-sm {
+  height: 32px;
+  padding: 0 11px;
   border-radius: 9px;
   border: none;
-  background: #10b981;
-  color: #ffffff;
   font-size: 11.5px;
   font-weight: 700;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
 }
 
-.admin-approve-btn:disabled {
-  opacity: 0.6;
+.admin-btn-sm:disabled {
+  opacity: 0.55;
   cursor: not-allowed;
 }
 
-.admin-reject-btn {
-  flex: 1;
-  height: 34px;
-  border-radius: 9px;
-  border: none;
-  background: #ef4444;
-  color: #ffffff;
-  font-size: 11.5px;
+.admin-btn-blue { background: #0284c7; color: #ffffff; }
+.admin-btn-green { background: #10b981; color: #ffffff; }
+.admin-btn-red { background: #ef4444; color: #ffffff; }
+.admin-btn-amber { background: #f59e0b; color: #ffffff; }
+.admin-btn-soft { background: #eff6ff; color: #0369a1; border: 1px solid #bfdbfe; }
+
+.admin-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+  font-size: 12px;
   font-weight: 700;
-  cursor: pointer;
-}
-
-.admin-reject-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
+  color: #486581;
 }
 
 .admin-bscscan-link {
@@ -3748,10 +4282,72 @@ button:active {
   align-items: center;
   gap: 4px;
   color: #0284c7;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 700;
   text-decoration: none;
-  margin-top: 2px;
+  margin-top: 4px;
+}
+
+.admin-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.admin-switch-row:last-child {
+  border-bottom: none;
+}
+
+.admin-confirm-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10040;
+  background: rgba(9, 34, 68, 0.62);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.admin-confirm-card {
+  width: 100%;
+  max-width: 410px;
+  background: #ffffff;
+  border: 1.5px solid #bae6fd;
+  border-radius: 18px;
+  padding: 18px;
+  box-shadow: 0 20px 50px rgba(9, 34, 68, 0.35);
+}
+
+@media (max-width: 839px) {
+  .admin-modal-overlay {
+    padding: 0;
+  }
+  .admin-shell-dialog:not(.is-auth-only) {
+    height: 100vh;
+    max-height: 100vh;
+    border-radius: 0;
+    border: none;
+  }
+  .admin-sidebar {
+    display: none;
+  }
+  .admin-mobile-nav {
+    display: flex;
+  }
+  .admin-activity-grid,
+  .admin-form-grid {
+    grid-template-columns: 1fr;
+  }
+  .admin-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .admin-main-content {
+    padding: 12px;
+  }
 }
 
 /* MINING CALCULATOR PAGE / MODAL */
@@ -4126,6 +4722,22 @@ button:active {
   </svg>
 </div>
 
+<!-- MAINTENANCE OVERLAY (shown only when maintenanceMode is enabled) -->
+<div id="zenivoraMaintenanceOverlay" class="zenivora-maintenance-overlay" style="display:none;">
+  <div class="zenivora-maintenance-card">
+    <div style="width:52px;height:52px;border-radius:16px;background:#e0f2fe;color:#0284c7;display:flex;align-items:center;justify-content:center;margin:0 auto 12px;">
+      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="10"></circle>
+        <line x1="12" y1="8" x2="12" y2="12"></line>
+        <line x1="12" y1="16" x2="12.01" y2="16"></line>
+      </svg>
+    </div>
+    <h2 style="margin:0 0 8px;font-size:19px;font-weight:800;color:#092244;">Scheduled Maintenance</h2>
+    <p id="zenivoraMaintenanceText" style="margin:0 0 18px;font-size:13px;line-height:1.5;color:#486581;">Zenivora is undergoing scheduled maintenance. Please check back soon.</p>
+    <button type="button" onclick="openAdminReviewModal()" style="background:transparent;border:1px solid #cbd5e1;color:#627d98;border-radius:10px;padding:7px 14px;font-size:11.5px;font-weight:700;cursor:pointer;">Admin Access</button>
+  </div>
+</div>
+
 <div class="container page-view" id="mainApp">
 
   <!-- HEADER -->
@@ -4150,6 +4762,20 @@ button:active {
           <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
         </svg>
       </button>
+    </div>
+  </div>
+
+  <!-- ACTIVE ADMIN ANNOUNCEMENT BANNER -->
+  <div id="zenivoraAnnouncementBanner" class="zenivora-announcement-banner" style="display:none;">
+    <div class="zenivora-announcement-icon">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+        <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+      </svg>
+    </div>
+    <div style="flex:1;min-width:0;">
+      <div id="zenivoraAnnouncementTitle" class="zenivora-announcement-title"></div>
+      <div id="zenivoraAnnouncementBody" class="zenivora-announcement-text"></div>
     </div>
   </div>
 
@@ -4245,9 +4871,10 @@ button:active {
         <div>
           <div class="free-title">Free Mining</div>
           <div class="free-desc">Login daily and earn free USDT</div>
-          <div class="reward">
+          <div class="reward" id="freeMiningRewardDisplay">
             $0.01 <span>/ day</span>
           </div>
+          <div id="freeMiningPausedBadge" style="display:none;font-size:10.5px;font-weight:700;color:#b45309;margin-top:2px;">Mining temporarily paused</div>
           <div class="free-note">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <polyline points="20 12 20 22 4 22 4 12"></polyline>
@@ -4311,7 +4938,7 @@ button:active {
       </div>
     </div>
 
-    <div class="tiers">
+    <div class="tiers" id="homeMiningTiersGrid">
       <div class="tier" onclick="topUpTier('Starter')">
         <div class="tier-badge">
           <svg viewBox="0 0 24 24" fill="currentColor">
@@ -4506,6 +5133,7 @@ button:active {
     </div>
   </div>
 
+    <div id="taskListContainer">
     <!-- TASK 1 -->
     <div class="task-card" id="card-task_channel">
       <div class="task-top">
@@ -4551,7 +5179,7 @@ button:active {
         </div>
       </div>
     </div>
-  </div>
+    </div>
 </div>
 
 <!-- FRIENDS PAGE -->
@@ -4566,8 +5194,8 @@ button:active {
       </svg>
     </div>
     <div>
-      <h1 class="page-view-title">Referral & Friends</h1>
-      <p class="page-view-sub">Invite friends and earn 10% lifetime commission</p>
+      <h1 class="page-view-title">Referral &amp; Friends</h1>
+      <p class="page-view-sub">Invite friends and earn <span id="friendsL1RateSub">10%</span> lifetime commission</p>
     </div>
   </div>
 
@@ -4580,9 +5208,9 @@ button:active {
           <path d="M21 21v-1.5a3 3 0 0 0-2.2-2.9"></path>
         </svg>
       </div>
-      <h2 style="font-size:18px;margin:0 0 6px;color:#0a2240;">Invite Friends & Earn</h2>
+      <h2 style="font-size:18px;margin:0 0 6px;color:#0a2240;">Invite Friends &amp; Earn</h2>
       <p style="color:var(--text-secondary);font-size:13px;margin:0 0 16px;">
-        Share your unique referral link to earn 10% commission on all your friends' deposits and mining yields.
+        Share your unique referral link to earn <span id="friendsL1RateBody">10%</span> commission on all your friends' deposits and mining yields.
       </p>
 
       <div style="background:#f0f7ff;border:1px dashed #bae6fd;border-radius:12px;padding:12px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
@@ -4608,6 +5236,16 @@ button:active {
       <h1 class="page-view-title">Referral Gifts</h1>
       <p class="page-view-sub">Invite friends and open amazing rewards!</p>
     </div>
+  </div>
+
+  <div class="task-card" style="margin-bottom:12px;">
+    <h2 style="margin:0;font-size:15px;color:#0a2240;">Redeem Gift Code</h2>
+    <p style="color:var(--text-secondary);font-size:12px;margin:4px 0 0;">Enter an official Zenivora promo or gift code to claim instant USDT.</p>
+    <div class="gift-redeem-row">
+      <input id="promoInput" type="text" class="gift-redeem-input" placeholder="ENTER GIFT CODE" autocomplete="off" maxlength="32">
+      <button type="button" id="giftRedeemBtn" class="gift-redeem-btn" onclick="redeemCode()">Redeem</button>
+    </div>
+    <div id="giftRedeemFeedback" class="withdraw-feedback" style="display:none;margin-top:8px;"></div>
   </div>
 
   <div class="task-card" style="text-align:center;">
@@ -4982,6 +5620,49 @@ button:active {
       </div>
     </div>
 
+    <!-- ADMIN PANEL ENTRY (Backend-verified authorized admin only) -->
+    <div id="profileAdminEntryWrap" class="profile-admin-entry-wrap" style="display:none;">
+      <div id="profileAdminPanelBtn" class="lower-nav-card profile-admin-card" style="display:none;" onclick="openAdminReviewModal()">
+        <div class="lower-card-left">
+          <div class="lower-card-icon icon-circle-sky">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+            </svg>
+          </div>
+          <div class="lower-card-text">
+            <strong class="lower-card-title">Admin Panel</strong>
+            <span class="lower-card-sub" id="profileAdminPanelSub">Authorized Admin · Open Dashboard</span>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+          <span class="profile-admin-pill">ADMIN</span>
+          <div class="lower-card-chevron chevron-sky">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="9 18 15 12 9 6"></polyline>
+            </svg>
+          </div>
+        </div>
+      </div>
+
+      <div id="profileAdminPreviewNotice" class="profile-admin-notice" style="display:none;">
+        <div class="profile-admin-notice-head">
+          <div class="lower-card-icon icon-circle-sky">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+              <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+            </svg>
+          </div>
+          <div style="flex:1;min-width:0;">
+            <strong class="lower-card-title" style="display:block;">Admin Panel · Authentication Required</strong>
+            <span id="profileAdminNoticeText" class="profile-admin-notice-text">Telegram authentication is unavailable in AI Studio Preview.</span>
+          </div>
+        </div>
+        <div id="profileAdminNoticeActions" class="profile-admin-notice-actions" style="display:none;">
+          <button type="button" class="admin-btn-sm admin-btn-blue" onclick="openAdminReviewModal()">Authenticate Admin</button>
+        </div>
+      </div>
+    </div>
+
   </div>
 </div>
 
@@ -5207,7 +5888,7 @@ button:active {
       </div>
       <div class="deposit-meta-chip">
         <small>Minimum Deposit</small>
-        <strong>$3 USDT</strong>
+        <strong id="depositMetaMinChip">$3 USDT</strong>
       </div>
     </div>
 
@@ -5348,57 +6029,103 @@ button:active {
   </div>
 </div>
 
-<!-- ADMIN DEPOSIT & WITHDRAWAL REVIEW MODAL -->
-<div id="adminReviewModal" class="wallet-modal-overlay" style="display:none;" onclick="handleAdminReviewBackdrop(event)">
-  <div class="wallet-modal-dialog" style="max-height:90vh;display:flex;flex-direction:column;" onclick="event.stopPropagation()">
-    <div class="wallet-modal-header">
-      <div class="wallet-modal-icon-badge">
-        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="#0284c7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-        </svg>
+<!-- COMPLETE ZENIVORA ADMIN CONSOLE MODAL -->
+<div id="adminReviewModal" class="admin-modal-overlay" style="display:none;" onclick="handleAdminReviewBackdrop(event)">
+  <div id="adminShellDialog" class="admin-shell-dialog is-auth-only" onclick="event.stopPropagation()">
+    <div id="adminAuthSection" class="wallet-modal-body" style="display:flex;flex-direction:column;">
+      <div class="wallet-modal-header" style="margin-bottom:10px;">
+        <div class="wallet-modal-icon-badge">
+          <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="#0284c7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+          </svg>
+        </div>
+        <div style="flex:1;min-width:0;padding-right:26px;">
+          <h3 class="wallet-modal-title">Zenivora Admin Console</h3>
+          <p class="wallet-modal-sub">Authorized administrator access only</p>
+        </div>
+        <button type="button" class="wallet-modal-close" onclick="closeAdminReviewModal()" aria-label="Close">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
       </div>
-      <div style="flex:1;min-width:0;padding-right:26px;">
-        <h3 class="wallet-modal-title">Admin Review Console</h3>
-        <p class="wallet-modal-sub">Verify BSC deposits &amp; review payouts</p>
+      <div id="adminAutoCheckMsg" style="font-size:12px;color:#0369a1;font-weight:600;margin-bottom:8px;display:none;line-height:1.45;"></div>
+      <div id="adminSecretFieldWrap">
+        <label for="adminSecretInput" class="wallet-modal-label">Admin Secret Key</label>
+        <input
+          id="adminSecretInput"
+          type="password"
+          class="wallet-modal-input"
+          style="padding-right:12px;"
+          placeholder="Enter ADMIN_SECRET"
+          autocomplete="off"
+          onkeydown="if(event.key==='Enter')unlockAdminPanel()"
+        >
       </div>
-      <button type="button" class="wallet-modal-close" onclick="closeAdminReviewModal()" aria-label="Close">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-          <line x1="18" y1="6" x2="6" y2="18"></line>
-          <line x1="6" y1="6" x2="18" y2="18"></line>
-        </svg>
-      </button>
-    </div>
-
-    <div id="adminAuthSection" class="wallet-modal-body">
-      <label for="adminSecretInput" class="wallet-modal-label">Admin Secret Key</label>
-      <input
-        id="adminSecretInput"
-        type="password"
-        class="wallet-modal-input"
-        style="padding-right:12px;"
-        placeholder="Enter ADMIN_SECRET"
-        autocomplete="off"
-      >
       <div id="adminAuthError" class="wallet-modal-error" style="display:none;"></div>
       <div class="wallet-modal-footer">
         <button type="button" class="wallet-btn-cancel" onclick="closeAdminReviewModal()">Close</button>
-        <button type="button" id="adminUnlockBtn" class="wallet-btn-save" onclick="unlockAdminPanel()">Unlock</button>
+        <button type="button" id="adminUnlockBtn" class="wallet-btn-save" onclick="unlockAdminPanel()">Unlock Console</button>
       </div>
     </div>
 
-    <div id="adminConsoleSection" style="display:none;flex-direction:column;min-height:0;">
-      <div class="admin-tabs-row">
-        <button type="button" id="adminTabDeposits" class="admin-tab-btn active" onclick="switchAdminTab('deposits')">Deposits</button>
-        <button type="button" id="adminTabWithdrawals" class="admin-tab-btn" onclick="switchAdminTab('withdrawals')">Withdrawals</button>
+    <div id="adminConsoleSection" style="display:none;flex-direction:column;height:100%;min-height:0;">
+      <div class="admin-topbar">
+        <div class="admin-topbar-left">
+          <div class="wallet-modal-icon-badge" style="width:38px;height:38px;">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#0284c7" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+            </svg>
+          </div>
+          <div style="min-width:0;">
+            <h3 class="admin-topbar-title">Zenivora Admin Console</h3>
+            <p id="adminIdentityLabel" class="admin-topbar-sub">Verified Admin Session</p>
+          </div>
+        </div>
+        <div class="admin-topbar-actions">
+          <button type="button" class="admin-top-pill-btn is-primary" onclick="refreshActiveAdminTab()">Refresh</button>
+          <button type="button" class="admin-top-pill-btn is-danger" onclick="lockAdminPanel()">Lock</button>
+          <button type="button" class="admin-top-pill-btn" onclick="closeAdminReviewModal()">Close</button>
+        </div>
       </div>
-      <div id="adminActionFeedback" class="withdraw-feedback" style="display:none;margin-top:0;margin-bottom:8px;"></div>
-      <div id="adminReviewList" class="withdraw-history-list withdraw-history-scroll" style="max-height:50vh;">
-        <div class="withdraw-empty-state">Loading records...</div>
+
+      <div class="admin-mobile-nav" id="adminMobileNav"></div>
+
+      <div class="admin-workspace">
+        <aside class="admin-sidebar" id="adminSidebarNav"></aside>
+        <main class="admin-main-content">
+          <div id="adminActionFeedback" class="withdraw-feedback" style="display:none;margin-top:0;margin-bottom:12px;"></div>
+          <div id="adminWorkspaceBody">
+            <div class="withdraw-empty-state">Loading Admin Console...</div>
+          </div>
+        </main>
       </div>
-      <div class="wallet-modal-footer">
-        <button type="button" class="wallet-btn-cancel" onclick="lockAdminPanel()">Lock</button>
-        <button type="button" class="wallet-btn-save" onclick="refreshActiveAdminTab()">Refresh</button>
-      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ADMIN SHARED IN-APP CONFIRMATION DIALOG -->
+<div id="adminConfirmOverlay" class="admin-confirm-overlay" style="display:none;" onclick="cancelAdminConfirm()">
+  <div class="admin-confirm-card" onclick="event.stopPropagation()">
+    <h3 id="adminConfirmTitle" style="margin:0 0 6px;font-size:16px;font-weight:800;color:#092244;">Confirm Action</h3>
+    <p id="adminConfirmMessage" style="margin:0 0 12px;font-size:12.5px;color:#486581;line-height:1.45;"></p>
+
+    <div id="adminConfirmReasonWrap" style="display:none;margin-bottom:10px;">
+      <label for="adminConfirmReasonInput" style="display:block;font-size:11px;font-weight:700;color:#334e68;margin-bottom:4px;">Reason / Note</label>
+      <input id="adminConfirmReasonInput" type="text" class="admin-input" style="width:100%;" placeholder="Enter reason (minimum 3 characters)">
+    </div>
+
+    <div id="adminConfirmTxWrap" style="display:none;margin-bottom:10px;">
+      <label for="adminConfirmTxInput" style="display:block;font-size:11px;font-weight:700;color:#334e68;margin-bottom:4px;">BSC Transaction Hash (Optional 0x...)</label>
+      <input id="adminConfirmTxInput" type="text" class="admin-input" style="width:100%;font-family:monospace;" placeholder="0x...">
+    </div>
+
+    <div id="adminConfirmError" style="display:none;font-size:11.5px;font-weight:700;color:#b91c1c;margin-bottom:10px;"></div>
+
+    <div style="display:flex;gap:8px;justify-content:flex-end;">
+      <button type="button" class="admin-btn-sm admin-btn-soft" onclick="cancelAdminConfirm()">Cancel</button>
+      <button type="button" id="adminConfirmOkBtn" class="admin-btn-sm admin-btn-blue" onclick="submitAdminConfirm()">Confirm</button>
     </div>
   </div>
 </div>
@@ -6192,10 +6919,23 @@ function showWalletError(msg) {
 
 /* HELP */
 function zenivoraHelpSupport() {
-  alert(
-    "Help & Support\n\n" +
-    "For assistance, please contact Zenivora Support."
-  );
+  const url = (typeof liveAppConfig !== "undefined" && liveAppConfig && liveAppConfig.supportUrl)
+    ? liveAppConfig.supportUrl.trim()
+    : "https://t.me/ZenivoraCommunity";
+  if (!url) return;
+  const tg = window.Telegram && window.Telegram.WebApp;
+  const inTg = Boolean(tg && typeof tg.openTelegramLink === "function" && ((tg.initData && tg.initData.length > 0) || (tg.platform && tg.platform !== "unknown")));
+  if (inTg && /^https:\/\/t\.me\//i.test(url)) {
+    tg.openTelegramLink(url);
+    return;
+  }
+  const a = document.createElement("a");
+  a.href = url;
+  a.target = "_blank";
+  a.rel = "noopener noreferrer";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
 }
 
 
@@ -6679,8 +7419,9 @@ async function claimFreeMining() {
         } catch (e) {}
       }
 
+      const claimedReward = (typeof data.reward === "number" ? data.reward : (liveAppConfig.freeMiningReward || 0.01));
       applyFreeMiningState(data, userId);
-      showFreeMiningMessage("success", "✓ Claimed! +$0.01 USDT added to your balance.");
+      showFreeMiningMessage("success", `✓ Claimed! +$${claimedReward.toFixed(2)} USDT added to your balance.`);
     } else if (data && data.error === "COOLDOWN_ACTIVE") {
       applyFreeMiningState(data, userId);
       showFreeMiningMessage("info", data.message || "Your free mining reward is still on cooldown.");
@@ -6706,6 +7447,8 @@ function topUp() {
 }
 
 function topUpTier(tierName) {
+  const tiers = (typeof liveAppConfig !== "undefined" && Array.isArray(liveAppConfig.miningTiers)) ? liveAppConfig.miningTiers : [];
+  const matched = tiers.find(t => String(t.name).toLowerCase() === String(tierName).toLowerCase());
   const tierMinimums = {
     Starter: 3,
     Bronze: 15,
@@ -6713,7 +7456,7 @@ function topUpTier(tierName) {
     Gold: 50,
     VIP: 100
   };
-  const suggested = tierMinimums[tierName] || 3;
+  const suggested = matched ? Number(matched.minAmount) : (tierMinimums[tierName] || (MIN_DEPOSIT_USDT || 3));
   openDepositModal(suggested, tierName);
 }
 
@@ -7190,12 +7933,37 @@ function historyPage() {
 }
 
 function getMiningCalculatorTier(amount) {
-  if (!Number.isFinite(amount) || amount < 3) return null;
-  if (amount >= 100) return { label: "VIP Tier ($100+)", rate: 4.5 };
-  if (amount >= 50) return { label: "Gold Tier ($50–$99.99)", rate: 4 };
-  if (amount >= 25) return { label: "Silver Tier ($25–$49.99)", rate: 3.5 };
-  if (amount >= 15) return { label: "Bronze Tier ($15–$24.99)", rate: 3 };
-  return { label: "Starter Tier ($3–$14.99)", rate: 2.5 };
+  const sourceTiers = (typeof liveAppConfig !== "undefined" && Array.isArray(liveAppConfig.miningTiers) && liveAppConfig.miningTiers.length > 0)
+    ? liveAppConfig.miningTiers.filter(t => t && t.enabled !== false)
+    : [
+        { name: "Starter", minAmount: 3, maxAmount: 14.99, dailyRate: 2.5 },
+        { name: "Bronze", minAmount: 15, maxAmount: 24.99, dailyRate: 3 },
+        { name: "Silver", minAmount: 25, maxAmount: 49.99, dailyRate: 3.5 },
+        { name: "Gold", minAmount: 50, maxAmount: 99.99, dailyRate: 4 },
+        { name: "VIP", minAmount: 100, maxAmount: null, dailyRate: 4.5 }
+      ];
+  if (sourceTiers.length === 0 || !Number.isFinite(amount)) return null;
+  const sorted = [...sourceTiers].sort((a, b) => Number(a.minAmount) - Number(b.minAmount));
+  const lowestMin = Number(sorted[0].minAmount) || 3;
+  if (amount < lowestMin) return { belowMin: true, minReq: lowestMin };
+  let picked = sorted[0];
+  for (let i = sorted.length - 1; i >= 0; i--) {
+    const t = sorted[i];
+    const min = Number(t.minAmount) || 0;
+    const max = (t.maxAmount === null || t.maxAmount === undefined) ? Infinity : Number(t.maxAmount);
+    if (amount >= min && amount <= max) {
+      picked = t;
+      break;
+    }
+    if (amount >= min && i === sorted.length - 1) {
+      picked = t;
+      break;
+    }
+  }
+  const rangeStr = (picked.maxAmount === null || picked.maxAmount === undefined)
+    ? `$${Number(picked.minAmount)}+`
+    : `$${Number(picked.minAmount)}–$${Number(picked.maxAmount)}`;
+  return { label: `${picked.name} Tier (${rangeStr})`, rate: Number(picked.dailyRate) || 0 };
 }
 
 function calculateMiningEarnings() {
@@ -7211,9 +7979,13 @@ function calculateMiningEarnings() {
   const amount = raw === "" ? NaN : Number(raw);
   const tier = getMiningCalculatorTier(amount);
 
-  if (!tier) {
-    if (warnEl) warnEl.style.display = "block";
-    if (tierEl) tierEl.textContent = "Minimum $3 USDT required";
+  if (!tier || tier.belowMin) {
+    const minReq = (tier && tier.minReq) ? tier.minReq : (MIN_DEPOSIT_USDT || 3);
+    if (warnEl) {
+      warnEl.textContent = `Minimum deposit amount is $${minReq} USDT.`;
+      warnEl.style.display = "block";
+    }
+    if (tierEl) tierEl.textContent = `Minimum $${minReq} USDT required`;
     if (rateEl) rateEl.textContent = "0%";
     if (dailyEl) dailyEl.textContent = "$0.00";
     if (monthlyEl) monthlyEl.textContent = "$0.00";
@@ -7295,21 +8067,48 @@ function closeTaskPage() {
 }
 
 // -------------------------------------------------------------
-// TELEGRAM TASK VERIFICATION & CLAIM SYSTEM
+// LIVE APP CONFIG & DYNAMIC TASK VERIFICATION / CLAIM SYSTEM
 // -------------------------------------------------------------
-const TELEGRAM_TASKS = {
+let liveAppConfig = {
+  maintenanceMode: false,
+  maintenanceMessage: "Zenivora is undergoing scheduled maintenance. Please check back soon.",
+  minDeposit: 3.00,
+  minWithdrawal: 0.10,
+  withdrawalFee: 0.00,
+  depositAddress: "0x3cCe1f7643f8FbB427c2439e712FA95550178Cf1",
+  payoutChannelUrl: "https://t.me/zenivorapay",
+  supportUrl: "https://t.me/ZenivoraCommunity",
+  miningEnabled: true,
+  freeMiningReward: 0.01,
+  miningTiers: [
+    { id: "starter", name: "Starter", minAmount: 3, maxAmount: 14.99, dailyRate: 2.5, enabled: true },
+    { id: "bronze", name: "Bronze", minAmount: 15, maxAmount: 24.99, dailyRate: 3, enabled: true },
+    { id: "silver", name: "Silver", minAmount: 25, maxAmount: 49.99, dailyRate: 3.5, enabled: true },
+    { id: "gold", name: "Gold", minAmount: 50, maxAmount: 99.99, dailyRate: 4, enabled: true },
+    { id: "vip", name: "VIP", minAmount: 100, maxAmount: null, dailyRate: 4.5, enabled: true }
+  ],
+  referralRates: { level1: 10, level2: 3, level3: 2, level4: 1, level5: 1 },
+  announcement: null,
+  tasks: []
+};
+
+let TELEGRAM_TASKS = {
   task_channel: {
     id: "task_channel",
     title: "Join Our Telegram Channel",
+    description: "Join the official update channel for news",
     url: "https://t.me/ZenivoraUpdate",
     username: "@ZenivoraUpdate",
+    verificationType: "telegram_channel",
     reward: "0.01"
   },
   task_group: {
     id: "task_group",
     title: "Join Our Telegram Group",
+    description: "Join our official community group chat",
     url: "https://t.me/ZenivoraCommunity",
     username: "@ZenivoraCommunity",
+    verificationType: "telegram_group",
     reward: "0.01"
   }
 };
@@ -7318,6 +8117,184 @@ const taskClientState = {
   task_channel: { verified: false, claimed: false },
   task_group: { verified: false, claimed: false }
 };
+
+function renderHomeMiningTiersFromConfig() {
+  const grid = document.getElementById("homeMiningTiersGrid");
+  if (!grid || !Array.isArray(liveAppConfig.miningTiers)) return;
+  const tiers = liveAppConfig.miningTiers.filter(t => t && t.enabled !== false);
+  if (tiers.length === 0) {
+    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;font-size:12px;color:#627d98;padding:12px;">No deposit mining plans active.</div>`;
+    return;
+  }
+  const starSvg = `<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>`;
+  const crownSvg = `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M5 16L3 5l5.5 5L12 4l3.5 6L21 5l-2 11H5z"></path></svg>`;
+  const diamondSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 2 18 2 22 8 12 22 2 8 6 2"></polygon><line x1="2" y1="8" x2="22" y2="8"></line></svg>`;
+
+  grid.innerHTML = tiers.map((t, idx) => {
+    const safeName = escapeHtml(t.name || "");
+    const minStr = Number.isInteger(Number(t.minAmount)) ? String(t.minAmount) : Number(t.minAmount).toFixed(2);
+    const rateVal = Number(t.dailyRate) || 0;
+    const icon = idx === tiers.length - 1 ? diamondSvg : (idx % 2 === 1 ? crownSvg : starSvg);
+    return `
+      <div class="tier" onclick="topUpTier('${safeName.replace(/'/g, "\\'")}')">
+        <div class="tier-badge">${icon}</div>
+        <div class="tier-name">${safeName}</div>
+        <div class="tier-amount">$${escapeHtml(minStr)}+</div>
+        <div class="rate">${escapeHtml(String(rateVal))}%</div>
+        <div class="daily">Daily</div>
+      </div>
+    `;
+  }).join("");
+}
+
+function renderTaskCardsFromConfig(tasksArray) {
+  const container = document.getElementById("taskListContainer");
+  if (!container || !Array.isArray(tasksArray)) return;
+
+  const nextMap = {};
+  tasksArray.forEach(t => {
+    if (!t || t.enabled === false) return;
+    const rewardNum = Number(t.reward);
+    const rewardStr = Number.isFinite(rewardNum) ? rewardNum.toFixed(2) : "0.01";
+    nextMap[t.id] = {
+      id: t.id,
+      title: t.title || "Task",
+      description: t.description || "",
+      url: t.url || "#",
+      username: t.chatTarget || t.title || "Task",
+      verificationType: t.verificationType || "telegram_channel",
+      reward: rewardStr
+    };
+    if (!taskClientState[t.id]) {
+      taskClientState[t.id] = { verified: false, claimed: false };
+    }
+  });
+  TELEGRAM_TASKS = nextMap;
+
+  const enabledList = Object.values(TELEGRAM_TASKS);
+  if (enabledList.length === 0) {
+    container.innerHTML = `<div class="task-card" style="text-align:center;color:#627d98;font-size:13px;">No active tasks available right now.</div>`;
+    return;
+  }
+
+  const tgIconSvg = `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm4.64 6.8c-.15 1.58-.8 5.42-1.13 7.19-.14.75-.42 1-.68 1.03-.58.05-1.02-.38-1.58-.75-.88-.58-1.38-.94-2.23-1.5-.99-.65-.35-1.01.22-1.59.15-.15 2.71-2.48 2.76-2.69a.2.2 0 0 0-.05-.18c-.06-.05-.14-.03-.21-.02-.09.02-1.49.95-4.22 2.79-.4.27-.76.41-1.08.4-.36-.01-1.04-.2-1.55-.37-.63-.2-1.12-.31-1.08-.66.02-.18.27-.36.75-.55 2.92-1.27 4.86-2.11 5.83-2.52 2.78-1.16 3.35-1.36 3.73-1.36.08 0 .27.02.39.12.1.08.13.19.14.27-.01.06.01.24 0 .38z"></path></svg>`;
+  const linkIconSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>`;
+
+  container.innerHTML = enabledList.map(task => {
+    const isLink = task.verificationType === "link_visit" || task.verificationType === "manual";
+    const safeId = escapeHtml(task.id);
+    const safeUrl = escapeHtml(task.url);
+    return `
+      <div class="task-card" id="card-${safeId}">
+        <div class="task-top">
+          <div class="task-icon">${isLink ? linkIconSvg : tgIconSvg}</div>
+          <div class="task-content">
+            <div class="task-title">${escapeHtml(task.title)}</div>
+            <div class="task-desc">${escapeHtml(task.description)}</div>
+            <div class="task-msg-box" id="msg-${safeId}"></div>
+          </div>
+        </div>
+        <div class="task-bottom">
+          <span class="task-reward">+${escapeHtml(task.reward)} USDT</span>
+          <div class="task-actions" id="actions-${safeId}">
+            <button class="task-btn-join" onclick="openTelegramTask('${safeUrl.replace(/'/g, "\\'")}')">${isLink ? "OPEN" : "JOIN"}</button>
+            <button class="task-btn-verify" id="btn-verify-${safeId}" onclick="startTaskVerification('${safeId}')">VERIFY</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  enabledList.forEach(task => renderTaskUI(task.id));
+}
+
+function applyPublicAppConfig(cfg) {
+  if (!cfg || typeof cfg !== "object") return;
+  liveAppConfig = { ...liveAppConfig, ...cfg };
+
+  if (cfg.depositAddress && /^0x[a-fA-F0-9]{40}$/.test(String(cfg.depositAddress).trim())) {
+    DEPOSIT_WALLET_ADDRESS = String(cfg.depositAddress).trim();
+  }
+  if (typeof cfg.minDeposit === "number" && cfg.minDeposit > 0) {
+    MIN_DEPOSIT_USDT = cfg.minDeposit;
+    const minChip = document.getElementById("depositMetaMinChip");
+    if (minChip) minChip.textContent = "$" + (Number.isInteger(MIN_DEPOSIT_USDT) ? MIN_DEPOSIT_USDT : MIN_DEPOSIT_USDT.toFixed(2)) + " USDT";
+    const depInput = document.getElementById("depositAmountInput");
+    if (depInput) {
+      depInput.min = String(MIN_DEPOSIT_USDT);
+      depInput.placeholder = `Minimum ${MIN_DEPOSIT_USDT.toFixed(2)} USDT`;
+    }
+  }
+  if (cfg.payoutChannelUrl) {
+    PAYOUT_REVIEWS_TELEGRAM_URL = String(cfg.payoutChannelUrl).trim();
+  }
+
+  // Maintenance overlay
+  const maintOverlay = document.getElementById("zenivoraMaintenanceOverlay");
+  const maintText = document.getElementById("zenivoraMaintenanceText");
+  if (maintOverlay) {
+    maintOverlay.style.display = cfg.maintenanceMode ? "flex" : "none";
+  }
+  if (maintText && cfg.maintenanceMessage) {
+    maintText.textContent = cfg.maintenanceMessage;
+  }
+
+  // Announcement banner
+  const annBanner = document.getElementById("zenivoraAnnouncementBanner");
+  const annTitle = document.getElementById("zenivoraAnnouncementTitle");
+  const annBody = document.getElementById("zenivoraAnnouncementBody");
+  if (annBanner) {
+    if (cfg.announcement && cfg.announcement.published !== false && cfg.announcement.text) {
+      if (annTitle) annTitle.textContent = cfg.announcement.title || "Zenivora Announcement";
+      if (annBody) annBody.textContent = cfg.announcement.text;
+      annBanner.style.display = "flex";
+    } else {
+      annBanner.style.display = "none";
+    }
+  }
+
+  // Free mining display
+  const freeRewardEl = document.getElementById("freeMiningRewardDisplay");
+  if (freeRewardEl && typeof cfg.freeMiningReward === "number") {
+    freeRewardEl.innerHTML = `$${cfg.freeMiningReward.toFixed(2)} <span>/ day</span>`;
+  }
+  const freePausedBadge = document.getElementById("freeMiningPausedBadge");
+  if (freePausedBadge) {
+    freePausedBadge.style.display = cfg.miningEnabled === false ? "block" : "none";
+  }
+
+  // Friends L1 commission rate text
+  if (cfg.referralRates && typeof cfg.referralRates.level1 === "number") {
+    const l1Text = cfg.referralRates.level1 + "%";
+    const subEl = document.getElementById("friendsL1RateSub");
+    const bodyEl = document.getElementById("friendsL1RateBody");
+    if (subEl) subEl.textContent = l1Text;
+    if (bodyEl) bodyEl.textContent = l1Text;
+  }
+
+  // Dynamic Mining Tiers + Mining Calculator refresh
+  renderHomeMiningTiersFromConfig();
+  if (typeof calculateMiningEarnings === "function") {
+    calculateMiningEarnings();
+  }
+
+  // Dynamic Tasks
+  if (Array.isArray(cfg.tasks)) {
+    renderTaskCardsFromConfig(cfg.tasks);
+  }
+}
+
+async function fetchPublicAppConfig() {
+  try {
+    const res = await fetch(`${API_BASE}/api/app/config`, { cache: "no-store" });
+    if (res.ok) {
+      const data = await res.json();
+      if (data && data.ok) {
+        applyPublicAppConfig(data);
+      }
+    }
+  } catch (e) {}
+}
 
 let currentLockedBalanceVal = "0.00";
 
@@ -7423,14 +8400,20 @@ function getTelegramInitData() {
 
 function renderTaskUI(taskId) {
   const task = TELEGRAM_TASKS[taskId];
+  if (!task) return;
   const state = taskClientState[taskId] || { verified: false, claimed: false };
   const actionsEl = document.getElementById("actions-" + taskId);
   const msgEl = document.getElementById("msg-" + taskId);
   if (!actionsEl) return;
 
+  const rewardStr = escapeHtml(task.reward || "0.01");
+  const isLink = task.verificationType === "link_visit" || task.verificationType === "manual";
+  const safeId = escapeHtml(taskId);
+  const safeUrl = escapeHtml(task.url || "#").replace(/'/g, "\\'");
+
   if (state.claimed) {
     actionsEl.innerHTML = `
-      <span class="task-claimed-badge" id="badge-claimed-${taskId}">
+      <span class="task-claimed-badge" id="badge-claimed-${safeId}">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
           <polyline points="20 6 9 17 4 12"></polyline>
         </svg>
@@ -7439,7 +8422,7 @@ function renderTaskUI(taskId) {
     `;
     if (msgEl) {
       msgEl.className = "task-msg-box success";
-      msgEl.innerHTML = "<strong>✓ Task completed</strong> &bull; +0.01 USDT credited";
+      msgEl.innerHTML = `<strong>✓ Task completed</strong> &bull; +${rewardStr} USDT credited`;
     }
     return;
   }
@@ -7447,19 +8430,18 @@ function renderTaskUI(taskId) {
   if (state.verified) {
     actionsEl.innerHTML = `
       <span class="task-badge-verified">✓ Verified</span>
-      <button class="task-btn-claim" id="btn-claim-${taskId}" onclick="claimTaskReward('${taskId}')">CLAIM 0.01 USDT</button>
+      <button class="task-btn-claim" id="btn-claim-${safeId}" onclick="claimTaskReward('${safeId}')">CLAIM ${rewardStr} USDT</button>
     `;
     if (msgEl) {
       msgEl.className = "task-msg-box success";
-      msgEl.innerHTML = "Membership verified successfully.";
+      msgEl.innerHTML = "Task verified successfully.";
     }
     return;
   }
 
-  // Default state: [ JOIN ] [ VERIFY ]
   actionsEl.innerHTML = `
-    <button class="task-btn-join" onclick="openTelegramTask('${task.url}')">JOIN</button>
-    <button class="task-btn-verify" id="btn-verify-${taskId}" onclick="startTaskVerification('${taskId}')">VERIFY</button>
+    <button class="task-btn-join" onclick="openTelegramTask('${safeUrl}')">${isLink ? "OPEN" : "JOIN"}</button>
+    <button class="task-btn-verify" id="btn-verify-${safeId}" onclick="startTaskVerification('${safeId}')">VERIFY</button>
   `;
   if (msgEl) {
     msgEl.className = "task-msg-box";
@@ -7490,16 +8472,24 @@ async function fetchTaskStatuses() {
 
   // 2. Authoritative server restore from Cloudflare KV / backend
   try {
-    const res = await fetch(`${API_BASE}/api/tasks/status?userId=` + encodeURIComponent(userId));
+    const headers = {};
+    const initData = getTelegramInitData();
+    if (initData) headers["X-Telegram-Init-Data"] = initData;
+
+    const res = await fetch(`${API_BASE}/api/tasks/status?userId=` + encodeURIComponent(userId), {
+      headers,
+      cache: "no-store"
+    });
     if (res.ok) {
       const data = await res.json();
       if (data && (data.ok || data.success)) {
+        if (data.appConfig) {
+          applyPublicAppConfig(data.appConfig);
+        }
         if (data.tasks) {
-          Object.keys(TELEGRAM_TASKS).forEach(taskId => {
-            if (data.tasks[taskId]) {
-              taskClientState[taskId] = data.tasks[taskId];
-              renderTaskUI(taskId);
-            }
+          Object.keys(data.tasks).forEach(taskId => {
+            taskClientState[taskId] = data.tasks[taskId];
+            renderTaskUI(taskId);
           });
           try {
             localStorage.setItem("zenivora_tasks_" + userId, JSON.stringify(taskClientState));
@@ -7507,11 +8497,10 @@ async function fetchTaskStatuses() {
         }
         if (Array.isArray(data.claimedTasks)) {
           data.claimedTasks.forEach(taskId => {
-            if (taskClientState[taskId]) {
-              taskClientState[taskId].verified = true;
-              taskClientState[taskId].claimed = true;
-              renderTaskUI(taskId);
-            }
+            if (!taskClientState[taskId]) taskClientState[taskId] = { verified: true, claimed: true };
+            taskClientState[taskId].verified = true;
+            taskClientState[taskId].claimed = true;
+            renderTaskUI(taskId);
           });
           try {
             localStorage.setItem("zenivora_tasks_" + userId, JSON.stringify(taskClientState));
@@ -7584,14 +8573,16 @@ async function startTaskVerification(taskId) {
 
   const btn = document.getElementById("btn-verify-" + taskId);
   const msgEl = document.getElementById("msg-" + taskId);
-  const task = TELEGRAM_TASKS[taskId];
+  const task = TELEGRAM_TASKS[taskId] || { username: taskId, reward: "0.01", verificationType: "telegram_channel" };
+  if (!taskClientState[taskId]) taskClientState[taskId] = { verified: false, claimed: false };
 
   if (msgEl) {
     msgEl.className = "task-msg-box info";
-    msgEl.innerHTML = `Verifying membership for <strong>${task.username}</strong>...`;
+    msgEl.innerHTML = (task.verificationType === "link_visit" || task.verificationType === "manual")
+      ? `Checking completion for <strong>${escapeHtml(task.title || taskId)}</strong>...`
+      : `Verifying membership for <strong>${escapeHtml(task.username || task.title || taskId)}</strong>...`;
   }
 
-  // Mandatory 3-2-1 Countdown
   for (let count = 3; count >= 1; count--) {
     if (btn) {
       btn.disabled = true;
@@ -7647,7 +8638,7 @@ async function startTaskVerification(taskId) {
       renderTaskUI(taskId);
       if (msgEl) {
         msgEl.className = "task-msg-box success";
-        msgEl.textContent = "Membership verified successfully.";
+        msgEl.textContent = "Task verified successfully.";
       }
     } else {
       taskClientState[taskId].verified = false;
@@ -7655,17 +8646,9 @@ async function startTaskVerification(taskId) {
       if (msgEl) {
         msgEl.className = "task-msg-box error";
         if (isNotJoined) {
-          msgEl.innerHTML = data.message || "Please join the Telegram channel first.<br>Join first, then try Verify again.";
-        } else if (data.status === "CONFIG_ERROR" || data.error === "CONFIG_ERROR") {
-          msgEl.textContent = data.message || "Worker secret TELEGRAM_BOT_TOKEN is not configured.";
-        } else if (data.status === "INVALID_USER" || data.error === "INVALID_USER") {
-          msgEl.textContent = data.message || "Valid Telegram numeric user ID is required.";
-        } else if (data.status === "TELEGRAM_ERROR" || data.error === "TELEGRAM_ERROR") {
-          msgEl.innerHTML = `<strong>Verification Note:</strong> ${data.details || data.message || 'Telegram verification failed'}`;
-        } else if (data.error === "SERVER_ERROR") {
-          msgEl.textContent = data.message || "Verification server is temporarily unavailable. Please try again.";
+          msgEl.innerHTML = data.message || "Please join first, then try Verify again.";
         } else {
-          msgEl.innerHTML = data.message || data.error || "Please join the Telegram channel first.";
+          msgEl.textContent = data.message || data.error || "Please complete the task first.";
         }
       }
     }
@@ -7691,8 +8674,12 @@ async function claimTaskReward(taskId) {
   if (claimingTasks[taskId]) return;
   claimingTasks[taskId] = true;
 
+  const task = TELEGRAM_TASKS[taskId] || { reward: "0.01" };
+  const rewardNum = Number(task.reward) || 0.01;
+  const rewardLabel = rewardNum.toFixed(2);
   const claimBtn = document.getElementById("btn-claim-" + taskId);
   const msgEl = document.getElementById("msg-" + taskId);
+  if (!taskClientState[taskId]) taskClientState[taskId] = { verified: true, claimed: false };
 
   if (claimBtn) {
     claimBtn.disabled = true;
@@ -7735,16 +8722,16 @@ async function claimTaskReward(taskId) {
       taskClientState[taskId].verified = true;
       renderTaskUI(taskId);
 
-      // Persist task state locally
       try {
         localStorage.setItem("zenivora_tasks_" + userId, JSON.stringify(taskClientState));
       } catch (e) {}
 
+      const credited = typeof data.reward === "number" ? data.reward : rewardNum;
       if (typeof data.newBalance === "number") {
         updateDisplayedBalance(data.newBalance);
       } else {
         const cur = parseFloat(currentBalanceVal) || 0;
-        updateDisplayedBalance(cur + 0.01);
+        updateDisplayedBalance(cur + credited);
       }
 
       if (typeof data.totalEarned === "number") {
@@ -7754,25 +8741,16 @@ async function claimTaskReward(taskId) {
           const earnedEl = document.getElementById("profileTotalEarned");
           if (earnedEl) earnedEl.textContent = "$" + data.totalEarned.toFixed(2);
         } catch (e) {}
-      } else {
-        const curEarned = parseFloat(localStorage.getItem("zenivora_total_earned_" + userId) || localStorage.getItem("zenivora_total_earned") || currentBalanceVal) || 0;
-        const newEarned = (curEarned + 0.01).toFixed(2);
-        try {
-          localStorage.setItem("zenivora_total_earned_" + userId, newEarned);
-          localStorage.setItem("zenivora_total_earned", newEarned);
-          const earnedEl = document.getElementById("profileTotalEarned");
-          if (earnedEl) earnedEl.textContent = "$" + newEarned;
-        } catch (e) {}
       }
 
       if (msgEl) {
         msgEl.className = "task-msg-box success";
-        msgEl.innerHTML = "<strong>✓ Claimed! +0.01 USDT credited to your balance.</strong>";
+        msgEl.innerHTML = `<strong>✓ Claimed! +${credited.toFixed(2)} USDT credited to your balance.</strong>`;
       }
     } else {
       if (claimBtn) {
         claimBtn.disabled = false;
-        claimBtn.textContent = "CLAIM 0.01 USDT";
+        claimBtn.textContent = `CLAIM ${rewardLabel} USDT`;
       }
       if (msgEl) {
         msgEl.className = "task-msg-box error";
@@ -7782,7 +8760,7 @@ async function claimTaskReward(taskId) {
   } catch (err) {
     if (claimBtn) {
       claimBtn.disabled = false;
-      claimBtn.textContent = "CLAIM 0.01 USDT";
+      claimBtn.textContent = `CLAIM ${rewardLabel} USDT`;
     }
     if (msgEl) {
       msgEl.className = "task-msg-box error";
@@ -7793,7 +8771,7 @@ async function claimTaskReward(taskId) {
   }
 }
 
-// Initial status load on script run
+fetchPublicAppConfig();
 fetchTaskStatuses();
 
 // =======================================================
@@ -7958,6 +8936,7 @@ function switchTab(tab, pushToHistory = true) {
     if (typeof fetchTaskStatuses === "function") fetchTaskStatuses();
   } else if (tab === "profile") {
     populateProfileData();
+    if (typeof refreshProfileAdminAccess === "function") refreshProfileAdminAccess();
   }
 
   // 4. Scroll to top instantly
@@ -8080,7 +9059,7 @@ function openTelegramTask(link) {
 // Paste your real Telegram channel link here when ready:
 // e.g., "https://t.me/zenivora_payouts"
 // =======================================================
-const PAYOUT_REVIEWS_TELEGRAM_URL = "https://t.me/zenivorapay";
+let PAYOUT_REVIEWS_TELEGRAM_URL = "https://t.me/zenivorapay";
 
 function openPayoutReviews() {
   const url = PAYOUT_REVIEWS_TELEGRAM_URL.trim();
@@ -8135,20 +9114,65 @@ function shareOnTelegram() {
   }
 }
 
-function redeemCode() {
-  const input = document.getElementById("promoInput").value.trim();
-  if (!input) {
-    alert("Please enter a valid promo code.");
+async function redeemCode() {
+  const inputEl = document.getElementById("promoInput");
+  const btnEl = document.getElementById("giftRedeemBtn");
+  const fbEl = document.getElementById("giftRedeemFeedback");
+  const code = inputEl ? inputEl.value.trim().toUpperCase() : "";
+
+  const setFb = (type, text) => {
+    if (!fbEl) return;
+    if (!text) {
+      fbEl.style.display = "none";
+      fbEl.textContent = "";
+      return;
+    }
+    fbEl.className = "withdraw-feedback " + (type === "success" ? "is-success" : "is-error");
+    fbEl.textContent = text;
+    fbEl.style.display = "block";
+  };
+
+  if (!code || code.length < 3) {
+    setFb("error", "Please enter a valid gift code.");
     return;
   }
-  alert("Promo code validation will be verified with the backend node.");
+
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = "Redeeming...";
+  }
+  setFb(null, "");
+  try {
+    const userId = getActiveTelegramUserId();
+    const res = await fetch(`${API_BASE}/api/gifts/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId, code })
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.ok) {
+      throw new Error((data && data.message) || "Could not redeem gift code.");
+    }
+    if (typeof data.newBalance === "number") {
+      updateDisplayedBalance(data.newBalance);
+    }
+    if (inputEl) inputEl.value = "";
+    setFb("success", data.message || `✓ Gift redeemed (+$${Number(data.reward || 0).toFixed(2)} USDT).`);
+  } catch (err) {
+    setFb("error", (err && err.message) || "Failed to redeem gift code.");
+  } finally {
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = "Redeem";
+    }
+  }
 }
 
 // =======================================================
 // TOPUPNOW (BEP20 USDT DEPOSIT), QR GENERATOR & ADMIN
 // =======================================================
-const DEPOSIT_WALLET_ADDRESS = "0x3cCe1f7643f8FbB427c2439e712FA95550178Cf1";
-const MIN_DEPOSIT_USDT = 3.00;
+let DEPOSIT_WALLET_ADDRESS = "0x3cCe1f7643f8FbB427c2439e712FA95550178Cf1";
+let MIN_DEPOSIT_USDT = 3.00;
 
 const depositClientState = {
   balance: 0,
@@ -8161,7 +9185,7 @@ let depositLockTimerId = null;
 let depositCopyTimerId = null;
 let depositUnlockRefreshPending = false;
 let adminSessionSecret = "";
-let activeAdminTab = "deposits";
+let activeAdminTab = "dashboard";
 
 function escapeHtml(str) {
   return String(str === undefined || str === null ? "" : str)
@@ -8715,7 +9739,7 @@ async function submitDepositRequest() {
     return;
   }
   if (amount < MIN_DEPOSIT_USDT) {
-    showDepositFeedback("error", "Minimum deposit amount is $3.00 USDT.");
+    showDepositFeedback("error", `Minimum deposit amount is $${MIN_DEPOSIT_USDT.toFixed(2)} USDT.`);
     return;
   }
   if (!/^0x[a-fA-F0-9]{64}$/.test(txid)) {
@@ -8823,30 +9847,310 @@ function openDepositFromHistory() {
   openDepositModal();
 }
 
-// Admin Review Panel (protected via ADMIN_SECRET kept in JS memory only)
-function openAdminReviewModal() {
-  const modal = document.getElementById("adminReviewModal");
-  if (!modal) return;
+// Admin Console State & Helpers (credentials stored strictly in JS memory)
+let adminUnlocked = false;
+let adminSessionMeta = null;
+let adminConfirmCallback = null;
+let adminConfirmOpts = {};
+
+const adminUiState = {
+  dashboard: null,
+  users: [],
+  usersPage: 1,
+  usersTotalPages: 1,
+  usersTotal: 0,
+  usersSearch: "",
+  usersStatus: "",
+  selectedUser: null,
+  deposits: [],
+  depositsPage: 1,
+  depositsTotalPages: 1,
+  depositsSearch: "",
+  depositsStatus: "",
+  depositCounts: {},
+  withdrawals: [],
+  withdrawalsPage: 1,
+  withdrawalsTotalPages: 1,
+  withdrawalsSearch: "",
+  withdrawalsStatus: "",
+  withdrawalCounts: {},
+  miningConfig: null,
+  tasks: [],
+  editingTaskId: null,
+  referralsData: null,
+  gifts: [],
+  editingGiftId: null,
+  expandedGiftId: null,
+  settingsData: null,
+  announcement: null,
+  auditLogs: [],
+  auditPage: 1,
+  auditTotalPages: 1,
+  auditAction: "",
+  auditAdminId: "",
+  auditFromDate: "",
+  auditToDate: ""
+};
+
+const ADMIN_NAV_ITEMS = [
+  { id: "dashboard", label: "Dashboard" },
+  { id: "users", label: "Users" },
+  { id: "deposits", label: "Deposits" },
+  { id: "withdrawals", label: "Withdrawals" },
+  { id: "mining", label: "Mining & Tiers" },
+  { id: "tasks", label: "Tasks" },
+  { id: "referrals", label: "Referrals" },
+  { id: "gifts", label: "Gift Codes" },
+  { id: "settings", label: "App Settings" },
+  { id: "announcements", label: "Announcements" },
+  { id: "audit", label: "Audit Log" }
+];
+
+function getAdminAuthHeaders(includeJson = false) {
+  const headers = {};
+  if (includeJson) headers["Content-Type"] = "application/json";
+  const initData = typeof getTelegramInitData === "function" ? getTelegramInitData() : "";
+  if (initData) headers["X-Telegram-Init-Data"] = initData;
+  if (adminSessionSecret) headers["X-Admin-Secret"] = adminSessionSecret;
+  return headers;
+}
+
+async function adminApiFetch(path, options = {}) {
+  const method = options.method || "GET";
+  const headers = getAdminAuthHeaders(method !== "GET");
+  const res = await fetch(`${API_BASE}${path}`, {
+    method,
+    headers,
+    cache: "no-store",
+    body: options.body ? JSON.stringify(options.body) : undefined
+  });
+  const data = await res.json().catch(() => null);
+  if (res.status === 401 || res.status === 403) {
+    if (res.status === 401) lockAdminPanel((data && data.message) || "Admin session expired.");
+    throw new Error((data && data.message) || "Unauthorized admin request.");
+  }
+  if (!res.ok || !data || !data.ok) {
+    throw new Error((data && data.message) || "Admin request failed.");
+  }
+  return data;
+}
+
+function renderAdminNav() {
+  const sidebar = document.getElementById("adminSidebarNav");
+  const mobile = document.getElementById("adminMobileNav");
+  const depPending = (adminUiState.dashboard && adminUiState.dashboard.stats ? adminUiState.dashboard.stats.pendingDepositsCount : (adminUiState.depositCounts.pendingReview || 0));
+  const wdPending = (adminUiState.dashboard && adminUiState.dashboard.stats ? adminUiState.dashboard.stats.pendingWithdrawalsCount : ((adminUiState.withdrawalCounts.pending || 0) + (adminUiState.withdrawalCounts.approved || 0)));
+
+  if (sidebar) {
+    sidebar.innerHTML = ADMIN_NAV_ITEMS.map(item => {
+      let badge = "";
+      if (item.id === "deposits" && depPending > 0) badge = `<span class="admin-nav-badge">${depPending}</span>`;
+      if (item.id === "withdrawals" && wdPending > 0) badge = `<span class="admin-nav-badge">${wdPending}</span>`;
+      return `<button type="button" class="admin-nav-btn ${activeAdminTab === item.id ? "active" : ""}" onclick="switchAdminTab('${item.id}')"><span>${escapeHtml(item.label)}</span>${badge}</button>`;
+    }).join("");
+  }
+  if (mobile) {
+    mobile.innerHTML = ADMIN_NAV_ITEMS.map(item => {
+      let countStr = "";
+      if (item.id === "deposits" && depPending > 0) countStr = ` (${depPending})`;
+      if (item.id === "withdrawals" && wdPending > 0) countStr = ` (${wdPending})`;
+      return `<button type="button" class="admin-mobile-nav-btn ${activeAdminTab === item.id ? "active" : ""}" onclick="switchAdminTab('${item.id}')">${escapeHtml(item.label)}${countStr}</button>`;
+    }).join("");
+  }
+}
+
+let profileAdminAccessStatus = { checked: false, authorized: false, secretAuthAvailable: false };
+
+function renderProfileAdminAccessUI() {
+  const wrap = document.getElementById("profileAdminEntryWrap");
+  const panelBtn = document.getElementById("profileAdminPanelBtn");
+  const panelSub = document.getElementById("profileAdminPanelSub");
+  const noticeBox = document.getElementById("profileAdminPreviewNotice");
+  const noticeText = document.getElementById("profileAdminNoticeText");
+  const noticeActions = document.getElementById("profileAdminNoticeActions");
+  if (!wrap || !panelBtn || !noticeBox) return;
+
+  if (adminUnlocked) {
+    wrap.style.display = "block";
+    panelBtn.style.display = "flex";
+    noticeBox.style.display = "none";
+    if (panelSub && adminSessionMeta) {
+      const idStr = adminSessionMeta.username ? `@${adminSessionMeta.username}` : (adminSessionMeta.adminId ? `ID ${adminSessionMeta.adminId}` : "Verified");
+      panelSub.textContent = `Verified (${idStr}) · Open Dashboard`;
+    }
+    return;
+  }
+
+  const tgInit = typeof getTelegramInitData === "function" ? getTelegramInitData() : "";
+  if (!tgInit && profileAdminAccessStatus.checked && !profileAdminAccessStatus.authorized) {
+    wrap.style.display = "block";
+    panelBtn.style.display = "none";
+    noticeBox.style.display = "block";
+    if (noticeText) {
+      if (profileAdminAccessStatus.secretAuthAvailable) {
+        noticeText.textContent = "Telegram authentication is unavailable in AI Studio Preview. Open Zenivora inside Telegram with an authorized ADMIN_TELEGRAM_IDS account, or authenticate with your server Admin Secret.";
+      } else {
+        noticeText.textContent = "Telegram authentication is unavailable in AI Studio Preview. Open Zenivora inside Telegram with an authorized Telegram account listed in ADMIN_TELEGRAM_IDS to access the Admin Panel.";
+      }
+    }
+    if (noticeActions) {
+      noticeActions.style.display = profileAdminAccessStatus.secretAuthAvailable ? "flex" : "none";
+    }
+    return;
+  }
+
+  // Verified regular Telegram user (403) or unverified Telegram request: hide completely
+  wrap.style.display = "none";
+  panelBtn.style.display = "none";
+  noticeBox.style.display = "none";
+}
+
+async function refreshProfileAdminAccess() {
+  if (adminUnlocked) {
+    profileAdminAccessStatus.checked = true;
+    profileAdminAccessStatus.authorized = true;
+    renderProfileAdminAccessUI();
+    return profileAdminAccessStatus;
+  }
+
+  const tgInit = typeof getTelegramInitData === "function" ? getTelegramInitData() : "";
+  try {
+    const headers = {};
+    if (tgInit) headers["X-Telegram-Init-Data"] = tgInit;
+    const res = await fetch(`${API_BASE}/api/admin/session`, {
+      method: "GET",
+      headers,
+      cache: "no-store"
+    });
+    const data = await res.json().catch(() => null);
+    if (res.ok && data && data.ok && data.authorized) {
+      adminSessionMeta = data;
+      adminUnlocked = true;
+      profileAdminAccessStatus = {
+        checked: true,
+        authorized: true,
+        secretAuthAvailable: true
+      };
+      renderProfileAdminAccessUI();
+      return profileAdminAccessStatus;
+    }
+
+    profileAdminAccessStatus = {
+      checked: true,
+      authorized: false,
+      secretAuthAvailable: Boolean(data && data.secretAuthAvailable),
+      telegramAuthAvailable: Boolean(data && data.telegramAuthAvailable),
+      error: (data && data.error) || "UNAUTHORIZED",
+      message: (data && data.message) || ""
+    };
+  } catch (e) {
+    profileAdminAccessStatus = {
+      checked: true,
+      authorized: false,
+      secretAuthAvailable: false,
+      error: "NETWORK_ERROR"
+    };
+  }
+  renderProfileAdminAccessUI();
+  return profileAdminAccessStatus;
+}
+
+function setAdminShellMode(unlocked) {
+  adminUnlocked = Boolean(unlocked);
+  const dialog = document.getElementById("adminShellDialog");
   const authSec = document.getElementById("adminAuthSection");
   const consoleSec = document.getElementById("adminConsoleSection");
+  if (dialog) dialog.classList.toggle("is-auth-only", !adminUnlocked);
+  if (authSec) authSec.style.display = adminUnlocked ? "none" : "flex";
+  if (consoleSec) consoleSec.style.display = adminUnlocked ? "flex" : "none";
+
+  const idLabel = document.getElementById("adminIdentityLabel");
+  if (idLabel && adminSessionMeta) {
+    const who = adminSessionMeta.username ? `@${adminSessionMeta.username} (${adminSessionMeta.adminId})` : (adminSessionMeta.adminId || "Admin");
+    const viaLabel = (adminSessionMeta.authMethod === "telegram_init_data" || adminSessionMeta.authMethod === "telegram")
+      ? "Telegram WebApp"
+      : "Admin Secret";
+    idLabel.textContent = `Verified via ${viaLabel} · ${who}`;
+  }
+  renderProfileAdminAccessUI();
+}
+
+async function openAdminReviewModal() {
+  const modal = document.getElementById("adminReviewModal");
+  if (!modal) return;
   const errEl = document.getElementById("adminAuthError");
-  if (errEl) {
-    errEl.style.display = "none";
-    errEl.textContent = "";
-  }
+  const autoEl = document.getElementById("adminAutoCheckMsg");
+  const secretWrap = document.getElementById("adminSecretFieldWrap");
+  const unlockBtn = document.getElementById("adminUnlockBtn");
+  if (errEl) { errEl.style.display = "none"; errEl.textContent = ""; }
+  if (autoEl) { autoEl.style.display = "none"; autoEl.textContent = ""; }
+  if (secretWrap) secretWrap.style.display = "block";
+  if (unlockBtn) unlockBtn.style.display = "inline-flex";
   showAdminFeedback(null, "");
-  if (adminSessionSecret) {
-    if (authSec) authSec.style.display = "none";
-    if (consoleSec) consoleSec.style.display = "flex";
-    modal.style.display = "flex";
+  modal.style.display = "flex";
+
+  if (adminUnlocked) {
+    setAdminShellMode(true);
+    renderAdminNav();
     refreshActiveAdminTab();
-  } else {
-    if (authSec) authSec.style.display = "flex";
-    if (consoleSec) consoleSec.style.display = "none";
-    const input = document.getElementById("adminSecretInput");
-    if (input) input.value = "";
-    modal.style.display = "flex";
+    return;
   }
+
+  setAdminShellMode(false);
+  const tgInit = typeof getTelegramInitData === "function" ? getTelegramInitData() : "";
+  if (tgInit) {
+    if (autoEl) {
+      autoEl.textContent = "Verifying Telegram admin session...";
+      autoEl.style.display = "block";
+    }
+    try {
+      const res = await fetch(`${API_BASE}/api/admin/session`, {
+        method: "GET",
+        headers: { "X-Telegram-Init-Data": tgInit },
+        cache: "no-store"
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data && data.ok && data.authorized) {
+        adminSessionMeta = data;
+        if (autoEl) autoEl.style.display = "none";
+        setAdminShellMode(true);
+        renderAdminNav();
+        refreshActiveAdminTab();
+        return;
+      }
+      if (res.status === 403) {
+        if (autoEl) autoEl.style.display = "none";
+        if (secretWrap) secretWrap.style.display = "none";
+        if (unlockBtn) unlockBtn.style.display = "none";
+        if (errEl) {
+          errEl.textContent = (data && data.message) || "Access denied. Your Telegram account is not authorized as an admin.";
+          errEl.style.display = "block";
+        }
+        return;
+      }
+    } catch (e) {}
+    if (autoEl) autoEl.style.display = "none";
+  } else {
+    const status = await refreshProfileAdminAccess();
+    if (status && status.authorized) {
+      setAdminShellMode(true);
+      renderAdminNav();
+      refreshActiveAdminTab();
+      return;
+    }
+    if (autoEl) {
+      if (status && status.secretAuthAvailable) {
+        autoEl.textContent = "Telegram authentication is unavailable in AI Studio Preview. Sign in with your Admin Secret below, or open inside Telegram with an authorized ADMIN_TELEGRAM_IDS account.";
+      } else {
+        autoEl.textContent = "Telegram authentication is unavailable in AI Studio Preview. Open Zenivora inside Telegram with an account listed in ADMIN_TELEGRAM_IDS (Admin Secret is not configured).";
+        if (secretWrap) secretWrap.style.display = "none";
+        if (unlockBtn) unlockBtn.style.display = "none";
+      }
+      autoEl.style.display = "block";
+    }
+  }
+  const input = document.getElementById("adminSecretInput");
+  if (input) input.value = "";
 }
 
 function closeAdminReviewModal() {
@@ -8860,14 +10164,20 @@ function handleAdminReviewBackdrop(e) {
   }
 }
 
-function lockAdminPanel() {
+function lockAdminPanel(optionalMsg) {
   adminSessionSecret = "";
+  adminSessionMeta = null;
+  adminUnlocked = false;
   const input = document.getElementById("adminSecretInput");
   if (input) input.value = "";
-  const authSec = document.getElementById("adminAuthSection");
-  const consoleSec = document.getElementById("adminConsoleSection");
-  if (authSec) authSec.style.display = "flex";
-  if (consoleSec) consoleSec.style.display = "none";
+  setAdminShellMode(false);
+  if (optionalMsg) {
+    const errEl = document.getElementById("adminAuthError");
+    if (errEl) {
+      errEl.textContent = optionalMsg;
+      errEl.style.display = "block";
+    }
+  }
 }
 
 function showAdminFeedback(type, message) {
@@ -8889,262 +10199,1434 @@ async function unlockAdminPanel() {
   const btn = document.getElementById("adminUnlockBtn");
   const secret = input ? input.value.trim() : "";
   if (!secret) {
-    if (errEl) {
-      errEl.textContent = "Please enter ADMIN_SECRET.";
-      errEl.style.display = "block";
-    }
+    if (errEl) { errEl.textContent = "Please enter ADMIN_SECRET."; errEl.style.display = "block"; }
     return;
   }
-  if (btn) {
-    btn.disabled = true;
-    btn.textContent = "Checking...";
-  }
+  if (btn) { btn.disabled = true; btn.textContent = "Verifying..."; }
+  if (errEl) { errEl.style.display = "none"; errEl.textContent = ""; }
   try {
-    const res = await fetch(`${API_BASE}/api/admin/deposits`, {
-      method: "GET",
-      headers: { "X-Admin-Secret": secret }
-    });
+    const headers = { "X-Admin-Secret": secret };
+    const tgInit = typeof getTelegramInitData === "function" ? getTelegramInitData() : "";
+    if (tgInit) headers["X-Telegram-Init-Data"] = tgInit;
+    const res = await fetch(`${API_BASE}/api/admin/session`, { method: "GET", headers, cache: "no-store" });
     const data = await res.json().catch(() => null);
     if (!res.ok || !data || !data.ok) {
-      throw new Error((data && data.message) || "Invalid admin secret.");
+      throw new Error((data && data.message) || "Invalid admin credentials.");
     }
     adminSessionSecret = secret;
+    adminSessionMeta = data;
     if (input) input.value = "";
-    const authSec = document.getElementById("adminAuthSection");
-    const consoleSec = document.getElementById("adminConsoleSection");
-    if (authSec) authSec.style.display = "none";
-    if (consoleSec) consoleSec.style.display = "flex";
-    renderAdminDepositList(data.deposits || []);
+    setAdminShellMode(true);
+    renderAdminNav();
+    await refreshActiveAdminTab();
   } catch (err) {
     if (errEl) {
       errEl.textContent = (err && err.message) || "Failed to authenticate admin.";
       errEl.style.display = "block";
     }
   } finally {
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = "Unlock";
+    if (btn) { btn.disabled = false; btn.textContent = "Unlock Console"; }
+  }
+}
+
+function openAdminConfirm(opts) {
+  const ov = document.getElementById("adminConfirmOverlay");
+  const titleEl = document.getElementById("adminConfirmTitle");
+  const msgEl = document.getElementById("adminConfirmMessage");
+  const rWrap = document.getElementById("adminConfirmReasonWrap");
+  const rIn = document.getElementById("adminConfirmReasonInput");
+  const txWrap = document.getElementById("adminConfirmTxWrap");
+  const txIn = document.getElementById("adminConfirmTxInput");
+  const errEl = document.getElementById("adminConfirmError");
+  const okBtn = document.getElementById("adminConfirmOkBtn");
+  if (!ov) return;
+
+  adminConfirmOpts = opts || {};
+  adminConfirmCallback = opts && opts.onConfirm ? opts.onConfirm : null;
+  if (titleEl) titleEl.textContent = (opts && opts.title) || "Confirm Action";
+  if (msgEl) msgEl.textContent = (opts && opts.message) || "Are you sure?";
+  if (rWrap) rWrap.style.display = (opts && (opts.requireReason || opts.optionalReason)) ? "block" : "none";
+  if (rIn) { rIn.value = (opts && opts.defaultReason) || ""; rIn.placeholder = (opts && opts.reasonPlaceholder) || "Enter reason (minimum 3 characters)"; }
+  if (txWrap) txWrap.style.display = (opts && opts.showTxHash) ? "block" : "none";
+  if (txIn) txIn.value = (opts && opts.defaultTxHash) || "";
+  if (errEl) { errEl.style.display = "none"; errEl.textContent = ""; }
+  if (okBtn) {
+    okBtn.textContent = (opts && opts.confirmText) || "Confirm";
+    okBtn.className = "admin-btn-sm " + ((opts && opts.danger) ? "admin-btn-red" : "admin-btn-blue");
+    okBtn.disabled = false;
+  }
+  ov.style.display = "flex";
+}
+
+function cancelAdminConfirm() {
+  const ov = document.getElementById("adminConfirmOverlay");
+  if (ov) ov.style.display = "none";
+  adminConfirmCallback = null;
+}
+
+async function submitAdminConfirm() {
+  const rIn = document.getElementById("adminConfirmReasonInput");
+  const txIn = document.getElementById("adminConfirmTxInput");
+  const errEl = document.getElementById("adminConfirmError");
+  const okBtn = document.getElementById("adminConfirmOkBtn");
+  const reason = rIn ? rIn.value.trim() : "";
+  const txHash = txIn ? txIn.value.trim() : "";
+
+  if (adminConfirmOpts.requireReason && reason.length < 3) {
+    if (errEl) { errEl.textContent = "Reason is required (minimum 3 characters)."; errEl.style.display = "block"; }
+    return;
+  }
+  if (adminConfirmOpts.showTxHash && txHash && !/^0x[a-fA-F0-9]{64}$/.test(txHash)) {
+    if (errEl) { errEl.textContent = "TxHash must start with 0x and be 66 hex characters."; errEl.style.display = "block"; }
+    return;
+  }
+  if (okBtn) okBtn.disabled = true;
+  try {
+    if (adminConfirmCallback) {
+      await adminConfirmCallback({ reason, txHash });
     }
+    cancelAdminConfirm();
+  } catch (err) {
+    if (errEl) { errEl.textContent = (err && err.message) || "Action failed."; errEl.style.display = "block"; }
+    if (okBtn) okBtn.disabled = false;
   }
 }
 
 function switchAdminTab(tab) {
-  activeAdminTab = tab === "withdrawals" ? "withdrawals" : "deposits";
-  const depBtn = document.getElementById("adminTabDeposits");
-  const wdBtn = document.getElementById("adminTabWithdrawals");
-  if (depBtn) depBtn.classList.toggle("active", activeAdminTab === "deposits");
-  if (wdBtn) wdBtn.classList.toggle("active", activeAdminTab === "withdrawals");
+  if (!ADMIN_NAV_ITEMS.some(t => t.id === tab)) tab = "dashboard";
+  activeAdminTab = tab;
+  if (tab !== "users") adminUiState.selectedUser = null;
   showAdminFeedback(null, "");
+  renderAdminNav();
   refreshActiveAdminTab();
 }
 
-function refreshActiveAdminTab() {
-  if (!adminSessionSecret) return;
-  if (activeAdminTab === "withdrawals") {
-    loadAdminWithdrawals();
-  } else {
-    loadAdminDeposits();
-  }
+async function refreshActiveAdminTab() {
+  if (!adminUnlocked) return;
+  renderAdminNav();
+  if (activeAdminTab === "dashboard") return loadAdminDashboard();
+  if (activeAdminTab === "users") return adminUiState.selectedUser ? loadAdminUserDetail(adminUiState.selectedUser.userId) : loadAdminUsers();
+  if (activeAdminTab === "deposits") return loadAdminDeposits();
+  if (activeAdminTab === "withdrawals") return loadAdminWithdrawals();
+  if (activeAdminTab === "mining") return loadAdminMiningSettings();
+  if (activeAdminTab === "tasks") return loadAdminTasks();
+  if (activeAdminTab === "referrals") return loadAdminReferrals();
+  if (activeAdminTab === "gifts") return loadAdminGifts();
+  if (activeAdminTab === "settings") return loadAdminSettings();
+  if (activeAdminTab === "announcements") return loadAdminAnnouncements();
+  if (activeAdminTab === "audit") return loadAdminAuditLogs();
 }
 
-async function loadAdminDeposits() {
-  const listEl = document.getElementById("adminReviewList");
-  if (!listEl) return;
-  listEl.innerHTML = `<div class="withdraw-empty-state">Loading deposits...</div>`;
+function fmtUsd(v) {
+  return "$" + (Number(v) || 0).toFixed(2);
+}
+
+// 1. DASHBOARD HOME
+async function loadAdminDashboard() {
+  const body = document.getElementById("adminWorkspaceBody");
+  if (!body) return;
+  body.innerHTML = `<div class="withdraw-empty-state">Loading live dashboard statistics...</div>`;
   try {
-    const res = await fetch(`${API_BASE}/api/admin/deposits`, {
-      method: "GET",
-      headers: { "X-Admin-Secret": adminSessionSecret }
-    });
-    const data = await res.json().catch(() => null);
-    if (!res.ok || !data || !data.ok) {
-      if (res.status === 401) lockAdminPanel();
-      throw new Error((data && data.message) || "Failed to load deposits.");
-    }
-    renderAdminDepositList(data.deposits || []);
-  } catch (err) {
-    listEl.innerHTML = `<div class="withdraw-empty-state">${escapeHtml((err && err.message) || "Error loading deposits.")}</div>`;
-  }
-}
+    const data = await adminApiFetch("/api/admin/dashboard");
+    adminUiState.dashboard = data;
+    renderAdminNav();
+    const s = data.stats || {};
+    const rec = data.recent || {};
 
-function renderAdminDepositList(deposits) {
-  const listEl = document.getElementById("adminReviewList");
-  if (!listEl) return;
-  if (!Array.isArray(deposits) || deposits.length === 0) {
-    listEl.innerHTML = `<div class="withdraw-empty-state">No deposit requests found.</div>`;
-    return;
-  }
+    const kpis = [
+      { label: "Total Users", val: s.totalUsers || 0, sub: `${s.suspendedUsers || 0} suspended` },
+      { label: "Active Users", val: s.activeUsers || 0, sub: "Active accounts" },
+      { label: "Pending Deposits", val: s.pendingDepositsCount || 0, sub: fmtUsd(s.pendingDepositsAmount) },
+      { label: "Approved Deposits", val: s.approvedDepositsCount || 0, sub: fmtUsd(s.approvedDepositsAmount) },
+      { label: "Pending Withdrawals", val: s.pendingWithdrawalsCount || 0, sub: fmtUsd(s.pendingWithdrawalsAmount) },
+      { label: "Completed Withdrawals", val: s.completedWithdrawalsCount || 0, sub: fmtUsd(s.completedWithdrawalsAmount) },
+      { label: "Total Main Balance", val: fmtUsd(s.totalMainBalance), sub: "Unlocked user funds" },
+      { label: "Total Locked Balance", val: fmtUsd(s.totalLockedBalance), sub: "120h locked deposits" },
+      { label: "Total Mining Earnings", val: fmtUsd(s.totalMiningEarnings), sub: "All-time mining payouts" },
+      { label: "Total Referral Earnings", val: fmtUsd(s.totalReferralEarnings), sub: "Multi-level rewards" }
+    ];
 
-  listEl.innerHTML = deposits.map(dep => {
-    const amountStr = (Number(dep.amount) || 0).toFixed(2);
-    const txid = String(dep.txid || "");
-    const status = String(dep.status || "Pending Review");
-    const isPending = status === "Pending Review";
-    const statusSlug = status === "Locked (120h)" ? "approved" : (status === "Completed" ? "paid" : (status === "Rejected" ? "rejected" : "pending"));
-    const safeId = escapeHtml(dep.id || "");
-    const bscUrl = `https://bscscan.com/tx/${encodeURIComponent(txid)}`;
-    const actionsHtml = isPending
-      ? `
-        <div class="admin-action-row">
-          <button type="button" class="admin-approve-btn" onclick="approveAdminDeposit('${safeId}', this)">Approve (Verify BSC)</button>
-          <button type="button" class="admin-reject-btn" onclick="rejectAdminDeposit('${safeId}', this)">Reject</button>
+    const regHtml = (rec.registrations || []).length
+      ? rec.registrations.map(u => `
+        <div class="admin-switch-row" style="cursor:pointer;" onclick="openAdminUserFromAnywhere('${escapeHtml(u.userId)}')">
+          <div>
+            <strong style="font-size:12px;color:#092244;">ID ${escapeHtml(u.userId)}</strong> ${u.username ? `<span style="font-size:11px;color:#0284c7;">@${escapeHtml(u.username)}</span>` : ""}
+            <div style="font-size:11px;color:#627d98;">${escapeHtml(formatDepositDate(u.createdAt))}</div>
+          </div>
+          <span class="admin-badge ${u.status === "suspended" ? "is-red" : "is-green"}">${escapeHtml(u.status || "active")}</span>
+        </div>`).join("")
+      : `<div style="font-size:12px;color:#627d98;">No registered users yet.</div>`;
+
+    const depHtml = (rec.deposits || []).length
+      ? rec.deposits.map(d => `
+        <div class="admin-switch-row">
+          <div>
+            <strong style="font-size:12px;color:#092244;">${fmtUsd(d.amount)}</strong> <span style="font-size:11px;color:#627d98;">· User ${escapeHtml(d.userId)}</span>
+            <div style="font-size:10.5px;color:#627d98;font-family:monospace;">${escapeHtml((d.txid || "").slice(0, 14))}...</div>
+          </div>
+          <span class="admin-badge ${d.status === "Pending Review" ? "is-amber" : (d.status === "Rejected" ? "is-red" : "is-green")}">${escapeHtml(d.status)}</span>
+        </div>`).join("")
+      : `<div style="font-size:12px;color:#627d98;">No deposit requests yet.</div>`;
+
+    const wdHtml = (rec.withdrawals || []).length
+      ? rec.withdrawals.map(w => `
+        <div class="admin-switch-row">
+          <div>
+            <strong style="font-size:12px;color:#092244;">${fmtUsd(w.amount)}</strong> <span style="font-size:11px;color:#627d98;">· User ${escapeHtml(w.userId)}</span>
+            <div style="font-size:10.5px;color:#627d98;">${escapeHtml(formatDepositDate(w.createdAt))}</div>
+          </div>
+          <span class="admin-badge ${w.status === "Paid" ? "is-green" : (w.status === "Rejected" ? "is-red" : "is-amber")}">${escapeHtml(w.status)}</span>
+        </div>`).join("")
+      : `<div style="font-size:12px;color:#627d98;">No withdrawal requests yet.</div>`;
+
+    const auditHtml = (rec.adminActions || []).length
+      ? rec.adminActions.map(a => `
+        <div class="admin-switch-row">
+          <div>
+            <strong style="font-size:11.5px;color:#092244;">${escapeHtml(a.action)}</strong> <span style="font-size:11px;color:#627d98;">→ ${escapeHtml(a.target)}</span>
+            <div style="font-size:10.5px;color:#627d98;">${escapeHtml(a.reason || "")} · ${escapeHtml(formatDepositDate(a.timestamp))}</div>
+          </div>
+        </div>`).join("")
+      : `<div style="font-size:12px;color:#627d98;">No admin actions logged yet.</div>`;
+
+    body.innerHTML = `
+      <div class="admin-section-header">
+        <div>
+          <h2 class="admin-section-title">Admin Dashboard Overview</h2>
+          <p class="admin-section-sub">Live metrics aggregated directly from Zenivora storage</p>
         </div>
-      `
-      : "";
-
-    return `
-      <div class="withdraw-history-card">
-        <div class="withdraw-history-top">
-          <span class="withdraw-history-amount">$${escapeHtml(amountStr)} USDT</span>
-          <span class="withdraw-status-badge status-${statusSlug}">${escapeHtml(status)}</span>
+      </div>
+      <div class="admin-kpi-grid">
+        ${kpis.map(k => `
+          <div class="admin-kpi-card">
+            <div class="admin-kpi-label">${escapeHtml(k.label)}</div>
+            <div class="admin-kpi-val">${escapeHtml(String(k.val))}</div>
+            <div class="admin-kpi-sub">${escapeHtml(k.sub)}</div>
+          </div>
+        `).join("")}
+      </div>
+      <div class="admin-activity-grid">
+        <div class="admin-panel-card">
+          <div class="admin-panel-card-title">Latest Registrations <button type="button" class="admin-btn-sm admin-btn-soft" onclick="switchAdminTab('users')">View Users</button></div>
+          ${regHtml}
         </div>
-        <div class="withdraw-history-meta">Telegram User ID: <strong>${escapeHtml(dep.userId || "")}</strong></div>
-        <div class="withdraw-history-meta">TXID: <span class="withdraw-history-id">${escapeHtml(txid)}</span></div>
-        <div class="withdraw-history-meta">${safeId} · ${escapeHtml(formatDepositDate(dep.createdAt))}</div>
-        <a class="admin-bscscan-link" href="${bscUrl}" target="_blank" rel="noopener noreferrer">Open on BscScan Explorer ↗</a>
-        ${actionsHtml}
+        <div class="admin-panel-card">
+          <div class="admin-panel-card-title">Latest Deposits <button type="button" class="admin-btn-sm admin-btn-soft" onclick="switchAdminTab('deposits')">Review</button></div>
+          ${depHtml}
+        </div>
+        <div class="admin-panel-card">
+          <div class="admin-panel-card-title">Latest Withdrawals <button type="button" class="admin-btn-sm admin-btn-soft" onclick="switchAdminTab('withdrawals')">Review</button></div>
+          ${wdHtml}
+        </div>
+        <div class="admin-panel-card">
+          <div class="admin-panel-card-title">Latest Admin Actions <button type="button" class="admin-btn-sm admin-btn-soft" onclick="switchAdminTab('audit')">Full Log</button></div>
+          ${auditHtml}
+        </div>
       </div>
     `;
-  }).join("");
-}
-
-async function approveAdminDeposit(depositId, btnEl) {
-  showAdminFeedback(null, "");
-  if (btnEl) {
-    btnEl.disabled = true;
-    btnEl.textContent = "Verifying BSC...";
-  }
-  try {
-    const res = await fetch(`${API_BASE}/api/admin/deposits/approve`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Admin-Secret": adminSessionSecret
-      },
-      body: JSON.stringify({ depositId })
-    });
-    const data = await res.json().catch(() => null);
-    if (!res.ok || !data || !data.ok) {
-      throw new Error((data && data.message) || "On-chain verification failed.");
-    }
-    showAdminFeedback("success", "✓ Deposit verified on BSC and locked for 120 hours.");
-    await loadAdminDeposits();
-    loadDepositData().catch(() => {});
   } catch (err) {
-    showAdminFeedback("error", (err && err.message) || "Could not approve deposit.");
-    if (btnEl) {
-      btnEl.disabled = false;
-      btnEl.textContent = "Approve (Verify BSC)";
-    }
+    body.innerHTML = `<div class="withdraw-empty-state">${escapeHtml(err.message)}</div>`;
   }
 }
 
-async function rejectAdminDeposit(depositId, btnEl) {
-  showAdminFeedback(null, "");
-  if (btnEl) {
-    btnEl.disabled = true;
-    btnEl.textContent = "Rejecting...";
-  }
-  try {
-    const res = await fetch(`${API_BASE}/api/admin/deposits/reject`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Admin-Secret": adminSessionSecret
-      },
-      body: JSON.stringify({ depositId })
-    });
-    const data = await res.json().catch(() => null);
-    if (!res.ok || !data || !data.ok) {
-      throw new Error((data && data.message) || "Failed to reject deposit.");
-    }
-    showAdminFeedback("success", "Deposit marked as Rejected.");
-    await loadAdminDeposits();
-  } catch (err) {
-    showAdminFeedback("error", (err && err.message) || "Could not reject deposit.");
-    if (btnEl) {
-      btnEl.disabled = false;
-      btnEl.textContent = "Reject";
-    }
-  }
+function openAdminUserFromAnywhere(userId) {
+  activeAdminTab = "users";
+  renderAdminNav();
+  loadAdminUserDetail(userId);
 }
 
-async function loadAdminWithdrawals() {
-  const listEl = document.getElementById("adminReviewList");
-  if (!listEl) return;
-  listEl.innerHTML = `<div class="withdraw-empty-state">Loading withdrawals...</div>`;
+// 2. USER MANAGEMENT
+async function loadAdminUsers(pageOverride) {
+  const body = document.getElementById("adminWorkspaceBody");
+  if (!body) return;
+  if (pageOverride) adminUiState.usersPage = pageOverride;
+  body.innerHTML = `<div class="withdraw-empty-state">Loading users...</div>`;
   try {
-    const res = await fetch(`${API_BASE}/api/admin/withdrawals`, {
-      method: "GET",
-      headers: { "X-Admin-Secret": adminSessionSecret }
+    const qs = new URLSearchParams({
+      search: adminUiState.usersSearch || "",
+      status: adminUiState.usersStatus || "",
+      page: String(adminUiState.usersPage || 1),
+      limit: "20"
     });
-    const data = await res.json().catch(() => null);
-    if (!res.ok || !data || !data.ok) {
-      if (res.status === 401) lockAdminPanel();
-      throw new Error((data && data.message) || "Failed to load withdrawals.");
-    }
-    const items = data.withdrawals || [];
-    if (items.length === 0) {
-      listEl.innerHTML = `<div class="withdraw-empty-state">No withdrawal requests found.</div>`;
-      return;
-    }
-    listEl.innerHTML = items.map(wd => {
-      const status = String(wd.status || "Pending");
-      const slug = status.toLowerCase();
-      const safeId = escapeHtml(wd.id || "");
-      const canAct = status === "Pending" || status === "Approved";
-      const actions = canAct
-        ? `
+    const data = await adminApiFetch(`/api/admin/users?${qs.toString()}`);
+    adminUiState.users = data.users || [];
+    adminUiState.usersTotal = data.total || 0;
+    adminUiState.usersPage = data.page || 1;
+    adminUiState.usersTotalPages = data.totalPages || 1;
+
+    const listHtml = adminUiState.users.length
+      ? adminUiState.users.map(u => `
+        <div class="admin-record-card">
+          <div class="admin-record-top">
+            <div>
+              <strong style="font-size:14px;color:#092244;">User ID: ${escapeHtml(u.userId)}</strong>
+              ${u.username ? `<span style="font-size:12px;color:#0284c7;font-weight:700;margin-left:6px;">@${escapeHtml(u.username)}</span>` : ""}
+              ${u.firstName ? `<span style="font-size:12px;color:#627d98;margin-left:6px;">(${escapeHtml(u.firstName)})</span>` : ""}
+            </div>
+            <div style="display:flex;gap:5px;flex-wrap:wrap;">
+              <span class="admin-badge ${u.status === "suspended" ? "is-red" : "is-green"}">${escapeHtml(u.status || "active")}</span>
+              <span class="admin-badge ${u.miningDisabled ? "is-amber" : "is-blue"}">${u.miningDisabled ? "Mining Paused" : "Mining On"}</span>
+            </div>
+          </div>
+          <div class="admin-record-meta">
+            Main: <strong>${fmtUsd(u.balance)}</strong> · Locked: <strong>${fmtUsd(u.lockedBalance)}</strong> · Pending WD: <strong>${fmtUsd(u.reservedBalance)}</strong> · Referrals: <strong>${u.totalReferrals || 0}</strong> · Joined: ${escapeHtml(formatDepositDate(u.createdAt))}
+          </div>
           <div class="admin-action-row">
-            <button type="button" class="admin-approve-btn" onclick="updateAdminWithdrawalStatus('${safeId}', 'Paid', this)">Mark Paid</button>
-            <button type="button" class="admin-reject-btn" onclick="updateAdminWithdrawalStatus('${safeId}', 'Rejected', this)">Reject &amp; Refund</button>
+            <button type="button" class="admin-btn-sm admin-btn-blue" onclick="loadAdminUserDetail('${escapeHtml(u.userId)}')">Manage User &amp; Balance</button>
           </div>
-        `
-        : "";
-      return `
-        <div class="withdraw-history-card">
-          <div class="withdraw-history-top">
-            <span class="withdraw-history-amount">$${escapeHtml((Number(wd.amount) || 0).toFixed(2))} USDT</span>
-            <span class="withdraw-status-badge status-${escapeHtml(slug)}">${escapeHtml(status)}</span>
-          </div>
-          <div class="withdraw-history-meta">Telegram User ID: <strong>${escapeHtml(wd.userId || "")}</strong></div>
-          <div class="withdraw-history-meta">BEP20: <span class="withdraw-history-id">${escapeHtml(wd.wallet || "")}</span></div>
-          <div class="withdraw-history-meta">${safeId} · ${escapeHtml(formatDepositDate(wd.createdAt))}</div>
-          ${actions}
+        </div>`).join("")
+      : `<div class="withdraw-empty-state">No matching users found.</div>`;
+
+    body.innerHTML = `
+      <div class="admin-section-header">
+        <div>
+          <h2 class="admin-section-title">User Management (${adminUiState.usersTotal})</h2>
+          <p class="admin-section-sub">Search users, toggle mining/account status, inspect history &amp; adjust balances</p>
         </div>
-      `;
-    }).join("");
+      </div>
+      <div class="admin-toolbar">
+        <input id="adminUserSearchInput" type="text" class="admin-input" style="flex:1;min-width:190px;" placeholder="Search Telegram ID, @username, or name" value="${escapeHtml(adminUiState.usersSearch)}" onkeydown="if(event.key==='Enter')searchAdminUsers()">
+        <select id="adminUserStatusFilter" class="admin-select" onchange="searchAdminUsers()">
+          <option value="" ${adminUiState.usersStatus === "" ? "selected" : ""}>All Statuses</option>
+          <option value="active" ${adminUiState.usersStatus === "active" ? "selected" : ""}>Active</option>
+          <option value="suspended" ${adminUiState.usersStatus === "suspended" ? "selected" : ""}>Suspended</option>
+        </select>
+        <button type="button" class="admin-btn-sm admin-btn-blue" onclick="searchAdminUsers()">Search</button>
+      </div>
+      <div class="admin-record-list">${listHtml}</div>
+      <div class="admin-pagination">
+        <button type="button" class="admin-btn-sm admin-btn-soft" ${adminUiState.usersPage <= 1 ? "disabled" : ""} onclick="loadAdminUsers(${adminUiState.usersPage - 1})">Previous</button>
+        <span>Page ${adminUiState.usersPage} of ${adminUiState.usersTotalPages}</span>
+        <button type="button" class="admin-btn-sm admin-btn-soft" ${adminUiState.usersPage >= adminUiState.usersTotalPages ? "disabled" : ""} onclick="loadAdminUsers(${adminUiState.usersPage + 1})">Next</button>
+      </div>
+    `;
   } catch (err) {
-    listEl.innerHTML = `<div class="withdraw-empty-state">${escapeHtml((err && err.message) || "Error loading withdrawals.")}</div>`;
+    body.innerHTML = `<div class="withdraw-empty-state">${escapeHtml(err.message)}</div>`;
   }
 }
 
-async function updateAdminWithdrawalStatus(withdrawalId, status, btnEl) {
-  showAdminFeedback(null, "");
-  if (btnEl) btnEl.disabled = true;
+function searchAdminUsers() {
+  const s = document.getElementById("adminUserSearchInput");
+  const st = document.getElementById("adminUserStatusFilter");
+  adminUiState.usersSearch = s ? s.value.trim() : "";
+  adminUiState.usersStatus = st ? st.value : "";
+  loadAdminUsers(1);
+}
+
+async function loadAdminUserDetail(userId) {
+  const body = document.getElementById("adminWorkspaceBody");
+  if (!body) return;
+  body.innerHTML = `<div class="withdraw-empty-state">Loading user profile...</div>`;
   try {
-    const res = await fetch(`${API_BASE}/api/admin/withdrawals/status`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Admin-Secret": adminSessionSecret
-      },
-      body: JSON.stringify({ withdrawalId, status })
-    });
-    const data = await res.json().catch(() => null);
-    if (!res.ok || !data || !data.ok) {
-      throw new Error((data && data.message) || "Failed to update withdrawal.");
-    }
-    showAdminFeedback("success", `Withdrawal updated to ${status}.`);
-    await loadAdminWithdrawals();
+    const data = await adminApiFetch(`/api/admin/users/${encodeURIComponent(userId)}`);
+    const u = data.user;
+    adminUiState.selectedUser = u;
+    const isSusp = u.status === "suspended";
+    const isMiningOff = Boolean(u.miningDisabled);
+
+    const depRows = (u.deposits || []).slice(0, 15).map(d =>
+      `<div class="admin-switch-row"><div><strong>${fmtUsd(d.amount)}</strong> · <span style="font-family:monospace;font-size:11px;">${escapeHtml((d.txid || "").slice(0, 14))}...</span><div style="font-size:10.5px;color:#627d98;">${escapeHtml(d.id)} · ${escapeHtml(formatDepositDate(d.createdAt))}</div></div><span class="admin-badge ${d.status === "Rejected" ? "is-red" : (d.status === "Pending Review" ? "is-amber" : "is-green")}">${escapeHtml(d.status)}</span></div>`
+    ).join("") || `<div style="font-size:12px;color:#627d98;">No deposits.</div>`;
+
+    const wdRows = (u.withdrawals || []).slice(0, 15).map(w =>
+      `<div class="admin-switch-row"><div><strong>${fmtUsd(w.amount)}</strong> · <span style="font-family:monospace;font-size:11px;">${escapeHtml((w.wallet || "").slice(0, 14))}...</span><div style="font-size:10.5px;color:#627d98;">${escapeHtml(w.id)} · ${escapeHtml(formatDepositDate(w.createdAt))}</div></div><span class="admin-badge ${w.status === "Rejected" ? "is-red" : (w.status === "Paid" ? "is-green" : "is-amber")}">${escapeHtml(w.status)}</span></div>`
+    ).join("") || `<div style="font-size:12px;color:#627d98;">No withdrawals.</div>`;
+
+    const adjRows = (u.balanceAdjustments || []).slice(0, 15).map(a =>
+      `<div class="admin-switch-row"><div><strong>${escapeHtml(a.balanceType)} ${escapeHtml(a.operation)} ${fmtUsd(a.amount)}</strong> (${fmtUsd(a.previousBalance)} → ${fmtUsd(a.newBalance)})<div style="font-size:10.5px;color:#627d98;">${escapeHtml(a.reason)} · ${escapeHtml(formatDepositDate(a.createdAt))}</div></div></div>`
+    ).join("") || `<div style="font-size:12px;color:#627d98;">No manual balance adjustments.</div>`;
+
+    body.innerHTML = `
+      <div class="admin-section-header">
+        <div>
+          <h2 class="admin-section-title">User #${escapeHtml(u.userId)} ${u.username ? `(@${escapeHtml(u.username)})` : ""}</h2>
+          <p class="admin-section-sub">Registered: ${escapeHtml(formatDepositDate(u.createdAt))} · Wallet: ${escapeHtml(u.wallet || "Not set")}</p>
+        </div>
+        <button type="button" class="admin-btn-sm admin-btn-soft" onclick="adminUiState.selectedUser=null;loadAdminUsers()">← Back to Users</button>
+      </div>
+
+      <div class="admin-kpi-grid">
+        <div class="admin-kpi-card"><div class="admin-kpi-label">Main Balance</div><div class="admin-kpi-val">${fmtUsd(u.balance)}</div></div>
+        <div class="admin-kpi-card"><div class="admin-kpi-label">Locked Balance</div><div class="admin-kpi-val">${fmtUsd(u.lockedBalance)}</div></div>
+        <div class="admin-kpi-card"><div class="admin-kpi-label">Reserved Payouts</div><div class="admin-kpi-val">${fmtUsd(u.reservedBalance)}</div></div>
+        <div class="admin-kpi-card"><div class="admin-kpi-label">Referrals / Earnings</div><div class="admin-kpi-val">${u.totalReferrals || 0}</div><div class="admin-kpi-sub">${fmtUsd(u.referralEarnings)}</div></div>
+      </div>
+
+      <div class="admin-panel-card">
+        <div class="admin-panel-card-title">Account &amp; Mining Controls</div>
+        <div class="admin-action-row">
+          <button type="button" class="admin-btn-sm ${isSusp ? "admin-btn-green" : "admin-btn-red"}" onclick="toggleAdminUserStatus('${escapeHtml(u.userId)}', '${isSusp ? "active" : "suspended"}')">
+            ${isSusp ? "Activate Account" : "Suspend Account"}
+          </button>
+          <button type="button" class="admin-btn-sm ${isMiningOff ? "admin-btn-blue" : "admin-btn-amber"}" onclick="toggleAdminUserMining('${escapeHtml(u.userId)}', ${!isMiningOff})">
+            ${isMiningOff ? "Enable User Mining" : "Disable User Mining"}
+          </button>
+        </div>
+      </div>
+
+      <div class="admin-panel-card">
+        <div class="admin-panel-card-title">Manual Balance Adjustment</div>
+        <div class="admin-form-grid">
+          <div class="admin-field">
+            <label>Balance Target</label>
+            <select id="adjBalanceType" class="admin-select">
+              <option value="main">Main Balance (${fmtUsd(u.balance)})</option>
+              <option value="locked">Locked Balance (${fmtUsd(u.lockedBalance)})</option>
+            </select>
+          </div>
+          <div class="admin-field">
+            <label>Operation</label>
+            <select id="adjOperation" class="admin-select">
+              <option value="credit">Credit (+ Add Funds)</option>
+              <option value="debit">Debit (- Deduct Funds)</option>
+            </select>
+          </div>
+          <div class="admin-field">
+            <label>Amount (USDT)</label>
+            <input id="adjAmount" type="number" step="0.01" min="0.01" class="admin-input" placeholder="e.g. 5.00">
+          </div>
+          <div class="admin-field">
+            <label>Mandatory Reason (Audit Log)</label>
+            <input id="adjReason" type="text" class="admin-input" placeholder="e.g. Promotional credit / error correction">
+          </div>
+        </div>
+        <div class="admin-action-row" style="margin-top:10px;">
+          <button type="button" class="admin-btn-sm admin-btn-blue" onclick="promptUserBalanceAdjust('${escapeHtml(u.userId)}')">Apply Balance Adjustment</button>
+        </div>
+      </div>
+
+      <div class="admin-activity-grid">
+        <div class="admin-panel-card"><div class="admin-panel-card-title">Deposit History (${(u.deposits || []).length})</div>${depRows}</div>
+        <div class="admin-panel-card"><div class="admin-panel-card-title">Withdrawal History (${(u.withdrawals || []).length})</div>${wdRows}</div>
+      </div>
+
+      <div class="admin-panel-card">
+        <div class="admin-panel-card-title">Admin Adjustment Log &amp; Referral Info</div>
+        <div style="font-size:12px;color:#486581;margin-bottom:8px;">Referred By: <strong>${escapeHtml((u.referralData && u.referralData.referredBy) || "Direct / None")}</strong> · Total Claimed Tasks: <strong>${(u.claimedTasks || []).length}</strong> · Redeemed Gifts: <strong>${escapeHtml((u.redeemedGiftCodes || []).join(", ") || "None")}</strong></div>
+        ${adjRows}
+      </div>
+    `;
   } catch (err) {
-    showAdminFeedback("error", (err && err.message) || "Could not update withdrawal.");
-    if (btnEl) btnEl.disabled = false;
+    body.innerHTML = `<div class="withdraw-empty-state">${escapeHtml(err.message)}</div>`;
   }
+}
+
+function toggleAdminUserStatus(userId, nextStatus) {
+  openAdminConfirm({
+    title: nextStatus === "suspended" ? "Suspend User Account" : "Activate User Account",
+    message: `Are you sure you want to set User ${userId} status to ${nextStatus.toUpperCase()}?`,
+    confirmText: nextStatus === "suspended" ? "Suspend User" : "Activate User",
+    danger: nextStatus === "suspended",
+    optionalReason: true,
+    onConfirm: async ({ reason }) => {
+      await adminApiFetch("/api/admin/users/status", {
+        method: "POST",
+        body: { userId, status: nextStatus, reason: reason || `Account set to ${nextStatus}` }
+      });
+      showAdminFeedback("success", `User ${userId} status updated to ${nextStatus}.`);
+      await loadAdminUserDetail(userId);
+    }
+  });
+}
+
+function toggleAdminUserMining(userId, disabled) {
+  openAdminConfirm({
+    title: disabled ? "Disable User Mining" : "Enable User Mining",
+    message: `Confirm ${disabled ? "pausing" : "enabling"} mining for User ${userId}?`,
+    confirmText: disabled ? "Disable Mining" : "Enable Mining",
+    danger: disabled,
+    onConfirm: async () => {
+      await adminApiFetch("/api/admin/users/status", {
+        method: "POST",
+        body: { userId, miningDisabled: disabled, reason: disabled ? "Mining disabled by admin" : "Mining enabled by admin" }
+      });
+      showAdminFeedback("success", `User ${userId} mining ${disabled ? "disabled" : "enabled"}.`);
+      await loadAdminUserDetail(userId);
+    }
+  });
+}
+
+function promptUserBalanceAdjust(userId) {
+  const balanceType = document.getElementById("adjBalanceType")?.value || "main";
+  const operation = document.getElementById("adjOperation")?.value || "credit";
+  const amount = Number(document.getElementById("adjAmount")?.value);
+  const reason = (document.getElementById("adjReason")?.value || "").trim();
+
+  if (!Number.isFinite(amount) || amount <= 0) {
+    showAdminFeedback("error", "Enter a valid positive adjustment amount.");
+    return;
+  }
+  if (reason.length < 3) {
+    showAdminFeedback("error", "Adjustment reason (minimum 3 characters) is required.");
+    return;
+  }
+  const idemKey = `adj_${userId}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  openAdminConfirm({
+    title: "Confirm Balance Adjustment",
+    message: `${operation.toUpperCase()} $${amount.toFixed(2)} USDT ${operation === "credit" ? "to" : "from"} User ${userId}'s ${balanceType === "locked" ? "Locked Balance" : "Main Balance"}? Reason: "${reason}"`,
+    confirmText: operation === "credit" ? "Confirm Credit" : "Confirm Debit",
+    danger: operation === "debit",
+    onConfirm: async () => {
+      await adminApiFetch("/api/admin/users/balance", {
+        method: "POST",
+        body: { userId, balanceType, operation, amount, reason, idempotencyKey: idemKey }
+      });
+      showAdminFeedback("success", `✓ Balance ${operation} of $${amount.toFixed(2)} USDT applied & logged.`);
+      await loadAdminUserDetail(userId);
+    }
+  });
+}
+
+// 3. DEPOSIT MANAGEMENT
+async function loadAdminDeposits(pageOverride) {
+  const body = document.getElementById("adminWorkspaceBody");
+  if (!body) return;
+  if (pageOverride) adminUiState.depositsPage = pageOverride;
+  body.innerHTML = `<div class="withdraw-empty-state">Loading deposits...</div>`;
+  try {
+    const qs = new URLSearchParams({
+      status: adminUiState.depositsStatus || "",
+      search: adminUiState.depositsSearch || "",
+      page: String(adminUiState.depositsPage || 1),
+      limit: "25"
+    });
+    const data = await adminApiFetch(`/api/admin/deposits?${qs.toString()}`);
+    adminUiState.deposits = data.deposits || [];
+    adminUiState.depositsPage = data.page || 1;
+    adminUiState.depositsTotalPages = data.totalPages || 1;
+    adminUiState.depositCounts = data.statusCounts || {};
+    renderAdminNav();
+
+    const listHtml = adminUiState.deposits.length
+      ? adminUiState.deposits.map(dep => {
+          const status = String(dep.status || "Pending Review");
+          const isPending = status === "Pending Review";
+          const badgeCls = status === "Completed" || status === "Locked (120h)" ? "is-green" : (status === "Rejected" ? "is-red" : "is-amber");
+          const safeId = escapeHtml(dep.id || "");
+          const txid = String(dep.txid || "");
+          const bscUrl = `https://bscscan.com/tx/${encodeURIComponent(txid)}`;
+          return `
+            <div class="admin-record-card">
+              <div class="admin-record-top">
+                <strong style="font-size:15px;color:#092244;">${fmtUsd(dep.amount)} USDT</strong>
+                <span class="admin-badge ${badgeCls}">${escapeHtml(status)}</span>
+              </div>
+              <div class="admin-record-meta">
+                User ID: <strong style="cursor:pointer;color:#0284c7;" onclick="openAdminUserFromAnywhere('${escapeHtml(dep.userId)}')">${escapeHtml(dep.userId || "")}</strong> · ${safeId} · ${escapeHtml(formatDepositDate(dep.createdAt))}
+              </div>
+              <div class="admin-record-meta">TXID: <span style="font-family:monospace;">${escapeHtml(txid)}</span></div>
+              ${dep.adminNote ? `<div class="admin-record-meta">Note: ${escapeHtml(dep.adminNote)}</div>` : ""}
+              <a class="admin-bscscan-link" href="${bscUrl}" target="_blank" rel="noopener noreferrer">Open on BscScan Explorer ↗</a>
+              ${isPending ? `
+                <div class="admin-action-row">
+                  <button type="button" class="admin-btn-sm admin-btn-green" onclick="promptApproveAdminDeposit('${safeId}', ${Number(dep.amount) || 0})">Approve (Verify BSC)</button>
+                  <button type="button" class="admin-btn-sm admin-btn-red" onclick="promptRejectAdminDeposit('${safeId}')">Reject</button>
+                </div>` : ""}
+            </div>`;
+        }).join("")
+      : `<div class="withdraw-empty-state">No deposit requests match your filter.</div>`;
+
+    const c = adminUiState.depositCounts;
+    body.innerHTML = `
+      <div class="admin-section-header">
+        <div>
+          <h2 class="admin-section-title">Deposit Management</h2>
+          <p class="admin-section-sub">Pending: ${c.pendingReview || 0} · Locked (120h): ${c.locked || 0} · Completed: ${c.completed || 0} · Rejected: ${c.rejected || 0}</p>
+        </div>
+      </div>
+      <div class="admin-toolbar">
+        <input id="adminDepSearch" type="text" class="admin-input" style="flex:1;min-width:190px;" placeholder="Search User ID, TXID, or Deposit ID" value="${escapeHtml(adminUiState.depositsSearch)}" onkeydown="if(event.key==='Enter')searchAdminDeposits()">
+        <select id="adminDepStatus" class="admin-select" onchange="searchAdminDeposits()">
+          <option value="" ${adminUiState.depositsStatus === "" ? "selected" : ""}>All Statuses</option>
+          <option value="Pending Review" ${adminUiState.depositsStatus === "Pending Review" ? "selected" : ""}>Pending Review</option>
+          <option value="Locked (120h)" ${adminUiState.depositsStatus === "Locked (120h)" ? "selected" : ""}>Locked (120h)</option>
+          <option value="Completed" ${adminUiState.depositsStatus === "Completed" ? "selected" : ""}>Completed</option>
+          <option value="Rejected" ${adminUiState.depositsStatus === "Rejected" ? "selected" : ""}>Rejected</option>
+        </select>
+        <button type="button" class="admin-btn-sm admin-btn-blue" onclick="searchAdminDeposits()">Filter</button>
+      </div>
+      <div class="admin-record-list">${listHtml}</div>
+      <div class="admin-pagination">
+        <button type="button" class="admin-btn-sm admin-btn-soft" ${adminUiState.depositsPage <= 1 ? "disabled" : ""} onclick="loadAdminDeposits(${adminUiState.depositsPage - 1})">Previous</button>
+        <span>Page ${adminUiState.depositsPage} of ${adminUiState.depositsTotalPages}</span>
+        <button type="button" class="admin-btn-sm admin-btn-soft" ${adminUiState.depositsPage >= adminUiState.depositsTotalPages ? "disabled" : ""} onclick="loadAdminDeposits(${adminUiState.depositsPage + 1})">Next</button>
+      </div>
+    `;
+  } catch (err) {
+    body.innerHTML = `<div class="withdraw-empty-state">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+function searchAdminDeposits() {
+  adminUiState.depositsSearch = document.getElementById("adminDepSearch")?.value.trim() || "";
+  adminUiState.depositsStatus = document.getElementById("adminDepStatus")?.value || "";
+  loadAdminDeposits(1);
+}
+
+function promptApproveAdminDeposit(depositId, amount) {
+  openAdminConfirm({
+    title: "Approve & Verify Deposit on BSC",
+    message: `Verify on-chain BEP20 USDT transfer for $${Number(amount).toFixed(2)} (${depositId}) and credit user Locked Balance for 120 hours?`,
+    confirmText: "Verify & Approve",
+    optionalReason: true,
+    reasonPlaceholder: "Optional admin note",
+    onConfirm: async ({ reason }) => {
+      await adminApiFetch("/api/admin/deposits/approve", {
+        method: "POST",
+        body: { depositId, adminNote: reason || undefined }
+      });
+      showAdminFeedback("success", "✓ Deposit verified on BSC and locked for 120 hours.");
+      await loadAdminDeposits();
+      loadDepositData().catch(() => {});
+    }
+  });
+}
+
+function promptRejectAdminDeposit(depositId) {
+  openAdminConfirm({
+    title: "Reject Deposit Request",
+    message: `Provide a clear reason to reject deposit ${depositId}. No balance will be credited.`,
+    confirmText: "Reject Deposit",
+    danger: true,
+    requireReason: true,
+    reasonPlaceholder: "e.g. TXID not found or wrong amount",
+    onConfirm: async ({ reason }) => {
+      await adminApiFetch("/api/admin/deposits/reject", {
+        method: "POST",
+        body: { depositId, reason }
+      });
+      showAdminFeedback("success", "Deposit rejected & logged.");
+      await loadAdminDeposits();
+    }
+  });
+}
+
+// 4. WITHDRAWAL MANAGEMENT
+async function loadAdminWithdrawals(pageOverride) {
+  const body = document.getElementById("adminWorkspaceBody");
+  if (!body) return;
+  if (pageOverride) adminUiState.withdrawalsPage = pageOverride;
+  body.innerHTML = `<div class="withdraw-empty-state">Loading withdrawals...</div>`;
+  try {
+    const qs = new URLSearchParams({
+      status: adminUiState.withdrawalsStatus || "",
+      search: adminUiState.withdrawalsSearch || "",
+      page: String(adminUiState.withdrawalsPage || 1),
+      limit: "25"
+    });
+    const data = await adminApiFetch(`/api/admin/withdrawals?${qs.toString()}`);
+    adminUiState.withdrawals = data.withdrawals || [];
+    adminUiState.withdrawalsPage = data.page || 1;
+    adminUiState.withdrawalsTotalPages = data.totalPages || 1;
+    adminUiState.withdrawalCounts = data.statusCounts || {};
+    renderAdminNav();
+
+    const listHtml = adminUiState.withdrawals.length
+      ? adminUiState.withdrawals.map(wd => {
+          const status = String(wd.status || "Pending");
+          const safeId = escapeHtml(wd.id || "");
+          const badgeCls = status === "Paid" ? "is-green" : (status === "Rejected" ? "is-red" : (status === "Approved" ? "is-blue" : "is-amber"));
+          const txLink = wd.txHash
+            ? `<a class="admin-bscscan-link" href="https://bscscan.com/tx/${encodeURIComponent(wd.txHash)}" target="_blank" rel="noopener noreferrer">Tx: ${escapeHtml(wd.txHash.slice(0, 14))}... ↗</a>`
+            : "";
+
+          let btns = "";
+          if (status === "Pending") {
+            btns += `<button type="button" class="admin-btn-sm admin-btn-blue" onclick="promptWithdrawalStatus('${safeId}', 'Approved', ${Number(wd.amount) || 0})">Approve</button>`;
+          }
+          if (status === "Pending" || status === "Approved") {
+            btns += `<button type="button" class="admin-btn-sm admin-btn-green" onclick="promptWithdrawalStatus('${safeId}', 'Paid', ${Number(wd.amount) || 0}, '${escapeHtml(wd.txHash || "")}')">Mark Paid</button>`;
+            btns += `<button type="button" class="admin-btn-sm admin-btn-red" onclick="promptWithdrawalStatus('${safeId}', 'Rejected', ${Number(wd.amount) || 0})">Reject &amp; Refund</button>`;
+          }
+          btns += `<button type="button" class="admin-btn-sm admin-btn-soft" onclick="promptWithdrawalTxHash('${safeId}', '${escapeHtml(wd.txHash || "")}')">${wd.txHash ? "Edit TxHash" : "Add TxHash"}</button>`;
+
+          return `
+            <div class="admin-record-card">
+              <div class="admin-record-top">
+                <strong style="font-size:15px;color:#092244;">${fmtUsd(wd.amount)} USDT <span style="font-size:11.5px;font-weight:600;color:#627d98;">(Net ${fmtUsd(wd.netAmount !== undefined ? wd.netAmount : wd.amount)})</span></strong>
+                <span class="admin-badge ${badgeCls}">${escapeHtml(status)}</span>
+              </div>
+              <div class="admin-record-meta">User ID: <strong style="cursor:pointer;color:#0284c7;" onclick="openAdminUserFromAnywhere('${escapeHtml(wd.userId)}')">${escapeHtml(wd.userId || "")}</strong> · ${safeId} · ${escapeHtml(formatDepositDate(wd.createdAt))}</div>
+              <div class="admin-record-meta">BEP20: <span style="font-family:monospace;">${escapeHtml(wd.wallet || "")}</span></div>
+              ${wd.adminNote ? `<div class="admin-record-meta">Note: ${escapeHtml(wd.adminNote)}</div>` : ""}
+              ${txLink}
+              <div class="admin-action-row">${btns}</div>
+            </div>`;
+        }).join("")
+      : `<div class="withdraw-empty-state">No withdrawals match your filter.</div>`;
+
+    const c = adminUiState.withdrawalCounts;
+    body.innerHTML = `
+      <div class="admin-section-header">
+        <div>
+          <h2 class="admin-section-title">Withdrawal Management</h2>
+          <p class="admin-section-sub">Pending: ${c.pending || 0} · Approved: ${c.approved || 0} · Paid: ${c.paid || 0} · Rejected: ${c.rejected || 0}</p>
+        </div>
+      </div>
+      <div class="admin-toolbar">
+        <input id="adminWdSearch" type="text" class="admin-input" style="flex:1;min-width:190px;" placeholder="Search User ID, Wallet, ID, or TxHash" value="${escapeHtml(adminUiState.withdrawalsSearch)}" onkeydown="if(event.key==='Enter')searchAdminWithdrawals()">
+        <select id="adminWdStatus" class="admin-select" onchange="searchAdminWithdrawals()">
+          <option value="" ${adminUiState.withdrawalsStatus === "" ? "selected" : ""}>All Statuses</option>
+          <option value="Pending" ${adminUiState.withdrawalsStatus === "Pending" ? "selected" : ""}>Pending</option>
+          <option value="Approved" ${adminUiState.withdrawalsStatus === "Approved" ? "selected" : ""}>Approved</option>
+          <option value="Paid" ${adminUiState.withdrawalsStatus === "Paid" ? "selected" : ""}>Paid</option>
+          <option value="Rejected" ${adminUiState.withdrawalsStatus === "Rejected" ? "selected" : ""}>Rejected</option>
+        </select>
+        <button type="button" class="admin-btn-sm admin-btn-blue" onclick="searchAdminWithdrawals()">Filter</button>
+      </div>
+      <div class="admin-record-list">${listHtml}</div>
+      <div class="admin-pagination">
+        <button type="button" class="admin-btn-sm admin-btn-soft" ${adminUiState.withdrawalsPage <= 1 ? "disabled" : ""} onclick="loadAdminWithdrawals(${adminUiState.withdrawalsPage - 1})">Previous</button>
+        <span>Page ${adminUiState.withdrawalsPage} of ${adminUiState.withdrawalsTotalPages}</span>
+        <button type="button" class="admin-btn-sm admin-btn-soft" ${adminUiState.withdrawalsPage >= adminUiState.withdrawalsTotalPages ? "disabled" : ""} onclick="loadAdminWithdrawals(${adminUiState.withdrawalsPage + 1})">Next</button>
+      </div>
+    `;
+  } catch (err) {
+    body.innerHTML = `<div class="withdraw-empty-state">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+function searchAdminWithdrawals() {
+  adminUiState.withdrawalsSearch = document.getElementById("adminWdSearch")?.value.trim() || "";
+  adminUiState.withdrawalsStatus = document.getElementById("adminWdStatus")?.value || "";
+  loadAdminWithdrawals(1);
+}
+
+function promptWithdrawalStatus(withdrawalId, nextStatus, amount, currentTx) {
+  const isReject = nextStatus === "Rejected";
+  const isPaid = nextStatus === "Paid";
+  openAdminConfirm({
+    title: isReject ? "Reject & Refund Withdrawal" : (isPaid ? "Mark Withdrawal as Paid" : "Approve Withdrawal"),
+    message: isReject
+      ? `Reject $${Number(amount).toFixed(2)} (${withdrawalId}) and refund funds back to user's Main Balance?`
+      : (isPaid
+        ? `Confirm payout of $${Number(amount).toFixed(2)} (${withdrawalId}) has been sent on BSC?`
+        : `Approve withdrawal $${Number(amount).toFixed(2)} (${withdrawalId}) for payout queue?`),
+    confirmText: isReject ? "Reject & Refund" : (isPaid ? "Confirm Paid" : "Approve"),
+    danger: isReject,
+    requireReason: isReject,
+    optionalReason: !isReject,
+    showTxHash: isPaid,
+    defaultTxHash: currentTx || "",
+    onConfirm: async ({ reason, txHash }) => {
+      await adminApiFetch("/api/admin/withdrawals/status", {
+        method: "POST",
+        body: { withdrawalId, status: nextStatus, reason: reason || undefined, txHash: txHash || undefined }
+      });
+      showAdminFeedback("success", `✓ Withdrawal ${withdrawalId} updated to ${nextStatus}.`);
+      await loadAdminWithdrawals();
+    }
+  });
+}
+
+function promptWithdrawalTxHash(withdrawalId, currentTx) {
+  openAdminConfirm({
+    title: "Update Payout Transaction Hash",
+    message: `Attach or update BSC TxHash for withdrawal ${withdrawalId}.`,
+    confirmText: "Save TxHash",
+    showTxHash: true,
+    defaultTxHash: currentTx || "",
+    onConfirm: async ({ txHash }) => {
+      await adminApiFetch("/api/admin/withdrawals/txhash", {
+        method: "POST",
+        body: { withdrawalId, txHash }
+      });
+      showAdminFeedback("success", `✓ TxHash updated for ${withdrawalId}.`);
+      await loadAdminWithdrawals();
+    }
+  });
+}
+
+// 5. MINING & TIERS SETTINGS
+async function loadAdminMiningSettings() {
+  const body = document.getElementById("adminWorkspaceBody");
+  if (!body) return;
+  body.innerHTML = `<div class="withdraw-empty-state">Loading mining settings...</div>`;
+  try {
+    const data = await adminApiFetch("/api/admin/settings");
+    adminUiState.miningConfig = JSON.parse(JSON.stringify(data.config));
+    renderAdminMiningSettings();
+  } catch (err) {
+    body.innerHTML = `<div class="withdraw-empty-state">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+function renderAdminMiningSettings() {
+  const body = document.getElementById("adminWorkspaceBody");
+  const cfg = adminUiState.miningConfig;
+  if (!body || !cfg) return;
+  const tiers = Array.isArray(cfg.miningTiers) ? cfg.miningTiers : [];
+
+  body.innerHTML = `
+    <div class="admin-section-header">
+      <div>
+        <h2 class="admin-section-title">Mining &amp; Farm Settings</h2>
+        <p class="admin-section-sub">Controls Home Deposit Mining, Free Mining reward &amp; Mining Calculator</p>
+      </div>
+      <button type="button" class="admin-btn-sm admin-btn-blue" onclick="addAdminMiningTierRow()">+ Add Tier</button>
+    </div>
+
+    <div class="admin-panel-card">
+      <div class="admin-form-grid">
+        <div class="admin-field">
+          <label>Global Mining Status</label>
+          <select id="adminMiningEnabledSel" class="admin-select">
+            <option value="true" ${cfg.miningEnabled !== false ? "selected" : ""}>Enabled (Active)</option>
+            <option value="false" ${cfg.miningEnabled === false ? "selected" : ""}>Paused (Disabled Globally)</option>
+          </select>
+        </div>
+        <div class="admin-field">
+          <label>Daily Free Mining Reward (USDT)</label>
+          <input id="adminFreeRewardInp" type="number" step="0.01" min="0" class="admin-input" value="${Number(cfg.freeMiningReward || 0.01)}">
+        </div>
+      </div>
+    </div>
+
+    <div class="admin-record-list" id="adminTiersEditorList">
+      ${tiers.map((t, idx) => `
+        <div class="admin-record-card">
+          <div class="admin-record-top" style="margin-bottom:8px;">
+            <strong style="font-size:13.5px;color:#092244;">Tier #${idx + 1}: ${escapeHtml(t.name || "")}</strong>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <label style="font-size:11.5px;font-weight:700;display:flex;align-items:center;gap:4px;cursor:pointer;">
+                <input type="checkbox" ${t.enabled !== false ? "checked" : ""} onchange="adminUiState.miningConfig.miningTiers[${idx}].enabled=this.checked"> Enabled
+              </label>
+              ${tiers.length > 1 ? `<button type="button" class="admin-btn-sm admin-btn-red" onclick="removeAdminMiningTierRow(${idx})">Remove</button>` : ""}
+            </div>
+          </div>
+          <div class="admin-form-grid">
+            <div class="admin-field">
+              <label>Tier Name</label>
+              <input type="text" class="admin-input" value="${escapeHtml(t.name || "")}" oninput="adminUiState.miningConfig.miningTiers[${idx}].name=this.value">
+            </div>
+            <div class="admin-field">
+              <label>Daily Rate (%)</label>
+              <input type="number" step="0.01" min="0.01" class="admin-input" value="${Number(t.dailyRate)}" oninput="adminUiState.miningConfig.miningTiers[${idx}].dailyRate=this.value">
+            </div>
+            <div class="admin-field">
+              <label>Min Amount ($)</label>
+              <input type="number" step="0.01" min="0.01" class="admin-input" value="${Number(t.minAmount)}" oninput="adminUiState.miningConfig.miningTiers[${idx}].minAmount=this.value">
+            </div>
+            <div class="admin-field">
+              <label>Max Amount ($ or blank = unlimited)</label>
+              <input type="number" step="0.01" min="0.01" class="admin-input" placeholder="Unlimited" value="${t.maxAmount !== null && t.maxAmount !== undefined ? Number(t.maxAmount) : ""}" oninput="adminUiState.miningConfig.miningTiers[${idx}].maxAmount=(this.value===''?null:this.value)">
+            </div>
+          </div>
+        </div>
+      `).join("")}
+    </div>
+
+    <div class="admin-action-row" style="margin-top:12px;">
+      <button type="button" class="admin-btn-sm admin-btn-blue" style="height:38px;padding:0 18px;" onclick="saveAdminMiningSettings()">Save Mining &amp; Tier Settings</button>
+    </div>
+  `;
+}
+
+function addAdminMiningTierRow() {
+  if (!adminUiState.miningConfig) return;
+  adminUiState.miningConfig.miningTiers.push({
+    id: `tier_${Date.now()}`,
+    name: "New Tier",
+    minAmount: 200,
+    maxAmount: null,
+    dailyRate: 5,
+    enabled: true
+  });
+  renderAdminMiningSettings();
+}
+
+function removeAdminMiningTierRow(idx) {
+  if (!adminUiState.miningConfig || adminUiState.miningConfig.miningTiers.length <= 1) return;
+  adminUiState.miningConfig.miningTiers.splice(idx, 1);
+  renderAdminMiningSettings();
+}
+
+async function saveAdminMiningSettings() {
+  const miningEnabled = document.getElementById("adminMiningEnabledSel")?.value === "true";
+  const freeMiningReward = Number(document.getElementById("adminFreeRewardInp")?.value);
+  const tiers = adminUiState.miningConfig.miningTiers || [];
+  try {
+    const res = await adminApiFetch("/api/admin/mining-settings", {
+      method: "POST",
+      body: { miningEnabled, freeMiningReward, miningTiers: tiers }
+    });
+    adminUiState.miningConfig = res.config;
+    showAdminFeedback("success", "✓ Mining & tier settings saved and synced across Home & Calculator.");
+    renderAdminMiningSettings();
+    fetchPublicAppConfig();
+  } catch (err) {
+    showAdminFeedback("error", err.message);
+  }
+}
+
+// 6. TASK MANAGEMENT
+async function loadAdminTasks() {
+  const body = document.getElementById("adminWorkspaceBody");
+  if (!body) return;
+  body.innerHTML = `<div class="withdraw-empty-state">Loading tasks...</div>`;
+  try {
+    const data = await adminApiFetch("/api/admin/tasks");
+    adminUiState.tasks = data.tasks || [];
+    renderAdminTasks();
+  } catch (err) {
+    body.innerHTML = `<div class="withdraw-empty-state">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+function renderAdminTasks() {
+  const body = document.getElementById("adminWorkspaceBody");
+  if (!body) return;
+  const tasks = adminUiState.tasks || [];
+  const editing = adminUiState.editingTaskId ? tasks.find(t => t.id === adminUiState.editingTaskId) : null;
+
+  body.innerHTML = `
+    <div class="admin-section-header">
+      <div>
+        <h2 class="admin-section-title">Task Management (${tasks.length})</h2>
+        <p class="admin-section-sub">Create, edit, pause or remove tasks synced to the Tasks page</p>
+      </div>
+    </div>
+
+    <div class="admin-panel-card">
+      <div class="admin-panel-card-title">${editing ? `Edit Task: ${escapeHtml(editing.title)}` : "Add New Task"} ${editing ? `<button type="button" class="admin-btn-sm admin-btn-soft" onclick="adminUiState.editingTaskId=null;renderAdminTasks()">Cancel Edit</button>` : ""}</div>
+      <div class="admin-form-grid">
+        <div class="admin-field"><label>Title</label><input id="taskFormTitle" type="text" class="admin-input" value="${escapeHtml(editing ? editing.title : "")}" placeholder="Join Telegram News"></div>
+        <div class="admin-field"><label>Reward (USDT)</label><input id="taskFormReward" type="number" step="0.01" min="0" class="admin-input" value="${editing ? Number(editing.reward) : "0.02"}"></div>
+        <div class="admin-field"><label>Destination URL</label><input id="taskFormUrl" type="url" class="admin-input" value="${escapeHtml(editing ? editing.url : "")}" placeholder="https://t.me/..."></div>
+        <div class="admin-field">
+          <label>Verification Type</label>
+          <select id="taskFormType" class="admin-select">
+            <option value="telegram_channel" ${editing && editing.verificationType === "telegram_channel" ? "selected" : ""}>Telegram Channel</option>
+            <option value="telegram_group" ${editing && editing.verificationType === "telegram_group" ? "selected" : ""}>Telegram Group</option>
+            <option value="link_visit" ${editing && editing.verificationType === "link_visit" ? "selected" : ""}>Link Visit</option>
+            <option value="manual" ${editing && editing.verificationType === "manual" ? "selected" : ""}>Manual</option>
+          </select>
+        </div>
+        <div class="admin-field"><label>Telegram @handle (optional)</label><input id="taskFormChatTarget" type="text" class="admin-input" value="${escapeHtml(editing ? (editing.chatTarget || "") : "")}" placeholder="@ChannelName"></div>
+        <div class="admin-field"><label>Description</label><input id="taskFormDesc" type="text" class="admin-input" value="${escapeHtml(editing ? (editing.description || "") : "")}" placeholder="Short task instructions"></div>
+      </div>
+      <div class="admin-action-row" style="margin-top:10px;">
+        <button type="button" class="admin-btn-sm admin-btn-blue" onclick="saveAdminTask()">${editing ? "Save Task Changes" : "Create Task"}</button>
+      </div>
+    </div>
+
+    <div class="admin-record-list">
+      ${tasks.length ? tasks.map(t => `
+        <div class="admin-record-card">
+          <div class="admin-record-top">
+            <strong style="font-size:14px;color:#092244;">${escapeHtml(t.title)} <span style="color:#0284c7;">(+${fmtUsd(t.reward)})</span></strong>
+            <span class="admin-badge ${t.enabled ? "is-green" : "is-gray"}">${t.enabled ? "Enabled" : "Disabled"}</span>
+          </div>
+          <div class="admin-record-meta">${escapeHtml(t.description || "")} · Type: <strong>${escapeHtml(t.verificationType)}</strong> · ${escapeHtml(t.url)}</div>
+          <div class="admin-action-row">
+            <button type="button" class="admin-btn-sm admin-btn-soft" onclick="adminUiState.editingTaskId='${escapeHtml(t.id)}';renderAdminTasks()">Edit</button>
+            <button type="button" class="admin-btn-sm ${t.enabled ? "admin-btn-amber" : "admin-btn-green"}" onclick="toggleAdminTaskEnabled('${escapeHtml(t.id)}', ${!t.enabled})">${t.enabled ? "Disable" : "Enable"}</button>
+            <button type="button" class="admin-btn-sm admin-btn-red" onclick="promptDeleteAdminTask('${escapeHtml(t.id)}', '${escapeHtml(t.title).replace(/'/g, "\\'")}')">Delete</button>
+          </div>
+        </div>
+      `).join("") : `<div class="withdraw-empty-state">No tasks configured.</div>`}
+    </div>
+  `;
+}
+
+async function saveAdminTask() {
+  const payload = {
+    id: adminUiState.editingTaskId || undefined,
+    title: document.getElementById("taskFormTitle")?.value.trim(),
+    description: document.getElementById("taskFormDesc")?.value.trim(),
+    reward: Number(document.getElementById("taskFormReward")?.value),
+    url: document.getElementById("taskFormUrl")?.value.trim(),
+    verificationType: document.getElementById("taskFormType")?.value,
+    chatTarget: document.getElementById("taskFormChatTarget")?.value.trim(),
+    enabled: true
+  };
+  try {
+    const res = await adminApiFetch("/api/admin/tasks/save", { method: "POST", body: payload });
+    adminUiState.tasks = res.tasks || [];
+    adminUiState.editingTaskId = null;
+    showAdminFeedback("success", "✓ Task saved & synced.");
+    renderAdminTasks();
+    fetchPublicAppConfig();
+  } catch (err) {
+    showAdminFeedback("error", err.message);
+  }
+}
+
+async function toggleAdminTaskEnabled(id, enabled) {
+  const t = adminUiState.tasks.find(x => x.id === id);
+  if (!t) return;
+  try {
+    const res = await adminApiFetch("/api/admin/tasks/save", { method: "POST", body: { ...t, enabled } });
+    adminUiState.tasks = res.tasks || [];
+    showAdminFeedback("success", `Task "${t.title}" ${enabled ? "enabled" : "disabled"}.`);
+    renderAdminTasks();
+    fetchPublicAppConfig();
+  } catch (err) {
+    showAdminFeedback("error", err.message);
+  }
+}
+
+function promptDeleteAdminTask(id, title) {
+  openAdminConfirm({
+    title: "Delete Task",
+    message: `Permanently delete task "${title}"? Users will no longer see it.`,
+    confirmText: "Delete Task",
+    danger: true,
+    onConfirm: async () => {
+      const res = await adminApiFetch("/api/admin/tasks/delete", { method: "POST", body: { id } });
+      adminUiState.tasks = res.tasks || [];
+      if (adminUiState.editingTaskId === id) adminUiState.editingTaskId = null;
+      showAdminFeedback("success", "Task deleted.");
+      renderAdminTasks();
+      fetchPublicAppConfig();
+    }
+  });
+}
+
+// 7. REFERRAL SETTINGS
+async function loadAdminReferrals() {
+  const body = document.getElementById("adminWorkspaceBody");
+  if (!body) return;
+  body.innerHTML = `<div class="withdraw-empty-state">Loading referral settings &amp; leaderboard...</div>`;
+  try {
+    const data = await adminApiFetch("/api/admin/referrals");
+    adminUiState.referralsData = data;
+    const r = data.referralRates || { level1: 10, level2: 3, level3: 2, level4: 1, level5: 1 };
+    const st = data.stats || {};
+    const refs = data.referrers || [];
+
+    body.innerHTML = `
+      <div class="admin-section-header">
+        <div>
+          <h2 class="admin-section-title">Referral Settings &amp; Analytics</h2>
+          <p class="admin-section-sub">Total Referrers: ${st.totalReferrers || 0} · Total Referrals: ${st.totalReferrals || 0} · Commission Paid: ${fmtUsd(st.totalReferralEarnings)}</p>
+        </div>
+      </div>
+
+      <div class="admin-panel-card">
+        <div class="admin-panel-card-title">5-Level Referral Percentages (%)</div>
+        <div class="admin-form-grid">
+          <div class="admin-field"><label>Level 1 (%)</label><input id="refL1" type="number" step="0.1" min="0" max="100" class="admin-input" value="${r.level1}"></div>
+          <div class="admin-field"><label>Level 2 (%)</label><input id="refL2" type="number" step="0.1" min="0" max="100" class="admin-input" value="${r.level2}"></div>
+          <div class="admin-field"><label>Level 3 (%)</label><input id="refL3" type="number" step="0.1" min="0" max="100" class="admin-input" value="${r.level3}"></div>
+          <div class="admin-field"><label>Level 4 (%)</label><input id="refL4" type="number" step="0.1" min="0" max="100" class="admin-input" value="${r.level4}"></div>
+          <div class="admin-field"><label>Level 5 (%)</label><input id="refL5" type="number" step="0.1" min="0" max="100" class="admin-input" value="${r.level5}"></div>
+        </div>
+        <div class="admin-action-row" style="margin-top:10px;">
+          <button type="button" class="admin-btn-sm admin-btn-blue" onclick="saveAdminReferralSettings()">Save Referral Rates</button>
+        </div>
+      </div>
+
+      <div class="admin-panel-card">
+        <div class="admin-panel-card-title">Active Referrers &amp; Earnings</div>
+        ${refs.length ? refs.map(u => `
+          <div class="admin-switch-row">
+            <div>
+              <strong style="cursor:pointer;color:#0284c7;" onclick="openAdminUserFromAnywhere('${escapeHtml(u.userId)}')">User ${escapeHtml(u.userId)}</strong> ${u.username ? `@${escapeHtml(u.username)}` : ""}
+              <div style="font-size:11px;color:#627d98;">Referrals: ${u.totalReferrals} · Earnings: ${fmtUsd(u.referralEarnings)}</div>
+            </div>
+          </div>
+        `).join("") : `<div style="font-size:12px;color:#627d98;">No referral activity recorded yet.</div>`}
+      </div>
+    `;
+  } catch (err) {
+    body.innerHTML = `<div class="withdraw-empty-state">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+async function saveAdminReferralSettings() {
+  const payload = {
+    level1: Number(document.getElementById("refL1")?.value),
+    level2: Number(document.getElementById("refL2")?.value),
+    level3: Number(document.getElementById("refL3")?.value),
+    level4: Number(document.getElementById("refL4")?.value),
+    level5: Number(document.getElementById("refL5")?.value)
+  };
+  try {
+    await adminApiFetch("/api/admin/referral-settings", { method: "POST", body: payload });
+    showAdminFeedback("success", "✓ Referral percentages updated.");
+    fetchPublicAppConfig();
+    await loadAdminReferrals();
+  } catch (err) {
+    showAdminFeedback("error", err.message);
+  }
+}
+
+// 8. GIFT & PROMOTION MANAGEMENT
+async function loadAdminGifts() {
+  const body = document.getElementById("adminWorkspaceBody");
+  if (!body) return;
+  body.innerHTML = `<div class="withdraw-empty-state">Loading gift codes...</div>`;
+  try {
+    const data = await adminApiFetch("/api/admin/gifts");
+    adminUiState.gifts = data.gifts || [];
+    renderAdminGifts();
+  } catch (err) {
+    body.innerHTML = `<div class="withdraw-empty-state">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+function renderAdminGifts() {
+  const body = document.getElementById("adminWorkspaceBody");
+  if (!body) return;
+  const gifts = adminUiState.gifts || [];
+  const editing = adminUiState.editingGiftId ? gifts.find(g => g.id === adminUiState.editingGiftId) : null;
+  const expLocal = editing && editing.expiresAt ? new Date(editing.expiresAt).toISOString().slice(0, 16) : "";
+
+  body.innerHTML = `
+    <div class="admin-section-header">
+      <div>
+        <h2 class="admin-section-title">Gift &amp; Promo Codes (${gifts.length})</h2>
+        <p class="admin-section-sub">Users redeem active codes inside the Gift tab</p>
+      </div>
+    </div>
+
+    <div class="admin-panel-card">
+      <div class="admin-panel-card-title">${editing ? `Edit Code: ${escapeHtml(editing.code)}` : "Create Gift Code"} ${editing ? `<button type="button" class="admin-btn-sm admin-btn-soft" onclick="adminUiState.editingGiftId=null;renderAdminGifts()">Cancel</button>` : ""}</div>
+      <div class="admin-form-grid">
+        <div class="admin-field"><label>Code (A-Z, 0-9)</label><input id="giftCodeInp" type="text" class="admin-input" style="text-transform:uppercase;" value="${escapeHtml(editing ? editing.code : "")}" placeholder="ZENIVORA5"></div>
+        <div class="admin-field"><label>Reward (USDT)</label><input id="giftRewardInp" type="number" step="0.01" min="0.01" class="admin-input" value="${editing ? Number(editing.reward) : "1.00"}"></div>
+        <div class="admin-field"><label>Max Uses</label><input id="giftMaxUsesInp" type="number" step="1" min="1" class="admin-input" value="${editing ? Number(editing.maxUses) : "100"}"></div>
+        <div class="admin-field"><label>Expires At (Optional)</label><input id="giftExpiresInp" type="datetime-local" class="admin-input" value="${escapeHtml(expLocal)}"></div>
+      </div>
+      <div class="admin-action-row" style="margin-top:10px;">
+        <button type="button" class="admin-btn-sm admin-btn-blue" onclick="saveAdminGift()">${editing ? "Save Gift Code" : "Create Gift Code"}</button>
+      </div>
+    </div>
+
+    <div class="admin-record-list">
+      ${gifts.length ? gifts.map(g => {
+        const isExpanded = adminUiState.expandedGiftId === g.id;
+        const redeemed = Array.isArray(g.redeemedBy) ? g.redeemedBy : [];
+        return `
+          <div class="admin-record-card">
+            <div class="admin-record-top">
+              <strong style="font-size:14.5px;color:#092244;font-family:monospace;">${escapeHtml(g.code)} · ${fmtUsd(g.reward)}</strong>
+              <span class="admin-badge ${g.enabled ? "is-green" : "is-gray"}">${g.enabled ? "Enabled" : "Disabled"}</span>
+            </div>
+            <div class="admin-record-meta">
+              Uses: <strong>${g.usedCount || 0} / ${g.maxUses}</strong> · Expires: ${g.expiresAt ? escapeHtml(formatDepositDate(g.expiresAt)) : "Never"}
+            </div>
+            <div class="admin-action-row">
+              <button type="button" class="admin-btn-sm admin-btn-soft" onclick="adminUiState.editingGiftId='${escapeHtml(g.id)}';renderAdminGifts()">Edit</button>
+              <button type="button" class="admin-btn-sm ${g.enabled ? "admin-btn-amber" : "admin-btn-green"}" onclick="toggleAdminGiftEnabled('${escapeHtml(g.id)}', ${!g.enabled})">${g.enabled ? "Disable" : "Enable"}</button>
+              <button type="button" class="admin-btn-sm admin-btn-soft" onclick="adminUiState.expandedGiftId=(adminUiState.expandedGiftId==='${escapeHtml(g.id)}'?null:'${escapeHtml(g.id)}');renderAdminGifts()">Redemptions (${redeemed.length})</button>
+              <button type="button" class="admin-btn-sm admin-btn-red" onclick="promptDeleteAdminGift('${escapeHtml(g.id)}', '${escapeHtml(g.code)}')">Delete</button>
+            </div>
+            ${isExpanded ? `
+              <div style="margin-top:8px;padding-top:8px;border-top:1px solid #e2e8f0;font-size:11.5px;">
+                ${redeemed.length ? redeemed.map(r => `<div>• User <strong>${escapeHtml(r.userId)}</strong> ${r.username ? `(@${escapeHtml(r.username)})` : ""} — ${fmtUsd(r.amount)} (${escapeHtml(formatDepositDate(r.redeemedAt))})</div>`).join("") : `<div style="color:#627d98;">No redemptions yet.</div>`}
+              </div>` : ""}
+          </div>`;
+      }).join("") : `<div class="withdraw-empty-state">No gift codes created yet.</div>`}
+    </div>
+  `;
+}
+
+async function saveAdminGift() {
+  const expStr = document.getElementById("giftExpiresInp")?.value || "";
+  const expiresAt = expStr ? Date.parse(expStr) : null;
+  const payload = {
+    id: adminUiState.editingGiftId || undefined,
+    code: document.getElementById("giftCodeInp")?.value.trim().toUpperCase(),
+    reward: Number(document.getElementById("giftRewardInp")?.value),
+    maxUses: parseInt(document.getElementById("giftMaxUsesInp")?.value, 10),
+    expiresAt: Number.isFinite(expiresAt) ? expiresAt : null,
+    enabled: true
+  };
+  try {
+    const res = await adminApiFetch("/api/admin/gifts/save", { method: "POST", body: payload });
+    adminUiState.gifts = res.gifts || [];
+    adminUiState.editingGiftId = null;
+    showAdminFeedback("success", "✓ Gift code saved.");
+    renderAdminGifts();
+  } catch (err) {
+    showAdminFeedback("error", err.message);
+  }
+}
+
+async function toggleAdminGiftEnabled(id, enabled) {
+  const g = adminUiState.gifts.find(x => x.id === id);
+  if (!g) return;
+  try {
+    const res = await adminApiFetch("/api/admin/gifts/save", { method: "POST", body: { ...g, enabled } });
+    adminUiState.gifts = res.gifts || [];
+    showAdminFeedback("success", `Gift code ${g.code} ${enabled ? "enabled" : "disabled"}.`);
+    renderAdminGifts();
+  } catch (err) {
+    showAdminFeedback("error", err.message);
+  }
+}
+
+function promptDeleteAdminGift(id, code) {
+  openAdminConfirm({
+    title: "Delete Gift Code",
+    message: `Permanently delete gift code "${code}"?`,
+    confirmText: "Delete Code",
+    danger: true,
+    onConfirm: async () => {
+      const res = await adminApiFetch("/api/admin/gifts/delete", { method: "POST", body: { id } });
+      adminUiState.gifts = res.gifts || [];
+      showAdminFeedback("success", `Gift code ${code} deleted.`);
+      renderAdminGifts();
+    }
+  });
+}
+
+// 9. APP SETTINGS
+async function loadAdminSettings() {
+  const body = document.getElementById("adminWorkspaceBody");
+  if (!body) return;
+  body.innerHTML = `<div class="withdraw-empty-state">Loading app settings...</div>`;
+  try {
+    const data = await adminApiFetch("/api/admin/settings");
+    adminUiState.settingsData = data;
+    const c = data.config || {};
+    const integ = data.integrations || {};
+    const tn = c.telegramNotifications || { deposits: true, withdrawals: true, adminActions: true };
+
+    body.innerHTML = `
+      <div class="admin-section-header">
+        <div>
+          <h2 class="admin-section-title">Global App Settings</h2>
+          <p class="admin-section-sub">Configure limits, deposit wallet, support links, maintenance &amp; Telegram alerts</p>
+        </div>
+      </div>
+
+      <div class="admin-panel-card">
+        <div class="admin-panel-card-title">Platform Limits &amp; Endpoints</div>
+        <div class="admin-form-grid">
+          <div class="admin-field">
+            <label>Maintenance Mode</label>
+            <select id="setMaintMode" class="admin-select">
+              <option value="false" ${!c.maintenanceMode ? "selected" : ""}>Live (Normal Operation)</option>
+              <option value="true" ${c.maintenanceMode ? "selected" : ""}>Maintenance Mode ON</option>
+            </select>
+          </div>
+          <div class="admin-field"><label>Minimum Deposit (USDT)</label><input id="setMinDep" type="number" step="0.01" min="0.01" class="admin-input" value="${Number(c.minDeposit || 3)}"></div>
+          <div class="admin-field"><label>Minimum Withdrawal (USDT)</label><input id="setMinWd" type="number" step="0.01" min="0.01" class="admin-input" value="${Number(c.minWithdrawal || 0.1)}"></div>
+          <div class="admin-field"><label>Withdrawal Fee (USDT)</label><input id="setWdFee" type="number" step="0.01" min="0" class="admin-input" value="${Number(c.withdrawalFee || 0)}"></div>
+          <div class="admin-field"><label>Deposit BEP20 Address</label><input id="setDepAddr" type="text" class="admin-input" style="font-family:monospace;" value="${escapeHtml(c.depositAddress || "")}"></div>
+          <div class="admin-field"><label>Payout Channel URL</label><input id="setPayoutUrl" type="url" class="admin-input" value="${escapeHtml(c.payoutChannelUrl || "")}"></div>
+          <div class="admin-field"><label>Support URL</label><input id="setSupportUrl" type="url" class="admin-input" value="${escapeHtml(c.supportUrl || "")}"></div>
+          <div class="admin-field"><label>Maintenance Message</label><input id="setMaintMsg" type="text" class="admin-input" value="${escapeHtml(c.maintenanceMessage || "")}"></div>
+        </div>
+      </div>
+
+      <div class="admin-panel-card">
+        <div class="admin-panel-card-title">Telegram Notifications &amp; Integration Status</div>
+        <div class="admin-switch-row">
+          <span style="font-size:12.5px;font-weight:700;">Bot Token Status</span>
+          <span class="admin-badge ${integ.telegramBotConfigured ? "is-green" : "is-amber"}">${integ.telegramBotConfigured ? "Configured" : "Not Set"}</span>
+        </div>
+        <div class="admin-switch-row">
+          <span style="font-size:12.5px;font-weight:700;">Notification Chat ID</span>
+          <span class="admin-badge ${integ.notificationChatConfigured ? "is-green" : "is-amber"}">${integ.notificationChatConfigured ? escapeHtml(integ.notificationChatMasked || "Configured") : "Not Set"}</span>
+        </div>
+        <div class="admin-switch-row">
+          <label style="font-size:12.5px;font-weight:600;">Notify on Deposit Requests &amp; Reviews</label>
+          <input id="setNotifDep" type="checkbox" ${tn.deposits !== false ? "checked" : ""}>
+        </div>
+        <div class="admin-switch-row">
+          <label style="font-size:12.5px;font-weight:600;">Notify on Withdrawal Requests &amp; Payouts</label>
+          <input id="setNotifWd" type="checkbox" ${tn.withdrawals !== false ? "checked" : ""}>
+        </div>
+        <div class="admin-switch-row">
+          <label style="font-size:12.5px;font-weight:600;">Notify on Manual Admin Balance Adjustments</label>
+          <input id="setNotifAdmin" type="checkbox" ${tn.adminActions !== false ? "checked" : ""}>
+        </div>
+        <div class="admin-action-row" style="margin-top:12px;">
+          <button type="button" class="admin-btn-sm admin-btn-blue" onclick="saveAdminSettings()">Save App Settings</button>
+        </div>
+      </div>
+    `;
+  } catch (err) {
+    body.innerHTML = `<div class="withdraw-empty-state">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+async function saveAdminSettings() {
+  const payload = {
+    maintenanceMode: document.getElementById("setMaintMode")?.value === "true",
+    maintenanceMessage: document.getElementById("setMaintMsg")?.value.trim(),
+    minDeposit: Number(document.getElementById("setMinDep")?.value),
+    minWithdrawal: Number(document.getElementById("setMinWd")?.value),
+    withdrawalFee: Number(document.getElementById("setWdFee")?.value),
+    depositAddress: document.getElementById("setDepAddr")?.value.trim(),
+    payoutChannelUrl: document.getElementById("setPayoutUrl")?.value.trim(),
+    supportUrl: document.getElementById("setSupportUrl")?.value.trim(),
+    telegramNotifications: {
+      deposits: Boolean(document.getElementById("setNotifDep")?.checked),
+      withdrawals: Boolean(document.getElementById("setNotifWd")?.checked),
+      adminActions: Boolean(document.getElementById("setNotifAdmin")?.checked)
+    }
+  };
+  try {
+    await adminApiFetch("/api/admin/settings", { method: "POST", body: payload });
+    showAdminFeedback("success", "✓ Global settings saved and applied live.");
+    fetchPublicAppConfig();
+    await loadAdminSettings();
+  } catch (err) {
+    showAdminFeedback("error", err.message);
+  }
+}
+
+// 10. ANNOUNCEMENTS
+async function loadAdminAnnouncements() {
+  const body = document.getElementById("adminWorkspaceBody");
+  if (!body) return;
+  body.innerHTML = `<div class="withdraw-empty-state">Loading announcements...</div>`;
+  try {
+    const data = await adminApiFetch("/api/admin/announcements");
+    const ann = data.announcement || { title: "", text: "", published: false, expiresAt: null };
+    adminUiState.announcement = ann;
+    const expVal = ann.expiresAt ? new Date(ann.expiresAt).toISOString().slice(0, 16) : "";
+
+    body.innerHTML = `
+      <div class="admin-section-header">
+        <div>
+          <h2 class="admin-section-title">Announcements Banner</h2>
+          <p class="admin-section-sub">Publish live notices to the top of the Zenivora Home page</p>
+        </div>
+      </div>
+
+      <div class="admin-panel-card">
+        <div class="admin-form-grid">
+          <div class="admin-field"><label>Banner Title</label><input id="annTitleInp" type="text" class="admin-input" value="${escapeHtml(ann.title || "")}" placeholder="e.g. System Update" oninput="updateAdminAnnouncementPreview()"></div>
+          <div class="admin-field"><label>Expiration Date/Time (Optional)</label><input id="annExpInp" type="datetime-local" class="admin-input" value="${escapeHtml(expVal)}"></div>
+        </div>
+        <div class="admin-field" style="margin-top:10px;">
+          <label>Announcement Message</label>
+          <textarea id="annTextInp" class="admin-textarea" placeholder="Write announcement shown to users..." oninput="updateAdminAnnouncementPreview()">${escapeHtml(ann.text || "")}</textarea>
+        </div>
+        <div class="admin-switch-row" style="margin-top:6px;">
+          <label style="font-size:12.5px;font-weight:700;">Published (Visible to All Users)</label>
+          <input id="annPubInp" type="checkbox" ${ann.published ? "checked" : ""}>
+        </div>
+        <div class="admin-action-row" style="margin-top:10px;">
+          <button type="button" class="admin-btn-sm admin-btn-blue" onclick="saveAdminAnnouncement(true)">Save &amp; Publish</button>
+          <button type="button" class="admin-btn-sm admin-btn-soft" onclick="saveAdminAnnouncement(false)">Unpublish / Save Draft</button>
+        </div>
+      </div>
+
+      <div class="admin-panel-card">
+        <div class="admin-panel-card-title">Live Banner Preview</div>
+        <div class="zenivora-announcement-banner" style="margin-bottom:0;">
+          <div class="zenivora-announcement-icon">★</div>
+          <div style="flex:1;min-width:0;">
+            <div id="annPrevTitle" class="zenivora-announcement-title">${escapeHtml(ann.title || "Zenivora Announcement")}</div>
+            <div id="annPrevBody" class="zenivora-announcement-text">${escapeHtml(ann.text || "Announcement preview will appear here.")}</div>
+          </div>
+        </div>
+      </div>
+    `;
+  } catch (err) {
+    body.innerHTML = `<div class="withdraw-empty-state">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+function updateAdminAnnouncementPreview() {
+  const t = document.getElementById("annTitleInp")?.value.trim() || "Zenivora Announcement";
+  const b = document.getElementById("annTextInp")?.value.trim() || "Announcement preview will appear here.";
+  const pt = document.getElementById("annPrevTitle");
+  const pb = document.getElementById("annPrevBody");
+  if (pt) pt.textContent = t;
+  if (pb) pb.textContent = b;
+}
+
+async function saveAdminAnnouncement(forcePublish) {
+  const expStr = document.getElementById("annExpInp")?.value || "";
+  const expiresAt = expStr ? Date.parse(expStr) : null;
+  const payload = {
+    title: document.getElementById("annTitleInp")?.value.trim(),
+    text: document.getElementById("annTextInp")?.value.trim(),
+    published: typeof forcePublish === "boolean" ? forcePublish : Boolean(document.getElementById("annPubInp")?.checked),
+    expiresAt: Number.isFinite(expiresAt) ? expiresAt : null
+  };
+  try {
+    await adminApiFetch("/api/admin/announcements/save", { method: "POST", body: payload });
+    showAdminFeedback("success", payload.published ? "✓ Announcement published live." : "Announcement unpublished.");
+    fetchPublicAppConfig();
+    await loadAdminAnnouncements();
+  } catch (err) {
+    showAdminFeedback("error", err.message);
+  }
+}
+
+// 11. AUDIT LOG
+async function loadAdminAuditLogs(pageOverride) {
+  const body = document.getElementById("adminWorkspaceBody");
+  if (!body) return;
+  if (pageOverride) adminUiState.auditPage = pageOverride;
+  body.innerHTML = `<div class="withdraw-empty-state">Loading audit logs...</div>`;
+  try {
+    const qs = new URLSearchParams({
+      action: adminUiState.auditAction || "",
+      adminId: adminUiState.auditAdminId || "",
+      fromDate: adminUiState.auditFromDate || "",
+      toDate: adminUiState.auditToDate || "",
+      page: String(adminUiState.auditPage || 1),
+      limit: "25"
+    });
+    const data = await adminApiFetch(`/api/admin/audit-logs?${qs.toString()}`);
+    adminUiState.auditLogs = data.logs || [];
+    adminUiState.auditPage = data.page || 1;
+    adminUiState.auditTotalPages = data.totalPages || 1;
+
+    const listHtml = adminUiState.auditLogs.length
+      ? adminUiState.auditLogs.map(log => `
+        <div class="admin-record-card">
+          <div class="admin-record-top">
+            <strong style="font-size:12.5px;color:#092244;">${escapeHtml(log.action)}</strong>
+            <span class="admin-badge is-blue">${escapeHtml(log.adminId || "admin")} · ${escapeHtml(log.authMethod || "secret")}</span>
+          </div>
+          <div class="admin-record-meta">
+            Target: <strong>${escapeHtml(log.target)}</strong> · ${escapeHtml(formatDepositDate(log.timestamp))}
+          </div>
+          ${log.reason ? `<div class="admin-record-meta">Reason: ${escapeHtml(log.reason)}</div>` : ""}
+          <div class="admin-record-meta" style="font-family:monospace;font-size:10.5px;">
+            Prev: ${escapeHtml(JSON.stringify(log.previousValue))} → New: ${escapeHtml(JSON.stringify(log.newValue))}
+          </div>
+        </div>`).join("")
+      : `<div class="withdraw-empty-state">No audit log entries found.</div>`;
+
+    body.innerHTML = `
+      <div class="admin-section-header">
+        <div>
+          <h2 class="admin-section-title">Admin Audit Log (${data.total || 0})</h2>
+          <p class="admin-section-sub">Permanent tamper-resistant trail of administrative changes</p>
+        </div>
+      </div>
+      <div class="admin-toolbar">
+        <input id="auditActionInp" type="text" class="admin-input" placeholder="Action (e.g. DEPOSIT_APPROVE)" value="${escapeHtml(adminUiState.auditAction)}">
+        <input id="auditAdminInp" type="text" class="admin-input" placeholder="Admin ID" value="${escapeHtml(adminUiState.auditAdminId)}">
+        <input id="auditFromInp" type="date" class="admin-input" value="${escapeHtml(adminUiState.auditFromDate)}">
+        <input id="auditToInp" type="date" class="admin-input" value="${escapeHtml(adminUiState.auditToDate)}">
+        <button type="button" class="admin-btn-sm admin-btn-blue" onclick="filterAdminAuditLogs()">Filter</button>
+      </div>
+      <div class="admin-record-list">${listHtml}</div>
+      <div class="admin-pagination">
+        <button type="button" class="admin-btn-sm admin-btn-soft" ${adminUiState.auditPage <= 1 ? "disabled" : ""} onclick="loadAdminAuditLogs(${adminUiState.auditPage - 1})">Previous</button>
+        <span>Page ${adminUiState.auditPage} of ${adminUiState.auditTotalPages}</span>
+        <button type="button" class="admin-btn-sm admin-btn-soft" ${adminUiState.auditPage >= adminUiState.auditTotalPages ? "disabled" : ""} onclick="loadAdminAuditLogs(${adminUiState.auditPage + 1})">Next</button>
+      </div>
+    `;
+  } catch (err) {
+    body.innerHTML = `<div class="withdraw-empty-state">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+function filterAdminAuditLogs() {
+  adminUiState.auditAction = document.getElementById("auditActionInp")?.value.trim() || "";
+  adminUiState.auditAdminId = document.getElementById("auditAdminInp")?.value.trim() || "";
+  adminUiState.auditFromDate = document.getElementById("auditFromInp")?.value || "";
+  adminUiState.auditToDate = document.getElementById("auditToInp")?.value || "";
+  loadAdminAuditLogs(1);
 }
 
 (function initAdminTriggerFromUrl() {
   try {
+    refreshProfileAdminAccess();
     const params = new URLSearchParams(window.location.search || "");
     if (params.get("admin") === "1" || window.location.hash === "#admin") {
       setTimeout(() => openAdminReviewModal(), 250);
@@ -9416,6 +11898,7 @@ function selectLanguage(lang) {
     const selected = translations[lang] || translations.en;
 
 document.querySelectorAll("body *").forEach(element => {
+    if (element.closest("#adminReviewModal, #adminConfirmOverlay")) return;
     if (element.children.length === 0) {
 
         // Save the original English text only once
