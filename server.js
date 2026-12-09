@@ -450,6 +450,27 @@ function normalizeDeposits(list, depositAddressFallback = SHARED_DEPOSIT_ADDRESS
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 }
 
+function getActiveLockedDeposits(deposits) {
+  if (!Array.isArray(deposits)) return [];
+  return deposits
+    .filter(item =>
+      item &&
+      item.status === 'Locked (120h)' &&
+      item.credited === true &&
+      item.unlocked !== true &&
+      Number(item.unlockAt) > 0
+    )
+    .map(item => ({
+      id: String(item.id),
+      amount: roundUsd(item.verifiedAmount ?? item.amount),
+      approvedAt: item.approvedAt ? Number(item.approvedAt) : null,
+      unlockAt: Number(item.unlockAt),
+      status: 'Locked (120h)'
+    }))
+    .filter(item => item.amount > 0)
+    .sort((a, b) => a.unlockAt - b.unlockAt);
+}
+
 function normalizeWithdrawals(list) {
   if (!Array.isArray(list)) return [];
   return list
@@ -1810,6 +1831,9 @@ function unlockMatureDepositsForUser(state, now = Date.now()) {
       if (depositUnlockLocks.has(dep.id)) continue;
       depositUnlockLocks.add(dep.id);
       try {
+        const unlockAmount = roundUsd(dep.verifiedAmount ?? dep.amount);
+        if (!(unlockAmount > 0)) continue;
+
         const unlockGuardKey = `zenivora:deposit:unlocked:${dep.id}`;
         if (disk[unlockGuardKey]) continue;
 
@@ -1821,11 +1845,11 @@ function unlockMatureDepositsForUser(state, now = Date.now()) {
           updatedAt: now
         };
         state.deposits[i] = updatedDep;
-        state.lockedBalance = roundUsd(Math.max(0, (state.lockedBalance || 0) - roundUsd(dep.amount)));
-        state.balance = roundUsd((state.balance || 0) + roundUsd(dep.amount));
+        state.lockedBalance = roundUsd(Math.max(0, (state.lockedBalance || 0) - unlockAmount));
+        state.balance = roundUsd((state.balance || 0) + unlockAmount);
 
         const freshDisk = loadDiskStore();
-        freshDisk[unlockGuardKey] = { depositId: dep.id, userId: state.userId, amount: dep.amount, unlockedAt: now };
+        freshDisk[unlockGuardKey] = { depositId: dep.id, userId: state.userId, amount: unlockAmount, unlockedAt: now };
         writeDiskStore(freshDisk);
         upsertGlobalDeposit(updatedDep);
         changed = true;
@@ -1915,6 +1939,8 @@ app.get('/api/tasks/status', (req, res) => {
       tasks: state.tasks,
       balance: state.balance,
       lockedBalance: state.lockedBalance || 0.00,
+      lockedDeposits: getActiveLockedDeposits(state.deposits),
+      serverTime: Date.now(),
       reservedBalance: state.reservedBalance || 0.00,
       totalEarned: state.totalEarned,
       miningEarnings: state.miningEarnings || 0.00,
@@ -1941,6 +1967,7 @@ app.get('/api/mining/free/status', (req, res) => {
   try {
     const userId = req.query.userId || 'anonymous';
     const state = getUserState(userId);
+    unlockMatureDepositsForUser(state);
     const cfg = getAppConfig();
     const freeMining = getFreeMiningTiming(state);
     res.json({
@@ -1948,6 +1975,9 @@ app.get('/api/mining/free/status', (req, res) => {
       success: true,
       userId: state.userId,
       balance: state.balance,
+      lockedBalance: state.lockedBalance || 0.00,
+      lockedDeposits: getActiveLockedDeposits(state.deposits),
+      serverTime: Date.now(),
       totalEarned: state.totalEarned,
       miningEnabled: Boolean(cfg.miningEnabled && !state.miningDisabled),
       freeMiningReward: cfg.freeMiningReward,
@@ -2019,6 +2049,7 @@ app.post('/api/mining/free/claim', (req, res) => {
     }
 
     const now = Date.now();
+    unlockMatureDepositsForUser(state, now);
     const timingCheck = getFreeMiningTiming(state, now);
     if (timingCheck.nextFreeMiningClaimAt && now < timingCheck.nextFreeMiningClaimAt) {
       return res.status(429).json({
@@ -2058,6 +2089,9 @@ app.post('/api/mining/free/claim', (req, res) => {
       reward,
       newBalance: state.balance,
       balance: state.balance,
+      lockedBalance: state.lockedBalance || 0.00,
+      lockedDeposits: getActiveLockedDeposits(state.deposits),
+      serverTime: now,
       totalEarned: state.totalEarned,
       ...timing
     });
@@ -2289,6 +2323,8 @@ app.get('/api/withdrawals', (req, res) => {
       userId: state.userId,
       balance: state.balance,
       lockedBalance: state.lockedBalance || 0.00,
+      lockedDeposits: getActiveLockedDeposits(state.deposits),
+      serverTime: Date.now(),
       reservedBalance: state.reservedBalance || 0.00,
       totalEarned: state.totalEarned,
       wallet: state.wallet || null,
@@ -2529,6 +2565,7 @@ app.get('/api/deposits', (req, res) => {
       userId: state.userId,
       balance: state.balance,
       lockedBalance: state.lockedBalance || 0.00,
+      lockedDeposits: getActiveLockedDeposits(state.deposits),
       reservedBalance: state.reservedBalance || 0.00,
       depositAddress: cfg.depositAddress,
       network: 'BNB Smart Chain (BEP20)',
@@ -2683,6 +2720,7 @@ app.post('/api/deposits/request', async (req, res) => {
       message: 'Deposit submitted and pending review.',
       balance: state.balance,
       lockedBalance: state.lockedBalance || 0.00,
+      lockedDeposits: getActiveLockedDeposits(state.deposits),
       serverTime: now,
       deposit,
       deposits: state.deposits,

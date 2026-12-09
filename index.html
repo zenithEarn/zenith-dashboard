@@ -3030,27 +3030,50 @@ button:active {
   border-radius: 12px;
 }
 
-.locked-balance-line {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin-top: 4px;
-  padding: 3px 9px;
-  border-radius: 10px;
-  background: #e6f3fe;
-  border: 1px solid rgba(56, 189, 248, 0.55);
-  color: #0070f3;
-  font-size: 11px;
-  font-weight: 700;
-  width: fit-content;
+.locked-balance-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+  margin-bottom: 10px;
+  position: relative;
+  z-index: 2;
 }
 
-.locked-balance-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #0066ff;
-  flex-shrink: 0;
+.locked-deposit-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 10px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #eff8ff 0%, #e0f2fe 100%);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  box-shadow: 0 2px 8px rgba(2, 132, 199, 0.06);
+}
+
+.locked-deposit-amount {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #0369a1;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.locked-deposit-timer {
+  color: #0284c7;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
+  padding-left: 17px;
+  font-variant-numeric: tabular-nums;
+}
+
+.locked-deposit-countdown {
+  font-weight: 800;
+  color: #0066ff;
+  font-variant-numeric: tabular-nums;
 }
 
 .withdraw-locked-note {
@@ -4805,10 +4828,6 @@ button:active {
         </div>
 
         <div class="usd">≈ $<span id="usdBalance">0.00</span></div>
-        <div class="locked-balance-line" id="lockedBalanceRow" style="display:none;">
-          <span class="locked-balance-dot"></span>
-          <span>Locked (120h): $<span id="lockedBalanceVal">0.00</span> USDT</span>
-        </div>
       </div>
 
       <div class="balance-illustration">
@@ -4817,6 +4836,8 @@ button:active {
              class="balance-illustration-img">
       </div>
     </div>
+
+    <div class="locked-balance-section" id="lockedBalanceSection" style="display:none;"></div>
 
     <div class="profit-grid">
       <div class="profit-box">
@@ -5996,7 +6017,7 @@ button:active {
         </div>
         <div>
           <h3 class="deposit-modal-title">Deposit History</h3>
-          <p class="deposit-modal-sub">Main &amp; 120h Locked USDT Deposits</p>
+          <p class="deposit-modal-sub">Your USDT Deposit Records</p>
         </div>
       </div>
       <button type="button" class="deposit-modal-close" onclick="closeDepositHistoryModal()" aria-label="Close">
@@ -6007,12 +6028,12 @@ button:active {
       </button>
     </div>
 
-    <div class="deposit-meta-grid" style="grid-template-columns:repeat(2,1fr);margin-bottom:10px;">
+    <div id="depositHistMetaGrid" class="deposit-meta-grid" style="grid-template-columns:1fr;margin-bottom:10px;">
       <div class="deposit-meta-chip">
         <small>Main Balance</small>
         <strong id="depositHistMainBal">$0.00 USDT</strong>
       </div>
-      <div class="deposit-meta-chip">
+      <div id="depositHistLockedChip" class="deposit-meta-chip" style="display:none;">
         <small>Locked (120h)</small>
         <strong id="depositHistLockedBal">$0.00 USDT</strong>
       </div>
@@ -7189,16 +7210,17 @@ function toggleBalanceVisibility() {
   balanceVisible = !balanceVisible;
   const balanceEl = document.getElementById("balance");
   const usdEl = document.getElementById("usdBalance");
-  const lockedEl = document.getElementById("lockedBalanceVal");
   if (balanceVisible) {
     balanceEl.textContent = currentBalanceVal;
     usdEl.textContent = currentUsdVal;
-    if (lockedEl) lockedEl.textContent = currentLockedBalanceVal;
   } else {
     balanceEl.textContent = "••••••";
     usdEl.textContent = "••••••";
-    if (lockedEl) lockedEl.textContent = "••••••";
   }
+  document.querySelectorAll(".locked-deposit-amt-val").forEach(el => {
+    const raw = el.getAttribute("data-raw-amount") || "0.00";
+    el.textContent = balanceVisible ? raw : "••••••";
+  });
 }
 
 // Persistent Free Mining Countdown Timer Logic (backend-authoritative)
@@ -7349,6 +7371,9 @@ async function fetchFreeMiningStatus() {
         if (typeof data.balance === "number" && typeof updateDisplayedBalance === "function") {
           updateDisplayedBalance(data.balance);
         }
+        if ((typeof data.lockedBalance === "number" || Array.isArray(data.lockedDeposits)) && typeof updateDisplayedLockedBalance === "function") {
+          updateDisplayedLockedBalance(data.lockedBalance, data.lockedDeposits, data.serverTime);
+        }
         if (typeof data.totalEarned === "number") {
           try {
             localStorage.setItem("zenivora_total_earned_" + userId, data.totalEarned.toFixed(2));
@@ -7419,6 +7444,9 @@ async function claimFreeMining() {
         updateDisplayedBalance(data.newBalance);
       } else if (typeof data.balance === "number" && typeof updateDisplayedBalance === "function") {
         updateDisplayedBalance(data.balance);
+      }
+      if ((typeof data.lockedBalance === "number" || Array.isArray(data.lockedDeposits)) && typeof updateDisplayedLockedBalance === "function") {
+        updateDisplayedLockedBalance(data.lockedBalance, data.lockedDeposits, data.serverTime);
       }
 
       if (typeof data.totalEarned === "number") {
@@ -7548,7 +7576,10 @@ function renderWithdrawSummaryUI() {
     }
   }
   if (lockEl) {
-    if (locked > 0) {
+    const hasActiveLocked = typeof getActiveLockedDepositsClient === "function"
+      ? (depositClientState.hasLockedDepositsData ? getActiveLockedDepositsClient().length > 0 : locked > 0)
+      : locked > 0;
+    if (locked > 0 && hasActiveLocked) {
       lockEl.textContent = "Locked (120h): $" + locked.toFixed(2);
       lockEl.style.display = "inline-block";
     } else {
@@ -7656,7 +7687,7 @@ async function loadWithdrawalData() {
     withdrawalClientState.withdrawals = Array.isArray(data.withdrawals) ? data.withdrawals : [];
 
     updateDisplayedBalance(withdrawalClientState.balance);
-    updateDisplayedLockedBalance(withdrawalClientState.lockedBalance);
+    updateDisplayedLockedBalance(withdrawalClientState.lockedBalance, data.lockedDeposits, data.serverTime);
     if (withdrawalClientState.wallet) {
       try {
         localStorage.setItem("zenivora_wallet", withdrawalClientState.wallet);
@@ -8311,25 +8342,97 @@ async function fetchPublicAppConfig() {
 }
 
 let currentLockedBalanceVal = "0.00";
+let lockedDepositsFallbackFetchTriggered = false;
 
-function updateDisplayedLockedBalance(newLocked) {
-  const num = Math.max(0, Number(newLocked) || 0);
-  const formatted = num.toFixed(2);
-  currentLockedBalanceVal = formatted;
+function getActiveLockedDepositsClient() {
+  const source = depositClientState.hasLockedDepositsData && Array.isArray(depositClientState.lockedDeposits)
+    ? depositClientState.lockedDeposits
+    : (Array.isArray(depositClientState.deposits)
+        ? depositClientState.deposits.filter(d => d && d.status === "Locked (120h)" && d.credited === true && d.unlocked !== true)
+        : []);
 
-  const rowEl = document.getElementById("lockedBalanceRow");
-  const valEl = document.getElementById("lockedBalanceVal");
-  if (rowEl) {
-    rowEl.style.display = num > 0 ? "inline-flex" : "none";
-  }
-  if (valEl) {
-    valEl.textContent = balanceVisible ? formatted : "••••••";
-  }
+  return source
+    .map(d => {
+      const amount = Math.round(((Number(d && (d.verifiedAmount !== undefined && d.verifiedAmount !== null ? d.verifiedAmount : d.amount)) || 0) + Number.EPSILON) * 100) / 100;
+      const unlockAt = Number(d && d.unlockAt) || 0;
+      return {
+        id: d && d.id ? String(d.id) : "",
+        amount,
+        unlockAt
+      };
+    })
+    .filter(d => d.amount > 0 && d.unlockAt > 0)
+    .sort((a, b) => a.unlockAt - b.unlockAt);
+}
 
+function renderLockedBalanceSection() {
+  const sectionEl = document.getElementById("lockedBalanceSection");
+  const active = getActiveLockedDepositsClient();
+
+  const metaGridEl = document.getElementById("depositHistMetaGrid");
+  const lockedChipEl = document.getElementById("depositHistLockedChip");
   const histMainEl = document.getElementById("depositHistMainBal");
   const histLockedEl = document.getElementById("depositHistLockedBal");
   if (histMainEl) histMainEl.textContent = "$" + currentBalanceVal + " USDT";
-  if (histLockedEl) histLockedEl.textContent = "$" + formatted + " USDT";
+
+  if (active.length === 0) {
+    if (sectionEl) {
+      sectionEl.style.display = "none";
+      sectionEl.innerHTML = "";
+    }
+    if (lockedChipEl) lockedChipEl.style.display = "none";
+    if (metaGridEl) metaGridEl.style.gridTemplateColumns = "1fr";
+    return;
+  }
+
+  const activeTotal = active.reduce((sum, item) => sum + item.amount, 0);
+  if (histLockedEl) histLockedEl.textContent = "$" + activeTotal.toFixed(2) + " USDT";
+  if (lockedChipEl) lockedChipEl.style.display = "";
+  if (metaGridEl) metaGridEl.style.gridTemplateColumns = "repeat(2, 1fr)";
+
+  if (sectionEl) {
+    sectionEl.innerHTML = active.map(dep => {
+      const rawAmt = dep.amount.toFixed(2);
+      const shownAmt = balanceVisible ? rawAmt : "••••••";
+      const countdownText = typeof formatRemainingLockTime === "function"
+        ? formatRemainingLockTime(dep.unlockAt)
+        : "00h : 00m : 00s";
+      return `
+        <div class="locked-deposit-item">
+          <div class="locked-deposit-amount">
+            <span aria-hidden="true">🔒</span>
+            <span>$<span class="locked-deposit-amt-val" data-raw-amount="${rawAmt}">${shownAmt}</span> USDT</span>
+          </div>
+          <div class="locked-deposit-timer">Unlocks in: <span class="locked-deposit-countdown" data-unlock-at="${dep.unlockAt}">${escapeHtml(countdownText)}</span></div>
+        </div>
+      `;
+    }).join("");
+    sectionEl.style.display = "flex";
+  }
+
+  if (typeof startDepositLockTicker === "function") {
+    startDepositLockTicker();
+  }
+}
+
+function updateDisplayedLockedBalance(newLocked, lockedDeposits, serverTime) {
+  if (typeof serverTime === "number" && serverTime > 0 && typeof depositClientState !== "undefined") {
+    depositClientState.serverOffsetMs = serverTime - Date.now();
+  }
+  const num = Math.max(0, Number(newLocked) || 0);
+  currentLockedBalanceVal = num.toFixed(2);
+
+  if (typeof depositClientState !== "undefined") {
+    depositClientState.lockedBalance = num;
+    if (Array.isArray(lockedDeposits)) {
+      depositClientState.lockedDeposits = lockedDeposits;
+      depositClientState.hasLockedDepositsData = true;
+    } else if (num <= 0) {
+      depositClientState.lockedDeposits = [];
+    }
+  }
+
+  renderLockedBalanceSection();
 }
 
 function updateDisplayedBalance(newBalance) {
@@ -8537,8 +8640,12 @@ async function fetchTaskStatuses() {
         if (typeof data.balance === "number") {
           updateDisplayedBalance(data.balance);
         }
-        if (typeof data.lockedBalance === "number") {
-          updateDisplayedLockedBalance(data.lockedBalance);
+        if (typeof data.lockedBalance === "number" || Array.isArray(data.lockedDeposits)) {
+          updateDisplayedLockedBalance(data.lockedBalance, data.lockedDeposits, data.serverTime);
+          if ((Number(data.lockedBalance) || 0) > 0 && !Array.isArray(data.lockedDeposits) && !lockedDepositsFallbackFetchTriggered) {
+            lockedDepositsFallbackFetchTriggered = true;
+            loadDepositData().catch(() => {});
+          }
         }
         if (typeof data.totalEarned === "number") {
           try {
@@ -9206,12 +9313,15 @@ const depositClientState = {
   balance: 0,
   lockedBalance: 0,
   serverOffsetMs: 0,
-  deposits: []
+  deposits: [],
+  lockedDeposits: [],
+  hasLockedDepositsData: false
 };
 let isSubmittingDeposit = false;
 let depositLockTimerId = null;
 let depositCopyTimerId = null;
 let depositUnlockRefreshPending = false;
+let lastDepositUnlockRefreshAt = 0;
 let adminSessionSecret = "";
 let activeAdminTab = "dashboard";
 
@@ -9625,21 +9735,18 @@ function formatDepositDate(ts) {
 }
 
 function formatRemainingLockTime(unlockAt) {
-  if (!unlockAt) return "0h 00m 00s";
+  if (!unlockAt) return "00h : 00m : 00s";
   const now = Date.now() + (depositClientState.serverOffsetMs || 0);
   const diff = Math.max(0, Number(unlockAt) - now);
-  if (diff <= 0) return "Unlocking...";
+  if (diff <= 0) return "00h : 00m : 00s";
   const totalSec = Math.floor(diff / 1000);
-  const days = Math.floor(totalSec / 86400);
-  const hours = Math.floor((totalSec % 86400) / 3600);
+  const hours = Math.floor(totalSec / 3600);
   const mins = Math.floor((totalSec % 3600) / 60);
   const secs = totalSec % 60;
   const hStr = String(hours).padStart(2, "0");
   const mStr = String(mins).padStart(2, "0");
   const sStr = String(secs).padStart(2, "0");
-  return days > 0
-    ? `${days}d ${hStr}h ${mStr}m ${sStr}s left`
-    : `${hStr}h ${mStr}m ${sStr}s left`;
+  return `${hStr}h : ${mStr}m : ${sStr}s`;
 }
 
 function getDepositStatusBadgeClass(status) {
@@ -9653,8 +9760,15 @@ function renderDepositHistoryList() {
   const listEl = document.getElementById("depositHistoryList");
   const mainEl = document.getElementById("depositHistMainBal");
   const lockedEl = document.getElementById("depositHistLockedBal");
+  const metaGridEl = document.getElementById("depositHistMetaGrid");
+  const lockedChipEl = document.getElementById("depositHistLockedChip");
+  const activeLocked = getActiveLockedDepositsClient();
+  const activeLockedTotal = activeLocked.reduce((sum, item) => sum + item.amount, 0);
+
   if (mainEl) mainEl.textContent = "$" + (Number(depositClientState.balance) || 0).toFixed(2) + " USDT";
-  if (lockedEl) lockedEl.textContent = "$" + (Number(depositClientState.lockedBalance) || 0).toFixed(2) + " USDT";
+  if (lockedEl) lockedEl.textContent = "$" + activeLockedTotal.toFixed(2) + " USDT";
+  if (lockedChipEl) lockedChipEl.style.display = activeLocked.length > 0 ? "" : "none";
+  if (metaGridEl) metaGridEl.style.gridTemplateColumns = activeLocked.length > 0 ? "repeat(2, 1fr)" : "1fr";
 
   if (!listEl) return;
   const list = Array.isArray(depositClientState.deposits) ? depositClientState.deposits : [];
@@ -9671,7 +9785,7 @@ function renderDepositHistoryList() {
     const badgeClass = getDepositStatusBadgeClass(status);
     const dateStr = formatDepositDate(dep.createdAt);
     const lockHtml = status === "Locked (120h)" && dep.unlockAt
-      ? `<div class="deposit-countdown-pill" data-unlock-at="${Number(dep.unlockAt)}">${escapeHtml(formatRemainingLockTime(dep.unlockAt))}</div>`
+      ? `<div class="deposit-countdown-pill">Unlocks in: <span data-unlock-at="${Number(dep.unlockAt)}">${escapeHtml(formatRemainingLockTime(dep.unlockAt))}</span></div>`
       : "";
     const noteHtml = dep.adminNote
       ? `<div class="deposit-history-meta">Note: ${escapeHtml(dep.adminNote)}</div>`
@@ -9690,30 +9804,63 @@ function renderDepositHistoryList() {
       </div>
     `;
   }).join("");
+  if (list.some(dep => dep && dep.status === "Locked (120h)" && dep.unlockAt)) {
+    startDepositLockTicker();
+  }
+}
+
+function tickDepositLockCountdowns() {
+  const lockedSection = document.getElementById("lockedBalanceSection");
+  const modal = document.getElementById("depositHistoryModal");
+  const modalVisible = Boolean(modal && modal.style.display !== "none");
+
+  const targets = [];
+  if (lockedSection && lockedSection.style.display !== "none") {
+    lockedSection.querySelectorAll("[data-unlock-at]").forEach(el => targets.push(el));
+  }
+  if (modalVisible && modal) {
+    modal.querySelectorAll("[data-unlock-at]").forEach(el => targets.push(el));
+  }
+
+  if (targets.length === 0) {
+    if (depositLockTimerId) {
+      clearInterval(depositLockTimerId);
+      depositLockTimerId = null;
+    }
+    return;
+  }
+
+  let needsRefresh = false;
+  const now = Date.now() + (depositClientState.serverOffsetMs || 0);
+  targets.forEach(el => {
+    const unlockAt = Number(el.getAttribute("data-unlock-at"));
+    el.textContent = formatRemainingLockTime(unlockAt);
+    if (unlockAt > 0 && now >= unlockAt) {
+      needsRefresh = true;
+    }
+  });
+
+  if (needsRefresh && !depositUnlockRefreshPending && (Date.now() - lastDepositUnlockRefreshAt >= 1500)) {
+    depositUnlockRefreshPending = true;
+    lastDepositUnlockRefreshAt = Date.now();
+    loadDepositData()
+      .then(() => {
+        const wModal = document.getElementById("withdrawModal");
+        if (wModal && wModal.style.display !== "none") {
+          return loadWithdrawalData();
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        depositUnlockRefreshPending = false;
+      });
+  }
 }
 
 function startDepositLockTicker() {
   if (depositLockTimerId) clearInterval(depositLockTimerId);
-  depositLockTimerId = setInterval(() => {
-    const modal = document.getElementById("depositHistoryModal");
-    if (!modal || modal.style.display === "none") return;
-    const pills = modal.querySelectorAll("[data-unlock-at]");
-    let needsRefresh = false;
-    const now = Date.now() + (depositClientState.serverOffsetMs || 0);
-    pills.forEach(el => {
-      const unlockAt = Number(el.getAttribute("data-unlock-at"));
-      el.textContent = formatRemainingLockTime(unlockAt);
-      if (unlockAt > 0 && now >= unlockAt) {
-        needsRefresh = true;
-      }
-    });
-    if (needsRefresh && !depositUnlockRefreshPending) {
-      depositUnlockRefreshPending = true;
-      loadDepositData().finally(() => {
-        depositUnlockRefreshPending = false;
-      });
-    }
-  }, 1000);
+  tickDepositLockCountdowns();
+  depositLockTimerId = setInterval(tickDepositLockCountdowns, 1000);
 }
 
 async function loadDepositData() {
@@ -9737,8 +9884,12 @@ async function loadDepositData() {
     depositClientState.lockedBalance = Number(data.lockedBalance) || 0;
     depositClientState.deposits = Array.isArray(data.deposits) ? data.deposits : [];
 
+    const derivedLocked = Array.isArray(data.lockedDeposits)
+      ? data.lockedDeposits
+      : depositClientState.deposits.filter(d => d && d.status === "Locked (120h)" && d.credited === true && d.unlocked !== true);
+
     updateDisplayedBalance(depositClientState.balance);
-    updateDisplayedLockedBalance(depositClientState.lockedBalance);
+    updateDisplayedLockedBalance(depositClientState.lockedBalance, derivedLocked, data.serverTime);
     renderDepositHistoryList();
     return data;
   } finally {
@@ -9810,7 +9961,7 @@ async function submitDepositRequest() {
     }
 
     updateDisplayedBalance(depositClientState.balance);
-    updateDisplayedLockedBalance(depositClientState.lockedBalance);
+    updateDisplayedLockedBalance(depositClientState.lockedBalance, data.lockedDeposits, data.serverTime);
     renderDepositHistoryList();
 
     if (amountEl) amountEl.value = "";
