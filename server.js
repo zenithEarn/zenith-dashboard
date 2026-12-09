@@ -45,6 +45,16 @@ app.get('/assets/withdraw-success-banner.jpg', (req, res) => {
   res.setHeader('Cache-Control', 'public, max-age=86400');
   res.sendFile(targetPath);
 });
+app.get('/assets/deposit-success-banner.jpg', (req, res) => {
+  const publicBannerPath = path.join(__dirname, 'public', 'assets', 'deposit-success-banner.jpg');
+  const fallbackBannerPath = path.join(__dirname, 'src', 'assets', 'images', 'deposit_success_banner_1796808224596.jpg');
+  const targetPath = fs.existsSync(publicBannerPath) ? publicBannerPath : fallbackBannerPath;
+  if (!fs.existsSync(targetPath)) {
+    return res.status(404).json({ ok: false, error: 'ASSET_NOT_FOUND' });
+  }
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.sendFile(targetPath);
+});
 
 // Default official Telegram tasks (used only for initial seed; never recreates removed tasks)
 const INITIAL_TASKS = [
@@ -1156,6 +1166,18 @@ function getWithdrawSuccessBannerBytes() {
   return null;
 }
 
+function getDepositSuccessBannerBytes() {
+  const publicBannerPath = path.join(__dirname, 'public', 'assets', 'deposit-success-banner.jpg');
+  const fallbackBannerPath = path.join(__dirname, 'src', 'assets', 'images', 'deposit_success_banner_1796808224596.jpg');
+  if (fs.existsSync(publicBannerPath)) {
+    return fs.readFileSync(publicBannerPath);
+  }
+  if (fs.existsSync(fallbackBannerPath)) {
+    return fs.readFileSync(fallbackBannerPath);
+  }
+  return null;
+}
+
 async function sendWithdrawalSuccessPhotoNotification(updatedRecord, state) {
   if (!updatedRecord || updatedRecord.status !== 'Paid') {
     return { sent: false, reason: 'NOT_PAID_STATUS' };
@@ -1310,7 +1332,7 @@ async function sendDepositSuccessNotification(updatedRecord, state) {
   const cleanTxid = updatedRecord.txid ? String(updatedRecord.txid).trim() : '';
   const txidDisplay = cleanTxid ? escapeTelegramHtml(cleanTxid) : 'Not provided';
 
-  const text = [
+  const caption = [
     '<b>🎉 Deposit Successful</b>',
     '',
     `👤 User: ${userDisplay}`,
@@ -1319,21 +1341,26 @@ async function sendDepositSuccessNotification(updatedRecord, state) {
     '',
     '━━━━━━━━━━━━━━━━━━',
     '',
-    '✅ Deposit has been verified and credited.'
+    '✅ Deposit has been completed successfully.'
   ].join('\n');
 
   try {
+    const imageBuffer = getDepositSuccessBannerBytes();
+    if (!imageBuffer || imageBuffer.length === 0) {
+      return { sent: false, reason: 'MISSING_BANNER_ASSET' };
+    }
+
+    const form = new FormData();
+    form.append('chat_id', chatId);
+    form.append('photo', new Blob([imageBuffer], { type: 'image/jpeg' }), 'deposit-success-banner.jpg');
+    form.append('caption', caption);
+    form.append('parse_mode', 'HTML');
+
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 4500);
-    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+    const timer = setTimeout(() => controller.abort(), 6000);
+    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendPhoto`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text,
-        parse_mode: 'HTML',
-        disable_web_page_preview: true
-      }),
+      body: form,
       signal: controller.signal
     });
     clearTimeout(timer);
@@ -1341,7 +1368,7 @@ async function sendDepositSuccessNotification(updatedRecord, state) {
     const tgData = await res.json().catch(() => null);
     if (!res.ok || !tgData || tgData.ok !== true) {
       const safeDesc = redactTelegramSecrets(tgData?.description || `HTTP ${res.status}`);
-      console.warn('[Telegram Deposit Success Failed]:', JSON.stringify({
+      console.warn('[Telegram Deposit Photo Failed]:', JSON.stringify({
         depositId: updatedRecord.id,
         statusCode: res.status,
         error: safeDesc
@@ -1375,7 +1402,7 @@ async function sendDepositSuccessNotification(updatedRecord, state) {
     };
   } catch (err) {
     const safeMsg = redactTelegramSecrets(err?.message || 'Network error');
-    console.warn('[Telegram Deposit Success Error]:', JSON.stringify({
+    console.warn('[Telegram Deposit Photo Error]:', JSON.stringify({
       depositId: updatedRecord.id,
       reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR',
       error: safeMsg
