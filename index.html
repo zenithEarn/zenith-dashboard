@@ -3772,10 +3772,10 @@ button:active {
 
 .calc-modal-dialog {
   width: 100%;
-  max-width: 410px;
+  max-width: 430px;
   max-height: 92vh;
   overflow-y: auto;
-  background: linear-gradient(180deg, #0066ff 0%, #0ea5e9 34%, #dbeafe 72%, #f4f8fd 100%);
+  background: linear-gradient(180deg, #0b2458 0%, #0ea5e9 34%, #dbeafe 72%, #f4f8fd 100%);
   border: 1.5px solid rgba(186, 230, 253, 0.85);
   border-radius: 24px;
   padding: 14px 14px 16px;
@@ -3784,80 +3784,116 @@ button:active {
   box-sizing: border-box;
 }
 
-.calc-hero-wrap {
+.calc-banner {
   position: relative;
-  border-radius: 16px;
+  border-radius: 18px;
   overflow: hidden;
-  border: 1.5px solid rgba(255, 255, 255, 0.72);
-  background: linear-gradient(180deg, #e0f2fe 0%, #ffffff 100%);
-  box-shadow: 0 8px 20px rgba(9, 34, 68, 0.16);
+  border: 1.5px solid rgba(56, 189, 248, 0.62);
+  background:
+    radial-gradient(circle at 82% 24%, rgba(56, 189, 248, 0.34) 0%, transparent 52%),
+    radial-gradient(circle at 64% 88%, rgba(251, 191, 36, 0.16) 0%, transparent 45%),
+    linear-gradient(135deg, #040d21 0%, #0a1f4d 52%, #0055d4 100%);
+  box-shadow: 0 12px 28px rgba(4, 13, 33, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.14);
   margin-bottom: 12px;
-}
-
-.calc-hero-img {
-  width: 100%;
-  height: 128px;
-  object-fit: cover;
-  object-position: center;
-  display: block;
-}
-
-.calc-hero-fallback {
-  width: 100%;
-  height: 128px;
-  display: none;
-  align-items: center;
-  justify-content: center;
-  background: radial-gradient(circle at 50% 45%, #ffffff 0%, #dbeafe 65%, #bae6fd 100%);
-}
-
-.calc-close-btn {
-  position: absolute;
-  top: 9px;
-  right: 9px;
-  z-index: 3;
-  width: 36px;
-  height: 36px;
-  border-radius: 11px;
-  border: 1px solid rgba(255, 255, 255, 0.85);
-  background: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(6px);
-  color: #092244;
+  padding: 14px 12px 12px 16px;
   display: flex;
   align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  box-shadow: 0 2px 8px rgba(9, 34, 68, 0.14);
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 152px;
+  box-sizing: border-box;
 }
 
-.calc-close-btn:active {
-  transform: scale(0.95);
-  background: #ffffff;
-}
-
-.calc-header-text {
-  text-align: center;
-  padding: 0 6px;
-  margin-bottom: 12px;
+.calc-banner-copy {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  position: relative;
+  z-index: 2;
 }
 
 .calc-heading {
   margin: 0;
-  font-size: 21px;
+  font-size: clamp(18px, 4.8vw, 22px);
   font-weight: 800;
   color: #ffffff;
   letter-spacing: -0.4px;
-  line-height: 1.2;
-  text-shadow: 0 1px 6px rgba(9, 34, 68, 0.24);
+  line-height: 1.18;
+  text-shadow: 0 2px 10px rgba(0, 12, 36, 0.55);
 }
 
 .calc-subtitle {
-  margin: 4px 0 0;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: rgba(255, 255, 255, 0.94);
-  line-height: 1.3;
-  text-shadow: 0 1px 4px rgba(9, 34, 68, 0.2);
+  margin: 6px 0 0;
+  font-size: clamp(11.5px, 3.1vw, 13px);
+  font-weight: 500;
+  color: #bae6fd;
+  line-height: 1.38;
+  max-width: 210px;
+}
+
+.calc-banner-art {
+  width: clamp(152px, 44%, 200px);
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-top: 8px;
+  position: relative;
+  z-index: 1;
+}
+
+.calc-banner-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  overflow: visible;
+  filter: drop-shadow(0 8px 16px rgba(2, 8, 28, 0.55));
+}
+
+.calc-fan-blades {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: calcFanSpin 6s linear infinite;
+}
+
+@keyframes calcFanSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .calc-fan-blades {
+    animation: none;
+  }
+}
+
+.calc-close-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 4;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid rgba(125, 211, 252, 0.45);
+  background: rgba(7, 20, 52, 0.72);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  color: #e0f2fe;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+}
+
+.calc-close-btn:active {
+  transform: scale(0.95);
+  background: rgba(14, 38, 92, 0.9);
 }
 
 .calc-white-card {
@@ -4039,13 +4075,23 @@ button:active {
   white-space: nowrap;
 }
 
-@media (max-width: 360px) {
-  .calc-hero-img,
-  .calc-hero-fallback {
-    height: 112px;
+@media (max-width: 350px) {
+  .calc-banner {
+    flex-direction: column;
+    text-align: center;
+    padding: 14px 12px 10px;
+    gap: 6px;
   }
-  .calc-heading {
-    font-size: 19px;
+  .calc-banner-copy {
+    text-align: center;
+    padding: 0 30px;
+  }
+  .calc-subtitle {
+    max-width: none;
+  }
+  .calc-banner-art {
+    width: 185px;
+    padding-top: 0;
   }
   .calc-yearly-val {
     font-size: 18px;
@@ -5360,33 +5406,170 @@ button:active {
 <!-- MINING CALCULATOR MODAL -->
 <div id="calculatorModal" class="calc-modal-overlay" style="display:none;" onclick="handleCalculatorBackdrop(event)">
   <div class="calc-modal-dialog" onclick="event.stopPropagation()">
-    <div class="calc-hero-wrap">
+    <div class="calc-banner">
       <button type="button" class="calc-close-btn" onclick="closeCalculatorModal()" aria-label="Close Mining Calculator">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
           <line x1="18" y1="6" x2="6" y2="18"></line>
           <line x1="6" y1="6" x2="18" y2="18"></line>
         </svg>
       </button>
-      <img
-        src="/src/assets/images/mining_calculator_hero_1796704415266.jpg"
-        alt="Crypto mining illustration"
-        class="calc-hero-img"
-        referrerPolicy="no-referrer"
-        onerror="this.style.display='none';this.nextElementSibling.style.display='flex';"
-      >
-      <div class="calc-hero-fallback" aria-hidden="true">
-        <svg width="84" height="84" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <circle cx="32" cy="32" r="26" fill="#e0f2fe" stroke="#38bdf8" stroke-width="2"/>
-          <path d="M22 42L40 24M33 17c5 1 11 7 12 12l-5 2c-1-4-5-8-9-9l2-5z" stroke="#0066ff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-          <circle cx="44" cy="44" r="9" fill="#00b074"/>
-          <path d="M40 41h8M44 41v7" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>
+
+      <div class="calc-banner-copy">
+        <h2 class="calc-heading">Mining Calculator</h2>
+        <p class="calc-subtitle">Calculate your potential earnings with Zenivora!</p>
+      </div>
+
+      <div class="calc-banner-art" aria-label="Zenivora 3D Crypto Mining Illustration">
+        <svg class="calc-banner-svg" viewBox="0 0 230 165" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="calcChartArea" x1="120" y1="28" x2="120" y2="132" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.48"/>
+              <stop offset="100%" stop-color="#0ea5e9" stop-opacity="0"/>
+            </linearGradient>
+            <linearGradient id="calcChartLine" x1="112" y1="116" x2="210" y2="24" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#38bdf8"/>
+              <stop offset="100%" stop-color="#a5f3fc"/>
+            </linearGradient>
+            <linearGradient id="calcRigTop" x1="60" y1="34" x2="164" y2="66" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#334155"/>
+              <stop offset="100%" stop-color="#1e293b"/>
+            </linearGradient>
+            <linearGradient id="calcRigFront" x1="58" y1="52" x2="110" y2="132" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#1e293b"/>
+              <stop offset="100%" stop-color="#0f172a"/>
+            </linearGradient>
+            <linearGradient id="calcRigSide" x1="108" y1="50" x2="164" y2="126" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#0f172a"/>
+              <stop offset="100%" stop-color="#020617"/>
+            </linearGradient>
+            <radialGradient id="calcFanGlow" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#7dd3fc"/>
+              <stop offset="48%" stop-color="#0ea5e9"/>
+              <stop offset="100%" stop-color="#0369a1"/>
+            </radialGradient>
+            <linearGradient id="calcGoldTop" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#fef08a"/>
+              <stop offset="55%" stop-color="#f59e0b"/>
+              <stop offset="100%" stop-color="#d97706"/>
+            </linearGradient>
+            <linearGradient id="calcGoldSide" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="#b45309"/>
+              <stop offset="50%" stop-color="#fbbf24"/>
+              <stop offset="100%" stop-color="#92400e"/>
+            </linearGradient>
+            <linearGradient id="calcZCoinRim" x1="84" y1="84" x2="152" y2="150" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#e0f2fe"/>
+              <stop offset="35%" stop-color="#38bdf8"/>
+              <stop offset="70%" stop-color="#0284c7"/>
+              <stop offset="100%" stop-color="#fde68a"/>
+            </linearGradient>
+            <radialGradient id="calcZCoinFace" cx="42%" cy="34%" r="68%">
+              <stop offset="0%" stop-color="#2563eb"/>
+              <stop offset="55%" stop-color="#0f296b"/>
+              <stop offset="100%" stop-color="#040d24"/>
+            </radialGradient>
+            <linearGradient id="calcZLetter" x1="100" y1="98" x2="134" y2="136" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#ffffff"/>
+              <stop offset="50%" stop-color="#bae6fd"/>
+              <stop offset="100%" stop-color="#fde68a"/>
+            </linearGradient>
+            <filter id="calcBlueGlow" x="-30%" y="-30%" width="160%" height="160%">
+              <feGaussianBlur stdDeviation="3.2" result="blur"/>
+              <feMerge>
+                <feMergeNode in="blur"/>
+                <feMergeNode in="SourceGraphic"/>
+              </feMerge>
+            </filter>
+          </defs>
+
+          <!-- Ambient floor glow -->
+          <ellipse cx="116" cy="146" rx="86" ry="12" fill="#0ea5e9" opacity="0.24"/>
+          <ellipse cx="116" cy="146" rx="52" ry="7" fill="#fbbf24" opacity="0.16"/>
+
+          <!-- Glowing blue upward growth chart bars & trend arrow -->
+          <rect x="130" y="96" width="11" height="32" rx="2.5" fill="#38bdf8" opacity="0.22"/>
+          <rect x="147" y="82" width="11" height="46" rx="2.5" fill="#38bdf8" opacity="0.28"/>
+          <rect x="164" y="64" width="11" height="64" rx="2.5" fill="#38bdf8" opacity="0.35"/>
+          <rect x="181" y="46" width="11" height="82" rx="2.5" fill="#38bdf8" opacity="0.44"/>
+          <path d="M114 114L142 92L166 74L204 28V128H114Z" fill="url(#calcChartArea)"/>
+          <path d="M114 114L142 92L166 74L204 28" stroke="url(#calcChartLine)" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" filter="url(#calcBlueGlow)"/>
+          <path d="M192 28H206V42" stroke="#a5f3fc" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" filter="url(#calcBlueGlow)"/>
+
+          <!-- 3D Mining Machine (ASIC Rig) -->
+          <g>
+            <!-- Top plate & cooling fins -->
+            <polygon points="58,52 112,33 162,48 108,68" fill="url(#calcRigTop)" stroke="#60a5fa" stroke-width="1"/>
+            <line x1="72" y1="47" x2="122" y2="62" stroke="#38bdf8" stroke-width="1.6" opacity="0.55"/>
+            <line x1="84" y1="43" x2="134" y2="58" stroke="#38bdf8" stroke-width="1.6" opacity="0.55"/>
+            <line x1="96" y1="39" x2="146" y2="54" stroke="#38bdf8" stroke-width="1.6" opacity="0.55"/>
+            <!-- Right depth face -->
+            <polygon points="108,68 162,48 162,108 108,130" fill="url(#calcRigSide)" stroke="#1d4ed8" stroke-width="0.9"/>
+            <line x1="118" y1="74" x2="152" y2="61" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" opacity="0.6"/>
+            <line x1="118" y1="84" x2="152" y2="71" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" opacity="0.45"/>
+            <line x1="118" y1="94" x2="152" y2="81" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" opacity="0.35"/>
+            <!-- Front chassis -->
+            <polygon points="58,52 108,68 108,130 58,112" fill="url(#calcRigFront)" stroke="#38bdf8" stroke-width="1.1"/>
+            <!-- Status LEDs -->
+            <circle cx="66" cy="61" r="1.8" fill="#38bdf8" filter="url(#calcBlueGlow)"/>
+            <circle cx="72" cy="63" r="1.8" fill="#fbbf24"/>
+            <!-- Fan shroud & glowing blue fan -->
+            <ellipse cx="83" cy="91" rx="19" ry="21" fill="#061229" stroke="#38bdf8" stroke-width="2" filter="url(#calcBlueGlow)"/>
+            <ellipse cx="83" cy="91" rx="15" ry="16.5" fill="url(#calcFanGlow)" opacity="0.92"/>
+            <g class="calc-fan-blades">
+              <path d="M83 91C80 82 84 77 88 79C87 84 85 88 83 91Z" fill="#082f49" opacity="0.72"/>
+              <path d="M83 91C91 88 96 92 94 96C89 95 86 93 83 91Z" fill="#082f49" opacity="0.72"/>
+              <path d="M83 91C86 100 82 105 78 103C79 98 81 94 83 91Z" fill="#082f49" opacity="0.72"/>
+              <path d="M83 91C75 94 70 90 72 86C77 87 80 89 83 91Z" fill="#082f49" opacity="0.72"/>
+            </g>
+            <circle cx="83" cy="91" r="4.5" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.2"/>
+          </g>
+
+          <!-- Left Golden USDT Coin Stack -->
+          <g>
+            <path d="M16 128v8c0 4.5 9 8 20 8s20-3.5 20-8v-8H16z" fill="url(#calcGoldSide)"/>
+            <ellipse cx="36" cy="128" rx="20" ry="7.5" fill="url(#calcGoldTop)" stroke="#fef08a" stroke-width="0.8"/>
+            <path d="M16 120v8c0 4.5 9 8 20 8s20-3.5 20-8v-8H16z" fill="url(#calcGoldSide)"/>
+            <ellipse cx="36" cy="120" rx="20" ry="7.5" fill="url(#calcGoldTop)" stroke="#fef08a" stroke-width="0.8"/>
+            <path d="M16 112v8c0 4.5 9 8 20 8s20-3.5 20-8v-8H16z" fill="url(#calcGoldSide)"/>
+            <ellipse cx="36" cy="112" rx="20" ry="7.5" fill="url(#calcGoldTop)" stroke="#fef08a" stroke-width="0.8"/>
+            <path d="M16 104v8c0 4.5 9 8 20 8s20-3.5 20-8v-8H16z" fill="url(#calcGoldSide)"/>
+            <ellipse cx="36" cy="104" rx="20" ry="7.5" fill="url(#calcGoldTop)" stroke="#fef08a" stroke-width="0.9"/>
+            <!-- Subtle USDT T emblem on top gold coin -->
+            <path d="M30 101.8h12M36 101.8v5.2" stroke="#78350f" stroke-width="1.5" stroke-linecap="round"/>
+            <ellipse cx="36" cy="104.2" rx="6.5" ry="1.6" stroke="#78350f" stroke-width="1.1" fill="none"/>
+          </g>
+
+          <!-- Right Golden USDT Coin Stacks -->
+          <g>
+            <path d="M166 127v7c0 4 8.5 7 19 7s19-3 19-7v-7h-38z" fill="url(#calcGoldSide)"/>
+            <ellipse cx="185" cy="127" rx="19" ry="7" fill="url(#calcGoldTop)" stroke="#fef08a" stroke-width="0.8"/>
+            <path d="M166 119v8c0 4 8.5 7 19 7s19-3 19-7v-8h-38z" fill="url(#calcGoldSide)"/>
+            <ellipse cx="185" cy="119" rx="19" ry="7" fill="url(#calcGoldTop)" stroke="#fef08a" stroke-width="0.8"/>
+            <path d="M166 111v8c0 4 8.5 7 19 7s19-3 19-7v-8h-38z" fill="url(#calcGoldSide)"/>
+            <ellipse cx="185" cy="111" rx="19" ry="7" fill="url(#calcGoldTop)" stroke="#fef08a" stroke-width="0.9"/>
+            <path d="M179.5 109h11M185 109v4.8" stroke="#78350f" stroke-width="1.4" stroke-linecap="round"/>
+            <!-- Front-right single gold coin -->
+            <path d="M142 135v6c0 3.5 7.2 6.2 16 6.2s16-2.7 16-6.2v-6h-32z" fill="url(#calcGoldSide)"/>
+            <ellipse cx="158" cy="135" rx="16" ry="6" fill="url(#calcGoldTop)" stroke="#fef08a" stroke-width="0.9"/>
+          </g>
+
+          <!-- Large Metallic Zenivora Z Coin in front of machine -->
+          <g>
+            <!-- 3D coin thickness edge -->
+            <circle cx="116" cy="118" r="32" fill="#0369a1"/>
+            <!-- Metallic outer rim -->
+            <circle cx="115" cy="115" r="32" fill="url(#calcZCoinRim)" stroke="#e0f2fe" stroke-width="1.2"/>
+            <!-- Inner coin face -->
+            <circle cx="115" cy="115" r="26.5" fill="url(#calcZCoinFace)" stroke="#7dd3fc" stroke-width="1.1"/>
+            <circle cx="115" cy="115" r="22.5" stroke="#38bdf8" stroke-width="0.8" stroke-dasharray="3 2" opacity="0.65"/>
+            <!-- Bold metallic Z emblem -->
+            <path d="M103 103.5H127L108.5 126.5H127" stroke="#020617" stroke-width="6.4" stroke-linecap="round" stroke-linejoin="round" opacity="0.45"/>
+            <path d="M103 102.5H127L108.5 125.5H127" stroke="url(#calcZLetter)" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round" filter="url(#calcBlueGlow)"/>
+            <!-- Specular glint -->
+            <path d="M92 94L93.5 98L97.5 99.5L93.5 101L92 105L90.5 101L86.5 99.5L90.5 98Z" fill="#ffffff" opacity="0.9"/>
+          </g>
         </svg>
       </div>
-    </div>
-
-    <div class="calc-header-text">
-      <h2 class="calc-heading">Mining Calculator</h2>
-      <p class="calc-subtitle">Calculate your potential earnings with Zenivora!</p>
     </div>
 
     <div class="calc-white-card">
