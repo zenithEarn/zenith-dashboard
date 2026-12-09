@@ -35,6 +35,16 @@ app.use((req, res, next) => {
 
 app.use(express.json({ limit: '1mb' }));
 app.use(express.static(__dirname));
+app.get('/assets/withdraw-success-banner.jpg', (req, res) => {
+  const publicBannerPath = path.join(__dirname, 'public', 'assets', 'withdraw-success-banner.jpg');
+  const fallbackBannerPath = path.join(__dirname, 'src', 'assets', 'images', 'withdraw_success_banner_1796807473645.jpg');
+  const targetPath = fs.existsSync(publicBannerPath) ? publicBannerPath : fallbackBannerPath;
+  if (!fs.existsSync(targetPath)) {
+    return res.status(404).json({ ok: false, error: 'ASSET_NOT_FOUND' });
+  }
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.sendFile(targetPath);
+});
 
 // Default official Telegram tasks (used only for initial seed; never recreates removed tasks)
 const INITIAL_TASKS = [
@@ -147,6 +157,8 @@ const WITHDRAWAL_TRANSITIONS = {
   Paid: []
 };
 const withdrawalRequestLocks = new Set();
+const telegramNotifyInFlight = new Set();
+const sentTelegramNotifyKeys = new Set();
 
 const SHARED_DEPOSIT_ADDRESS = '0x3cCe1f7643f8FbB427c2439e712FA95550178Cf1';
 const BSC_USDT_CONTRACT = '0x55d398326f99059ff775485246999027b3197955';
@@ -693,7 +705,195 @@ async function verifyTelegramMembership(channelUsername, userId) {
   }
 }
 
-async function sendTelegramNotification({ eventTitle, userId, amount, txid, status, note, category = 'deposits' }) {
+function resolveTelegramBotToken() {
+  return String(process.env.TELEGRAM_BOT_TOKEN || process.env.BOT_TOKEN || '')
+    .trim()
+    .replace(/^["']+|["']+$/g, '')
+    .trim();
+}
+
+function resolveNotificationChatId() {
+  const raw = String(
+    process.env.TELEGRAM_NOTIFICATION_CHAT_ID ||
+    process.env.TELEGRAM_ADMIN_CHAT_ID ||
+    process.env.NOTIFICATION_CHANNEL_ID ||
+    ''
+  )
+    .trim()
+    .replace(/^["']+|["']+$/g, '')
+    .trim();
+  if (!raw) return '';
+  const tmeMatch = raw.match(/^(?:https?:\/\/)?t\.me\/([A-Za-z0-9_]+)\/?$/i);
+  if (tmeMatch && tmeMatch[1]) {
+    return `@${tmeMatch[1]}`;
+  }
+  return raw;
+}
+
+function escapeTelegramHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function redactTelegramSecrets(text) {
+  return String(text || 'Unknown error').replace(/bot\d+:[a-zA-Z0-9_-]+/gi, 'bot[REDACTED]');
+}
+
+async function verifyTelegramNotificationChannel() {
+  const botToken = resolveTelegramBotToken();
+  const chatId = resolveNotificationChatId();
+  if (!botToken) {
+    return {
+      ok: false,
+      botConfigured: false,
+      chatConfigured: Boolean(chatId),
+      canPostMessages: false,
+      reason: 'MISSING_BOT_TOKEN',
+      message: 'TELEGRAM_BOT_TOKEN is not configured.'
+    };
+  }
+  if (!chatId) {
+    return {
+      ok: false,
+      botConfigured: true,
+      chatConfigured: false,
+      canPostMessages: false,
+      reason: 'MISSING_NOTIFICATION_CHAT_ID',
+      message: 'TELEGRAM_NOTIFICATION_CHAT_ID is not configured.'
+    };
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const meRes = await fetch(`https://api.telegram.org/bot${botToken}/getMe`, { signal: controller.signal });
+    const meData = await meRes.json().catch(() => null);
+    clearTimeout(timer);
+    if (!meRes.ok || !meData || !meData.ok || !meData.result?.id) {
+      return {
+        ok: false,
+        botConfigured: true,
+        chatConfigured: true,
+        botValid: false,
+        canPostMessages: false,
+        reason: 'INVALID_BOT_TOKEN',
+        message: redactTelegramSecrets(meData?.description || `Telegram getMe failed (HTTP ${meRes.status})`)
+      };
+    }
+
+    const chatCtrl = new AbortController();
+    const chatTimer = setTimeout(() => chatCtrl.abort(), 5000);
+    const chatRes = await fetch(`https://api.telegram.org/bot${botToken}/getChat?chat_id=${encodeURIComponent(chatId)}`, { signal: chatCtrl.signal });
+    const chatData = await chatRes.json().catch(() => null);
+    clearTimeout(chatTimer);
+    if (!chatRes.ok || !chatData || !chatData.ok || !chatData.result) {
+      return {
+        ok: false,
+        botConfigured: true,
+        chatConfigured: true,
+        botValid: true,
+        botUsername: meData.result.username || null,
+        chatFound: false,
+        canPostMessages: false,
+        reason: 'CHAT_NOT_FOUND',
+        message: redactTelegramSecrets(chatData?.description || 'Notification channel or chat not found. Ensure TELEGRAM_NOTIFICATION_CHAT_ID is valid and the bot is added to it.')
+      };
+    }
+
+    const chatType = chatData.result.type || 'unknown';
+    if (chatType === 'private') {
+      return {
+        ok: true,
+        botConfigured: true,
+        chatConfigured: true,
+        botValid: true,
+        botUsername: meData.result.username || null,
+        chatFound: true,
+        chatType,
+        botStatus: 'private_chat',
+        canPostMessages: true,
+        message: 'Bot token and private notification chat verified.'
+      };
+    }
+
+    const memCtrl = new AbortController();
+    const memTimer = setTimeout(() => memCtrl.abort(), 5000);
+    const memRes = await fetch(
+      `https://api.telegram.org/bot${botToken}/getChatMember?chat_id=${encodeURIComponent(chatId)}&user_id=${encodeURIComponent(String(meData.result.id))}`,
+      { signal: memCtrl.signal }
+    );
+    const memData = await memRes.json().catch(() => null);
+    clearTimeout(memTimer);
+
+    if (!memRes.ok || !memData || !memData.ok || !memData.result) {
+      return {
+        ok: false,
+        botConfigured: true,
+        chatConfigured: true,
+        botValid: true,
+        botUsername: meData.result.username || null,
+        chatFound: true,
+        chatType,
+        canPostMessages: false,
+        reason: 'BOT_MEMBER_CHECK_FAILED',
+        message: redactTelegramSecrets(memData?.description || 'Unable to verify bot permissions in the notification channel. Add the bot as an Administrator.')
+      };
+    }
+
+    const status = memData.result.status || 'unknown';
+    let canPost = false;
+    if (chatType === 'channel') {
+      canPost = status === 'creator' || (status === 'administrator' && memData.result.can_post_messages !== false);
+    } else {
+      canPost = status === 'creator' || status === 'administrator' || status === 'member' || (status === 'restricted' && memData.result.can_send_messages === true);
+    }
+
+    return {
+      ok: canPost,
+      botConfigured: true,
+      chatConfigured: true,
+      botValid: true,
+      botUsername: meData.result.username || null,
+      chatFound: true,
+      chatType,
+      chatTitle: chatData.result.title || null,
+      botStatus: status,
+      canPostMessages: canPost,
+      reason: canPost ? null : 'MISSING_CHANNEL_POST_PERMISSION',
+      message: canPost
+        ? `Bot @${meData.result.username || 'bot'} is authorized to post in ${chatData.result.title || chatType}.`
+        : `Bot @${meData.result.username || 'bot'} is "${status}" in ${chatData.result.title || chatType} and lacks permission to post messages. Promote it to Administrator with Post Messages enabled.`
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      botConfigured: true,
+      chatConfigured: true,
+      canPostMessages: false,
+      reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR',
+      message: 'Failed to connect to Telegram API to verify notification channel.'
+    };
+  }
+}
+
+async function sendTelegramNotification({
+  eventTitle,
+  requestId,
+  userId,
+  username,
+  firstName,
+  amount,
+  fee,
+  netAmount,
+  wallet,
+  txid,
+  status,
+  note,
+  category = 'deposits',
+  dedupKey = null
+}) {
   const cfg = getAppConfig();
   if (category === 'deposits' && cfg.telegramNotifications?.deposits === false) {
     return { sent: false, reason: 'DISABLED_BY_SETTINGS' };
@@ -705,37 +905,60 @@ async function sendTelegramNotification({ eventTitle, userId, amount, txid, stat
     return { sent: false, reason: 'DISABLED_BY_SETTINGS' };
   }
 
-  const botToken = (process.env.TELEGRAM_BOT_TOKEN || process.env.BOT_TOKEN || '').trim();
-  const chatId = (
-    process.env.TELEGRAM_NOTIFICATION_CHAT_ID ||
-    process.env.TELEGRAM_ADMIN_CHAT_ID ||
-    process.env.NOTIFICATION_CHANNEL_ID ||
-    ''
-  ).trim();
+  const botToken = resolveTelegramBotToken();
+  const chatId = resolveNotificationChatId();
   if (!botToken || !chatId) {
-    return { sent: false, reason: 'TELEGRAM_NOTIFICATION_NOT_CONFIGURED' };
+    const missingReason = !botToken ? 'MISSING_BOT_TOKEN' : 'MISSING_NOTIFICATION_CHAT_ID';
+    console.warn('[Telegram Notification Skipped]:', missingReason);
+    return { sent: false, reason: missingReason };
   }
 
+  const cleanDedupKey = dedupKey ? String(dedupKey).trim() : '';
+  if (cleanDedupKey) {
+    const disk = loadDiskStore();
+    if (telegramNotifyInFlight.has(cleanDedupKey) || sentTelegramNotifyKeys.has(cleanDedupKey) || disk[`zenivora:notify:${cleanDedupKey}`]) {
+      sentTelegramNotifyKeys.add(cleanDedupKey);
+      return { sent: false, duplicate: true, reason: 'ALREADY_SENT' };
+    }
+    telegramNotifyInFlight.add(cleanDedupKey);
+  }
+
+  const cleanUsername = username ? String(username).replace(/^@/, '').trim() : '';
+  const userLabel = cleanUsername
+    ? `@${escapeTelegramHtml(cleanUsername)} (<code>${escapeTelegramHtml(userId)}</code>)`
+    : (firstName
+      ? `${escapeTelegramHtml(firstName)} (<code>${escapeTelegramHtml(userId)}</code>)`
+      : `<code>${escapeTelegramHtml(userId)}</code>`);
+
   const lines = [
-    `<b>${eventTitle}</b>`,
-    `User ID: <code>${String(userId || '')}</code>`
+    `<b>${escapeTelegramHtml(eventTitle)}</b>`
   ];
+  if (requestId) {
+    lines.push(`Request ID: <code>${escapeTelegramHtml(requestId)}</code>`);
+  }
+  lines.push(`User: ${userLabel}`);
   if (amount !== undefined && amount !== null) {
     lines.push(`Amount: <b>$${roundUsd(amount).toFixed(2)} USDT</b>`);
   }
+  if (netAmount !== undefined && netAmount !== null && Number(fee) > 0) {
+    lines.push(`Net Payout: <b>$${roundUsd(netAmount).toFixed(2)} USDT</b> (Fee: $${roundUsd(fee).toFixed(2)})`);
+  }
+  if (wallet) {
+    lines.push(`Wallet (BEP20): <code>${escapeTelegramHtml(wallet)}</code>`);
+  }
   if (txid) {
-    lines.push(`TXID: <code>${String(txid)}</code>`);
+    lines.push(`TXID: <code>${escapeTelegramHtml(txid)}</code>`);
   }
   if (status) {
-    lines.push(`Status: <b>${String(status)}</b>`);
+    lines.push(`Status: <b>${escapeTelegramHtml(status)}</b>`);
   }
   if (note) {
-    lines.push(`Note: ${String(note).replace(/[<>&]/g, '')}`);
+    lines.push(`Note: ${escapeTelegramHtml(note)}`);
   }
 
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
+    const timer = setTimeout(() => controller.abort(), 4500);
     const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -748,10 +971,300 @@ async function sendTelegramNotification({ eventTitle, userId, amount, txid, stat
       signal: controller.signal
     });
     clearTimeout(timer);
-    return { sent: res.ok };
+
+    const tgData = await res.json().catch(() => null);
+    if (!res.ok || !tgData || tgData.ok !== true) {
+      const safeDesc = redactTelegramSecrets(tgData?.description || `HTTP ${res.status}`);
+      console.warn('[Telegram Notification Failed]:', JSON.stringify({
+        category,
+        requestId: requestId || null,
+        statusCode: res.status,
+        error: safeDesc
+      }));
+      return {
+        sent: false,
+        reason: 'TELEGRAM_API_ERROR',
+        statusCode: res.status,
+        error: safeDesc
+      };
+    }
+
+    if (cleanDedupKey) {
+      sentTelegramNotifyKeys.add(cleanDedupKey);
+      try {
+        const freshDisk = loadDiskStore();
+        freshDisk[`zenivora:notify:${cleanDedupKey}`] = {
+          sentAt: Date.now(),
+          messageId: tgData.result?.message_id || null
+        };
+        writeDiskStore(freshDisk);
+      } catch (e) {}
+    }
+
+    return {
+      sent: true,
+      messageId: tgData.result?.message_id || null
+    };
   } catch (err) {
-    console.warn('[Telegram Notification Error]:', err.message);
-    return { sent: false, reason: 'NETWORK_ERROR' };
+    const safeMsg = redactTelegramSecrets(err?.message || 'Network error');
+    console.warn('[Telegram Notification Error]:', JSON.stringify({
+      category,
+      requestId: requestId || null,
+      reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR',
+      error: safeMsg
+    }));
+    return {
+      sent: false,
+      reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR'
+    };
+  } finally {
+    if (cleanDedupKey) {
+      telegramNotifyInFlight.delete(cleanDedupKey);
+    }
+  }
+}
+
+function normalizeChannelLookupTarget(rawInput) {
+  let raw = String(rawInput || '@zenivorapay').trim().replace(/^["']+|["']+$/g, '').trim();
+  if (!raw) raw = '@zenivorapay';
+  const tmeMatch = raw.match(/^(?:https?:\/\/)?(?:www\.)?t\.me\/([A-Za-z0-9_]+)\/?$/i);
+  if (tmeMatch && tmeMatch[1]) {
+    return `@${tmeMatch[1]}`;
+  }
+  if (/^-?\d+$/.test(raw)) {
+    return raw;
+  }
+  const cleanHandle = raw.replace(/^@+/, '');
+  if (/^[A-Za-z][A-Za-z0-9_]{3,63}$/.test(cleanHandle)) {
+    return `@${cleanHandle}`;
+  }
+  return '';
+}
+
+async function resolveTelegramChannelChatInfo(rawChannel) {
+  const botToken = resolveTelegramBotToken();
+  if (!botToken) {
+    return {
+      ok: false,
+      status: 503,
+      reason: 'MISSING_BOT_TOKEN',
+      message: 'TELEGRAM_BOT_TOKEN is not configured.'
+    };
+  }
+
+  const target = normalizeChannelLookupTarget(rawChannel);
+  if (!target) {
+    return {
+      ok: false,
+      status: 400,
+      reason: 'INVALID_CHANNEL',
+      message: 'Enter a valid public Telegram channel username (e.g. @zenivorapay) or link.'
+    };
+  }
+
+  try {
+    const chatCtrl = new AbortController();
+    const chatTimer = setTimeout(() => chatCtrl.abort(), 5000);
+    const chatRes = await fetch(
+      `https://api.telegram.org/bot${botToken}/getChat?chat_id=${encodeURIComponent(target)}`,
+      { signal: chatCtrl.signal }
+    );
+    const chatData = await chatRes.json().catch(() => null);
+    clearTimeout(chatTimer);
+
+    if (!chatRes.ok || !chatData || !chatData.ok || !chatData.result || chatData.result.id === undefined) {
+      return {
+        ok: false,
+        status: 400,
+        reason: 'CHAT_RESOLUTION_FAILED',
+        message: redactTelegramSecrets(chatData?.description || `Could not resolve chat "${target}". Confirm the channel username is correct.`)
+      };
+    }
+
+    const numericChatId = String(chatData.result.id);
+    const chatType = chatData.result.type || 'unknown';
+    const chatTitle = chatData.result.title || null;
+    const chatUsername = chatData.result.username ? String(chatData.result.username).replace(/^@/, '') : null;
+
+    let botUsername = null;
+    let botStatus = null;
+    let canPostMessages = chatType === 'private';
+
+    try {
+      const meCtrl = new AbortController();
+      const meTimer = setTimeout(() => meCtrl.abort(), 4500);
+      const meRes = await fetch(`https://api.telegram.org/bot${botToken}/getMe`, { signal: meCtrl.signal });
+      const meData = await meRes.json().catch(() => null);
+      clearTimeout(meTimer);
+
+      if (meRes.ok && meData?.ok && meData?.result?.id) {
+        botUsername = meData.result.username || null;
+        if (chatType !== 'private') {
+          const memCtrl = new AbortController();
+          const memTimer = setTimeout(() => memCtrl.abort(), 4500);
+          const memRes = await fetch(
+            `https://api.telegram.org/bot${botToken}/getChatMember?chat_id=${encodeURIComponent(numericChatId)}&user_id=${encodeURIComponent(String(meData.result.id))}`,
+            { signal: memCtrl.signal }
+          );
+          const memData = await memRes.json().catch(() => null);
+          clearTimeout(memTimer);
+          if (memRes.ok && memData?.ok && memData?.result) {
+            botStatus = memData.result.status || 'unknown';
+            if (chatType === 'channel') {
+              canPostMessages = botStatus === 'creator' || (botStatus === 'administrator' && memData.result.can_post_messages !== false);
+            } else {
+              canPostMessages = botStatus === 'creator' || botStatus === 'administrator' || botStatus === 'member' || (botStatus === 'restricted' && memData.result.can_send_messages === true);
+            }
+          }
+        }
+      }
+    } catch (e) {}
+
+    return {
+      ok: true,
+      status: 200,
+      chatId: numericChatId,
+      username: chatUsername,
+      title: chatTitle,
+      type: chatType,
+      botUsername,
+      botStatus,
+      canPostMessages,
+      message: `Resolved numeric chat ID ${numericChatId} for ${chatUsername ? '@' + chatUsername : target}.`
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 502,
+      reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR',
+      message: 'Failed to contact Telegram API to resolve channel chat ID.'
+    };
+  }
+}
+
+function getWithdrawSuccessBannerBytes() {
+  const publicBannerPath = path.join(__dirname, 'public', 'assets', 'withdraw-success-banner.jpg');
+  const fallbackBannerPath = path.join(__dirname, 'src', 'assets', 'images', 'withdraw_success_banner_1796807473645.jpg');
+  if (fs.existsSync(publicBannerPath)) {
+    return fs.readFileSync(publicBannerPath);
+  }
+  if (fs.existsSync(fallbackBannerPath)) {
+    return fs.readFileSync(fallbackBannerPath);
+  }
+  return null;
+}
+
+async function sendWithdrawalSuccessPhotoNotification(updatedRecord, state) {
+  if (!updatedRecord || updatedRecord.status !== 'Paid') {
+    return { sent: false, reason: 'NOT_PAID_STATUS' };
+  }
+
+  const cfg = getAppConfig();
+  if (cfg.telegramNotifications?.withdrawals === false) {
+    return { sent: false, reason: 'DISABLED_BY_SETTINGS' };
+  }
+
+  const botToken = resolveTelegramBotToken();
+  const chatId = resolveNotificationChatId();
+  if (!botToken || !chatId) {
+    const missingReason = !botToken ? 'MISSING_BOT_TOKEN' : 'MISSING_NOTIFICATION_CHAT_ID';
+    console.warn('[Telegram Withdraw Photo Skipped]:', missingReason);
+    return { sent: false, reason: missingReason };
+  }
+
+  const cleanDedupKey = `withdrawal_paid:${String(updatedRecord.id).trim()}`;
+  const disk = loadDiskStore();
+  if (telegramNotifyInFlight.has(cleanDedupKey) || sentTelegramNotifyKeys.has(cleanDedupKey) || disk[`zenivora:notify:${cleanDedupKey}`]) {
+    sentTelegramNotifyKeys.add(cleanDedupKey);
+    return { sent: false, duplicate: true, reason: 'ALREADY_SENT' };
+  }
+  telegramNotifyInFlight.add(cleanDedupKey);
+
+  const cleanUsername = state?.username ? String(state.username).replace(/^@/, '').trim() : '';
+  const cleanFirstName = state?.firstName ? String(state.firstName).trim() : '';
+  const userDisplay = cleanUsername
+    ? `@${escapeTelegramHtml(cleanUsername)}`
+    : (cleanFirstName ? escapeTelegramHtml(cleanFirstName) : 'Zenivora User');
+  const amountStr = roundUsd(updatedRecord.amount).toFixed(2);
+  const cleanTxid = updatedRecord.txHash ? String(updatedRecord.txHash).trim() : '';
+  const txidDisplay = cleanTxid ? escapeTelegramHtml(cleanTxid) : 'Not provided';
+
+  const caption = [
+    '<b>🎉 Withdraw Successful</b>',
+    '',
+    `👤 User: ${userDisplay}`,
+    `💰 Amount: $${amountStr} USDT`,
+    `🔗 TXID: ${txidDisplay}`,
+    '',
+    '━━━━━━━━━━━━━━━━━━',
+    '',
+    '✅ Payment has been completed successfully.'
+  ].join('\n');
+
+  try {
+    const imageBuffer = getWithdrawSuccessBannerBytes();
+    if (!imageBuffer || imageBuffer.length === 0) {
+      return { sent: false, reason: 'MISSING_BANNER_ASSET' };
+    }
+
+    const form = new FormData();
+    form.append('chat_id', chatId);
+    form.append('photo', new Blob([imageBuffer], { type: 'image/jpeg' }), 'withdraw-success-banner.jpg');
+    form.append('caption', caption);
+    form.append('parse_mode', 'HTML');
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendPhoto`, {
+      method: 'POST',
+      body: form,
+      signal: controller.signal
+    });
+    clearTimeout(timer);
+
+    const tgData = await res.json().catch(() => null);
+    if (!res.ok || !tgData || tgData.ok !== true) {
+      const safeDesc = redactTelegramSecrets(tgData?.description || `HTTP ${res.status}`);
+      console.warn('[Telegram Withdraw Photo Failed]:', JSON.stringify({
+        withdrawalId: updatedRecord.id,
+        statusCode: res.status,
+        error: safeDesc
+      }));
+      return {
+        sent: false,
+        reason: 'TELEGRAM_API_ERROR',
+        statusCode: res.status,
+        error: safeDesc
+      };
+    }
+
+    sentTelegramNotifyKeys.add(cleanDedupKey);
+    try {
+      const freshDisk = loadDiskStore();
+      freshDisk[`zenivora:notify:${cleanDedupKey}`] = {
+        sentAt: Date.now(),
+        messageId: tgData.result?.message_id || null
+      };
+      writeDiskStore(freshDisk);
+    } catch (e) {}
+
+    return {
+      sent: true,
+      messageId: tgData.result?.message_id || null
+    };
+  } catch (err) {
+    const safeMsg = redactTelegramSecrets(err?.message || 'Network error');
+    console.warn('[Telegram Withdraw Photo Error]:', JSON.stringify({
+      withdrawalId: updatedRecord.id,
+      reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR',
+      error: safeMsg
+    }));
+    return {
+      sent: false,
+      reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR'
+    };
+  } finally {
+    telegramNotifyInFlight.delete(cleanDedupKey);
   }
 }
 
@@ -1645,7 +2158,7 @@ app.get('/api/withdrawals', (req, res) => {
   }
 });
 
-app.post('/api/withdrawals/request', (req, res) => {
+app.post('/api/withdrawals/request', async (req, res) => {
   const cfg = getAppConfig();
   if (cfg.maintenanceMode) {
     return res.status(503).json({
@@ -1687,6 +2200,7 @@ app.post('/api/withdrawals/request', (req, res) => {
         message: 'Your account is suspended. Withdrawals are disabled.'
       });
     }
+    syncUserProfileFromHeaders(req, state);
     unlockMatureDepositsForUser(state);
     const { minWithdrawal, withdrawalFee } = getWithdrawalConfig(cfg);
     const cleanRequestId = requestId ? String(requestId).trim().slice(0, 80) : null;
@@ -1811,13 +2325,6 @@ app.post('/api/withdrawals/request', (req, res) => {
 
     saveUserState(cleanId, state);
     upsertGlobalWithdrawal(withdrawal);
-    sendTelegramNotification({
-      eventTitle: 'New Withdrawal Request',
-      userId: state.userId,
-      amount: withdrawal.amount,
-      status: withdrawal.status,
-      category: 'withdrawals'
-    }).catch(() => {});
 
     res.status(201).json({
       ok: true,
@@ -1830,7 +2337,11 @@ app.post('/api/withdrawals/request', (req, res) => {
       minWithdrawal,
       withdrawalFee,
       withdrawal,
-      withdrawals: state.withdrawals
+      withdrawals: state.withdrawals,
+      notification: {
+        sent: false,
+        reason: 'PENDING_NOTIFICATIONS_DISABLED'
+      }
     });
   } catch (err) {
     console.error('[Withdrawal Request Error]:', err);
@@ -1889,7 +2400,7 @@ app.get('/api/deposits', (req, res) => {
   }
 });
 
-app.post('/api/deposits/request', (req, res) => {
+app.post('/api/deposits/request', async (req, res) => {
   const cfg = getAppConfig();
   if (cfg.maintenanceMode) {
     return res.status(503).json({
@@ -1971,6 +2482,7 @@ app.post('/api/deposits/request', (req, res) => {
         message: 'Your account is suspended. Deposits are disabled.'
       });
     }
+    syncUserProfileFromHeaders(req, state);
 
     const disk = loadDiskStore();
     const existingTxId = disk[`zenivora:deposit:tx:${trimmedTxid}`];
@@ -2017,14 +2529,18 @@ app.post('/api/deposits/request', (req, res) => {
     saveUserState(cleanId, state);
     upsertGlobalDeposit(deposit);
 
-    sendTelegramNotification({
+    const notificationResult = await sendTelegramNotification({
       eventTitle: 'New Deposit Request Submitted',
+      requestId: deposit.id,
       userId: state.userId,
+      username: state.username,
+      firstName: state.firstName,
       amount: deposit.amount,
       txid: deposit.txid,
       status: deposit.status,
-      category: 'deposits'
-    }).catch(() => {});
+      category: 'deposits',
+      dedupKey: `deposit:${deposit.id}`
+    });
 
     res.status(201).json({
       ok: true,
@@ -2034,7 +2550,11 @@ app.post('/api/deposits/request', (req, res) => {
       lockedBalance: state.lockedBalance || 0.00,
       serverTime: now,
       deposit,
-      deposits: state.deposits
+      deposits: state.deposits,
+      notification: {
+        sent: Boolean(notificationResult?.sent),
+        reason: notificationResult?.sent ? null : (notificationResult?.reason || 'FAILED')
+      }
     });
   } catch (err) {
     console.error('[Deposit Request Error]:', err);
@@ -2336,6 +2856,7 @@ app.get('/api/admin/session', (req, res) => {
       diagnostics: {
         hasAdminSecret: configuredSecret,
         hasTelegramBotToken: botTokenConfigured,
+        hasNotificationChatId: Boolean(resolveNotificationChatId()),
         hasAdminTelegramIds: Boolean(rawAdminIdsEnv),
         adminIdsCount: parsedAdminIds.length,
         telegramAuthAvailable: Boolean(botTokenConfigured && telegramAdminConfigured),
@@ -2353,6 +2874,7 @@ app.get('/api/admin/session', (req, res) => {
     diagnostics: {
       hasAdminSecret: Boolean((process.env.ADMIN_SECRET || '').trim()),
       hasTelegramBotToken: Boolean((process.env.TELEGRAM_BOT_TOKEN || process.env.BOT_TOKEN || '').trim()),
+      hasNotificationChatId: Boolean(resolveNotificationChatId()),
       hasAdminTelegramIds: Boolean(String(process.env.ADMIN_TELEGRAM_IDS ?? process.env.ADMIN_TELEGRAM_ID ?? '').trim()),
       adminIdsCount: getConfiguredAdminIds().length,
       telegramAuthAvailable: true,
@@ -2842,12 +3364,16 @@ app.post('/api/admin/deposits/approve', async (req, res) => {
 
     sendTelegramNotification({
       eventTitle: 'Deposit Approved (Locked 120h)',
+      requestId: updatedRecord.id,
       userId: record.userId,
+      username: state.username,
+      firstName: state.firstName,
       amount: updatedRecord.amount,
       txid: updatedRecord.txid,
       status: updatedRecord.status,
       note: updatedRecord.adminNote,
-      category: 'deposits'
+      category: 'deposits',
+      dedupKey: `deposit_status:${updatedRecord.id}:approved`
     }).catch(() => {});
 
     res.json({
@@ -2945,12 +3471,16 @@ app.post('/api/admin/deposits/reject', (req, res) => {
 
     sendTelegramNotification({
       eventTitle: 'Deposit Rejected',
+      requestId: updatedRecord.id,
       userId: record.userId,
+      username: state.username,
+      firstName: state.firstName,
       amount: updatedRecord.amount,
       txid: updatedRecord.txid,
       status: updatedRecord.status,
       note: rejectionReason,
-      category: 'deposits'
+      category: 'deposits',
+      dedupKey: `deposit_status:${updatedRecord.id}:rejected`
     }).catch(() => {});
 
     res.json({
@@ -3037,7 +3567,7 @@ app.get('/api/admin/withdrawals', (req, res) => {
   }
 });
 
-app.post('/api/admin/withdrawals/status', (req, res) => {
+app.post('/api/admin/withdrawals/status', async (req, res) => {
   const auth = verifyAdminRequest(req);
   if (!auth.ok) return sendAuthFail(res, auth);
 
@@ -3146,22 +3676,24 @@ app.post('/api/admin/withdrawals/status', (req, res) => {
       reason: noteStr || `Withdrawal marked ${nextStatus}`
     });
 
-    sendTelegramNotification({
-      eventTitle: `Withdrawal ${nextStatus}`,
-      userId: record.userId,
-      amount: updatedRecord.amount,
-      txid: updatedRecord.txHash,
-      status: updatedRecord.status,
-      note: updatedRecord.adminNote,
-      category: 'withdrawals'
-    }).catch(() => {});
+    let notificationResult = null;
+    if (nextStatus === 'Paid') {
+      notificationResult = await sendWithdrawalSuccessPhotoNotification(updatedRecord, state);
+    }
 
     res.json({
       ok: true,
       success: true,
       withdrawal: updatedRecord,
       userBalance: state.balance,
-      userReservedBalance: state.reservedBalance
+      userReservedBalance: state.reservedBalance,
+      notification: notificationResult
+        ? {
+            sent: Boolean(notificationResult.sent),
+            duplicate: Boolean(notificationResult.duplicate),
+            reason: notificationResult.sent ? null : (notificationResult.reason || 'FAILED')
+          }
+        : null
     });
   } catch (err) {
     console.error('[Admin Withdrawal Status Error]:', err);
@@ -3634,24 +4166,55 @@ app.post('/api/admin/gifts/delete', (req, res) => {
   }
 });
 
+app.get('/api/admin/notifications/check', async (req, res) => {
+  const auth = verifyAdminRequest(req);
+  if (!auth.ok) return sendAuthFail(res, auth);
+
+  try {
+    const verification = await verifyTelegramNotificationChannel();
+    res.json({ ok: true, success: true, verification });
+  } catch (err) {
+    res.status(500).json({ ok: false, success: false, error: 'SERVER_ERROR', message: 'Failed to verify notification channel.' });
+  }
+});
+
+app.post('/api/admin/notifications/resolve-chat', async (req, res) => {
+  const auth = verifyAdminRequest(req);
+  if (!auth.ok) return sendAuthFail(res, auth);
+
+  try {
+    const result = await resolveTelegramChannelChatInfo(req.body?.channel || req.body?.username || '@zenivorapay');
+    res.status(result.ok ? 200 : (result.status || 400)).json({
+      ok: result.ok,
+      success: result.ok,
+      ...result
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, success: false, error: 'SERVER_ERROR', message: 'Failed to resolve channel chat ID.' });
+  }
+});
+
 // 10. Admin App Settings & Announcements
-app.get('/api/admin/settings', (req, res) => {
+app.get('/api/admin/settings', async (req, res) => {
   const auth = verifyAdminRequest(req);
   if (!auth.ok) return sendAuthFail(res, auth);
 
   try {
     const cfg = getAppConfig();
-    const rawChatId = (process.env.TELEGRAM_NOTIFICATION_CHAT_ID || process.env.TELEGRAM_ADMIN_CHAT_ID || '').trim();
+    const rawChatId = resolveNotificationChatId();
+    const verifyTelegram = req.query.verifyTelegram === '1';
+    const telegramVerification = verifyTelegram ? await verifyTelegramNotificationChannel() : null;
     res.json({
       ok: true,
       success: true,
       config: cfg,
       integrations: {
-        telegramBotConfigured: Boolean((process.env.TELEGRAM_BOT_TOKEN || process.env.BOT_TOKEN || '').trim()),
+        telegramBotConfigured: Boolean(resolveTelegramBotToken()),
         notificationChatConfigured: Boolean(rawChatId),
         notificationChatMasked: rawChatId ? `${rawChatId.slice(0, 3)}***${rawChatId.slice(-2)}` : '',
         adminIdsCount: getConfiguredAdminIds().length,
-        bscMinConfirmations: Math.max(1, parseInt(process.env.BSC_MIN_CONFIRMATIONS, 10) || DEFAULT_BSC_MIN_CONFIRMATIONS)
+        bscMinConfirmations: Math.max(1, parseInt(process.env.BSC_MIN_CONFIRMATIONS, 10) || DEFAULT_BSC_MIN_CONFIRMATIONS),
+        telegramVerification
       }
     });
   } catch (err) {

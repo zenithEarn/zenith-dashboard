@@ -7813,9 +7813,12 @@ async function submitWithdrawalRequest() {
   const timer = setTimeout(() => controller.abort(), 12000);
   try {
     const userId = getActiveTelegramUserId();
+    const wdHeaders = { "Content-Type": "application/json" };
+    const tgInit = typeof getTelegramInitData === "function" ? getTelegramInitData() : "";
+    if (tgInit) wdHeaders["X-Telegram-Init-Data"] = tgInit;
     const res = await fetch(`${API_BASE}/api/withdrawals/request`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: wdHeaders,
       body: JSON.stringify({
         userId,
         amount,
@@ -9783,9 +9786,12 @@ async function submitDepositRequest() {
   const timer = setTimeout(() => controller.abort(), 12000);
   try {
     const userId = getActiveTelegramUserId();
+    const depHeaders = { "Content-Type": "application/json" };
+    const tgInit = typeof getTelegramInitData === "function" ? getTelegramInitData() : "";
+    if (tgInit) depHeaders["X-Telegram-Init-Data"] = tgInit;
     const res = await fetch(`${API_BASE}/api/deposits/request`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: depHeaders,
       body: JSON.stringify({ userId, amount, txid }),
       signal: controller.signal
     });
@@ -11470,13 +11476,141 @@ async function loadAdminSettings() {
           <label style="font-size:12.5px;font-weight:600;">Notify on Manual Admin Balance Adjustments</label>
           <input id="setNotifAdmin" type="checkbox" ${tn.adminActions !== false ? "checked" : ""}>
         </div>
+        <div id="adminTgChannelVerifyBox" style="display:none;margin-top:10px;padding:10px 12px;border-radius:10px;font-size:12px;font-weight:600;line-height:1.45;"></div>
+
+        <div style="margin-top:14px;padding:12px;border:1px solid #e2e8f0;border-radius:12px;background:#f8fafc;">
+          <div style="font-size:12.5px;font-weight:700;color:#0f172a;margin-bottom:4px;">Resolve Public Channel Numeric Chat ID</div>
+          <div style="font-size:11.5px;color:#475569;margin-bottom:10px;line-height:1.4;">Look up the numeric Telegram chat ID (e.g. <code>-100...</code>) using the configured backend bot token, then copy and set it as <code>TELEGRAM_NOTIFICATION_CHAT_ID</code> in Cloudflare Worker Variables &amp; Secrets.</div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <input id="resolveTgChannelInput" type="text" class="admin-input" style="flex:1;min-width:170px;" value="@zenivorapay" placeholder="@zenivorapay">
+            <button type="button" class="admin-btn-sm admin-btn-gray" id="adminResolveTgChatBtn" onclick="resolveAdminTelegramChatId()">Get Numeric ID</button>
+          </div>
+          <div id="adminResolvedChatBox" style="display:none;margin-top:10px;padding:10px 12px;border-radius:10px;font-size:12px;line-height:1.45;"></div>
+        </div>
+
         <div class="admin-action-row" style="margin-top:12px;">
           <button type="button" class="admin-btn-sm admin-btn-blue" onclick="saveAdminSettings()">Save App Settings</button>
+          <button type="button" class="admin-btn-sm admin-btn-gray" id="adminVerifyTgBtn" onclick="verifyAdminTelegramChannel()">Verify Bot &amp; Channel</button>
         </div>
       </div>
     `;
   } catch (err) {
     body.innerHTML = `<div class="withdraw-empty-state">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+async function resolveAdminTelegramChatId() {
+  const input = document.getElementById("resolveTgChannelInput");
+  const btn = document.getElementById("adminResolveTgChatBtn");
+  const box = document.getElementById("adminResolvedChatBox");
+  const channel = (input?.value || "@zenivorapay").trim() || "@zenivorapay";
+  if (btn) { btn.disabled = true; btn.textContent = "Resolving..."; }
+  if (box) {
+    box.style.display = "block";
+    box.style.background = "#eff6ff";
+    box.style.color = "#1e40af";
+    box.style.border = "1px solid #bfdbfe";
+    box.textContent = `Resolving numeric chat ID for ${channel}...`;
+  }
+  try {
+    const data = await adminApiFetch("/api/admin/notifications/resolve-chat", {
+      method: "POST",
+      body: { channel }
+    });
+    adminUiState.lastResolvedChatId = String(data.chatId || "");
+    if (box) {
+      box.style.background = "#ecfdf5";
+      box.style.color = "#065f46";
+      box.style.border = "1px solid #a7f3d0";
+      const permNote = data.canPostMessages
+        ? "Bot can post messages in this channel."
+        : (data.botUsername
+          ? `Add @${escapeHtml(data.botUsername)} as Administrator with Post Messages enabled.`
+          : "Ensure the bot is added as Administrator with Post Messages enabled.");
+      box.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <div>
+            <div style="font-weight:700;">${escapeHtml(data.title || channel)} (${escapeHtml(data.type || "channel")})</div>
+            <div style="margin-top:3px;">Numeric Chat ID: <code id="resolvedTgChatIdValue" style="font-size:13px;font-weight:700;background:rgba(255,255,255,0.75);padding:2px 6px;border-radius:6px;">${escapeHtml(data.chatId || "")}</code></div>
+          </div>
+          <button type="button" class="admin-btn-sm admin-btn-blue" onclick="copyResolvedTelegramChatId()">Copy Chat ID</button>
+        </div>
+        <div style="margin-top:6px;font-size:11.5px;opacity:0.9;">${permNote}</div>
+      `;
+    }
+  } catch (err) {
+    if (box) {
+      box.style.background = "#fef2f2";
+      box.style.color = "#991b1b";
+      box.style.border = "1px solid #fecaca";
+      box.textContent = `✕ ${err.message || "Failed to resolve channel chat ID."}`;
+    }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "Get Numeric ID"; }
+  }
+}
+
+async function copyResolvedTelegramChatId() {
+  const val = String(adminUiState.lastResolvedChatId || document.getElementById("resolvedTgChatIdValue")?.textContent || "").trim();
+  if (!val) {
+    showAdminFeedback("error", "No numeric chat ID to copy yet.");
+    return;
+  }
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      await navigator.clipboard.writeText(val);
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = val;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    }
+    showAdminFeedback("success", `✓ Copied Chat ID ${val}`);
+  } catch (err) {
+    showAdminFeedback("error", "Could not copy Chat ID. Copy it manually from the box above.");
+  }
+}
+
+async function verifyAdminTelegramChannel() {
+  const btn = document.getElementById("adminVerifyTgBtn");
+  const box = document.getElementById("adminTgChannelVerifyBox");
+  if (btn) { btn.disabled = true; btn.textContent = "Checking..."; }
+  if (box) {
+    box.style.display = "block";
+    box.style.background = "#eff6ff";
+    box.style.color = "#1e40af";
+    box.style.border = "1px solid #bfdbfe";
+    box.textContent = "Checking Telegram bot token and channel posting permissions...";
+  }
+  try {
+    const data = await adminApiFetch("/api/admin/notifications/check");
+    const v = data.verification || {};
+    if (box) {
+      if (v.ok && v.canPostMessages) {
+        box.style.background = "#ecfdf5";
+        box.style.color = "#065f46";
+        box.style.border = "1px solid #a7f3d0";
+        box.textContent = `✓ ${v.message || "Bot can post notifications to the configured channel."}`;
+      } else {
+        box.style.background = "#fef2f2";
+        box.style.color = "#991b1b";
+        box.style.border = "1px solid #fecaca";
+        box.textContent = `✕ ${v.message || v.reason || "Bot cannot post to the notification channel."}`;
+      }
+    }
+  } catch (err) {
+    if (box) {
+      box.style.background = "#fef2f2";
+      box.style.color = "#991b1b";
+      box.style.border = "1px solid #fecaca";
+      box.textContent = `✕ ${err.message || "Verification failed."}`;
+    }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "Verify Bot & Channel"; }
   }
 }
 
