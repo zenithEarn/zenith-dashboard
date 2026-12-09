@@ -102,6 +102,7 @@ const ALLOWED_DEPOSIT_STATUSES = ['Pending Review', 'Locked (120h)', 'Completed'
 const activeDepositTxLocks = new Set();
 const activeDepositUnlockLocks = new Set();
 const activeAdminDepositLocks = new Set();
+const activeAdminWithdrawalLocks = new Set();
 
 function roundUsd(value) {
   const num = Number(value);
@@ -983,6 +984,131 @@ async function sendWithdrawalSuccessPhotoNotification(updatedRecord, state, env)
     };
   } finally {
     activeTelegramNotifyInFlight.delete(cleanDedupKey);
+  }
+}
+
+async function sendDepositSuccessNotification(updatedRecord, state, env) {
+  if (!updatedRecord || !updatedRecord.credited) {
+    return { sent: false, reason: 'NOT_CREDITED' };
+  }
+
+  const cfg = await getAppConfig(env);
+  if (cfg.telegramNotifications?.deposits === false) {
+    return { sent: false, reason: 'DISABLED_BY_SETTINGS' };
+  }
+
+  const botToken = resolveTelegramBotToken(env);
+  const chatId = resolveNotificationChatId(env);
+  if (!botToken || !chatId) {
+    const missingReason = !botToken ? 'MISSING_BOT_TOKEN' : 'MISSING_NOTIFICATION_CHAT_ID';
+    console.warn('[Telegram Deposit Success Skipped]:', missingReason);
+    return { sent: false, reason: missingReason };
+  }
+
+  const cleanIdKey = `deposit_approved:${String(updatedRecord.id).trim()}`;
+  const cleanTxKey = updatedRecord.txid ? `deposit_approved_tx:${String(updatedRecord.txid).trim().toLowerCase()}` : '';
+  const dedupKeys = cleanTxKey ? [cleanIdKey, cleanTxKey] : [cleanIdKey];
+  const kv = getKV(env);
+
+  for (const key of dedupKeys) {
+    if (activeTelegramNotifyInFlight.has(key) || sentTelegramNotifyKeys.has(key)) {
+      return { sent: false, duplicate: true, reason: 'ALREADY_SENT' };
+    }
+    if (kv) {
+      try {
+        const alreadySent = await kv.get(`zenivora:notify:${key}`);
+        if (alreadySent) {
+          sentTelegramNotifyKeys.add(key);
+          return { sent: false, duplicate: true, reason: 'ALREADY_SENT' };
+        }
+      } catch (e) {}
+    }
+  }
+  dedupKeys.forEach(k => activeTelegramNotifyInFlight.add(k));
+
+  const cleanUsername = state?.username ? String(state.username).replace(/^@/, '').trim() : '';
+  const cleanFirstName = state?.firstName ? String(state.firstName).trim() : '';
+  const userDisplay = cleanUsername
+    ? `@${escapeTelegramHtml(cleanUsername)}`
+    : (cleanFirstName ? escapeTelegramHtml(cleanFirstName) : 'Zenivora User');
+  const amountStr = roundUsd(updatedRecord.verifiedAmount ?? updatedRecord.amount).toFixed(2);
+  const cleanTxid = updatedRecord.txid ? String(updatedRecord.txid).trim() : '';
+  const txidDisplay = cleanTxid ? escapeTelegramHtml(cleanTxid) : 'Not provided';
+
+  const text = [
+    '<b>🎉 Deposit Successful</b>',
+    '',
+    `👤 User: ${userDisplay}`,
+    `💰 Amount: $${amountStr} USDT`,
+    `🔗 TXID: ${txidDisplay}`,
+    '',
+    '━━━━━━━━━━━━━━━━━━',
+    '',
+    '✅ Deposit has been verified and credited.'
+  ].join('\n');
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4500);
+    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text,
+        parse_mode: 'HTML',
+        disable_web_page_preview: true
+      }),
+      signal: controller.signal
+    });
+    clearTimeout(timer);
+
+    const tgData = await res.json().catch(() => null);
+    if (!res.ok || !tgData || tgData.ok !== true) {
+      const safeDesc = redactTelegramSecrets(tgData?.description || `HTTP ${res.status}`);
+      console.warn('[Telegram Deposit Success Failed]:', JSON.stringify({
+        depositId: updatedRecord.id,
+        statusCode: res.status,
+        error: safeDesc
+      }));
+      return {
+        sent: false,
+        reason: 'TELEGRAM_API_ERROR',
+        statusCode: res.status,
+        error: safeDesc
+      };
+    }
+
+    const receiptPayload = JSON.stringify({
+      sentAt: Date.now(),
+      messageId: tgData.result?.message_id || null
+    });
+    for (const key of dedupKeys) {
+      sentTelegramNotifyKeys.add(key);
+      if (kv) {
+        try {
+          await kv.put(`zenivora:notify:${key}`, receiptPayload);
+        } catch (e) {}
+      }
+    }
+
+    return {
+      sent: true,
+      messageId: tgData.result?.message_id || null
+    };
+  } catch (err) {
+    const safeMsg = redactTelegramSecrets(err?.message || 'Network error');
+    console.warn('[Telegram Deposit Success Error]:', JSON.stringify({
+      depositId: updatedRecord.id,
+      reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR',
+      error: safeMsg
+    }));
+    return {
+      sent: false,
+      reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR'
+    };
+  } finally {
+    dedupKeys.forEach(k => activeTelegramNotifyInFlight.delete(k));
   }
 }
 
@@ -2394,19 +2520,6 @@ export default {
           await saveUserState(cleanId, state, env);
           await saveDepositRecord(deposit, env);
 
-          const notificationResult = await sendTelegramNotification({
-            eventTitle: 'New Deposit Request Submitted',
-            requestId: deposit.id,
-            userId: state.userId,
-            username: state.username,
-            firstName: state.firstName,
-            amount: deposit.amount,
-            txid: deposit.txid,
-            status: deposit.status,
-            category: 'deposits',
-            dedupKey: `deposit:${deposit.id}`
-          }, env);
-
           return jsonResponse({
             ok: true,
             success: true,
@@ -2417,8 +2530,8 @@ export default {
             deposit,
             deposits: state.deposits,
             notification: {
-              sent: Boolean(notificationResult?.sent),
-              reason: notificationResult?.sent ? null : (notificationResult?.reason || 'FAILED')
+              sent: false,
+              reason: 'PENDING_NOTIFICATIONS_DISABLED'
             }
           }, 201);
         } finally {
@@ -3017,21 +3130,20 @@ export default {
             reason: updatedRecord.adminNote || 'BSC on-chain verified and approved'
           }, env);
 
-          runInBackground(ctx, sendTelegramNotification({
-            eventTitle: 'Deposit Approved (Locked 120h)',
-            requestId: updatedRecord.id,
-            userId: record.userId,
-            username: state.username,
-            firstName: state.firstName,
-            amount: updatedRecord.amount,
-            txid: updatedRecord.txid,
-            status: updatedRecord.status,
-            note: updatedRecord.adminNote,
-            category: 'deposits',
-            dedupKey: `deposit_status:${updatedRecord.id}:approved`
-          }, env));
+          const notificationResult = await sendDepositSuccessNotification(updatedRecord, state, env);
 
-          return jsonResponse({ ok: true, success: true, deposit: updatedRecord, userBalance: state.balance, userLockedBalance: state.lockedBalance }, 200);
+          return jsonResponse({
+            ok: true,
+            success: true,
+            deposit: updatedRecord,
+            userBalance: state.balance,
+            userLockedBalance: state.lockedBalance,
+            notification: {
+              sent: Boolean(notificationResult?.sent),
+              duplicate: Boolean(notificationResult?.duplicate),
+              reason: notificationResult?.sent ? null : (notificationResult?.reason || 'FAILED')
+            }
+          }, 200);
         } finally {
           activeAdminDepositLocks.delete(cleanDepositId);
         }
@@ -3186,79 +3298,88 @@ export default {
           return jsonResponse({ ok: false, success: false, error: 'INVALID_TXHASH', message: 'Invalid transaction hash. Must start with 0x and be 66 hex characters.' }, 400);
         }
 
-        const kv = getKV(env);
-        let record = null;
-        const directRaw = await kv.get(`zenivora:withdrawal:${cleanWithdrawalId}`);
-        if (directRaw) record = typeof directRaw === 'string' ? JSON.parse(directRaw) : directRaw;
-        else record = (await getGlobalWithdrawals(env)).find(w => w.id === cleanWithdrawalId) || null;
-
-        if (!record) {
-          return jsonResponse({ ok: false, success: false, error: 'WITHDRAWAL_NOT_FOUND', message: 'Withdrawal request not found.' }, 404);
-        }
-        const allowedNext = WITHDRAWAL_TRANSITIONS[record.status] || [];
-        if (!allowedNext.includes(nextStatus)) {
-          return jsonResponse({ ok: false, success: false, error: 'INVALID_STATUS_TRANSITION', message: `Cannot change withdrawal status from ${record.status} to ${nextStatus}.` }, 400);
+        if (activeAdminWithdrawalLocks.has(cleanWithdrawalId)) {
+          return jsonResponse({ ok: false, success: false, error: 'WITHDRAWAL_UPDATE_IN_PROGRESS', message: 'This withdrawal is currently being processed.' }, 429);
         }
 
-        const state = await getUserState(record.userId, env);
-        const prevBal = state.balance;
-        const prevRes = state.reservedBalance;
-        const now = Date.now();
-        const updatedRecord = {
-          ...record,
-          status: nextStatus,
-          txHash: cleanTxHash || (record.txHash || null),
-          adminNote: noteStr || (record.adminNote || null),
-          updatedAt: now,
-          paidAt: nextStatus === 'Paid' ? now : (record.paidAt || null)
-        };
+        activeAdminWithdrawalLocks.add(cleanWithdrawalId);
+        try {
+          const kv = getKV(env);
+          let record = null;
+          const directRaw = await kv.get(`zenivora:withdrawal:${cleanWithdrawalId}`);
+          if (directRaw) record = typeof directRaw === 'string' ? JSON.parse(directRaw) : directRaw;
+          else record = (await getGlobalWithdrawals(env)).find(w => w.id === cleanWithdrawalId) || null;
 
-        if (nextStatus === 'Rejected') {
-          if (!updatedRecord.refunded) {
-            state.balance = roundUsd(state.balance + roundUsd(updatedRecord.amount));
-            state.reservedBalance = roundUsd(Math.max(0, (state.reservedBalance || 0) - roundUsd(updatedRecord.amount)));
-            updatedRecord.refunded = true;
+          if (!record) {
+            return jsonResponse({ ok: false, success: false, error: 'WITHDRAWAL_NOT_FOUND', message: 'Withdrawal request not found.' }, 404);
           }
-        } else if (nextStatus === 'Paid') {
-          state.reservedBalance = roundUsd(Math.max(0, (state.reservedBalance || 0) - roundUsd(updatedRecord.amount)));
+          const allowedNext = WITHDRAWAL_TRANSITIONS[record.status] || [];
+          if (!allowedNext.includes(nextStatus)) {
+            return jsonResponse({ ok: false, success: false, error: 'INVALID_STATUS_TRANSITION', message: `Cannot change withdrawal status from ${record.status} to ${nextStatus}.` }, 400);
+          }
+
+          const state = await getUserState(record.userId, env);
+          const prevBal = state.balance;
+          const prevRes = state.reservedBalance;
+          const now = Date.now();
+          const updatedRecord = {
+            ...record,
+            status: nextStatus,
+            txHash: cleanTxHash || (record.txHash || null),
+            adminNote: noteStr || (record.adminNote || null),
+            updatedAt: now,
+            paidAt: nextStatus === 'Paid' ? now : (record.paidAt || null)
+          };
+
+          if (nextStatus === 'Rejected') {
+            if (!updatedRecord.refunded) {
+              state.balance = roundUsd(state.balance + roundUsd(updatedRecord.amount));
+              state.reservedBalance = roundUsd(Math.max(0, (state.reservedBalance || 0) - roundUsd(updatedRecord.amount)));
+              updatedRecord.refunded = true;
+            }
+          } else if (nextStatus === 'Paid') {
+            state.reservedBalance = roundUsd(Math.max(0, (state.reservedBalance || 0) - roundUsd(updatedRecord.amount)));
+          }
+
+          const userIdx = state.withdrawals.findIndex(w => w.id === cleanWithdrawalId);
+          if (userIdx >= 0) state.withdrawals[userIdx] = updatedRecord;
+          else state.withdrawals.unshift(updatedRecord);
+
+          await saveUserState(record.userId, state, env);
+          await saveWithdrawalRecord(updatedRecord, env);
+
+          await appendAuditLog({
+            adminId: auth.adminId,
+            authMethod: auth.authMethod,
+            action: `WITHDRAWAL_${nextStatus.toUpperCase()}`,
+            target: `withdrawal:${cleanWithdrawalId} (user:${record.userId})`,
+            previousValue: { status: record.status, balance: prevBal, reservedBalance: prevRes },
+            newValue: { status: nextStatus, balance: state.balance, reservedBalance: state.reservedBalance, txHash: updatedRecord.txHash },
+            reason: noteStr || `Withdrawal marked ${nextStatus}`
+          }, env);
+
+          let notificationResult = null;
+          if (nextStatus === 'Paid') {
+            notificationResult = await sendWithdrawalSuccessPhotoNotification(updatedRecord, state, env);
+          }
+
+          return jsonResponse({
+            ok: true,
+            success: true,
+            withdrawal: updatedRecord,
+            userBalance: state.balance,
+            userReservedBalance: state.reservedBalance,
+            notification: notificationResult
+              ? {
+                  sent: Boolean(notificationResult.sent),
+                  duplicate: Boolean(notificationResult.duplicate),
+                  reason: notificationResult.sent ? null : (notificationResult.reason || 'FAILED')
+                }
+              : null
+          }, 200);
+        } finally {
+          activeAdminWithdrawalLocks.delete(cleanWithdrawalId);
         }
-
-        const userIdx = state.withdrawals.findIndex(w => w.id === cleanWithdrawalId);
-        if (userIdx >= 0) state.withdrawals[userIdx] = updatedRecord;
-        else state.withdrawals.unshift(updatedRecord);
-
-        await saveUserState(record.userId, state, env);
-        await saveWithdrawalRecord(updatedRecord, env);
-
-        await appendAuditLog({
-          adminId: auth.adminId,
-          authMethod: auth.authMethod,
-          action: `WITHDRAWAL_${nextStatus.toUpperCase()}`,
-          target: `withdrawal:${cleanWithdrawalId} (user:${record.userId})`,
-          previousValue: { status: record.status, balance: prevBal, reservedBalance: prevRes },
-          newValue: { status: nextStatus, balance: state.balance, reservedBalance: state.reservedBalance, txHash: updatedRecord.txHash },
-          reason: noteStr || `Withdrawal marked ${nextStatus}`
-        }, env);
-
-        let notificationResult = null;
-        if (nextStatus === 'Paid') {
-          notificationResult = await sendWithdrawalSuccessPhotoNotification(updatedRecord, state, env);
-        }
-
-        return jsonResponse({
-          ok: true,
-          success: true,
-          withdrawal: updatedRecord,
-          userBalance: state.balance,
-          userReservedBalance: state.reservedBalance,
-          notification: notificationResult
-            ? {
-                sent: Boolean(notificationResult.sent),
-                duplicate: Boolean(notificationResult.duplicate),
-                reason: notificationResult.sent ? null : (notificationResult.reason || 'FAILED')
-              }
-            : null
-        }, 200);
       }
 
       if (pathname === '/api/admin/withdrawals/txhash' && request.method === 'POST') {

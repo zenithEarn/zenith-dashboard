@@ -171,6 +171,8 @@ const DEPOSIT_INDEX_KEY = 'zenivora:deposits:index';
 const ALLOWED_DEPOSIT_STATUSES = ['Pending Review', 'Locked (120h)', 'Completed', 'Rejected'];
 const depositTxLocks = new Set();
 const depositUnlockLocks = new Set();
+const adminDepositLocks = new Set();
+const adminWithdrawalLocks = new Set();
 
 function roundUsd(value) {
   const num = Number(value);
@@ -1265,6 +1267,125 @@ async function sendWithdrawalSuccessPhotoNotification(updatedRecord, state) {
     };
   } finally {
     telegramNotifyInFlight.delete(cleanDedupKey);
+  }
+}
+
+async function sendDepositSuccessNotification(updatedRecord, state) {
+  if (!updatedRecord || !updatedRecord.credited) {
+    return { sent: false, reason: 'NOT_CREDITED' };
+  }
+
+  const cfg = getAppConfig();
+  if (cfg.telegramNotifications?.deposits === false) {
+    return { sent: false, reason: 'DISABLED_BY_SETTINGS' };
+  }
+
+  const botToken = resolveTelegramBotToken();
+  const chatId = resolveNotificationChatId();
+  if (!botToken || !chatId) {
+    const missingReason = !botToken ? 'MISSING_BOT_TOKEN' : 'MISSING_NOTIFICATION_CHAT_ID';
+    console.warn('[Telegram Deposit Success Skipped]:', missingReason);
+    return { sent: false, reason: missingReason };
+  }
+
+  const cleanIdKey = `deposit_approved:${String(updatedRecord.id).trim()}`;
+  const cleanTxKey = updatedRecord.txid ? `deposit_approved_tx:${String(updatedRecord.txid).trim().toLowerCase()}` : '';
+  const dedupKeys = cleanTxKey ? [cleanIdKey, cleanTxKey] : [cleanIdKey];
+  const disk = loadDiskStore();
+
+  for (const key of dedupKeys) {
+    if (telegramNotifyInFlight.has(key) || sentTelegramNotifyKeys.has(key) || disk[`zenivora:notify:${key}`]) {
+      sentTelegramNotifyKeys.add(key);
+      return { sent: false, duplicate: true, reason: 'ALREADY_SENT' };
+    }
+  }
+  dedupKeys.forEach(k => telegramNotifyInFlight.add(k));
+
+  const cleanUsername = state?.username ? String(state.username).replace(/^@/, '').trim() : '';
+  const cleanFirstName = state?.firstName ? String(state.firstName).trim() : '';
+  const userDisplay = cleanUsername
+    ? `@${escapeTelegramHtml(cleanUsername)}`
+    : (cleanFirstName ? escapeTelegramHtml(cleanFirstName) : 'Zenivora User');
+  const amountStr = roundUsd(updatedRecord.verifiedAmount ?? updatedRecord.amount).toFixed(2);
+  const cleanTxid = updatedRecord.txid ? String(updatedRecord.txid).trim() : '';
+  const txidDisplay = cleanTxid ? escapeTelegramHtml(cleanTxid) : 'Not provided';
+
+  const text = [
+    '<b>🎉 Deposit Successful</b>',
+    '',
+    `👤 User: ${userDisplay}`,
+    `💰 Amount: $${amountStr} USDT`,
+    `🔗 TXID: ${txidDisplay}`,
+    '',
+    '━━━━━━━━━━━━━━━━━━',
+    '',
+    '✅ Deposit has been verified and credited.'
+  ].join('\n');
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4500);
+    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text,
+        parse_mode: 'HTML',
+        disable_web_page_preview: true
+      }),
+      signal: controller.signal
+    });
+    clearTimeout(timer);
+
+    const tgData = await res.json().catch(() => null);
+    if (!res.ok || !tgData || tgData.ok !== true) {
+      const safeDesc = redactTelegramSecrets(tgData?.description || `HTTP ${res.status}`);
+      console.warn('[Telegram Deposit Success Failed]:', JSON.stringify({
+        depositId: updatedRecord.id,
+        statusCode: res.status,
+        error: safeDesc
+      }));
+      return {
+        sent: false,
+        reason: 'TELEGRAM_API_ERROR',
+        statusCode: res.status,
+        error: safeDesc
+      };
+    }
+
+    const receiptPayload = {
+      sentAt: Date.now(),
+      messageId: tgData.result?.message_id || null
+    };
+    try {
+      const freshDisk = loadDiskStore();
+      for (const key of dedupKeys) {
+        sentTelegramNotifyKeys.add(key);
+        freshDisk[`zenivora:notify:${key}`] = receiptPayload;
+      }
+      writeDiskStore(freshDisk);
+    } catch (e) {
+      dedupKeys.forEach(key => sentTelegramNotifyKeys.add(key));
+    }
+
+    return {
+      sent: true,
+      messageId: tgData.result?.message_id || null
+    };
+  } catch (err) {
+    const safeMsg = redactTelegramSecrets(err?.message || 'Network error');
+    console.warn('[Telegram Deposit Success Error]:', JSON.stringify({
+      depositId: updatedRecord.id,
+      reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR',
+      error: safeMsg
+    }));
+    return {
+      sent: false,
+      reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR'
+    };
+  } finally {
+    dedupKeys.forEach(k => telegramNotifyInFlight.delete(k));
   }
 }
 
@@ -2529,19 +2650,6 @@ app.post('/api/deposits/request', async (req, res) => {
     saveUserState(cleanId, state);
     upsertGlobalDeposit(deposit);
 
-    const notificationResult = await sendTelegramNotification({
-      eventTitle: 'New Deposit Request Submitted',
-      requestId: deposit.id,
-      userId: state.userId,
-      username: state.username,
-      firstName: state.firstName,
-      amount: deposit.amount,
-      txid: deposit.txid,
-      status: deposit.status,
-      category: 'deposits',
-      dedupKey: `deposit:${deposit.id}`
-    });
-
     res.status(201).json({
       ok: true,
       success: true,
@@ -2552,8 +2660,8 @@ app.post('/api/deposits/request', async (req, res) => {
       deposit,
       deposits: state.deposits,
       notification: {
-        sent: Boolean(notificationResult?.sent),
-        reason: notificationResult?.sent ? null : (notificationResult?.reason || 'FAILED')
+        sent: false,
+        reason: 'PENDING_NOTIFICATIONS_DISABLED'
       }
     });
   } catch (err) {
@@ -3272,6 +3380,16 @@ app.post('/api/admin/deposits/approve', async (req, res) => {
     });
   }
 
+  if (adminDepositLocks.has(cleanDepositId)) {
+    return res.status(429).json({
+      ok: false,
+      success: false,
+      error: 'APPROVAL_IN_PROGRESS',
+      message: 'This deposit is currently being processed.'
+    });
+  }
+
+  adminDepositLocks.add(cleanDepositId);
   try {
     const allDeposits = getGlobalDeposits();
     const record = allDeposits.find(d => d.id === cleanDepositId);
@@ -3362,26 +3480,19 @@ app.post('/api/admin/deposits/approve', async (req, res) => {
       reason: updatedRecord.adminNote || 'BSC on-chain verified and approved'
     });
 
-    sendTelegramNotification({
-      eventTitle: 'Deposit Approved (Locked 120h)',
-      requestId: updatedRecord.id,
-      userId: record.userId,
-      username: state.username,
-      firstName: state.firstName,
-      amount: updatedRecord.amount,
-      txid: updatedRecord.txid,
-      status: updatedRecord.status,
-      note: updatedRecord.adminNote,
-      category: 'deposits',
-      dedupKey: `deposit_status:${updatedRecord.id}:approved`
-    }).catch(() => {});
+    const notificationResult = await sendDepositSuccessNotification(updatedRecord, state);
 
     res.json({
       ok: true,
       success: true,
       deposit: updatedRecord,
       userBalance: state.balance,
-      userLockedBalance: state.lockedBalance
+      userLockedBalance: state.lockedBalance,
+      notification: {
+        sent: Boolean(notificationResult?.sent),
+        duplicate: Boolean(notificationResult?.duplicate),
+        reason: notificationResult?.sent ? null : (notificationResult?.reason || 'FAILED')
+      }
     });
   } catch (err) {
     console.error('[Admin Deposit Approve Error]:', err);
@@ -3391,6 +3502,8 @@ app.post('/api/admin/deposits/approve', async (req, res) => {
       error: 'STORAGE_ERROR',
       message: 'Failed to approve deposit.'
     });
+  } finally {
+    adminDepositLocks.delete(cleanDepositId);
   }
 });
 
@@ -3612,89 +3725,103 @@ app.post('/api/admin/withdrawals/status', async (req, res) => {
       });
     }
 
-    const allWithdrawals = getGlobalWithdrawals();
-    const record = allWithdrawals.find(w => w.id === cleanWithdrawalId);
-    if (!record) {
-      return res.status(404).json({
+    if (adminWithdrawalLocks.has(cleanWithdrawalId)) {
+      return res.status(429).json({
         ok: false,
         success: false,
-        error: 'WITHDRAWAL_NOT_FOUND',
-        message: 'Withdrawal request not found.'
+        error: 'WITHDRAWAL_UPDATE_IN_PROGRESS',
+        message: 'This withdrawal is currently being processed.'
       });
     }
 
-    const allowedNext = WITHDRAWAL_TRANSITIONS[record.status] || [];
-    if (!allowedNext.includes(nextStatus)) {
-      return res.status(400).json({
-        ok: false,
-        success: false,
-        error: 'INVALID_STATUS_TRANSITION',
-        message: `Cannot change withdrawal status from ${record.status} to ${nextStatus}.`
-      });
-    }
-
-    const state = getUserState(record.userId);
-    const prevBal = state.balance;
-    const prevRes = state.reservedBalance;
-    const now = Date.now();
-    const updatedRecord = {
-      ...record,
-      status: nextStatus,
-      txHash: cleanTxHash || (record.txHash || null),
-      adminNote: noteStr || (record.adminNote || null),
-      updatedAt: now,
-      paidAt: nextStatus === 'Paid' ? now : (record.paidAt || null)
-    };
-
-    if (nextStatus === 'Rejected') {
-      if (!updatedRecord.refunded) {
-        state.balance = roundUsd(state.balance + updatedRecord.amount);
-        state.reservedBalance = roundUsd(Math.max(0, (state.reservedBalance || 0) - updatedRecord.amount));
-        updatedRecord.refunded = true;
+    adminWithdrawalLocks.add(cleanWithdrawalId);
+    try {
+      const allWithdrawals = getGlobalWithdrawals();
+      const record = allWithdrawals.find(w => w.id === cleanWithdrawalId);
+      if (!record) {
+        return res.status(404).json({
+          ok: false,
+          success: false,
+          error: 'WITHDRAWAL_NOT_FOUND',
+          message: 'Withdrawal request not found.'
+        });
       }
-    } else if (nextStatus === 'Paid') {
-      state.reservedBalance = roundUsd(Math.max(0, (state.reservedBalance || 0) - updatedRecord.amount));
+
+      const allowedNext = WITHDRAWAL_TRANSITIONS[record.status] || [];
+      if (!allowedNext.includes(nextStatus)) {
+        return res.status(400).json({
+          ok: false,
+          success: false,
+          error: 'INVALID_STATUS_TRANSITION',
+          message: `Cannot change withdrawal status from ${record.status} to ${nextStatus}.`
+        });
+      }
+
+      const state = getUserState(record.userId);
+      const prevBal = state.balance;
+      const prevRes = state.reservedBalance;
+      const now = Date.now();
+      const updatedRecord = {
+        ...record,
+        status: nextStatus,
+        txHash: cleanTxHash || (record.txHash || null),
+        adminNote: noteStr || (record.adminNote || null),
+        updatedAt: now,
+        paidAt: nextStatus === 'Paid' ? now : (record.paidAt || null)
+      };
+
+      if (nextStatus === 'Rejected') {
+        if (!updatedRecord.refunded) {
+          state.balance = roundUsd(state.balance + updatedRecord.amount);
+          state.reservedBalance = roundUsd(Math.max(0, (state.reservedBalance || 0) - updatedRecord.amount));
+          updatedRecord.refunded = true;
+        }
+      } else if (nextStatus === 'Paid') {
+        state.reservedBalance = roundUsd(Math.max(0, (state.reservedBalance || 0) - updatedRecord.amount));
+      }
+
+      const userIdx = state.withdrawals.findIndex(w => w.id === cleanWithdrawalId);
+      if (userIdx >= 0) {
+        state.withdrawals[userIdx] = updatedRecord;
+      } else {
+        state.withdrawals.unshift(updatedRecord);
+      }
+
+      saveUserState(record.userId, state);
+      upsertGlobalWithdrawal(updatedRecord);
+
+      appendAuditLog({
+        adminId: auth.adminId,
+        authMethod: auth.authMethod,
+        action: `WITHDRAWAL_${nextStatus.toUpperCase()}`,
+        target: `withdrawal:${cleanWithdrawalId} (user:${record.userId})`,
+        previousValue: { status: record.status, balance: prevBal, reservedBalance: prevRes },
+        newValue: { status: nextStatus, balance: state.balance, reservedBalance: state.reservedBalance, txHash: updatedRecord.txHash },
+        reason: noteStr || `Withdrawal marked ${nextStatus}`
+      });
+
+      let notificationResult = null;
+      if (nextStatus === 'Paid') {
+        notificationResult = await sendWithdrawalSuccessPhotoNotification(updatedRecord, state);
+      }
+
+      res.json({
+        ok: true,
+        success: true,
+        withdrawal: updatedRecord,
+        userBalance: state.balance,
+        userReservedBalance: state.reservedBalance,
+        notification: notificationResult
+          ? {
+              sent: Boolean(notificationResult.sent),
+              duplicate: Boolean(notificationResult.duplicate),
+              reason: notificationResult.sent ? null : (notificationResult.reason || 'FAILED')
+            }
+          : null
+      });
+    } finally {
+      adminWithdrawalLocks.delete(cleanWithdrawalId);
     }
-
-    const userIdx = state.withdrawals.findIndex(w => w.id === cleanWithdrawalId);
-    if (userIdx >= 0) {
-      state.withdrawals[userIdx] = updatedRecord;
-    } else {
-      state.withdrawals.unshift(updatedRecord);
-    }
-
-    saveUserState(record.userId, state);
-    upsertGlobalWithdrawal(updatedRecord);
-
-    appendAuditLog({
-      adminId: auth.adminId,
-      authMethod: auth.authMethod,
-      action: `WITHDRAWAL_${nextStatus.toUpperCase()}`,
-      target: `withdrawal:${cleanWithdrawalId} (user:${record.userId})`,
-      previousValue: { status: record.status, balance: prevBal, reservedBalance: prevRes },
-      newValue: { status: nextStatus, balance: state.balance, reservedBalance: state.reservedBalance, txHash: updatedRecord.txHash },
-      reason: noteStr || `Withdrawal marked ${nextStatus}`
-    });
-
-    let notificationResult = null;
-    if (nextStatus === 'Paid') {
-      notificationResult = await sendWithdrawalSuccessPhotoNotification(updatedRecord, state);
-    }
-
-    res.json({
-      ok: true,
-      success: true,
-      withdrawal: updatedRecord,
-      userBalance: state.balance,
-      userReservedBalance: state.reservedBalance,
-      notification: notificationResult
-        ? {
-            sent: Boolean(notificationResult.sent),
-            duplicate: Boolean(notificationResult.duplicate),
-            reason: notificationResult.sent ? null : (notificationResult.reason || 'FAILED')
-          }
-        : null
-    });
   } catch (err) {
     console.error('[Admin Withdrawal Status Error]:', err);
     res.status(500).json({
