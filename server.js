@@ -2,6 +2,7 @@ import express from 'express';
 import crypto from 'crypto';
 import path from 'path';
 import fs from 'fs';
+import zlib from 'zlib';
 import { fileURLToPath } from 'url';
 
 // Load .env file automatically in Node.js 22 if present
@@ -35,25 +36,81 @@ app.use((req, res, next) => {
 
 app.use(express.json({ limit: '1mb' }));
 app.use(express.static(__dirname));
+app.get('/assets/withdraw-success-banner.png', async (req, res) => {
+  try {
+    const rawAmount = req.query?.amount;
+    if (rawAmount !== undefined && rawAmount !== null && String(rawAmount).trim() !== '') {
+      const parsedAmount = Number(rawAmount);
+      if (Number.isFinite(parsedAmount) && parsedAmount >= 0) {
+        const pngBuffer = await renderWithdrawSuccessBannerPng(parsedAmount);
+        if (pngBuffer) {
+          res.setHeader('Content-Type', 'image/png');
+          res.setHeader('Cache-Control', 'no-store');
+          return res.send(pngBuffer);
+        }
+      }
+    }
+    const publicBannerPath = path.join(__dirname, 'public', 'assets', 'withdraw-success-banner.png');
+    if (fs.existsSync(publicBannerPath)) {
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return res.sendFile(publicBannerPath);
+    }
+    const fallbackPng = await renderWithdrawSuccessBannerPng(null);
+    if (!fallbackPng) {
+      return res.status(404).json({ ok: false, error: 'ASSET_NOT_FOUND' });
+    }
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    return res.send(fallbackPng);
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: 'BANNER_RENDER_ERROR' });
+  }
+});
 app.get('/assets/withdraw-success-banner.jpg', (req, res) => {
   const publicBannerPath = path.join(__dirname, 'public', 'assets', 'withdraw-success-banner.jpg');
-  const fallbackBannerPath = path.join(__dirname, 'src', 'assets', 'images', 'withdraw_success_banner_1796807473645.jpg');
-  const targetPath = fs.existsSync(publicBannerPath) ? publicBannerPath : fallbackBannerPath;
-  if (!fs.existsSync(targetPath)) {
+  if (!fs.existsSync(publicBannerPath)) {
     return res.status(404).json({ ok: false, error: 'ASSET_NOT_FOUND' });
   }
   res.setHeader('Cache-Control', 'public, max-age=86400');
-  res.sendFile(targetPath);
+  res.sendFile(publicBannerPath);
+});
+app.get('/assets/deposit-success-banner.png', async (req, res) => {
+  try {
+    const rawAmount = req.query?.amount;
+    if (rawAmount !== undefined && rawAmount !== null && String(rawAmount).trim() !== '') {
+      const parsedAmount = Number(rawAmount);
+      if (Number.isFinite(parsedAmount) && parsedAmount >= 0) {
+        const pngBuffer = await renderDepositSuccessBannerPng(parsedAmount);
+        if (pngBuffer) {
+          res.setHeader('Content-Type', 'image/png');
+          res.setHeader('Cache-Control', 'no-store');
+          return res.send(pngBuffer);
+        }
+      }
+    }
+    const publicBannerPath = path.join(__dirname, 'public', 'assets', 'deposit-success-banner.png');
+    if (fs.existsSync(publicBannerPath)) {
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return res.sendFile(publicBannerPath);
+    }
+    const fallbackPng = await renderDepositSuccessBannerPng(null);
+    if (!fallbackPng) {
+      return res.status(404).json({ ok: false, error: 'ASSET_NOT_FOUND' });
+    }
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    return res.send(fallbackPng);
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: 'BANNER_RENDER_ERROR' });
+  }
 });
 app.get('/assets/deposit-success-banner.jpg', (req, res) => {
   const publicBannerPath = path.join(__dirname, 'public', 'assets', 'deposit-success-banner.jpg');
-  const fallbackBannerPath = path.join(__dirname, 'src', 'assets', 'images', 'deposit_success_banner_1796808224596.jpg');
-  const targetPath = fs.existsSync(publicBannerPath) ? publicBannerPath : fallbackBannerPath;
-  if (!fs.existsSync(targetPath)) {
+  if (!fs.existsSync(publicBannerPath)) {
     return res.status(404).json({ ok: false, error: 'ASSET_NOT_FOUND' });
   }
   res.setHeader('Cache-Control', 'public, max-age=86400');
-  res.sendFile(targetPath);
+  res.sendFile(publicBannerPath);
 });
 
 // Default official Telegram tasks (used only for initial seed; never recreates removed tasks)
@@ -176,6 +233,14 @@ const ERC20_TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a116
 const MIN_DEPOSIT_AMOUNT = 3.00;
 const DEPOSIT_LOCK_MS = 120 * 60 * 60 * 1000;
 const DEFAULT_BSC_RPC_URL = 'https://bsc-dataseed.binance.org';
+const DEFAULT_BSC_RPC_URLS = [
+  'https://bsc-dataseed.binance.org',
+  'https://bsc-dataseed1.defibit.io',
+  'https://bsc-dataseed1.ninicoin.io',
+  'https://bsc-rpc.publicnode.com',
+  'https://bsc-dataseed2.binance.org'
+];
+const BSC_CHAIN_ID_HEX = '0x38';
 const DEFAULT_BSC_MIN_CONFIRMATIONS = 3;
 const DEPOSIT_INDEX_KEY = 'zenivora:deposits:index';
 const ALLOWED_DEPOSIT_STATUSES = ['Pending Review', 'Locked (120h)', 'Completed', 'Rejected'];
@@ -183,6 +248,7 @@ const depositTxLocks = new Set();
 const depositUnlockLocks = new Set();
 const adminDepositLocks = new Set();
 const adminWithdrawalLocks = new Set();
+let cachedBscUsdtDecimals = null;
 
 function roundUsd(value) {
   const num = Number(value);
@@ -190,10 +256,31 @@ function roundUsd(value) {
   return Math.round((num + Number.EPSILON) * 100) / 100;
 }
 
-function formatUsdtFromWei(weiBigInt) {
-  const whole = weiBigInt / 1000000000000000000n;
-  const frac = (weiBigInt % 1000000000000000000n).toString().padStart(18, '0').slice(0, 4).replace(/0+$/, '');
+function formatUsdtFromWei(weiBigInt, decimals = 18) {
+  const safeDecimals = Math.max(2, Math.min(36, parseInt(decimals, 10) || 18));
+  const divisor = 10n ** BigInt(safeDecimals);
+  const whole = weiBigInt / divisor;
+  const frac = (weiBigInt % divisor).toString().padStart(safeDecimals, '0').slice(0, 4).replace(/0+$/, '');
   return frac ? `${whole}.${frac}` : `${whole}.00`;
+}
+
+function getBscRpcEndpoints(customRpcUrl) {
+  const endpoints = [];
+  const raw = String(customRpcUrl || '').trim();
+  if (raw) {
+    for (const part of raw.split(',')) {
+      const candidate = part.trim();
+      if (/^https:\/\/[a-zA-Z0-9.-]+(?::\d+)?(?:\/[^\s]*)?$/.test(candidate) && !endpoints.includes(candidate)) {
+        endpoints.push(candidate);
+      }
+    }
+  }
+  for (const url of DEFAULT_BSC_RPC_URLS) {
+    if (!endpoints.includes(url)) {
+      endpoints.push(url);
+    }
+  }
+  return endpoints;
 }
 
 function getDefaultAppConfig() {
@@ -445,6 +532,12 @@ function normalizeDeposits(list, depositAddressFallback = SHARED_DEPOSIT_ADDRESS
       blockNumber: item.blockNumber !== undefined && item.blockNumber !== null ? Number(item.blockNumber) : null,
       verifiedAmount: item.verifiedAmount !== undefined && item.verifiedAmount !== null ? roundUsd(item.verifiedAmount) : null,
       fromAddress: item.fromAddress ? String(item.fromAddress) : null,
+      tokenContract: item.tokenContract ? String(item.tokenContract) : BSC_USDT_CONTRACT,
+      tokenDecimals: item.tokenDecimals !== undefined && item.tokenDecimals !== null ? Number(item.tokenDecimals) : null,
+      verificationMethod: item.verificationMethod ? String(item.verificationMethod) : null,
+      autoVerifyAttempted: Boolean(item.autoVerifyAttempted),
+      autoVerifyError: item.autoVerifyError ? String(item.autoVerifyError) : null,
+      autoVerifyReason: item.autoVerifyReason ? String(item.autoVerifyReason) : null,
       adminNote: item.adminNote ? String(item.adminNote) : null
     }))
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
@@ -927,135 +1020,10 @@ async function sendTelegramNotification({
   category = 'deposits',
   dedupKey = null
 }) {
-  const cfg = getAppConfig();
-  if (category === 'deposits' && cfg.telegramNotifications?.deposits === false) {
-    return { sent: false, reason: 'DISABLED_BY_SETTINGS' };
-  }
-  if (category === 'withdrawals' && cfg.telegramNotifications?.withdrawals === false) {
-    return { sent: false, reason: 'DISABLED_BY_SETTINGS' };
-  }
-  if (category === 'admin' && cfg.telegramNotifications?.adminActions === false) {
-    return { sent: false, reason: 'DISABLED_BY_SETTINGS' };
-  }
-
-  const botToken = resolveTelegramBotToken();
-  const chatId = resolveNotificationChatId();
-  if (!botToken || !chatId) {
-    const missingReason = !botToken ? 'MISSING_BOT_TOKEN' : 'MISSING_NOTIFICATION_CHAT_ID';
-    console.warn('[Telegram Notification Skipped]:', missingReason);
-    return { sent: false, reason: missingReason };
-  }
-
-  const cleanDedupKey = dedupKey ? String(dedupKey).trim() : '';
-  if (cleanDedupKey) {
-    const disk = loadDiskStore();
-    if (telegramNotifyInFlight.has(cleanDedupKey) || sentTelegramNotifyKeys.has(cleanDedupKey) || disk[`zenivora:notify:${cleanDedupKey}`]) {
-      sentTelegramNotifyKeys.add(cleanDedupKey);
-      return { sent: false, duplicate: true, reason: 'ALREADY_SENT' };
-    }
-    telegramNotifyInFlight.add(cleanDedupKey);
-  }
-
-  const cleanUsername = username ? String(username).replace(/^@/, '').trim() : '';
-  const userLabel = cleanUsername
-    ? `@${escapeTelegramHtml(cleanUsername)} (<code>${escapeTelegramHtml(userId)}</code>)`
-    : (firstName
-      ? `${escapeTelegramHtml(firstName)} (<code>${escapeTelegramHtml(userId)}</code>)`
-      : `<code>${escapeTelegramHtml(userId)}</code>`);
-
-  const lines = [
-    `<b>${escapeTelegramHtml(eventTitle)}</b>`
-  ];
-  if (requestId) {
-    lines.push(`Request ID: <code>${escapeTelegramHtml(requestId)}</code>`);
-  }
-  lines.push(`User: ${userLabel}`);
-  if (amount !== undefined && amount !== null) {
-    lines.push(`Amount: <b>$${roundUsd(amount).toFixed(2)} USDT</b>`);
-  }
-  if (netAmount !== undefined && netAmount !== null && Number(fee) > 0) {
-    lines.push(`Net Payout: <b>$${roundUsd(netAmount).toFixed(2)} USDT</b> (Fee: $${roundUsd(fee).toFixed(2)})`);
-  }
-  if (wallet) {
-    lines.push(`Wallet (BEP20): <code>${escapeTelegramHtml(wallet)}</code>`);
-  }
-  if (txid) {
-    lines.push(`TXID: <code>${escapeTelegramHtml(txid)}</code>`);
-  }
-  if (status) {
-    lines.push(`Status: <b>${escapeTelegramHtml(status)}</b>`);
-  }
-  if (note) {
-    lines.push(`Note: ${escapeTelegramHtml(note)}`);
-  }
-
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 4500);
-    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text: lines.join('\n'),
-        parse_mode: 'HTML',
-        disable_web_page_preview: true
-      }),
-      signal: controller.signal
-    });
-    clearTimeout(timer);
-
-    const tgData = await res.json().catch(() => null);
-    if (!res.ok || !tgData || tgData.ok !== true) {
-      const safeDesc = redactTelegramSecrets(tgData?.description || `HTTP ${res.status}`);
-      console.warn('[Telegram Notification Failed]:', JSON.stringify({
-        category,
-        requestId: requestId || null,
-        statusCode: res.status,
-        error: safeDesc
-      }));
-      return {
-        sent: false,
-        reason: 'TELEGRAM_API_ERROR',
-        statusCode: res.status,
-        error: safeDesc
-      };
-    }
-
-    if (cleanDedupKey) {
-      sentTelegramNotifyKeys.add(cleanDedupKey);
-      try {
-        const freshDisk = loadDiskStore();
-        freshDisk[`zenivora:notify:${cleanDedupKey}`] = {
-          sentAt: Date.now(),
-          messageId: tgData.result?.message_id || null
-        };
-        writeDiskStore(freshDisk);
-      } catch (e) {}
-    }
-
-    return {
-      sent: true,
-      messageId: tgData.result?.message_id || null
-    };
-  } catch (err) {
-    const safeMsg = redactTelegramSecrets(err?.message || 'Network error');
-    console.warn('[Telegram Notification Error]:', JSON.stringify({
-      category,
-      requestId: requestId || null,
-      reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR',
-      error: safeMsg
-    }));
-    return {
-      sent: false,
-      reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR'
-    };
-  } finally {
-    if (cleanDedupKey) {
-      telegramNotifyInFlight.delete(cleanDedupKey);
-    }
-  }
+  // Channel policy: Telegram channel notifications are restricted strictly to successful deposits and paid withdrawals.
+  return { sent: false, reason: 'SUCCESS_ONLY_CHANNEL_POLICY' };
 }
+
 
 function normalizeChannelLookupTarget(rawInput) {
   let raw = String(rawInput || '@zenivorapay').trim().replace(/^["']+|["']+$/g, '').trim();
@@ -1175,26 +1143,301 @@ async function resolveTelegramChannelChatInfo(rawChannel) {
   }
 }
 
+const BANNER_CRC_TABLE_0 = new Uint32Array(256);
+const BANNER_CRC_TABLE_1 = new Uint32Array(256);
+const BANNER_CRC_TABLE_2 = new Uint32Array(256);
+const BANNER_CRC_TABLE_3 = new Uint32Array(256);
+for (let i = 0; i < 256; i++) {
+  let c = i;
+  for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+  BANNER_CRC_TABLE_0[i] = c >>> 0;
+}
+for (let i = 0; i < 256; i++) {
+  BANNER_CRC_TABLE_1[i] = (BANNER_CRC_TABLE_0[i] >>> 8) ^ BANNER_CRC_TABLE_0[BANNER_CRC_TABLE_0[i] & 0xff];
+  BANNER_CRC_TABLE_2[i] = (BANNER_CRC_TABLE_1[i] >>> 8) ^ BANNER_CRC_TABLE_0[BANNER_CRC_TABLE_1[i] & 0xff];
+  BANNER_CRC_TABLE_3[i] = (BANNER_CRC_TABLE_2[i] >>> 8) ^ BANNER_CRC_TABLE_0[BANNER_CRC_TABLE_2[i] & 0xff];
+}
+
+function bannerCrc32(buf) {
+  let c = 0xffffffff;
+  let i = 0;
+  const n4 = buf.length - 3;
+  while (i < n4) {
+    c ^= buf[i] | (buf[i + 1] << 8) | (buf[i + 2] << 16) | (buf[i + 3] << 24);
+    c = BANNER_CRC_TABLE_3[c & 0xff] ^ BANNER_CRC_TABLE_2[(c >>> 8) & 0xff] ^ BANNER_CRC_TABLE_1[(c >>> 16) & 0xff] ^ BANNER_CRC_TABLE_0[(c >>> 24) & 0xff];
+    i += 4;
+  }
+  while (i < buf.length) {
+    c = BANNER_CRC_TABLE_0[(c ^ buf[i++]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function bannerAdler32(buf, init = 1) {
+  let s1 = init & 0xffff;
+  let s2 = (init >>> 16) & 0xffff;
+  let i = 0;
+  let len = buf.length;
+  while (len > 0) {
+    let k = len < 5552 ? len : 5552;
+    len -= k;
+    while (k >= 16) {
+      s1 += buf[i]; s2 += s1; s1 += buf[i + 1]; s2 += s1; s1 += buf[i + 2]; s2 += s1; s1 += buf[i + 3]; s2 += s1;
+      s1 += buf[i + 4]; s2 += s1; s1 += buf[i + 5]; s2 += s1; s1 += buf[i + 6]; s2 += s1; s1 += buf[i + 7]; s2 += s1;
+      s1 += buf[i + 8]; s2 += s1; s1 += buf[i + 9]; s2 += s1; s1 += buf[i + 10]; s2 += s1; s1 += buf[i + 11]; s2 += s1;
+      s1 += buf[i + 12]; s2 += s1; s1 += buf[i + 13]; s2 += s1; s1 += buf[i + 14]; s2 += s1; s1 += buf[i + 15]; s2 += s1;
+      i += 16;
+      k -= 16;
+    }
+    while (k-- > 0) {
+      s1 += buf[i++];
+      s2 += s1;
+    }
+    s1 %= 65521;
+    s2 %= 65521;
+  }
+  return ((s2 << 16) | s1) >>> 0;
+}
+
+function bannerAdler32Combine(a1, a2, len2) {
+  const BASE = 65521;
+  const rem = len2 % BASE;
+  let s1 = a1 & 0xffff;
+  let s2 = (rem * s1) % BASE;
+  s1 = (s1 + (a2 & 0xffff) + BASE - 1) % BASE;
+  s2 = (s2 + ((a1 >>> 16) & 0xffff) + ((a2 >>> 16) & 0xffff) + BASE - rem) % BASE;
+  return ((s2 << 16) | s1) >>> 0;
+}
+
+function writeBannerUint32BE(v, out, off) {
+  out[off] = (v >>> 24) & 0xff;
+  out[off + 1] = (v >>> 16) & 0xff;
+  out[off + 2] = (v >>> 8) & 0xff;
+  out[off + 3] = v & 0xff;
+}
+
+let cachedWithdrawBannerAssets = null;
+let cachedDepositBannerAssets = null;
+
+function parseBannerTemplateFile(filePath, fallbackGlyphs = null) {
+  if (!fs.existsSync(filePath)) return null;
+  const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  const prefix = Uint8Array.from(Buffer.from(raw.prefixB64, 'base64'));
+  const strip2Base = Uint8Array.from(zlib.inflateRawSync(Buffer.from(raw.strip2DeflateB64, 'base64')));
+  const strip3Chunk = Uint8Array.from(Buffer.from(raw.strip3ChunkB64, 'base64'));
+  let glyphs = fallbackGlyphs;
+  if (raw.glyphs && typeof raw.glyphs === 'object') {
+    glyphs = {};
+    for (const [ch, g] of Object.entries(raw.glyphs)) {
+      glyphs[ch] = {
+        w: g.w,
+        h: g.h,
+        data: Uint8Array.from(Buffer.from(g.b64, 'base64'))
+      };
+    }
+  }
+  return {
+    w: raw.w,
+    h: raw.h,
+    y0: raw.y0,
+    y1: raw.y1,
+    tightH: raw.tightH,
+    startStripY: raw.startStripY !== undefined ? raw.startStripY : 6,
+    centerX: raw.centerX !== undefined ? raw.centerX : 706,
+    maxWidth: raw.maxWidth !== undefined ? raw.maxWidth : 368,
+    a1: raw.a1,
+    a3: raw.a3,
+    len3: raw.len3,
+    prefix,
+    strip2Base,
+    strip3Chunk,
+    glyphs
+  };
+}
+
+function getWithdrawBannerTemplateAssets() {
+  if (cachedWithdrawBannerAssets) return cachedWithdrawBannerAssets;
+  cachedWithdrawBannerAssets = parseBannerTemplateFile(
+    path.join(__dirname, 'public', 'assets', 'withdraw-banner-template.json')
+  );
+  return cachedWithdrawBannerAssets;
+}
+
+function getDepositBannerTemplateAssets() {
+  if (cachedDepositBannerAssets) return cachedDepositBannerAssets;
+  const wdAssets = getWithdrawBannerTemplateAssets();
+  cachedDepositBannerAssets = parseBannerTemplateFile(
+    path.join(__dirname, 'public', 'assets', 'deposit-banner-template.json'),
+    wdAssets ? wdAssets.glyphs : null
+  );
+  return cachedDepositBannerAssets;
+}
+
+function resolveWithdrawalPaidAmount(record) {
+  if (!record || typeof record !== 'object') return 0;
+  if (record.paidAmount !== undefined && record.paidAmount !== null && Number.isFinite(Number(record.paidAmount))) {
+    return roundUsd(Math.max(0, Number(record.paidAmount)));
+  }
+  if (record.netAmount !== undefined && record.netAmount !== null && Number.isFinite(Number(record.netAmount))) {
+    return roundUsd(Math.max(0, Number(record.netAmount)));
+  }
+  const gross = roundUsd(record.amount || 0);
+  const fee = roundUsd(record.fee || 0);
+  return roundUsd(Math.max(0, gross - fee));
+}
+
+function resolveDepositCreditedAmount(record) {
+  if (!record || typeof record !== 'object') return 0;
+  if (record.verifiedAmount !== undefined && record.verifiedAmount !== null && Number.isFinite(Number(record.verifiedAmount))) {
+    return roundUsd(Math.max(0, Number(record.verifiedAmount)));
+  }
+  return roundUsd(Math.max(0, Number(record.amount || 0)));
+}
+
+function renderDynamicBannerFromAssets(assets, amountValue) {
+  if (!assets || !assets.glyphs) return null;
+
+  const strip2 = new Uint8Array(assets.strip2Base);
+  const stripRows = assets.y1 - assets.y0;
+  const stride = 1 + assets.w * 3;
+
+  if (amountValue !== null && amountValue !== undefined && Number.isFinite(Number(amountValue)) && Number(amountValue) >= 0) {
+    const safeAmt = roundUsd(Number(amountValue));
+    const label = `$${safeAmt.toFixed(2)} USDT`;
+    const gap = 3;
+    const maxWidth = assets.maxWidth;
+    const centerX = assets.centerX;
+    const startStripY = assets.startStripY;
+
+    let rawWidth = 0;
+    const items = [];
+    for (let i = 0; i < label.length; i++) {
+      const g = assets.glyphs[label[i]] || assets.glyphs[' '];
+      if (!g) continue;
+      items.push(g);
+      rawWidth += g.w + (i < label.length - 1 ? gap : 0);
+    }
+
+    const scale = rawWidth > maxWidth ? (maxWidth / rawWidth) : 1;
+    const drawWidth = Math.round(rawWidth * scale);
+    let curX = Math.round(centerX - drawWidth / 2);
+
+    for (let idx = 0; idx < items.length; idx++) {
+      const g = items[idx];
+      const gw = Math.max(1, Math.round(g.w * scale));
+      const gh = Math.max(1, Math.round(g.h * scale));
+      const yOff = startStripY + Math.round((assets.tightH - gh) / 2);
+      for (let dy = 0; dy < gh; dy++) {
+        const sy = yOff + dy;
+        if (sy < 0 || sy >= stripRows) continue;
+        const srcY = Math.min(g.h - 1, Math.floor(dy / scale));
+        const t = gh > 1 ? dy / (gh - 1) : 0;
+        const fgR = 0;
+        const fgG = Math.round(62 - t * 22);
+        const fgB = Math.round(252 - t * 10);
+        const rowBase = sy * stride + 1;
+        for (let dx = 0; dx < gw; dx++) {
+          const sx = curX + dx;
+          if (sx < 0 || sx >= assets.w) continue;
+          const srcX = Math.min(g.w - 1, Math.floor(dx / scale));
+          const a = g.data[srcY * g.w + srcX];
+          if (!a) continue;
+          const p = rowBase + sx * 3;
+          if (a === 255) {
+            strip2[p] = fgR;
+            strip2[p + 1] = fgG;
+            strip2[p + 2] = fgB;
+          } else {
+            const inv = 255 - a;
+            strip2[p] = (strip2[p] * inv + fgR * a + 127) >> 8;
+            strip2[p + 1] = (strip2[p + 1] * inv + fgG * a + 127) >> 8;
+            strip2[p + 2] = (strip2[p + 2] * inv + fgB * a + 127) >> 8;
+          }
+        }
+      }
+      curX += gw + (idx < items.length - 1 ? Math.max(1, Math.round(gap * scale)) : 0);
+    }
+  }
+
+  const IDAT_TAG = [0x49, 0x44, 0x41, 0x54];
+  const IEND_CHUNK = [0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82];
+  const blockCount = Math.ceil(strip2.length / 65535);
+  const idat2Len = strip2.length + blockCount * 5;
+  const totalLen = assets.prefix.length + 12 + idat2Len + assets.strip3Chunk.length + 16 + IEND_CHUNK.length;
+  const out = Buffer.allocUnsafe(totalLen);
+  let off = 0;
+
+  out.set(assets.prefix, off);
+  off += assets.prefix.length;
+
+  writeBannerUint32BE(idat2Len, out, off);
+  off += 4;
+  const crc2Start = off;
+  out.set(IDAT_TAG, off);
+  off += 4;
+  let pos = 0;
+  while (pos < strip2.length) {
+    const n = Math.min(65535, strip2.length - pos);
+    out[off++] = 0x00;
+    out[off++] = n & 0xff;
+    out[off++] = (n >>> 8) & 0xff;
+    const nlen = (~n) & 0xffff;
+    out[off++] = nlen & 0xff;
+    out[off++] = (nlen >>> 8) & 0xff;
+    out.set(strip2.subarray(pos, pos + n), off);
+    off += n;
+    pos += n;
+  }
+  writeBannerUint32BE(bannerCrc32(out.subarray(crc2Start, off)), out, off);
+  off += 4;
+
+  out.set(assets.strip3Chunk, off);
+  off += assets.strip3Chunk.length;
+
+  const a12 = bannerAdler32(strip2, assets.a1);
+  const aAll = bannerAdler32Combine(a12, assets.a3, assets.len3);
+  writeBannerUint32BE(4, out, off);
+  off += 4;
+  const crc4Start = off;
+  out.set(IDAT_TAG, off);
+  off += 4;
+  writeBannerUint32BE(aAll, out, off);
+  off += 4;
+  writeBannerUint32BE(bannerCrc32(out.subarray(crc4Start, off)), out, off);
+  off += 4;
+
+  out.set(IEND_CHUNK, off);
+  return out;
+}
+
+async function renderWithdrawSuccessBannerPng(paidAmount) {
+  return renderDynamicBannerFromAssets(getWithdrawBannerTemplateAssets(), paidAmount);
+}
+
+async function renderDepositSuccessBannerPng(creditedAmount) {
+  return renderDynamicBannerFromAssets(getDepositBannerTemplateAssets(), creditedAmount);
+}
+
 function getWithdrawSuccessBannerBytes() {
+  const publicPngPath = path.join(__dirname, 'public', 'assets', 'withdraw-success-banner.png');
+  if (fs.existsSync(publicPngPath)) {
+    return fs.readFileSync(publicPngPath);
+  }
   const publicBannerPath = path.join(__dirname, 'public', 'assets', 'withdraw-success-banner.jpg');
-  const fallbackBannerPath = path.join(__dirname, 'src', 'assets', 'images', 'withdraw_success_banner_1796807473645.jpg');
   if (fs.existsSync(publicBannerPath)) {
     return fs.readFileSync(publicBannerPath);
-  }
-  if (fs.existsSync(fallbackBannerPath)) {
-    return fs.readFileSync(fallbackBannerPath);
   }
   return null;
 }
 
 function getDepositSuccessBannerBytes() {
+  const publicPngPath = path.join(__dirname, 'public', 'assets', 'deposit-success-banner.png');
+  if (fs.existsSync(publicPngPath)) {
+    return fs.readFileSync(publicPngPath);
+  }
   const publicBannerPath = path.join(__dirname, 'public', 'assets', 'deposit-success-banner.jpg');
-  const fallbackBannerPath = path.join(__dirname, 'src', 'assets', 'images', 'deposit_success_banner_1796808224596.jpg');
   if (fs.existsSync(publicBannerPath)) {
     return fs.readFileSync(publicBannerPath);
-  }
-  if (fs.existsSync(fallbackBannerPath)) {
-    return fs.readFileSync(fallbackBannerPath);
   }
   return null;
 }
@@ -1202,6 +1445,16 @@ function getDepositSuccessBannerBytes() {
 async function sendWithdrawalSuccessPhotoNotification(updatedRecord, state) {
   if (!updatedRecord || updatedRecord.status !== 'Paid') {
     return { sent: false, reason: 'NOT_PAID_STATUS' };
+  }
+
+  const cleanTxid = updatedRecord.txHash ? String(updatedRecord.txHash).trim() : '';
+  if (!/^0x[a-fA-F0-9]{64}$/.test(cleanTxid)) {
+    return { sent: false, reason: 'MISSING_TXHASH' };
+  }
+
+  const paidAmount = resolveWithdrawalPaidAmount(updatedRecord);
+  if (!Number.isFinite(paidAmount) || paidAmount <= 0) {
+    return { sent: false, reason: 'INVALID_PAID_AMOUNT' };
   }
 
   const cfg = getAppConfig();
@@ -1226,13 +1479,13 @@ async function sendWithdrawalSuccessPhotoNotification(updatedRecord, state) {
   telegramNotifyInFlight.add(cleanDedupKey);
 
   const cleanUsername = state?.username ? String(state.username).replace(/^@/, '').trim() : '';
-  const cleanFirstName = state?.firstName ? String(state.firstName).trim() : '';
+  const rawFirstName = state?.firstName ? String(state.firstName).trim() : '';
+  const cleanFirstName = rawFirstName && !/^\d+$/.test(rawFirstName) ? rawFirstName : '';
   const userDisplay = cleanUsername
     ? `@${escapeTelegramHtml(cleanUsername)}`
     : (cleanFirstName ? escapeTelegramHtml(cleanFirstName) : 'Zenivora User');
-  const amountStr = roundUsd(updatedRecord.amount).toFixed(2);
-  const cleanTxid = updatedRecord.txHash ? String(updatedRecord.txHash).trim() : '';
-  const txidDisplay = cleanTxid ? escapeTelegramHtml(cleanTxid) : 'Not provided';
+  const amountStr = paidAmount.toFixed(2);
+  const txidDisplay = escapeTelegramHtml(cleanTxid);
 
   const caption = [
     '<b>🎉 Withdraw Successful</b>',
@@ -1247,14 +1500,14 @@ async function sendWithdrawalSuccessPhotoNotification(updatedRecord, state) {
   ].join('\n');
 
   try {
-    const imageBuffer = getWithdrawSuccessBannerBytes();
+    const imageBuffer = await renderWithdrawSuccessBannerPng(paidAmount);
     if (!imageBuffer || imageBuffer.length === 0) {
       return { sent: false, reason: 'MISSING_BANNER_ASSET' };
     }
 
     const form = new FormData();
     form.append('chat_id', chatId);
-    form.append('photo', new Blob([imageBuffer], { type: 'image/jpeg' }), 'withdraw-success-banner.jpg');
+    form.append('photo', new Blob([imageBuffer], { type: 'image/png' }), 'withdraw-success-banner.png');
     form.append('caption', caption);
     form.append('parse_mode', 'HTML');
 
@@ -1314,8 +1567,21 @@ async function sendWithdrawalSuccessPhotoNotification(updatedRecord, state) {
 }
 
 async function sendDepositSuccessNotification(updatedRecord, state) {
-  if (!updatedRecord || !updatedRecord.credited) {
+  if (!updatedRecord || updatedRecord.credited !== true) {
     return { sent: false, reason: 'NOT_CREDITED' };
+  }
+  if (updatedRecord.status !== 'Locked (120h)' && updatedRecord.status !== 'Completed') {
+    return { sent: false, reason: 'INVALID_DEPOSIT_STATUS' };
+  }
+
+  const cleanTxid = updatedRecord.txid ? String(updatedRecord.txid).trim() : '';
+  if (!/^0x[a-fA-F0-9]{64}$/.test(cleanTxid)) {
+    return { sent: false, reason: 'MISSING_TXID' };
+  }
+
+  const creditedAmount = resolveDepositCreditedAmount(updatedRecord);
+  if (!Number.isFinite(creditedAmount) || creditedAmount <= 0) {
+    return { sent: false, reason: 'INVALID_CREDITED_AMOUNT' };
   }
 
   const cfg = getAppConfig();
@@ -1332,8 +1598,8 @@ async function sendDepositSuccessNotification(updatedRecord, state) {
   }
 
   const cleanIdKey = `deposit_approved:${String(updatedRecord.id).trim()}`;
-  const cleanTxKey = updatedRecord.txid ? `deposit_approved_tx:${String(updatedRecord.txid).trim().toLowerCase()}` : '';
-  const dedupKeys = cleanTxKey ? [cleanIdKey, cleanTxKey] : [cleanIdKey];
+  const cleanTxKey = `deposit_approved_tx:${cleanTxid.toLowerCase()}`;
+  const dedupKeys = [cleanIdKey, cleanTxKey];
   const disk = loadDiskStore();
 
   for (const key of dedupKeys) {
@@ -1345,13 +1611,13 @@ async function sendDepositSuccessNotification(updatedRecord, state) {
   dedupKeys.forEach(k => telegramNotifyInFlight.add(k));
 
   const cleanUsername = state?.username ? String(state.username).replace(/^@/, '').trim() : '';
-  const cleanFirstName = state?.firstName ? String(state.firstName).trim() : '';
+  const rawFirstName = state?.firstName ? String(state.firstName).trim() : '';
+  const cleanFirstName = rawFirstName && !/^\d+$/.test(rawFirstName) ? rawFirstName : '';
   const userDisplay = cleanUsername
     ? `@${escapeTelegramHtml(cleanUsername)}`
     : (cleanFirstName ? escapeTelegramHtml(cleanFirstName) : 'Zenivora User');
-  const amountStr = roundUsd(updatedRecord.verifiedAmount ?? updatedRecord.amount).toFixed(2);
-  const cleanTxid = updatedRecord.txid ? String(updatedRecord.txid).trim() : '';
-  const txidDisplay = cleanTxid ? escapeTelegramHtml(cleanTxid) : 'Not provided';
+  const amountStr = creditedAmount.toFixed(2);
+  const txidDisplay = escapeTelegramHtml(cleanTxid);
 
   const caption = [
     '<b>🎉 Deposit Successful</b>',
@@ -1366,14 +1632,14 @@ async function sendDepositSuccessNotification(updatedRecord, state) {
   ].join('\n');
 
   try {
-    const imageBuffer = getDepositSuccessBannerBytes();
+    const imageBuffer = await renderDepositSuccessBannerPng(creditedAmount);
     if (!imageBuffer || imageBuffer.length === 0) {
       return { sent: false, reason: 'MISSING_BANNER_ASSET' };
     }
 
     const form = new FormData();
     form.append('chat_id', chatId);
-    form.append('photo', new Blob([imageBuffer], { type: 'image/jpeg' }), 'deposit-success-banner.jpg');
+    form.append('photo', new Blob([imageBuffer], { type: 'image/png' }), 'deposit-success-banner.png');
     form.append('caption', caption);
     form.append('parse_mode', 'HTML');
 
@@ -1438,14 +1704,27 @@ async function sendDepositSuccessNotification(updatedRecord, state) {
 }
 
 async function verifyBscUsdtDepositOnChain(txid, expectedAmount, expectedDepositAddress = SHARED_DEPOSIT_ADDRESS) {
-  const rpcUrl = (process.env.BSC_RPC_URL || DEFAULT_BSC_RPC_URL).trim();
-  const minConfirmations = Math.max(1, parseInt(process.env.BSC_MIN_CONFIRMATIONS, 10) || DEFAULT_BSC_MIN_CONFIRMATIONS);
+  const cleanTxid = String(txid || '').trim().toLowerCase();
+  const targetAddrLower = String(expectedDepositAddress || SHARED_DEPOSIT_ADDRESS).trim().toLowerCase();
+  if (!/^0x[a-f0-9]{64}$/.test(cleanTxid) || !/^0x[a-f0-9]{40}$/.test(targetAddrLower)) {
+    return {
+      ok: false,
+      transient: false,
+      status: 400,
+      error: 'INVALID_PARAMS',
+      message: 'Invalid TXID or deposit wallet address.'
+    };
+  }
 
-  async function rpcCall(method, params) {
+  const endpoints = getBscRpcEndpoints(process.env.BSC_RPC_URL);
+  const parsedMinConf = parseInt(process.env.BSC_MIN_CONFIRMATIONS, 10);
+  const minConfirmations = Math.max(1, Number.isFinite(parsedMinConf) ? parsedMinConf : DEFAULT_BSC_MIN_CONFIRMATIONS);
+
+  async function rpcCallAt(endpoint, method, params) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
+    const timer = setTimeout(() => controller.abort(), 4500);
     try {
-      const res = await fetch(rpcUrl, {
+      const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
@@ -1455,8 +1734,8 @@ async function verifyBscUsdtDepositOnChain(txid, expectedAmount, expectedDeposit
         throw new Error(`RPC HTTP ${res.status}`);
       }
       const data = await res.json();
-      if (data.error) {
-        throw new Error(data.error.message || 'BSC RPC error');
+      if (!data || typeof data !== 'object' || data.error || data.result === undefined) {
+        throw new Error(data?.error?.message || 'Invalid BSC RPC response');
       }
       return data.result;
     } finally {
@@ -1464,34 +1743,107 @@ async function verifyBscUsdtDepositOnChain(txid, expectedAmount, expectedDeposit
     }
   }
 
-  let receipt;
-  let latestBlockHex;
-  try {
-    [receipt, latestBlockHex] = await Promise.all([
-      rpcCall('eth_getTransactionReceipt', [txid]),
-      rpcCall('eth_blockNumber', [])
-    ]);
-  } catch (err) {
+  let tx = null;
+  let receipt = null;
+  let latestBlockHex = null;
+  let tokenDecimals = cachedBscUsdtDecimals;
+  let usedEndpoint = null;
+  let allNodesUnavailable = true;
+  let lastRpcError = null;
+  let nullFoundCount = 0;
+
+  for (const endpoint of endpoints) {
+    try {
+      const requests = [
+        rpcCallAt(endpoint, 'eth_getTransactionByHash', [cleanTxid]),
+        rpcCallAt(endpoint, 'eth_getTransactionReceipt', [cleanTxid]),
+        rpcCallAt(endpoint, 'eth_blockNumber', [])
+      ];
+      if (!tokenDecimals) {
+        requests.push(rpcCallAt(endpoint, 'eth_chainId', []));
+        requests.push(rpcCallAt(endpoint, 'eth_call', [{ to: BSC_USDT_CONTRACT, data: '0x313ce567' }, 'latest']));
+      }
+
+      const results = await Promise.all(requests);
+      const candTx = results[0];
+      const candReceipt = results[1];
+      const candLatest = results[2];
+
+      if (!tokenDecimals) {
+        const chainIdHex = String(results[3] || '').toLowerCase();
+        if (chainIdHex !== BSC_CHAIN_ID_HEX) {
+          throw new Error(`Unexpected chainId ${chainIdHex || 'unknown'}`);
+        }
+        const parsedDecimals = parseInt(String(results[4] || ''), 16);
+        if (!Number.isFinite(parsedDecimals) || parsedDecimals < 2 || parsedDecimals > 36) {
+          throw new Error('Unable to verify USDT contract decimals');
+        }
+        cachedBscUsdtDecimals = parsedDecimals;
+        tokenDecimals = parsedDecimals;
+      }
+
+      allNodesUnavailable = false;
+      tx = candTx;
+      receipt = candReceipt;
+      latestBlockHex = candLatest;
+      usedEndpoint = endpoint;
+
+      if (tx && receipt && receipt.blockNumber) {
+        break;
+      }
+      if (!tx && !receipt) {
+        nullFoundCount += 1;
+        if (nullFoundCount >= 2) break;
+      }
+    } catch (err) {
+      lastRpcError = err?.message || 'RPC error';
+    }
+  }
+
+  if (allNodesUnavailable || !tokenDecimals) {
     return {
       ok: false,
+      transient: true,
       status: 502,
       error: 'BSC_RPC_ERROR',
-      message: `Unable to verify transaction on BNB Smart Chain: ${err.message}`
+      message: `Unable to verify transaction on BNB Smart Chain: ${lastRpcError || 'Public RPC nodes unavailable'}`
     };
   }
 
-  if (!receipt) {
+  if (!tx) {
     return {
       ok: false,
+      transient: true,
       status: 400,
       error: 'TX_NOT_FOUND',
-      message: 'Transaction not found on BNB Smart Chain yet. Please wait for confirmation and retry.'
+      message: 'Transaction not found on BNB Smart Chain yet. Please wait for confirmation or manual review.'
+    };
+  }
+
+  if (!receipt || !receipt.blockNumber) {
+    return {
+      ok: false,
+      transient: true,
+      status: 400,
+      error: 'TX_PENDING',
+      message: 'Transaction is still pending confirmation on BNB Smart Chain.'
+    };
+  }
+
+  if (String(tx.hash || '').toLowerCase() !== cleanTxid || String(receipt.transactionHash || '').toLowerCase() !== cleanTxid) {
+    return {
+      ok: false,
+      transient: true,
+      status: 502,
+      error: 'TX_HASH_MISMATCH',
+      message: 'Blockchain RPC returned mismatched transaction hash.'
     };
   }
 
   if (String(receipt.status || '').toLowerCase() !== '0x1') {
     return {
       ok: false,
+      transient: false,
       status: 400,
       error: 'TX_FAILED',
       message: 'Transaction failed on BNB Smart Chain.'
@@ -1500,27 +1852,27 @@ async function verifyBscUsdtDepositOnChain(txid, expectedAmount, expectedDeposit
 
   const txBlock = parseInt(receipt.blockNumber, 16);
   const latestBlock = parseInt(latestBlockHex, 16);
-  const confirmations = Number.isFinite(txBlock) && Number.isFinite(latestBlock)
-    ? Math.max(0, latestBlock - txBlock + 1)
+  const confirmations = Number.isFinite(txBlock) && Number.isFinite(latestBlock) && latestBlock >= txBlock
+    ? (latestBlock - txBlock + 1)
     : 0;
 
   if (confirmations < minConfirmations) {
     return {
       ok: false,
+      transient: true,
       status: 400,
       error: 'INSUFFICIENT_CONFIRMATIONS',
       message: `Transaction only has ${confirmations} confirmation(s); ${minConfirmations} required.`
     };
   }
 
-  const targetAddrLower = String(expectedDepositAddress || SHARED_DEPOSIT_ADDRESS).toLowerCase();
   const logs = Array.isArray(receipt.logs) ? receipt.logs : [];
   let transferredWei = 0n;
   let fromAddress = null;
   let matchedLogs = 0;
 
   for (const log of logs) {
-    if (!log || typeof log !== 'object') continue;
+    if (!log || typeof log !== 'object' || log.removed === true) continue;
     const contractAddr = String(log.address || '').toLowerCase();
     const topics = Array.isArray(log.topics) ? log.topics : [];
     const topic0 = String(topics[0] || '').toLowerCase();
@@ -1535,6 +1887,7 @@ async function verifyBscUsdtDepositOnChain(txid, expectedAmount, expectedDeposit
     }
     try {
       const valueWei = BigInt(log.data || '0x0');
+      if (valueWei <= 0n) continue;
       transferredWei += valueWei;
       matchedLogs += 1;
       if (!fromAddress && topics[1] && String(topics[1]).length >= 42) {
@@ -1546,31 +1899,41 @@ async function verifyBscUsdtDepositOnChain(txid, expectedAmount, expectedDeposit
   if (matchedLogs === 0 || transferredWei <= 0n) {
     return {
       ok: false,
+      transient: false,
       status: 400,
       error: 'INVALID_TRANSFER',
       message: `No USDT (BEP20) transfer to ${expectedDepositAddress} found in this transaction.`
     };
   }
 
+  const centUnit = 10n ** BigInt(tokenDecimals - 2);
+  const dustToleranceWei = centUnit / 100n;
   const expectedCents = BigInt(Math.round(roundUsd(expectedAmount) * 100));
-  const expectedWei = expectedCents * 10000000000000000n;
-  const actualUsdtStr = formatUsdtFromWei(transferredWei);
+  const expectedWei = expectedCents * centUnit;
+  const actualUsdtStr = formatUsdtFromWei(transferredWei, tokenDecimals);
 
-  if (transferredWei !== expectedWei) {
+  if (transferredWei < expectedWei || (transferredWei - expectedWei) > dustToleranceWei) {
     return {
       ok: false,
+      transient: false,
       status: 400,
       error: 'AMOUNT_MISMATCH',
       message: `On-chain USDT amount ($${actualUsdtStr}) does not match submitted amount ($${roundUsd(expectedAmount).toFixed(2)}).`
     };
   }
 
+  const verifiedCents = Number(expectedWei / centUnit);
+  const verifiedAmount = roundUsd(verifiedCents / 100);
+
   return {
     ok: true,
     confirmations,
     blockNumber: txBlock,
     fromAddress,
-    verifiedAmount: roundUsd(expectedAmount)
+    verifiedAmount,
+    tokenDecimals,
+    tokenContract: BSC_USDT_CONTRACT,
+    rpcEndpoint: usedEndpoint
   };
 }
 
@@ -2671,30 +3034,146 @@ app.post('/api/deposits/request', async (req, res) => {
 
     const disk = loadDiskStore();
     const existingTxId = disk[`zenivora:deposit:tx:${trimmedTxid}`];
+    const alreadyCredited = disk[`zenivora:deposit:credited:${trimmedTxid}`];
     const allDeposits = getGlobalDeposits();
     const existingGlobal = existingTxId
       ? allDeposits.find(d => d.id === existingTxId)
       : allDeposits.find(d => d.txid === trimmedTxid);
-    if (existingGlobal) {
+    if (existingGlobal || alreadyCredited) {
       return res.status(409).json({
         ok: false,
         success: false,
         error: 'DUPLICATE_TXID',
         message: 'This TXID has already been submitted.',
-        deposit: existingGlobal
+        deposit: existingGlobal || null
       });
     }
 
+    const targetDepositAddress = cfg.depositAddress || SHARED_DEPOSIT_ADDRESS;
+    const chainCheck = await verifyBscUsdtDepositOnChain(trimmedTxid, amount, targetDepositAddress);
+
+    // Re-check persistent duplicate/credit state after async blockchain RPC completes
+    const freshDiskAfterRpc = loadDiskStore();
+    const raceTxId = freshDiskAfterRpc[`zenivora:deposit:tx:${trimmedTxid}`];
+    const raceCredited = freshDiskAfterRpc[`zenivora:deposit:credited:${trimmedTxid}`];
+    const raceDeposits = getGlobalDeposits();
+    const raceExisting = raceTxId
+      ? raceDeposits.find(d => d.id === raceTxId)
+      : raceDeposits.find(d => d.txid === trimmedTxid);
+    if (raceExisting || raceCredited) {
+      return res.status(409).json({
+        ok: false,
+        success: false,
+        error: 'DUPLICATE_TXID',
+        message: 'This TXID has already been submitted.',
+        deposit: raceExisting || null
+      });
+    }
+
+    const freshState = getUserState(cleanId);
     const now = Date.now();
     const rand = Math.random().toString(36).slice(2, 8).toUpperCase();
+    const depositId = `DEP-${now}-${rand}`;
+
+    if (chainCheck.ok && roundUsd(chainCheck.verifiedAmount) >= minDeposit) {
+      const verifiedAmt = roundUsd(chainCheck.verifiedAmount);
+      const prevLocked = roundUsd(freshState.lockedBalance || 0);
+      const unlockAt = now + DEPOSIT_LOCK_MS;
+      const deposit = {
+        id: depositId,
+        userId: freshState.userId,
+        amount: verifiedAmt,
+        txid: trimmedTxid,
+        depositAddress: targetDepositAddress,
+        network: 'BNB Smart Chain (BEP20)',
+        token: 'USDT',
+        tokenContract: chainCheck.tokenContract || BSC_USDT_CONTRACT,
+        tokenDecimals: chainCheck.tokenDecimals || 18,
+        status: 'Locked (120h)',
+        createdAt: now,
+        updatedAt: now,
+        approvedAt: now,
+        unlockAt,
+        unlockedAt: null,
+        credited: true,
+        unlocked: false,
+        confirmations: chainCheck.confirmations,
+        blockNumber: chainCheck.blockNumber,
+        verifiedAmount: verifiedAmt,
+        fromAddress: chainCheck.fromAddress,
+        verificationMethod: 'auto_bsc_rpc',
+        autoVerifyAttempted: true,
+        autoVerifyError: null,
+        autoVerifyReason: null,
+        adminNote: 'Automatically verified on BNB Smart Chain'
+      };
+
+      const guardDisk = loadDiskStore();
+      if (guardDisk[`zenivora:deposit:credited:${trimmedTxid}`]) {
+        return res.status(409).json({
+          ok: false,
+          success: false,
+          error: 'TXID_ALREADY_CREDITED',
+          message: 'This TXID has already been credited.'
+        });
+      }
+      guardDisk[`zenivora:deposit:credited:${trimmedTxid}`] = {
+        depositId,
+        userId: freshState.userId,
+        amount: verifiedAmt,
+        creditedAt: now,
+        method: 'auto_bsc_rpc'
+      };
+      guardDisk[`zenivora:deposit:tx:${trimmedTxid}`] = depositId;
+      writeDiskStore(guardDisk);
+
+      freshState.lockedBalance = roundUsd(prevLocked + verifiedAmt);
+      freshState.deposits = [deposit, ...normalizeDeposits(freshState.deposits, targetDepositAddress)];
+      saveUserState(cleanId, freshState);
+      upsertGlobalDeposit(deposit);
+
+      appendAuditLog({
+        adminId: 'system:bsc_auto_verify',
+        authMethod: 'bsc_rpc',
+        action: 'DEPOSIT_AUTO_APPROVE',
+        target: `deposit:${depositId} (user:${freshState.userId})`,
+        previousValue: { lockedBalance: prevLocked },
+        newValue: { status: deposit.status, lockedBalance: freshState.lockedBalance, amount: verifiedAmt, txid: trimmedTxid },
+        reason: `Automatically verified on BNB Smart Chain (${chainCheck.confirmations} confirmations)`
+      });
+
+      const notificationResult = await sendDepositSuccessNotification(deposit, freshState);
+
+      return res.status(201).json({
+        ok: true,
+        success: true,
+        autoApproved: true,
+        message: 'Deposit verified automatically on BNB Smart Chain and locked for 120 hours.',
+        balance: freshState.balance,
+        lockedBalance: freshState.lockedBalance,
+        lockedDeposits: getActiveLockedDeposits(freshState.deposits),
+        serverTime: now,
+        deposit,
+        deposits: freshState.deposits,
+        notification: {
+          sent: Boolean(notificationResult?.sent),
+          duplicate: Boolean(notificationResult?.duplicate),
+          reason: notificationResult?.sent ? null : (notificationResult?.reason || 'FAILED')
+        }
+      });
+    }
+
+    // Safe fallback to manual Admin review whenever automatic verification cannot confirm safely
     const deposit = {
-      id: `DEP-${now}-${rand}`,
-      userId: state.userId,
+      id: depositId,
+      userId: freshState.userId,
       amount,
       txid: trimmedTxid,
-      depositAddress: cfg.depositAddress || SHARED_DEPOSIT_ADDRESS,
+      depositAddress: targetDepositAddress,
       network: 'BNB Smart Chain (BEP20)',
       token: 'USDT',
+      tokenContract: BSC_USDT_CONTRACT,
+      tokenDecimals: null,
       status: 'Pending Review',
       createdAt: now,
       updatedAt: now,
@@ -2707,23 +3186,29 @@ app.post('/api/deposits/request', async (req, res) => {
       blockNumber: null,
       verifiedAmount: null,
       fromAddress: null,
+      verificationMethod: 'manual_fallback',
+      autoVerifyAttempted: true,
+      autoVerifyError: chainCheck?.error || 'VERIFICATION_PENDING',
+      autoVerifyReason: chainCheck?.message || 'Pending manual admin review.',
       adminNote: null
     };
 
-    state.deposits = [deposit, ...normalizeDeposits(state.deposits, cfg.depositAddress)];
-    saveUserState(cleanId, state);
+    freshState.deposits = [deposit, ...normalizeDeposits(freshState.deposits, targetDepositAddress)];
+    saveUserState(cleanId, freshState);
     upsertGlobalDeposit(deposit);
 
     res.status(201).json({
       ok: true,
       success: true,
-      message: 'Deposit submitted and pending review.',
-      balance: state.balance,
-      lockedBalance: state.lockedBalance || 0.00,
-      lockedDeposits: getActiveLockedDeposits(state.deposits),
+      autoApproved: false,
+      verificationStatus: chainCheck?.error || 'VERIFICATION_PENDING',
+      message: 'Deposit submitted and pending verification.',
+      balance: freshState.balance,
+      lockedBalance: freshState.lockedBalance || 0.00,
+      lockedDeposits: getActiveLockedDeposits(freshState.deposits),
       serverTime: now,
       deposit,
-      deposits: state.deposits,
+      deposits: freshState.deposits,
       notification: {
         sent: false,
         reason: 'PENDING_NOTIFICATIONS_DISABLED'
@@ -3340,15 +3825,6 @@ app.post('/api/admin/users/balance', (req, res) => {
       reason: cleanReason
     });
 
-    sendTelegramNotification({
-      eventTitle: `Admin Balance Adjustment (${balanceType === 'locked' ? 'Locked' : 'Main'})`,
-      userId: cleanId,
-      amount,
-      status: `${operation.toUpperCase()} ($${previousBalance.toFixed(2)} → $${newBalance.toFixed(2)})`,
-      note: cleanReason,
-      category: 'admin'
-    }).catch(() => {});
-
     res.json({
       ok: true,
       success: true,
@@ -3512,6 +3988,9 @@ app.post('/api/admin/deposits/approve', async (req, res) => {
       blockNumber: chainCheck.blockNumber,
       verifiedAmount: chainCheck.verifiedAmount,
       fromAddress: chainCheck.fromAddress,
+      tokenContract: chainCheck.tokenContract || BSC_USDT_CONTRACT,
+      tokenDecimals: chainCheck.tokenDecimals || 18,
+      verificationMethod: 'admin_bsc_rpc',
       adminNote: adminNote !== undefined && adminNote !== null ? String(adminNote).trim() : (record.adminNote || null)
     };
 
@@ -3646,20 +4125,6 @@ app.post('/api/admin/deposits/reject', (req, res) => {
       newValue: { status: 'Rejected' },
       reason: rejectionReason
     });
-
-    sendTelegramNotification({
-      eventTitle: 'Deposit Rejected',
-      requestId: updatedRecord.id,
-      userId: record.userId,
-      username: state.username,
-      firstName: state.firstName,
-      amount: updatedRecord.amount,
-      txid: updatedRecord.txid,
-      status: updatedRecord.status,
-      note: rejectionReason,
-      category: 'deposits',
-      dedupKey: `deposit_status:${updatedRecord.id}:rejected`
-    }).catch(() => {});
 
     res.json({
       ok: true,
@@ -3898,7 +4363,7 @@ app.post('/api/admin/withdrawals/status', async (req, res) => {
   }
 });
 
-app.post('/api/admin/withdrawals/txhash', (req, res) => {
+app.post('/api/admin/withdrawals/txhash', async (req, res) => {
   const auth = verifyAdminRequest(req);
   if (!auth.ok) return sendAuthFail(res, auth);
 
@@ -3918,36 +4383,66 @@ app.post('/api/admin/withdrawals/txhash', (req, res) => {
       });
     }
 
-    const allWithdrawals = getGlobalWithdrawals();
-    const record = allWithdrawals.find(w => w.id === cleanId);
-    if (!record) {
-      return res.status(404).json({ ok: false, success: false, error: 'WITHDRAWAL_NOT_FOUND', message: 'Withdrawal not found.' });
+    if (adminWithdrawalLocks.has(cleanId)) {
+      return res.status(429).json({
+        ok: false,
+        success: false,
+        error: 'WITHDRAWAL_UPDATE_IN_PROGRESS',
+        message: 'This withdrawal is currently being processed.'
+      });
     }
 
-    const prevHash = record.txHash || null;
-    const updatedRecord = {
-      ...record,
-      txHash: cleanTxHash || null,
-      updatedAt: Date.now()
-    };
+    adminWithdrawalLocks.add(cleanId);
+    try {
+      const allWithdrawals = getGlobalWithdrawals();
+      const record = allWithdrawals.find(w => w.id === cleanId);
+      if (!record) {
+        return res.status(404).json({ ok: false, success: false, error: 'WITHDRAWAL_NOT_FOUND', message: 'Withdrawal not found.' });
+      }
 
-    const state = getUserState(record.userId);
-    const userIdx = state.withdrawals.findIndex(w => w.id === cleanId);
-    if (userIdx >= 0) state.withdrawals[userIdx] = updatedRecord;
-    saveUserState(record.userId, state);
-    upsertGlobalWithdrawal(updatedRecord);
+      const prevHash = record.txHash || null;
+      const updatedRecord = {
+        ...record,
+        txHash: cleanTxHash || null,
+        updatedAt: Date.now()
+      };
 
-    appendAuditLog({
-      adminId: auth.adminId,
-      authMethod: auth.authMethod,
-      action: 'WITHDRAWAL_TXHASH_UPDATE',
-      target: `withdrawal:${cleanId}`,
-      previousValue: { txHash: prevHash },
-      newValue: { txHash: updatedRecord.txHash },
-      reason: 'Updated payout transaction hash'
-    });
+      const state = getUserState(record.userId);
+      const userIdx = state.withdrawals.findIndex(w => w.id === cleanId);
+      if (userIdx >= 0) state.withdrawals[userIdx] = updatedRecord;
+      saveUserState(record.userId, state);
+      upsertGlobalWithdrawal(updatedRecord);
 
-    res.json({ ok: true, success: true, withdrawal: updatedRecord });
+      appendAuditLog({
+        adminId: auth.adminId,
+        authMethod: auth.authMethod,
+        action: 'WITHDRAWAL_TXHASH_UPDATE',
+        target: `withdrawal:${cleanId}`,
+        previousValue: { txHash: prevHash },
+        newValue: { txHash: updatedRecord.txHash },
+        reason: 'Updated payout transaction hash'
+      });
+
+      let notificationResult = null;
+      if (updatedRecord.status === 'Paid' && updatedRecord.txHash) {
+        notificationResult = await sendWithdrawalSuccessPhotoNotification(updatedRecord, state);
+      }
+
+      res.json({
+        ok: true,
+        success: true,
+        withdrawal: updatedRecord,
+        notification: notificationResult
+          ? {
+              sent: Boolean(notificationResult.sent),
+              duplicate: Boolean(notificationResult.duplicate),
+              reason: notificationResult.sent ? null : (notificationResult.reason || 'FAILED')
+            }
+          : null
+      });
+    } finally {
+      adminWithdrawalLocks.delete(cleanId);
+    }
   } catch (err) {
     res.status(500).json({ ok: false, success: false, error: 'SERVER_ERROR', message: 'Failed to update txHash.' });
   }
