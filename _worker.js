@@ -119,6 +119,23 @@ function roundUsd(value) {
   return Math.round((num + Number.EPSILON) * 100) / 100;
 }
 
+function calculateUserBalances(state) {
+  const rawMain = state && typeof state.balance === 'number'
+    ? state.balance
+    : (parseFloat(state && state.balance) || 0);
+  const rawLocked = state && typeof state.lockedBalance === 'number'
+    ? state.lockedBalance
+    : (parseFloat(state && state.lockedBalance) || 0);
+  const withdrawableBalance = roundUsd(rawMain);
+  const lockedBalance = roundUsd(Math.max(0, rawLocked));
+  const totalBalance = roundUsd(withdrawableBalance + lockedBalance);
+  return {
+    withdrawableBalance,
+    lockedBalance,
+    totalBalance
+  };
+}
+
 function formatUsdtFromWei(weiBigInt, decimals = 18) {
   const safeDecimals = Math.max(2, Math.min(36, parseInt(decimals, 10) || 18));
   const divisor = 10n ** BigInt(safeDecimals);
@@ -1935,14 +1952,21 @@ function hydrateUserState(rawState, cleanId) {
     .filter(r => r && (r.type === 'free_mining' || r.taskId === 'free_mining'))
     .reduce((acc, r) => acc + (Number(r.amount) || 0), 0);
 
+  const balances = calculateUserBalances({
+    balance: typeof data.balance === 'number' ? data.balance : (parseFloat(data.balance) || 0.00),
+    lockedBalance: typeof data.lockedBalance === 'number' ? data.lockedBalance : (parseFloat(data.lockedBalance) || 0.00)
+  });
+
   return {
     userId: cleanId,
     username: data.username ? String(data.username).replace(/^@/, '') : null,
     firstName: data.firstName ? String(data.firstName) : null,
     status: data.status === 'suspended' ? 'suspended' : 'active',
     miningDisabled: Boolean(data.miningDisabled),
-    balance: roundUsd(typeof data.balance === 'number' ? data.balance : (parseFloat(data.balance) || 0.00)),
-    lockedBalance: roundUsd(typeof data.lockedBalance === 'number' ? data.lockedBalance : (parseFloat(data.lockedBalance) || 0.00)),
+    balance: balances.withdrawableBalance,
+    withdrawableBalance: balances.withdrawableBalance,
+    lockedBalance: balances.lockedBalance,
+    totalBalance: balances.totalBalance,
     reservedBalance: roundUsd(typeof data.reservedBalance === 'number' ? data.reservedBalance : (parseFloat(data.reservedBalance) || 0.00)),
     totalEarned: roundUsd(typeof data.totalEarned === 'number' ? data.totalEarned : (parseFloat(data.totalEarned) || 0.00)),
     miningEarnings: roundUsd(typeof data.miningEarnings === 'number' ? data.miningEarnings : computedMining),
@@ -2326,6 +2350,7 @@ export default {
 
         const freeMining = getFreeMiningTiming(state);
         const appConfig = await buildPublicAppConfigPayload(env);
+        const balances = calculateUserBalances(state);
         return jsonResponse({
           success: true,
           ok: true,
@@ -2335,8 +2360,10 @@ export default {
           status: state.status,
           miningDisabled: state.miningDisabled,
           tasks: state.tasks,
-          balance: state.balance,
-          lockedBalance: state.lockedBalance || 0.00,
+          balance: balances.withdrawableBalance,
+          withdrawableBalance: balances.withdrawableBalance,
+          lockedBalance: balances.lockedBalance,
+          totalBalance: balances.totalBalance,
           lockedDeposits: getActiveLockedDeposits(state.deposits),
           serverTime: Date.now(),
           reservedBalance: state.reservedBalance || 0.00,
@@ -2370,12 +2397,15 @@ export default {
         await unlockMatureDepositsForUser(state, env);
         const cfg = await getAppConfig(env);
         const freeMining = getFreeMiningTiming(state);
+        const balances = calculateUserBalances(state);
         return jsonResponse({
           success: true,
           ok: true,
           userId: state.userId,
-          balance: state.balance,
-          lockedBalance: state.lockedBalance || 0.00,
+          balance: balances.withdrawableBalance,
+          withdrawableBalance: balances.withdrawableBalance,
+          lockedBalance: balances.lockedBalance,
+          totalBalance: balances.totalBalance,
           lockedDeposits: getActiveLockedDeposits(state.deposits),
           serverTime: Date.now(),
           totalEarned: state.totalEarned,
@@ -2447,13 +2477,17 @@ export default {
           await unlockMatureDepositsForUser(state, env, now);
           const timingCheck = getFreeMiningTiming(state, now);
           if (timingCheck.nextFreeMiningClaimAt && now < timingCheck.nextFreeMiningClaimAt) {
+            const balances = calculateUserBalances(state);
             return jsonResponse({
               success: false,
               ok: false,
               claimed: false,
               error: 'COOLDOWN_ACTIVE',
               message: 'Your free mining reward is still on cooldown.',
-              balance: state.balance,
+              balance: balances.withdrawableBalance,
+              withdrawableBalance: balances.withdrawableBalance,
+              lockedBalance: balances.lockedBalance,
+              totalBalance: balances.totalBalance,
               totalEarned: state.totalEarned,
               ...timingCheck
             }, 429);
@@ -2476,14 +2510,17 @@ export default {
 
           await saveUserState(cleanId, state, env);
           const timing = getFreeMiningTiming(state, now);
+          const balances = calculateUserBalances(state);
           return jsonResponse({
             success: true,
             ok: true,
             claimed: true,
             reward,
-            newBalance: state.balance,
-            balance: state.balance,
-            lockedBalance: state.lockedBalance || 0.00,
+            newBalance: balances.withdrawableBalance,
+            balance: balances.withdrawableBalance,
+            withdrawableBalance: balances.withdrawableBalance,
+            lockedBalance: balances.lockedBalance,
+            totalBalance: balances.totalBalance,
             lockedDeposits: getActiveLockedDeposits(state.deposits),
             serverTime: now,
             totalEarned: state.totalEarned,
@@ -2501,10 +2538,14 @@ export default {
           return jsonResponse({ ok: false, error: 'INVALID_USER_ID', message: 'Valid Telegram user ID is required.' }, 400);
         }
         const state = await getUserState(userId, env);
+        const balances = calculateUserBalances(state);
         return jsonResponse({
           ok: true,
           wallet: state.wallet || null,
-          balance: state.balance,
+          balance: balances.withdrawableBalance,
+          withdrawableBalance: balances.withdrawableBalance,
+          lockedBalance: balances.lockedBalance,
+          totalBalance: balances.totalBalance,
           totalEarned: state.totalEarned,
           createdAt: state.createdAt || null
         }, 200);
@@ -2533,10 +2574,14 @@ export default {
         }
         state.wallet = trimmed;
         await saveUserState(userId, state, env);
+        const balances = calculateUserBalances(state);
         return jsonResponse({
           ok: true,
           wallet: state.wallet,
-          balance: state.balance,
+          balance: balances.withdrawableBalance,
+          withdrawableBalance: balances.withdrawableBalance,
+          lockedBalance: balances.lockedBalance,
+          totalBalance: balances.totalBalance,
           totalEarned: state.totalEarned,
           createdAt: state.createdAt || null
         }, 200);
@@ -2603,13 +2648,18 @@ export default {
 
         await saveUserState(cleanId, state, env);
         await saveGiftsConfig(gifts, env);
+        const balances = calculateUserBalances(state);
 
         return jsonResponse({
           ok: true,
           success: true,
           code,
           reward,
-          newBalance: state.balance,
+          newBalance: balances.withdrawableBalance,
+          balance: balances.withdrawableBalance,
+          withdrawableBalance: balances.withdrawableBalance,
+          lockedBalance: balances.lockedBalance,
+          totalBalance: balances.totalBalance,
           totalEarned: state.totalEarned,
           message: `Gift code redeemed! +$${reward.toFixed(2)} USDT added to your Main Balance.`
         }, 200);
@@ -2625,12 +2675,15 @@ export default {
         const state = await getUserState(cleanId, env);
         await unlockMatureDepositsForUser(state, env);
         const cfg = await getAppConfig(env);
+        const balances = calculateUserBalances(state);
         return jsonResponse({
           ok: true,
           success: true,
           userId: state.userId,
-          balance: state.balance,
-          lockedBalance: state.lockedBalance || 0.00,
+          balance: balances.withdrawableBalance,
+          withdrawableBalance: balances.withdrawableBalance,
+          lockedBalance: balances.lockedBalance,
+          totalBalance: balances.totalBalance,
           lockedDeposits: getActiveLockedDeposits(state.deposits),
           serverTime: Date.now(),
           reservedBalance: state.reservedBalance || 0.00,
@@ -2675,12 +2728,16 @@ export default {
           if (cleanRequestId) {
             const existingByReq = state.withdrawals.find(w => w.requestId && w.requestId === cleanRequestId);
             if (existingByReq) {
+              const balances = calculateUserBalances(state);
               return jsonResponse({
                 ok: true,
                 success: true,
                 duplicate: true,
                 message: 'Withdrawal request already submitted.',
-                balance: state.balance,
+                balance: balances.withdrawableBalance,
+                withdrawableBalance: balances.withdrawableBalance,
+                lockedBalance: balances.lockedBalance,
+                totalBalance: balances.totalBalance,
                 reservedBalance: state.reservedBalance || 0.00,
                 minWithdrawal,
                 withdrawalFee,
@@ -2751,13 +2808,16 @@ export default {
 
           await saveUserState(cleanId, state, env);
           await saveWithdrawalRecord(withdrawal, env);
+          const balances = calculateUserBalances(state);
 
           return jsonResponse({
             ok: true,
             success: true,
             message: 'Withdrawal request submitted and pending review.',
-            balance: state.balance,
-            lockedBalance: state.lockedBalance || 0.00,
+            balance: balances.withdrawableBalance,
+            withdrawableBalance: balances.withdrawableBalance,
+            lockedBalance: balances.lockedBalance,
+            totalBalance: balances.totalBalance,
             reservedBalance: state.reservedBalance,
             wallet: state.wallet,
             minWithdrawal,
@@ -2784,12 +2844,15 @@ export default {
         const cfg = await getAppConfig(env);
         const state = await getUserState(cleanId, env);
         await unlockMatureDepositsForUser(state, env);
+        const balances = calculateUserBalances(state);
         return jsonResponse({
           ok: true,
           success: true,
           userId: state.userId,
-          balance: state.balance,
-          lockedBalance: state.lockedBalance || 0.00,
+          balance: balances.withdrawableBalance,
+          withdrawableBalance: balances.withdrawableBalance,
+          lockedBalance: balances.lockedBalance,
+          totalBalance: balances.totalBalance,
           lockedDeposits: getActiveLockedDeposits(state.deposits),
           reservedBalance: state.reservedBalance || 0.00,
           depositAddress: cfg.depositAddress,
@@ -2943,14 +3006,17 @@ export default {
             }, env);
 
             const notificationResult = await sendDepositSuccessNotification(deposit, freshState, env);
+            const balances = calculateUserBalances(freshState);
 
             return jsonResponse({
               ok: true,
               success: true,
               autoApproved: true,
               message: 'Deposit verified automatically on BNB Smart Chain and locked for 120 hours.',
-              balance: freshState.balance,
-              lockedBalance: freshState.lockedBalance,
+              balance: balances.withdrawableBalance,
+              withdrawableBalance: balances.withdrawableBalance,
+              lockedBalance: balances.lockedBalance,
+              totalBalance: balances.totalBalance,
               lockedDeposits: getActiveLockedDeposits(freshState.deposits),
               serverTime: now,
               deposit,
@@ -2996,6 +3062,7 @@ export default {
           freshState.deposits = [deposit, ...normalizeDeposits(freshState.deposits, targetDepositAddress)];
           await saveUserState(cleanId, freshState, env);
           await saveDepositRecord(deposit, env);
+          const balances = calculateUserBalances(freshState);
 
           return jsonResponse({
             ok: true,
@@ -3003,8 +3070,10 @@ export default {
             autoApproved: false,
             verificationStatus: chainCheck?.error || 'VERIFICATION_PENDING',
             message: 'Deposit submitted and pending verification.',
-            balance: freshState.balance,
-            lockedBalance: freshState.lockedBalance || 0.00,
+            balance: balances.withdrawableBalance,
+            withdrawableBalance: balances.withdrawableBalance,
+            lockedBalance: balances.lockedBalance,
+            totalBalance: balances.totalBalance,
             lockedDeposits: getActiveLockedDeposits(freshState.deposits),
             serverTime: now,
             deposit,
@@ -3114,12 +3183,17 @@ export default {
         if (!state.tasks[targetKey]) state.tasks[targetKey] = { verified: false, claimed: false };
 
         if (state.tasks[targetKey].claimed || (Array.isArray(state.claimedTasks) && state.claimedTasks.includes(targetKey))) {
+          const balances = calculateUserBalances(state);
           return jsonResponse({
             success: true,
             claimed: true,
             alreadyClaimed: true,
             message: 'Task reward has already been claimed.',
-            newBalance: state.balance,
+            newBalance: balances.withdrawableBalance,
+            balance: balances.withdrawableBalance,
+            withdrawableBalance: balances.withdrawableBalance,
+            lockedBalance: balances.lockedBalance,
+            totalBalance: balances.totalBalance,
             totalEarned: state.totalEarned,
             tasks: state.tasks,
             claimedTasks: state.claimedTasks
@@ -3150,11 +3224,16 @@ export default {
         state.rewardHistory.push({ type: 'task', taskId: targetKey, amount: reward, claimedAt: Date.now() });
 
         await saveUserState(userId, state, env);
+        const balances = calculateUserBalances(state);
         return jsonResponse({
           success: true,
           claimed: true,
           reward,
-          newBalance: state.balance,
+          newBalance: balances.withdrawableBalance,
+          balance: balances.withdrawableBalance,
+          withdrawableBalance: balances.withdrawableBalance,
+          lockedBalance: balances.lockedBalance,
+          totalBalance: balances.totalBalance,
           totalEarned: state.totalEarned,
           tasks: state.tasks,
           claimedTasks: state.claimedTasks
@@ -3255,20 +3334,26 @@ export default {
             completedWithdrawalsAmount: roundUsd(completedWithdrawals.reduce((s, w) => s + (Number(w.amount) || 0), 0)),
             totalMainBalance: roundUsd(users.reduce((s, u) => s + (Number(u.balance) || 0), 0)),
             totalLockedBalance: roundUsd(users.reduce((s, u) => s + (Number(u.lockedBalance) || 0), 0)),
+            totalCombinedBalance: roundUsd(users.reduce((s, u) => s + (Number(u.balance) || 0) + (Number(u.lockedBalance) || 0), 0)),
             totalReservedBalance: roundUsd(users.reduce((s, u) => s + (Number(u.reservedBalance) || 0), 0)),
             totalMiningEarnings: roundUsd(users.reduce((s, u) => s + (Number(u.miningEarnings) || 0), 0)),
             totalReferralEarnings: roundUsd(users.reduce((s, u) => s + (Number(u.referralEarnings) || 0), 0))
           },
           recent: {
-            registrations: users.slice(0, 6).map(u => ({
-              userId: u.userId,
-              username: u.username,
-              firstName: u.firstName,
-              status: u.status,
-              balance: u.balance,
-              lockedBalance: u.lockedBalance,
-              createdAt: u.createdAt
-            })),
+            registrations: users.slice(0, 6).map(u => {
+              const b = calculateUserBalances(u);
+              return {
+                userId: u.userId,
+                username: u.username,
+                firstName: u.firstName,
+                status: u.status,
+                balance: b.withdrawableBalance,
+                withdrawableBalance: b.withdrawableBalance,
+                lockedBalance: b.lockedBalance,
+                totalBalance: b.totalBalance,
+                createdAt: u.createdAt
+              };
+            }),
             deposits: deposits.slice(0, 6),
             withdrawals: withdrawals.slice(0, 6),
             adminActions: auditLogs.slice(0, 8)
@@ -3303,24 +3388,29 @@ export default {
         const totalPages = Math.max(1, Math.ceil(total / limit));
         const safePage = Math.min(page, totalPages);
         const offset = (safePage - 1) * limit;
-        const paged = users.slice(offset, offset + limit).map(u => ({
-          userId: u.userId,
-          username: u.username,
-          firstName: u.firstName,
-          status: u.status,
-          miningDisabled: u.miningDisabled,
-          balance: u.balance,
-          lockedBalance: u.lockedBalance,
-          reservedBalance: u.reservedBalance,
-          totalEarned: u.totalEarned,
-          miningEarnings: u.miningEarnings,
-          referralEarnings: u.referralEarnings,
-          totalReferrals: u.totalReferrals,
-          wallet: u.wallet,
-          depositCount: u.deposits.length,
-          withdrawalCount: u.withdrawals.length,
-          createdAt: u.createdAt
-        }));
+        const paged = users.slice(offset, offset + limit).map(u => {
+          const b = calculateUserBalances(u);
+          return {
+            userId: u.userId,
+            username: u.username,
+            firstName: u.firstName,
+            status: u.status,
+            miningDisabled: u.miningDisabled,
+            balance: b.withdrawableBalance,
+            withdrawableBalance: b.withdrawableBalance,
+            lockedBalance: b.lockedBalance,
+            totalBalance: b.totalBalance,
+            reservedBalance: u.reservedBalance,
+            totalEarned: u.totalEarned,
+            miningEarnings: u.miningEarnings,
+            referralEarnings: u.referralEarnings,
+            totalReferrals: u.totalReferrals,
+            wallet: u.wallet,
+            depositCount: u.deposits.length,
+            withdrawalCount: u.withdrawals.length,
+            createdAt: u.createdAt
+          };
+        });
 
         return jsonResponse({ ok: true, success: true, total, page: safePage, limit, totalPages, users: paged }, 200);
       }
@@ -3605,13 +3695,16 @@ export default {
           }, env);
 
           const notificationResult = await sendDepositSuccessNotification(updatedRecord, state, env);
+          const balances = calculateUserBalances(state);
 
           return jsonResponse({
             ok: true,
             success: true,
             deposit: updatedRecord,
-            userBalance: state.balance,
-            userLockedBalance: state.lockedBalance,
+            userBalance: balances.withdrawableBalance,
+            userWithdrawableBalance: balances.withdrawableBalance,
+            userLockedBalance: balances.lockedBalance,
+            userTotalBalance: balances.totalBalance,
             notification: {
               sent: Boolean(notificationResult?.sent),
               duplicate: Boolean(notificationResult?.duplicate),
@@ -3688,7 +3781,16 @@ export default {
             reason: rejectionReason
           }, env);
 
-          return jsonResponse({ ok: true, success: true, deposit: updatedRecord, userBalance: state.balance, userLockedBalance: state.lockedBalance || 0.00 }, 200);
+          const balances = calculateUserBalances(state);
+          return jsonResponse({
+            ok: true,
+            success: true,
+            deposit: updatedRecord,
+            userBalance: balances.withdrawableBalance,
+            userWithdrawableBalance: balances.withdrawableBalance,
+            userLockedBalance: balances.lockedBalance,
+            userTotalBalance: balances.totalBalance
+          }, 200);
         } finally {
           activeAdminDepositLocks.delete(cleanDepositId);
         }
@@ -3823,11 +3925,15 @@ export default {
             notificationResult = await sendWithdrawalSuccessPhotoNotification(updatedRecord, state, env);
           }
 
+          const balances = calculateUserBalances(state);
           return jsonResponse({
             ok: true,
             success: true,
             withdrawal: updatedRecord,
-            userBalance: state.balance,
+            userBalance: balances.withdrawableBalance,
+            userWithdrawableBalance: balances.withdrawableBalance,
+            userLockedBalance: balances.lockedBalance,
+            userTotalBalance: balances.totalBalance,
             userReservedBalance: state.reservedBalance,
             notification: notificationResult
               ? {

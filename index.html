@@ -8925,8 +8925,16 @@ if (window.Telegram && window.Telegram.WebApp) {
   }
 }
 
-// Balance Mask Toggle
+// Balance Mask Toggle & Balance State (Total = Withdrawable + Locked)
 let balanceVisible = true;
+function roundClientUsd(val) {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return 0;
+  return Math.round((num + Number.EPSILON) * 100) / 100;
+}
+function computeTotalBalanceNum(withdrawableVal, lockedVal) {
+  return roundClientUsd(roundClientUsd(withdrawableVal) + Math.max(0, roundClientUsd(lockedVal)));
+}
 let currentBalanceVal = (function () {
   try {
     const raw = (window.location.search || "") + "&" + (window.location.hash.replace(/^#/, "") || "");
@@ -8942,17 +8950,35 @@ let currentBalanceVal = (function () {
   } catch (e) {}
   return "0.00";
 })();
-let currentUsdVal = currentBalanceVal;
+let currentLockedBalanceVal = (function () {
+  try {
+    const raw = (window.location.search || "") + "&" + (window.location.hash.replace(/^#/, "") || "");
+    const q = new URLSearchParams(raw);
+    const u = q.get("userId") || q.get("uid") || localStorage.getItem("zenivora_uid");
+    if (u) {
+      const clean = String(u).trim().replace(/^tg_/, "").replace(/_tg$/, "");
+      const lb = localStorage.getItem("zenivora_locked_balance_" + clean);
+      if (lb !== null && lb !== undefined && lb !== "") return lb;
+    }
+    const generic = localStorage.getItem("zenivora_locked_balance");
+    if (generic !== null && generic !== undefined && generic !== "") return generic;
+  } catch (e) {}
+  return "0.00";
+})();
+let currentTotalBalanceVal = computeTotalBalanceNum(currentBalanceVal, currentLockedBalanceVal).toFixed(2);
+let currentUsdVal = currentTotalBalanceVal;
 
 // Immediately display restored balance on screen without waiting for fetch
 (function syncInitialBalanceToDOM() {
   try {
     const balanceEl = document.getElementById("balance");
     const usdEl = document.getElementById("usdBalance");
-    if (balanceEl) balanceEl.textContent = currentBalanceVal;
+    if (balanceEl) balanceEl.textContent = currentTotalBalanceVal;
     if (usdEl) usdEl.textContent = currentUsdVal;
     const profBalEl = document.getElementById("profileWithdrawBalance");
     if (profBalEl) profBalEl.textContent = "$" + currentBalanceVal;
+    const histMainEl = document.getElementById("depositHistMainBal");
+    if (histMainEl) histMainEl.textContent = "$" + currentBalanceVal + " USDT";
   } catch (e) {}
 })();
 
@@ -8961,11 +8987,11 @@ function toggleBalanceVisibility() {
   const balanceEl = document.getElementById("balance");
   const usdEl = document.getElementById("usdBalance");
   if (balanceVisible) {
-    balanceEl.textContent = currentBalanceVal;
-    usdEl.textContent = currentUsdVal;
+    if (balanceEl) balanceEl.textContent = currentTotalBalanceVal;
+    if (usdEl) usdEl.textContent = currentUsdVal;
   } else {
-    balanceEl.textContent = "••••••";
-    usdEl.textContent = "••••••";
+    if (balanceEl) balanceEl.textContent = "••••••";
+    if (usdEl) usdEl.textContent = "••••••";
   }
   document.querySelectorAll(".locked-deposit-amt-val").forEach(el => {
     const raw = el.getAttribute("data-raw-amount") || "0.00";
@@ -9119,7 +9145,7 @@ async function fetchFreeMiningStatus() {
       if (data && (data.ok || data.success)) {
         applyFreeMiningState(data, userId);
         if (typeof data.balance === "number" && typeof updateDisplayedBalance === "function") {
-          updateDisplayedBalance(data.balance);
+          updateDisplayedBalance(data.balance, data.totalBalance);
         }
         if ((typeof data.lockedBalance === "number" || Array.isArray(data.lockedDeposits)) && typeof updateDisplayedLockedBalance === "function") {
           updateDisplayedLockedBalance(data.lockedBalance, data.lockedDeposits, data.serverTime);
@@ -9191,9 +9217,9 @@ async function claimFreeMining() {
 
     if (res.ok && (data.ok || data.success) && data.claimed) {
       if (typeof data.newBalance === "number" && typeof updateDisplayedBalance === "function") {
-        updateDisplayedBalance(data.newBalance);
+        updateDisplayedBalance(data.newBalance, data.totalBalance);
       } else if (typeof data.balance === "number" && typeof updateDisplayedBalance === "function") {
-        updateDisplayedBalance(data.balance);
+        updateDisplayedBalance(data.balance, data.totalBalance);
       }
       if ((typeof data.lockedBalance === "number" || Array.isArray(data.lockedDeposits)) && typeof updateDisplayedLockedBalance === "function") {
         updateDisplayedLockedBalance(data.lockedBalance, data.lockedDeposits, data.serverTime);
@@ -9436,7 +9462,7 @@ async function loadWithdrawalData() {
     withdrawalClientState.wallet = data.wallet || "";
     withdrawalClientState.withdrawals = Array.isArray(data.withdrawals) ? data.withdrawals : [];
 
-    updateDisplayedBalance(withdrawalClientState.balance);
+    updateDisplayedBalance(withdrawalClientState.balance, data.totalBalance);
     updateDisplayedLockedBalance(withdrawalClientState.lockedBalance, data.lockedDeposits, data.serverTime);
     if (withdrawalClientState.wallet) {
       try {
@@ -9612,13 +9638,16 @@ async function submitWithdrawalRequest() {
     if (!res.ok || !data || !data.ok) {
       if (data && typeof data.balance === "number") {
         withdrawalClientState.balance = data.balance;
-        updateDisplayedBalance(data.balance);
+        updateDisplayedBalance(data.balance, data.totalBalance);
         renderWithdrawSummaryUI();
       }
       throw new Error((data && data.message) || "Failed to submit withdrawal request.");
     }
 
     withdrawalClientState.balance = Number(data.balance) || 0;
+    if (typeof data.lockedBalance === "number") {
+      withdrawalClientState.lockedBalance = Number(data.lockedBalance) || 0;
+    }
     withdrawalClientState.reservedBalance = Number(data.reservedBalance) || 0;
     withdrawalClientState.minWithdrawal = Number(data.minWithdrawal) || minW;
     withdrawalClientState.withdrawalFee = Number(data.withdrawalFee) || fee;
@@ -9626,7 +9655,10 @@ async function submitWithdrawalRequest() {
       withdrawalClientState.withdrawals = data.withdrawals;
     }
 
-    updateDisplayedBalance(withdrawalClientState.balance);
+    updateDisplayedBalance(withdrawalClientState.balance, data.totalBalance);
+    if (typeof data.lockedBalance === "number") {
+      updateDisplayedLockedBalance(withdrawalClientState.lockedBalance, data.lockedDeposits, data.serverTime);
+    }
     if (data.wallet) {
       try {
         localStorage.setItem("zenivora_wallet", data.wallet);
@@ -10100,7 +10132,6 @@ async function fetchPublicAppConfig() {
   } catch (e) {}
 }
 
-let currentLockedBalanceVal = "0.00";
 let lockedDepositsFallbackFetchTriggered = false;
 
 function getActiveLockedDepositsClient() {
@@ -10181,12 +10212,29 @@ function renderLockedBalanceSection() {
   }
 }
 
+function renderTotalBalanceUI(explicitTotal) {
+  const computedTotal = (typeof explicitTotal === "number" && Number.isFinite(explicitTotal))
+    ? roundClientUsd(explicitTotal)
+    : computeTotalBalanceNum(currentBalanceVal, currentLockedBalanceVal);
+  const formattedTotal = computedTotal.toFixed(2);
+  currentTotalBalanceVal = formattedTotal;
+  currentUsdVal = formattedTotal;
+
+  const balanceEl = document.getElementById("balance");
+  const usdEl = document.getElementById("usdBalance");
+  if (balanceVisible) {
+    if (balanceEl) balanceEl.textContent = formattedTotal;
+    if (usdEl) usdEl.textContent = formattedTotal;
+  }
+}
+
 function updateDisplayedLockedBalance(newLocked, lockedDeposits, serverTime) {
   if (typeof serverTime === "number" && serverTime > 0 && typeof depositClientState !== "undefined") {
     depositClientState.serverOffsetMs = serverTime - Date.now();
   }
-  const num = Math.max(0, Number(newLocked) || 0);
-  currentLockedBalanceVal = num.toFixed(2);
+  const num = Math.max(0, roundClientUsd(newLocked));
+  const formattedLocked = num.toFixed(2);
+  currentLockedBalanceVal = formattedLocked;
 
   if (typeof depositClientState !== "undefined") {
     depositClientState.lockedBalance = num;
@@ -10198,21 +10246,20 @@ function updateDisplayedLockedBalance(newLocked, lockedDeposits, serverTime) {
     }
   }
 
+  try {
+    const uid = (typeof getActiveTelegramUserId === "function") ? getActiveTelegramUserId() : (localStorage.getItem("zenivora_uid") || "anonymous");
+    localStorage.setItem("zenivora_locked_balance_" + uid, formattedLocked);
+    localStorage.setItem("zenivora_locked_balance", formattedLocked);
+  } catch (e) {}
+
   renderLockedBalanceSection();
+  renderTotalBalanceUI();
 }
 
-function updateDisplayedBalance(newBalance) {
-  const num = Number(newBalance) || 0;
+function updateDisplayedBalance(newBalance, explicitTotalBalance) {
+  const num = roundClientUsd(newBalance);
   const formatted = num.toFixed(2);
   currentBalanceVal = formatted;
-  currentUsdVal = formatted;
-
-  const balanceEl = document.getElementById("balance");
-  const usdEl = document.getElementById("usdBalance");
-  if (balanceVisible) {
-    if (balanceEl) balanceEl.textContent = formatted;
-    if (usdEl) usdEl.textContent = formatted;
-  }
 
   const profBalEl = document.getElementById("profileWithdrawBalance");
   if (profBalEl) {
@@ -10223,6 +10270,8 @@ function updateDisplayedBalance(newBalance) {
   if (histMainEl) {
     histMainEl.textContent = "$" + formatted + " USDT";
   }
+
+  renderTotalBalanceUI(explicitTotalBalance);
 
   try {
     const uid = (typeof getActiveTelegramUserId === "function") ? getActiveTelegramUserId() : (localStorage.getItem("zenivora_uid") || "anonymous");
@@ -10361,6 +10410,10 @@ async function fetchTaskStatuses() {
         }
       });
     }
+    const cachedLocked = localStorage.getItem("zenivora_locked_balance_" + userId);
+    if (cachedLocked !== null && cachedLocked !== undefined && cachedLocked !== "") {
+      currentLockedBalanceVal = Math.max(0, roundClientUsd(cachedLocked)).toFixed(2);
+    }
     const cachedBal = localStorage.getItem("zenivora_balance_" + userId);
     if (cachedBal !== null && cachedBal !== undefined && cachedBal !== "") {
       updateDisplayedBalance(cachedBal);
@@ -10404,7 +10457,7 @@ async function fetchTaskStatuses() {
           } catch (e) {}
         }
         if (typeof data.balance === "number") {
-          updateDisplayedBalance(data.balance);
+          updateDisplayedBalance(data.balance, data.totalBalance);
         }
         if (typeof data.lockedBalance === "number" || Array.isArray(data.lockedDeposits)) {
           updateDisplayedLockedBalance(data.lockedBalance, data.lockedDeposits, data.serverTime);
@@ -10629,10 +10682,13 @@ async function claimTaskReward(taskId) {
 
       const credited = typeof data.reward === "number" ? data.reward : rewardNum;
       if (typeof data.newBalance === "number") {
-        updateDisplayedBalance(data.newBalance);
+        updateDisplayedBalance(data.newBalance, data.totalBalance);
       } else {
         const cur = parseFloat(currentBalanceVal) || 0;
         updateDisplayedBalance(cur + credited);
+      }
+      if (typeof data.lockedBalance === "number") {
+        updateDisplayedLockedBalance(data.lockedBalance, data.lockedDeposits, data.serverTime);
       }
 
       if (typeof data.totalEarned === "number") {
@@ -11064,7 +11120,10 @@ async function redeemCode() {
       throw new Error((data && data.message) || "Could not redeem gift code.");
     }
     if (typeof data.newBalance === "number") {
-      updateDisplayedBalance(data.newBalance);
+      updateDisplayedBalance(data.newBalance, data.totalBalance);
+    }
+    if (typeof data.lockedBalance === "number") {
+      updateDisplayedLockedBalance(data.lockedBalance, data.lockedDeposits, data.serverTime);
     }
     if (inputEl) inputEl.value = "";
     setFb("success", data.message || `✓ Gift redeemed (+$${Number(data.reward || 0).toFixed(2)} USDT).`);
@@ -11663,7 +11722,7 @@ async function loadDepositData() {
       ? data.lockedDeposits
       : depositClientState.deposits.filter(d => d && d.status === "Locked (120h)" && d.credited === true && d.unlocked !== true);
 
-    updateDisplayedBalance(depositClientState.balance);
+    updateDisplayedBalance(depositClientState.balance, data.totalBalance);
     updateDisplayedLockedBalance(depositClientState.lockedBalance, derivedLocked, data.serverTime);
     renderDepositHistoryList();
     return data;
@@ -11735,7 +11794,7 @@ async function submitDepositRequest() {
       depositClientState.deposits = data.deposits;
     }
 
-    updateDisplayedBalance(depositClientState.balance);
+    updateDisplayedBalance(depositClientState.balance, data.totalBalance);
     updateDisplayedLockedBalance(depositClientState.lockedBalance, data.lockedDeposits, data.serverTime);
     renderDepositHistoryList();
 
@@ -12312,7 +12371,8 @@ async function loadAdminDashboard() {
       { label: "Approved Deposits", val: s.approvedDepositsCount || 0, sub: fmtUsd(s.approvedDepositsAmount) },
       { label: "Pending Withdrawals", val: s.pendingWithdrawalsCount || 0, sub: fmtUsd(s.pendingWithdrawalsAmount) },
       { label: "Completed Withdrawals", val: s.completedWithdrawalsCount || 0, sub: fmtUsd(s.completedWithdrawalsAmount) },
-      { label: "Total Main Balance", val: fmtUsd(s.totalMainBalance), sub: "Unlocked user funds" },
+      { label: "Total Combined Balance", val: fmtUsd(s.totalCombinedBalance !== undefined ? s.totalCombinedBalance : ((Number(s.totalMainBalance) || 0) + (Number(s.totalLockedBalance) || 0))), sub: "Main + 120h locked" },
+      { label: "Total Main Balance", val: fmtUsd(s.totalMainBalance), sub: "Withdrawable user funds" },
       { label: "Total Locked Balance", val: fmtUsd(s.totalLockedBalance), sub: "120h locked deposits" },
       { label: "Total Mining Earnings", val: fmtUsd(s.totalMiningEarnings), sub: "All-time mining payouts" },
       { label: "Total Referral Earnings", val: fmtUsd(s.totalReferralEarnings), sub: "Multi-level rewards" }
@@ -12441,7 +12501,7 @@ async function loadAdminUsers(pageOverride) {
             </div>
           </div>
           <div class="admin-record-meta">
-            Main: <strong>${fmtUsd(u.balance)}</strong> · Locked: <strong>${fmtUsd(u.lockedBalance)}</strong> · Pending WD: <strong>${fmtUsd(u.reservedBalance)}</strong> · Referrals: <strong>${u.totalReferrals || 0}</strong> · Joined: ${escapeHtml(formatDepositDate(u.createdAt))}
+            Total: <strong>${fmtUsd(u.totalBalance !== undefined ? u.totalBalance : ((Number(u.balance) || 0) + (Number(u.lockedBalance) || 0)))}</strong> · Main: <strong>${fmtUsd(u.balance)}</strong> · Locked: <strong>${fmtUsd(u.lockedBalance)}</strong> · Pending WD: <strong>${fmtUsd(u.reservedBalance)}</strong> · Referrals: <strong>${u.totalReferrals || 0}</strong> · Joined: ${escapeHtml(formatDepositDate(u.createdAt))}
           </div>
           <div class="admin-action-row">
             <button type="button" class="admin-btn-sm admin-btn-blue" onclick="loadAdminUserDetail('${escapeHtml(u.userId)}')">Manage User &amp; Balance</button>
@@ -12518,7 +12578,8 @@ async function loadAdminUserDetail(userId) {
       </div>
 
       <div class="admin-kpi-grid">
-        <div class="admin-kpi-card"><div class="admin-kpi-label">Main Balance</div><div class="admin-kpi-val">${fmtUsd(u.balance)}</div></div>
+        <div class="admin-kpi-card"><div class="admin-kpi-label">Total Balance</div><div class="admin-kpi-val">${fmtUsd(u.totalBalance !== undefined ? u.totalBalance : ((Number(u.balance) || 0) + (Number(u.lockedBalance) || 0)))}</div></div>
+        <div class="admin-kpi-card"><div class="admin-kpi-label">Withdrawable Balance</div><div class="admin-kpi-val">${fmtUsd(u.balance)}</div></div>
         <div class="admin-kpi-card"><div class="admin-kpi-label">Locked Balance</div><div class="admin-kpi-val">${fmtUsd(u.lockedBalance)}</div></div>
         <div class="admin-kpi-card"><div class="admin-kpi-label">Reserved Payouts</div><div class="admin-kpi-val">${fmtUsd(u.reservedBalance)}</div></div>
         <div class="admin-kpi-card"><div class="admin-kpi-label">Referrals / Earnings</div><div class="admin-kpi-val">${u.totalReferrals || 0}</div><div class="admin-kpi-sub">${fmtUsd(u.referralEarnings)}</div></div>

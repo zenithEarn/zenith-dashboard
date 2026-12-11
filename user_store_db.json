@@ -120,6 +120,76 @@
       }
     }
   },
+  "999888777": {
+    "userId": "999888777",
+    "username": "bal_test_user",
+    "firstName": "BalanceTest",
+    "status": "active",
+    "miningDisabled": false,
+    "balance": 3.36,
+    "withdrawableBalance": 3.36,
+    "lockedBalance": 0,
+    "totalBalance": 3.36,
+    "reservedBalance": 0,
+    "totalEarned": 0.36,
+    "miningEarnings": 0,
+    "referralEarnings": 0,
+    "totalReferrals": 0,
+    "miningPower": 0,
+    "wallet": null,
+    "createdAt": 1796982973248,
+    "nextFreeMiningClaimAt": null,
+    "lastFreeMiningClaimAt": null,
+    "claimedTasks": [],
+    "rewardHistory": [],
+    "balanceAdjustments": [],
+    "redeemedGiftCodes": [],
+    "withdrawals": [],
+    "deposits": [
+      {
+        "id": "DEP-TEST-UNLOCKED-1",
+        "userId": "999888777",
+        "amount": 3,
+        "txid": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "depositAddress": "0x3cCe1f7643f8FbB427c2439e712FA95550178Cf1",
+        "network": "BNB Smart Chain (BEP20)",
+        "token": "USDT",
+        "status": "Completed",
+        "createdAt": 1796547334144,
+        "updatedAt": 1796982973248,
+        "approvedAt": 1796547334144,
+        "unlockAt": 1796982929144,
+        "unlockedAt": 1796982973248,
+        "credited": true,
+        "unlocked": true,
+        "confirmations": null,
+        "blockNumber": null,
+        "verifiedAmount": 3,
+        "fromAddress": null,
+        "tokenContract": "0x55d398326f99059ff775485246999027b3197955",
+        "tokenDecimals": null,
+        "verificationMethod": null,
+        "autoVerifyAttempted": false,
+        "autoVerifyError": null,
+        "autoVerifyReason": null,
+        "adminNote": null
+      }
+    ],
+    "referralData": {
+      "referredBy": null,
+      "referrals": []
+    },
+    "tasks": {
+      "task_channel": {
+        "verified": false,
+        "claimed": false
+      },
+      "task_group": {
+        "verified": false,
+        "claimed": false
+      }
+    }
+  },
   "test_user_persisted_1791019338774": {
     "userId": "test_user_persisted_1791019338774",
     "balance": 0,
@@ -342,7 +412,8 @@
   "zenivora:users:index": [
     "363361802",
     "999000111",
-    "888000222"
+    "888000222",
+    "999888777"
   ],
   "zenivora:tasks:config": [
     {
@@ -445,5 +516,140 @@
         "claimed": false
       }
     }
-  }
+  },
+  "zenivora:user:999888777": {
+    "userId": "999888777",
+    "username": "bal_test_user",
+    "firstName": "BalanceTest",
+    "status": "active",
+    "miningDisabled": false,
+    "balance": 3.36,
+    "withdrawableBalance": 3.36,
+    "lockedBalance": 0,
+    "totalBalance": 3.36,
+    "reservedBalance": 0,
+    "totalEarned": 0.36,
+    "miningEarnings": 0,
+    "referralEarnings": 0,
+    "totalReferrals": 0,
+    "miningPower": 0,
+    "wallet": null,
+    "createdAt": 1796982973248,
+    "nextFreeMiningClaimAt": null,
+    "lastFreeMiningClaimAt": null,
+    "claimedTasks": [],
+    "rewardHistory": [],
+    "balanceAdjustments": [],
+    "redeemedGiftCodes": [],
+    "withdrawals": [],
+    "deposits": [
+      {
+        "id": "DEP-TEST-UNLOCKED-1",
+        "userId": "999888777",
+        "amount": 3,
+        "txid": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "depositAddress": "0x3cCe1f7643f8FbB427c2439e712FA95550178Cf1",
+        "network": "BNB Smart Chain (BEP20)",
+        "token": "USDT",
+        "status": "Completed",
+        "createdAt": 1796547334144,
+        "updatedAt": 1796982973248,
+        "approvedAt": 1796547334144,
+        "unlockAt": 1796982929144,
+        "unlockedAt": 1796982973248,
+        "credited": true,
+        "unlocked": true,
+        "confirmations": null,
+        "blockNumber": null,
+        "verifiedAmount": 3,
+        "fromAddress": null,
+        "tokenContract": "0x55d398326f99059ff775485246999027b3197955",
+        "tokenDecimals": null,
+        "verificationMethod": null,
+        "autoVerifyAttempted": false,
+        "autoVerifyError": null,
+        "autoVerifyReason": null,
+        "adminNote": null
+      }
+    ],
+    "referralData": {
+      "referredBy": null,
+      "referrals": []
+    },
+    "tasks": {
+      "task_channel": {
+        "verified": false,
+        "claimed": false
+      },
+      "task_group": {
+        "verified": false,
+        "claimed": false
+      }
+    }
+  },
+  "zenivora:deposit:unlocked:DEP-TEST-UNLOCKED-1": {
+    "depositId": "DEP-TEST-UNLOCKED-1",
+    "userId": "999888777",
+    "amount": 3,
+    "unlockedAt": 1796982973248
+  },
+  "zenivora:deposits:index": [
+    {
+      "id": "DEP-TEST-UNLOCKED-1",
+      "userId": "999888777",
+      "amount": 3,
+      "txid": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "depositAddress": "0x3cCe1f7643f8FbB427c2439e712FA95550178Cf1",
+      "network": "BNB Smart Chain (BEP20)",
+      "token": "USDT",
+      "status": "Completed",
+      "createdAt": 1796547334144,
+      "updatedAt": 1796982973248,
+      "approvedAt": 1796547334144,
+      "unlockAt": 1796982929144,
+      "unlockedAt": 1796982973248,
+      "credited": true,
+      "unlocked": true,
+      "confirmations": null,
+      "blockNumber": null,
+      "verifiedAmount": 3,
+      "fromAddress": null,
+      "tokenContract": "0x55d398326f99059ff775485246999027b3197955",
+      "tokenDecimals": null,
+      "verificationMethod": null,
+      "autoVerifyAttempted": false,
+      "autoVerifyError": null,
+      "autoVerifyReason": null,
+      "adminNote": null
+    }
+  ],
+  "zenivora:deposit:DEP-TEST-UNLOCKED-1": {
+    "id": "DEP-TEST-UNLOCKED-1",
+    "userId": "999888777",
+    "amount": 3,
+    "txid": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "depositAddress": "0x3cCe1f7643f8FbB427c2439e712FA95550178Cf1",
+    "network": "BNB Smart Chain (BEP20)",
+    "token": "USDT",
+    "status": "Completed",
+    "createdAt": 1796547334144,
+    "updatedAt": 1796982973248,
+    "approvedAt": 1796547334144,
+    "unlockAt": 1796982929144,
+    "unlockedAt": 1796982973248,
+    "credited": true,
+    "unlocked": true,
+    "confirmations": null,
+    "blockNumber": null,
+    "verifiedAmount": 3,
+    "fromAddress": null,
+    "tokenContract": "0x55d398326f99059ff775485246999027b3197955",
+    "tokenDecimals": null,
+    "verificationMethod": null,
+    "autoVerifyAttempted": false,
+    "autoVerifyError": null,
+    "autoVerifyReason": null,
+    "adminNote": null
+  },
+  "zenivora:deposit:tx:0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "DEP-TEST-UNLOCKED-1"
 }
