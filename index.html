@@ -1053,6 +1053,80 @@ button:active {
 .tier:nth-child(4) .rate { color: #fbbf24; }
 .tier:nth-child(5) .rate { color: #fb7185; }
 
+.tier.is-active {
+  border-color: rgba(16, 185, 129, 0.88);
+  background: linear-gradient(180deg, rgba(16, 185, 129, 0.18) 0%, rgba(6, 23, 52, 0.96) 100%);
+  box-shadow: 0 0 16px rgba(16, 185, 129, 0.28), inset 0 1px 0 rgba(167, 243, 208, 0.18);
+  position: relative;
+}
+
+.tier-active-tag {
+  margin-top: 4px;
+  padding: 2px 5px;
+  border-radius: 5px;
+  font-size: 7.5px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  background: rgba(16, 185, 129, 0.22);
+  border: 1px solid rgba(52, 211, 153, 0.55);
+  color: #6ee7b7;
+  line-height: 1;
+}
+
+.deposit-active-summary {
+  margin-bottom: 10px;
+  padding: 9px 11px;
+  border-radius: 13px;
+  background: linear-gradient(155deg, rgba(9, 32, 58, 0.88) 0%, rgba(6, 20, 44, 0.94) 100%);
+  border: 1px solid rgba(52, 211, 153, 0.42);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  box-shadow: inset 0 1px 0 rgba(167, 243, 208, 0.08);
+}
+
+.deposit-active-summary-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.deposit-active-tier-label {
+  font-size: 12px;
+  font-weight: 800;
+  color: #6ee7b7;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.deposit-active-principal {
+  font-size: 11px;
+  font-weight: 700;
+  color: #e0f2fe;
+  font-variant-numeric: tabular-nums;
+}
+
+.deposit-active-breakdown {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  font-weight: 600;
+  color: #cbd5e1;
+  font-variant-numeric: tabular-nums;
+}
+
+.deposit-active-breakdown strong {
+  color: #38bdf8;
+  font-weight: 800;
+}
+
 .daily {
   color: var(--text-muted);
   font-size: 8.5px;
@@ -5745,6 +5819,40 @@ html[data-theme="day"] .tier:nth-child(3) .rate { color: #9333ea; }
 html[data-theme="day"] .tier:nth-child(4) .rate { color: #d97706; }
 html[data-theme="day"] .tier:nth-child(5) .rate { color: #e11d48; }
 
+html[data-theme="day"] .tier.is-active {
+  background: linear-gradient(180deg, #ecfdf5 0%, #d1fae5 100%);
+  border-color: rgba(16, 185, 129, 0.78);
+  box-shadow: 0 6px 16px rgba(16, 185, 129, 0.16);
+}
+
+html[data-theme="day"] .tier-active-tag {
+  background: #059669;
+  border-color: #047857;
+  color: #ffffff;
+}
+
+html[data-theme="day"] .deposit-active-summary {
+  background: linear-gradient(155deg, rgba(236, 253, 245, 0.96) 0%, rgba(224, 242, 254, 0.92) 100%);
+  border-color: rgba(16, 185, 129, 0.48);
+  box-shadow: 0 4px 12px rgba(16, 185, 129, 0.08);
+}
+
+html[data-theme="day"] .deposit-active-tier-label {
+  color: #047857;
+}
+
+html[data-theme="day"] .deposit-active-principal {
+  color: #0c1e3e;
+}
+
+html[data-theme="day"] .deposit-active-breakdown {
+  color: #334155;
+}
+
+html[data-theme="day"] .deposit-active-breakdown strong {
+  color: #0284c7;
+}
+
 html[data-theme="day"] .avatar-circle {
   border-color: #ffffff;
 }
@@ -6729,6 +6837,8 @@ html[data-theme="day"] .deposit-empty-state {
         <div class="daily">Daily</div>
       </div>
     </div>
+
+    <div class="deposit-active-summary" id="depositMiningActiveSummary" style="display:none;"></div>
 
     <div class="two-buttons">
       <button class="big-btn deposit-btn" onclick="topUp()">
@@ -9158,6 +9268,9 @@ async function fetchFreeMiningStatus() {
             if (earnedEl) earnedEl.textContent = "$" + data.totalEarned.toFixed(2);
           } catch (e) {}
         }
+        if (typeof applyDepositMiningUI === "function") {
+          applyDepositMiningUI(data, userId);
+        }
         return;
       }
     }
@@ -9236,6 +9349,9 @@ async function claimFreeMining() {
 
       const claimedReward = (typeof data.reward === "number" ? data.reward : (liveAppConfig.freeMiningReward || 0.01));
       applyFreeMiningState(data, userId);
+      if (typeof applyDepositMiningUI === "function") {
+        applyDepositMiningUI(data, userId);
+      }
       showFreeMiningMessage("success", `✓ Claimed! +$${claimedReward.toFixed(2)} USDT added to your balance.`);
     } else if (data && data.error === "COOLDOWN_ACTIVE") {
       applyFreeMiningState(data, userId);
@@ -9464,6 +9580,9 @@ async function loadWithdrawalData() {
 
     updateDisplayedBalance(withdrawalClientState.balance, data.totalBalance);
     updateDisplayedLockedBalance(withdrawalClientState.lockedBalance, data.lockedDeposits, data.serverTime);
+    if (typeof applyDepositMiningUI === "function") {
+      applyDepositMiningUI(data, userId);
+    }
     if (withdrawalClientState.wallet) {
       try {
         localStorage.setItem("zenivora_wallet", withdrawalClientState.wallet);
@@ -9658,6 +9777,9 @@ async function submitWithdrawalRequest() {
     updateDisplayedBalance(withdrawalClientState.balance, data.totalBalance);
     if (typeof data.lockedBalance === "number") {
       updateDisplayedLockedBalance(withdrawalClientState.lockedBalance, data.lockedDeposits, data.serverTime);
+    }
+    if (typeof applyDepositMiningUI === "function") {
+      applyDepositMiningUI(data, userId);
     }
     if (data.wallet) {
       try {
@@ -9966,18 +10088,25 @@ function renderHomeMiningTiersFromConfig() {
   const crownSvg = `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M5 16L3 5l5.5 5L12 4l3.5 6L21 5l-2 11H5z"></path></svg>`;
   const diamondSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 2 18 2 22 8 12 22 2 8 6 2"></polygon><line x1="2" y1="8" x2="22" y2="8"></line></svg>`;
 
+  const activeTierId = activeDepositMiningState && activeDepositMiningState.active
+    ? String(activeDepositMiningState.tierId || activeDepositMiningState.tierName || "").toLowerCase()
+    : "";
+
   grid.innerHTML = tiers.map((t, idx) => {
     const safeName = escapeHtml(t.name || "");
+    const tierIdLower = String(t.id || t.name || "").toLowerCase();
+    const isActiveTier = Boolean(activeTierId && (tierIdLower === activeTierId || String(t.name || "").toLowerCase() === activeTierId));
     const minStr = Number.isInteger(Number(t.minAmount)) ? String(t.minAmount) : Number(t.minAmount).toFixed(2);
     const rateVal = Number(t.dailyRate) || 0;
     const icon = idx === tiers.length - 1 ? diamondSvg : (idx % 2 === 1 ? crownSvg : starSvg);
     return `
-      <div class="tier" onclick="topUpTier('${safeName.replace(/'/g, "\\'")}')">
+      <div class="tier${isActiveTier ? " is-active" : ""}" data-tier-id="${escapeHtml(tierIdLower)}" onclick="topUpTier('${safeName.replace(/'/g, "\\'")}')">
         <div class="tier-badge">${icon}</div>
         <div class="tier-name">${safeName}</div>
         <div class="tier-amount">$${escapeHtml(minStr)}+</div>
         <div class="rate">${escapeHtml(String(rateVal))}%</div>
         <div class="daily">Daily</div>
+        ${isActiveTier ? `<div class="tier-active-tag">ACTIVE</div>` : ""}
       </div>
     `;
   }).join("");
@@ -10280,6 +10409,126 @@ function updateDisplayedBalance(newBalance, explicitTotalBalance) {
   } catch (e) {}
 }
 
+let activeDepositMiningState = null;
+let activeMiningSummaryState = null;
+
+function formatMiningRateUsd(value, mode = "daily") {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return "$0.00";
+  if (mode === "hourly") {
+    if (num < 0.0005) return "$0.00";
+    if (num < 0.01) return "$" + num.toFixed(4);
+    if (num < 0.1 && Math.abs(num - Math.round(num * 100) / 100) >= 0.0005) {
+      return "$" + num.toFixed(3);
+    }
+    return "$" + num.toFixed(2);
+  }
+  const rounded2 = Math.round((num + 1e-12) * 100) / 100;
+  if (Math.abs(num - rounded2) >= 0.0005) {
+    return "$" + num.toFixed(3);
+  }
+  return "$" + num.toFixed(2);
+}
+
+function renderDepositMiningSummaryUI() {
+  const summary = activeMiningSummaryState || {};
+  const dm = activeDepositMiningState || {};
+
+  const freeDaily = Number.isFinite(Number(summary.freeDailyReward))
+    ? Number(summary.freeDailyReward)
+    : (Number(liveAppConfig && liveAppConfig.freeMiningReward) || 0.01);
+  const depositDaily = Number.isFinite(Number(summary.depositDailyReward))
+    ? Number(summary.depositDailyReward)
+    : (dm.active ? Number(dm.dailyReward) || 0 : 0);
+
+  const combinedDaily = Number.isFinite(Number(summary.combinedDailyReward))
+    ? Number(summary.combinedDailyReward)
+    : (freeDaily + depositDaily);
+  const combinedHourly = Number.isFinite(Number(summary.combinedHourlyReward))
+    ? Number(summary.combinedHourlyReward)
+    : (combinedDaily / 24);
+  const combinedMonthly = Number.isFinite(Number(summary.combinedMonthlyReward))
+    ? Number(summary.combinedMonthlyReward)
+    : (combinedDaily * 30);
+
+  const hourlyEl = document.getElementById("hourlyProfit");
+  const dailyEl = document.getElementById("dailyProfit");
+  const monthlyEl = document.getElementById("monthlyProfit");
+  if (hourlyEl) hourlyEl.textContent = formatMiningRateUsd(combinedHourly, "hourly");
+  if (dailyEl) dailyEl.textContent = formatMiningRateUsd(combinedDaily, "daily");
+  if (monthlyEl) monthlyEl.textContent = formatMiningRateUsd(combinedMonthly, "monthly");
+
+  const freeRewardEl = document.getElementById("freeMiningRewardDisplay");
+  if (freeRewardEl) {
+    freeRewardEl.innerHTML = `$${freeDaily.toFixed(2)} <span>/ day</span>`;
+  }
+
+  const summaryEl = document.getElementById("depositMiningActiveSummary");
+  if (summaryEl) {
+    if (dm && dm.active && dm.tierName) {
+      const principalNum = roundClientUsd(dm.activePrincipal || summary.activeDepositPrincipal || 0);
+      const earnedNum = roundClientUsd(dm.totalEarned || 0);
+      const pausedText = dm.paused ? " · Paused" : "";
+      summaryEl.innerHTML = `
+        <div class="deposit-active-summary-top">
+          <div class="deposit-active-tier-label">⚡ ${escapeHtml(dm.tierName)} Tier Active (${escapeHtml(String(dm.dailyRate || 0))}%/day)${escapeHtml(pausedText)}</div>
+          <div class="deposit-active-principal">Active Deposit: $${principalNum.toFixed(2)} USDT</div>
+        </div>
+        <div class="deposit-active-breakdown">
+          <span><span style="white-space:nowrap;">Deposit: <strong>+${formatMiningRateUsd(depositDaily, "daily")}/day</strong></span> · <span style="white-space:nowrap;">Free: +$${freeDaily.toFixed(2)}/day</span> · <span style="white-space:nowrap;">Total: <strong>${formatMiningRateUsd(combinedDaily, "daily")}/day</strong></span></span>
+          <span style="white-space:nowrap;">Earned: <strong>$${earnedNum.toFixed(2)} USDT</strong></span>
+        </div>
+      `;
+      summaryEl.style.display = "flex";
+    } else {
+      summaryEl.style.display = "none";
+      summaryEl.innerHTML = "";
+    }
+  }
+
+  if (typeof renderHomeMiningTiersFromConfig === "function") {
+    renderHomeMiningTiersFromConfig();
+  }
+}
+
+function applyDepositMiningUI(data, userIdOverride) {
+  if (!data || typeof data !== "object") return;
+  const userId = userIdOverride || (typeof getActiveTelegramUserId === "function" ? getActiveTelegramUserId() : (localStorage.getItem("zenivora_uid") || "anonymous"));
+
+  if (data.depositMining && typeof data.depositMining === "object") {
+    activeDepositMiningState = data.depositMining;
+  }
+  if (data.miningSummary && typeof data.miningSummary === "object") {
+    activeMiningSummaryState = data.miningSummary;
+  }
+
+  const mpVal = typeof data.miningPower === "number"
+    ? data.miningPower
+    : (activeMiningSummaryState && typeof activeMiningSummaryState.miningPower === "number"
+      ? activeMiningSummaryState.miningPower
+      : null);
+
+  if (mpVal !== null && Number.isFinite(Number(mpVal))) {
+    const cleanMp = Math.max(0, Number(mpVal)).toFixed(2);
+    try {
+      localStorage.setItem("zenivora_mining_power_" + userId, cleanMp);
+      localStorage.setItem("zenivora_mining_power", cleanMp);
+      const mpEl = document.getElementById("profileMiningPower");
+      if (mpEl) mpEl.textContent = cleanMp;
+    } catch (e) {}
+  }
+
+  if (activeDepositMiningState || activeMiningSummaryState) {
+    try {
+      localStorage.setItem("zenivora_mining_summary_" + userId, JSON.stringify({
+        depositMining: activeDepositMiningState,
+        miningSummary: activeMiningSummaryState
+      }));
+    } catch (e) {}
+    renderDepositMiningSummaryUI();
+  }
+}
+
 function getActiveTelegramUserId() {
   try {
     if (window.Telegram && window.Telegram.WebApp) {
@@ -10418,6 +10667,13 @@ async function fetchTaskStatuses() {
     if (cachedBal !== null && cachedBal !== undefined && cachedBal !== "") {
       updateDisplayedBalance(cachedBal);
     }
+    const cachedMiningRaw = localStorage.getItem("zenivora_mining_summary_" + userId);
+    if (cachedMiningRaw) {
+      const parsedMining = JSON.parse(cachedMiningRaw);
+      if (parsedMining && (parsedMining.depositMining || parsedMining.miningSummary)) {
+        applyDepositMiningUI(parsedMining, userId);
+      }
+    }
   } catch (e) {}
 
   // 2. Authoritative server restore from Cloudflare KV / backend
@@ -10504,6 +10760,9 @@ async function fetchTaskStatuses() {
           } catch (e) {}
         }
         applyFreeMiningState(data, userId);
+        if (typeof applyDepositMiningUI === "function") {
+          applyDepositMiningUI(data, userId);
+        }
       } else {
         freeMiningStatusLoaded = true;
         updateTimer();
@@ -10800,7 +11059,8 @@ function populateProfileData() {
     }
     const miningEl = document.getElementById("profileMiningPower");
     if (miningEl) {
-      miningEl.textContent = localStorage.getItem("zenivora_mining_power") || "0.00";
+      const uidForMp = getActiveTelegramUserId();
+      miningEl.textContent = localStorage.getItem("zenivora_mining_power_" + uidForMp) || localStorage.getItem("zenivora_mining_power") || "0.00";
     }
 
     const activeUid = getActiveTelegramUserId();
@@ -11724,6 +11984,9 @@ async function loadDepositData() {
 
     updateDisplayedBalance(depositClientState.balance, data.totalBalance);
     updateDisplayedLockedBalance(depositClientState.lockedBalance, derivedLocked, data.serverTime);
+    if (typeof applyDepositMiningUI === "function") {
+      applyDepositMiningUI(data, userId);
+    }
     renderDepositHistoryList();
     return data;
   } finally {
@@ -11796,6 +12059,9 @@ async function submitDepositRequest() {
 
     updateDisplayedBalance(depositClientState.balance, data.totalBalance);
     updateDisplayedLockedBalance(depositClientState.lockedBalance, data.lockedDeposits, data.serverTime);
+    if (typeof applyDepositMiningUI === "function") {
+      applyDepositMiningUI(data, userId);
+    }
     renderDepositHistoryList();
 
     if (amountEl) amountEl.value = "";
@@ -12582,6 +12848,7 @@ async function loadAdminUserDetail(userId) {
         <div class="admin-kpi-card"><div class="admin-kpi-label">Withdrawable Balance</div><div class="admin-kpi-val">${fmtUsd(u.balance)}</div></div>
         <div class="admin-kpi-card"><div class="admin-kpi-label">Locked Balance</div><div class="admin-kpi-val">${fmtUsd(u.lockedBalance)}</div></div>
         <div class="admin-kpi-card"><div class="admin-kpi-label">Reserved Payouts</div><div class="admin-kpi-val">${fmtUsd(u.reservedBalance)}</div></div>
+        <div class="admin-kpi-card"><div class="admin-kpi-label">Deposit Mining</div><div class="admin-kpi-val">${u.depositMining && u.depositMining.active ? `${escapeHtml(u.depositMining.tierName)} (${u.depositMining.dailyRate}%)` : "Inactive"}</div><div class="admin-kpi-sub">${u.depositMining && u.depositMining.active ? `+$${Number(u.depositMining.dailyReward || 0).toFixed(3)}/day · Earned ${fmtUsd(u.depositMining.totalEarned || 0)}` : "Free $0.01/day"}</div></div>
         <div class="admin-kpi-card"><div class="admin-kpi-label">Referrals / Earnings</div><div class="admin-kpi-val">${u.totalReferrals || 0}</div><div class="admin-kpi-sub">${fmtUsd(u.referralEarnings)}</div></div>
       </div>
 

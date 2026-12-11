@@ -81,6 +81,164 @@
       }
     }
   },
+  "888999777": {
+    "userId": "888999777",
+    "username": null,
+    "firstName": null,
+    "status": "active",
+    "miningDisabled": false,
+    "balance": 0.26,
+    "withdrawableBalance": 0.26,
+    "lockedBalance": 3,
+    "totalBalance": 3.26,
+    "reservedBalance": 0,
+    "totalEarned": 0.26,
+    "miningEarnings": 0.01,
+    "referralEarnings": 0,
+    "totalReferrals": 0,
+    "miningPower": 30,
+    "depositMining": {
+      "active": true,
+      "tierId": "starter",
+      "tierName": "Starter",
+      "dailyRate": 2.5,
+      "activePrincipal": 3,
+      "dailyReward": 0.075,
+      "hourlyReward": 0.003125,
+      "monthlyReward": 2.25,
+      "activatedAt": 1796985301762,
+      "lastAccruedAt": 1796985428429,
+      "pendingAccrued": 0.00011,
+      "totalEarned": 0,
+      "activatedDepositIds": [
+        "DEP-STARTER-UI-1"
+      ]
+    },
+    "wallet": null,
+    "createdAt": 1796985159459,
+    "nextFreeMiningClaimAt": null,
+    "lastFreeMiningClaimAt": null,
+    "claimedTasks": [],
+    "rewardHistory": [],
+    "balanceAdjustments": [],
+    "redeemedGiftCodes": [],
+    "withdrawals": [],
+    "deposits": [
+      {
+        "id": "DEP-STARTER-UI-1",
+        "userId": "888999777",
+        "amount": 3,
+        "txid": "0x1111111111111111111111111111111111111111111111111111111111111111",
+        "depositAddress": "0x3cCe1f7643f8FbB427c2439e712FA95550178Cf1",
+        "network": "BNB Smart Chain (BEP20)",
+        "token": "USDT",
+        "status": "Locked (120h)",
+        "createdAt": 1796985219459,
+        "updatedAt": 1796985219459,
+        "approvedAt": 1796985219459,
+        "unlockAt": 1797417219459,
+        "unlockedAt": null,
+        "credited": true,
+        "unlocked": false,
+        "confirmations": null,
+        "blockNumber": null,
+        "verifiedAmount": 3,
+        "fromAddress": null,
+        "tokenContract": "0x55d398326f99059ff775485246999027b3197955",
+        "tokenDecimals": null,
+        "verificationMethod": null,
+        "autoVerifyAttempted": false,
+        "autoVerifyError": null,
+        "autoVerifyReason": null,
+        "adminNote": null
+      }
+    ],
+    "referralData": {
+      "referredBy": null,
+      "referrals": []
+    },
+    "tasks": {
+      "task_channel": {
+        "verified": false,
+        "claimed": false
+      },
+      "task_group": {
+        "verified": false,
+        "claimed": false
+      }
+    }
+  },
+  "888999778": {
+    "userId": "888999778",
+    "username": null,
+    "firstName": null,
+    "status": "active",
+    "miningDisabled": false,
+    "balance": 0.26,
+    "withdrawableBalance": 0.26,
+    "lockedBalance": 0,
+    "totalBalance": 0.26,
+    "reservedBalance": 0,
+    "totalEarned": 0.26,
+    "miningEarnings": 0.01,
+    "referralEarnings": 0,
+    "totalReferrals": 0,
+    "miningPower": 0,
+    "depositMining": null,
+    "wallet": null,
+    "createdAt": 1796985159459,
+    "nextFreeMiningClaimAt": null,
+    "lastFreeMiningClaimAt": null,
+    "claimedTasks": [],
+    "rewardHistory": [],
+    "balanceAdjustments": [],
+    "redeemedGiftCodes": [],
+    "withdrawals": [],
+    "deposits": [
+      {
+        "id": "DEP-PENDING-UI-2",
+        "userId": "888999778",
+        "amount": 15,
+        "txid": "0x2222222222222222222222222222222222222222222222222222222222222222",
+        "depositAddress": "0x3cCe1f7643f8FbB427c2439e712FA95550178Cf1",
+        "network": "BNB Smart Chain (BEP20)",
+        "token": "USDT",
+        "status": "Pending Review",
+        "createdAt": 1796985219459,
+        "updatedAt": 1796985219459,
+        "approvedAt": null,
+        "unlockAt": null,
+        "unlockedAt": null,
+        "credited": false,
+        "unlocked": false,
+        "confirmations": null,
+        "blockNumber": null,
+        "verifiedAmount": null,
+        "fromAddress": null,
+        "tokenContract": "0x55d398326f99059ff775485246999027b3197955",
+        "tokenDecimals": null,
+        "verificationMethod": null,
+        "autoVerifyAttempted": false,
+        "autoVerifyError": null,
+        "autoVerifyReason": null,
+        "adminNote": null
+      }
+    ],
+    "referralData": {
+      "referredBy": null,
+      "referrals": []
+    },
+    "tasks": {
+      "task_channel": {
+        "verified": false,
+        "claimed": false
+      },
+      "task_group": {
+        "verified": false,
+        "claimed": false
+      }
+    }
+  },
   "999000111": {
     "userId": "999000111",
     "username": null,
@@ -135,7 +293,24 @@
     "miningEarnings": 0,
     "referralEarnings": 0,
     "totalReferrals": 0,
-    "miningPower": 0,
+    "miningPower": 30,
+    "depositMining": {
+      "active": true,
+      "tierId": "starter",
+      "tierName": "Starter",
+      "dailyRate": 2.5,
+      "activePrincipal": 3,
+      "dailyReward": 0.075,
+      "hourlyReward": 0.003125,
+      "monthlyReward": 2.25,
+      "activatedAt": 1796985343369,
+      "lastAccruedAt": 1796985403370,
+      "pendingAccrued": 0.000052,
+      "totalEarned": 0,
+      "activatedDepositIds": [
+        "DEP-TEST-UNLOCKED-1"
+      ]
+    },
     "wallet": null,
     "createdAt": 1796982973248,
     "nextFreeMiningClaimAt": null,
@@ -413,7 +588,9 @@
     "363361802",
     "999000111",
     "888000222",
-    "999888777"
+    "999888777",
+    "888999777",
+    "888999778"
   ],
   "zenivora:tasks:config": [
     {
@@ -532,7 +709,24 @@
     "miningEarnings": 0,
     "referralEarnings": 0,
     "totalReferrals": 0,
-    "miningPower": 0,
+    "miningPower": 30,
+    "depositMining": {
+      "active": true,
+      "tierId": "starter",
+      "tierName": "Starter",
+      "dailyRate": 2.5,
+      "activePrincipal": 3,
+      "dailyReward": 0.075,
+      "hourlyReward": 0.003125,
+      "monthlyReward": 2.25,
+      "activatedAt": 1796985343369,
+      "lastAccruedAt": 1796985403370,
+      "pendingAccrued": 0.000052,
+      "totalEarned": 0,
+      "activatedDepositIds": [
+        "DEP-TEST-UNLOCKED-1"
+      ]
+    },
     "wallet": null,
     "createdAt": 1796982973248,
     "nextFreeMiningClaimAt": null,
@@ -651,5 +845,163 @@
     "autoVerifyReason": null,
     "adminNote": null
   },
-  "zenivora:deposit:tx:0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "DEP-TEST-UNLOCKED-1"
+  "zenivora:deposit:tx:0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "DEP-TEST-UNLOCKED-1",
+  "zenivora:user:888999777": {
+    "userId": "888999777",
+    "username": null,
+    "firstName": null,
+    "status": "active",
+    "miningDisabled": false,
+    "balance": 0.26,
+    "withdrawableBalance": 0.26,
+    "lockedBalance": 3,
+    "totalBalance": 3.26,
+    "reservedBalance": 0,
+    "totalEarned": 0.26,
+    "miningEarnings": 0.01,
+    "referralEarnings": 0,
+    "totalReferrals": 0,
+    "miningPower": 30,
+    "depositMining": {
+      "active": true,
+      "tierId": "starter",
+      "tierName": "Starter",
+      "dailyRate": 2.5,
+      "activePrincipal": 3,
+      "dailyReward": 0.075,
+      "hourlyReward": 0.003125,
+      "monthlyReward": 2.25,
+      "activatedAt": 1796985301762,
+      "lastAccruedAt": 1796985428429,
+      "pendingAccrued": 0.00011,
+      "totalEarned": 0,
+      "activatedDepositIds": [
+        "DEP-STARTER-UI-1"
+      ]
+    },
+    "wallet": null,
+    "createdAt": 1796985159459,
+    "nextFreeMiningClaimAt": null,
+    "lastFreeMiningClaimAt": null,
+    "claimedTasks": [],
+    "rewardHistory": [],
+    "balanceAdjustments": [],
+    "redeemedGiftCodes": [],
+    "withdrawals": [],
+    "deposits": [
+      {
+        "id": "DEP-STARTER-UI-1",
+        "userId": "888999777",
+        "amount": 3,
+        "txid": "0x1111111111111111111111111111111111111111111111111111111111111111",
+        "depositAddress": "0x3cCe1f7643f8FbB427c2439e712FA95550178Cf1",
+        "network": "BNB Smart Chain (BEP20)",
+        "token": "USDT",
+        "status": "Locked (120h)",
+        "createdAt": 1796985219459,
+        "updatedAt": 1796985219459,
+        "approvedAt": 1796985219459,
+        "unlockAt": 1797417219459,
+        "unlockedAt": null,
+        "credited": true,
+        "unlocked": false,
+        "confirmations": null,
+        "blockNumber": null,
+        "verifiedAmount": 3,
+        "fromAddress": null,
+        "tokenContract": "0x55d398326f99059ff775485246999027b3197955",
+        "tokenDecimals": null,
+        "verificationMethod": null,
+        "autoVerifyAttempted": false,
+        "autoVerifyError": null,
+        "autoVerifyReason": null,
+        "adminNote": null
+      }
+    ],
+    "referralData": {
+      "referredBy": null,
+      "referrals": []
+    },
+    "tasks": {
+      "task_channel": {
+        "verified": false,
+        "claimed": false
+      },
+      "task_group": {
+        "verified": false,
+        "claimed": false
+      }
+    }
+  },
+  "zenivora:user:888999778": {
+    "userId": "888999778",
+    "username": null,
+    "firstName": null,
+    "status": "active",
+    "miningDisabled": false,
+    "balance": 0.26,
+    "withdrawableBalance": 0.26,
+    "lockedBalance": 0,
+    "totalBalance": 0.26,
+    "reservedBalance": 0,
+    "totalEarned": 0.26,
+    "miningEarnings": 0.01,
+    "referralEarnings": 0,
+    "totalReferrals": 0,
+    "miningPower": 0,
+    "depositMining": null,
+    "wallet": null,
+    "createdAt": 1796985159459,
+    "nextFreeMiningClaimAt": null,
+    "lastFreeMiningClaimAt": null,
+    "claimedTasks": [],
+    "rewardHistory": [],
+    "balanceAdjustments": [],
+    "redeemedGiftCodes": [],
+    "withdrawals": [],
+    "deposits": [
+      {
+        "id": "DEP-PENDING-UI-2",
+        "userId": "888999778",
+        "amount": 15,
+        "txid": "0x2222222222222222222222222222222222222222222222222222222222222222",
+        "depositAddress": "0x3cCe1f7643f8FbB427c2439e712FA95550178Cf1",
+        "network": "BNB Smart Chain (BEP20)",
+        "token": "USDT",
+        "status": "Pending Review",
+        "createdAt": 1796985219459,
+        "updatedAt": 1796985219459,
+        "approvedAt": null,
+        "unlockAt": null,
+        "unlockedAt": null,
+        "credited": false,
+        "unlocked": false,
+        "confirmations": null,
+        "blockNumber": null,
+        "verifiedAmount": null,
+        "fromAddress": null,
+        "tokenContract": "0x55d398326f99059ff775485246999027b3197955",
+        "tokenDecimals": null,
+        "verificationMethod": null,
+        "autoVerifyAttempted": false,
+        "autoVerifyError": null,
+        "autoVerifyReason": null,
+        "adminNote": null
+      }
+    ],
+    "referralData": {
+      "referredBy": null,
+      "referrals": []
+    },
+    "tasks": {
+      "task_channel": {
+        "verified": false,
+        "claimed": false
+      },
+      "task_group": {
+        "verified": false,
+        "claimed": false
+      }
+    }
+  }
 }
