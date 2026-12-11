@@ -926,8 +926,17 @@ button:active {
 .deposit-header {
   display: flex;
   align-items: center;
-  gap: 9px;
+  justify-content: space-between;
+  gap: 8px;
   margin-bottom: 10px;
+}
+
+.deposit-header-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: 1;
 }
 
 .deposit-icon {
@@ -951,6 +960,7 @@ button:active {
 .deposit-title-wrap {
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
 .deposit-title {
@@ -964,9 +974,49 @@ button:active {
 
 .deposit-sub {
   color: var(--text-secondary);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 500;
   margin: 2px 0 0;
+  line-height: 1.25;
+}
+
+.deposit-rate-box {
+  padding: 5px 9px;
+  border-radius: 12px;
+  background: rgba(6, 28, 48, 0.9);
+  border: 1.2px solid rgba(52, 211, 153, 0.52);
+  text-align: center;
+  min-width: 88px;
+  flex-shrink: 0;
+  box-shadow: inset 0 1px 0 rgba(167, 243, 208, 0.12);
+}
+
+.deposit-rate-box small {
+  color: #6ee7b7;
+  font-size: 8px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.45px;
+  display: block;
+  white-space: nowrap;
+}
+
+.deposit-rate-val {
+  font-family: var(--font-mono);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 800;
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.deposit-rate-val span {
+  font-family: var(--font-sans);
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #93c5fd;
+  margin-left: 1px;
 }
 
 /* TIERS */
@@ -5853,6 +5903,24 @@ html[data-theme="day"] .deposit-active-breakdown strong {
   color: #0284c7;
 }
 
+html[data-theme="day"] .deposit-rate-box {
+  background: linear-gradient(180deg, #ecfdf5 0%, #ddf1ff 100%);
+  border: 1.3px solid rgba(16, 185, 129, 0.56);
+  box-shadow: 0 4px 12px rgba(16, 185, 129, 0.12);
+}
+
+html[data-theme="day"] .deposit-rate-box small {
+  color: #047857;
+}
+
+html[data-theme="day"] .deposit-rate-val {
+  color: #059669;
+}
+
+html[data-theme="day"] .deposit-rate-val span {
+  color: #334155;
+}
+
 html[data-theme="day"] .avatar-circle {
   border-color: #ffffff;
 }
@@ -6763,17 +6831,26 @@ html[data-theme="day"] .deposit-empty-state {
   <!-- DEPOSIT MINING SECTION -->
   <div class="deposit-card">
     <div class="deposit-header">
-      <div class="deposit-icon">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <polygon points="6 2 18 2 22 8 12 22 2 8 6 2"></polygon>
-          <line x1="2" y1="8" x2="22" y2="8"></line>
-        </svg>
+      <div class="deposit-header-left">
+        <div class="deposit-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="6 2 18 2 22 8 12 22 2 8 6 2"></polygon>
+            <line x1="2" y1="8" x2="22" y2="8"></line>
+          </svg>
+        </div>
+        <div class="deposit-title-wrap">
+          <h2 class="deposit-title">Deposit Mining</h2>
+          <p class="deposit-sub" id="depositMiningSub">Top up and earn higher daily rewards</p>
+        </div>
       </div>
-      <div class="deposit-title-wrap">
-        <h2 class="deposit-title">Deposit Mining</h2>
-        <p class="deposit-sub">Top up and earn higher daily rewards</p>
+
+      <div class="deposit-rate-box" id="depositMiningRateBox" style="display:none;">
+        <small id="depositMiningRateTier">STARTER · 2.5%</small>
+        <div class="deposit-rate-val" id="depositMiningRateVal">$0.075<span>/day</span></div>
       </div>
     </div>
+
+    <div class="deposit-active-summary" id="depositMiningActiveSummary" style="display:none;"></div>
 
     <div class="tiers" id="homeMiningTiersGrid">
       <div class="tier" onclick="topUpTier('Starter')">
@@ -6837,8 +6914,6 @@ html[data-theme="day"] .deposit-empty-state {
         <div class="daily">Daily</div>
       </div>
     </div>
-
-    <div class="deposit-active-summary" id="depositMiningActiveSummary" style="display:none;"></div>
 
     <div class="two-buttons">
       <button class="big-btn deposit-btn" onclick="topUp()">
@@ -10464,23 +10539,47 @@ function renderDepositMiningSummaryUI() {
   }
 
   const summaryEl = document.getElementById("depositMiningActiveSummary");
-  if (summaryEl) {
-    if (dm && dm.active && dm.tierName) {
-      const principalNum = roundClientUsd(dm.activePrincipal || summary.activeDepositPrincipal || 0);
-      const earnedNum = roundClientUsd(dm.totalEarned || 0);
-      const pausedText = dm.paused ? " · Paused" : "";
+  const rateBoxEl = document.getElementById("depositMiningRateBox");
+  const rateTierEl = document.getElementById("depositMiningRateTier");
+  const rateValEl = document.getElementById("depositMiningRateVal");
+  const subEl = document.getElementById("depositMiningSub");
+
+  if (dm && dm.active && dm.tierName) {
+    const principalNum = roundClientUsd(dm.activePrincipal || summary.activeDepositPrincipal || 0);
+    const earnedNum = roundClientUsd(dm.totalEarned || 0);
+    const pausedText = dm.paused ? " · Paused" : "";
+    const rateFormatted = formatMiningRateUsd(depositDaily, "daily");
+
+    if (rateTierEl) {
+      rateTierEl.textContent = `${String(dm.tierName).toUpperCase()} · ${String(dm.dailyRate || 0)}%`;
+    }
+    if (rateValEl) {
+      rateValEl.innerHTML = `${escapeHtml(rateFormatted)}<span>/day</span>`;
+    }
+    if (rateBoxEl) {
+      rateBoxEl.style.display = "block";
+    }
+    if (subEl) {
+      subEl.textContent = `${dm.tierName} Active · $${principalNum.toFixed(2)} USDT · ${dm.dailyRate || 0}%/day${pausedText}`;
+    }
+
+    if (summaryEl) {
       summaryEl.innerHTML = `
         <div class="deposit-active-summary-top">
           <div class="deposit-active-tier-label">⚡ ${escapeHtml(dm.tierName)} Tier Active (${escapeHtml(String(dm.dailyRate || 0))}%/day)${escapeHtml(pausedText)}</div>
           <div class="deposit-active-principal">Active Deposit: $${principalNum.toFixed(2)} USDT</div>
         </div>
         <div class="deposit-active-breakdown">
-          <span><span style="white-space:nowrap;">Deposit: <strong>+${formatMiningRateUsd(depositDaily, "daily")}/day</strong></span> · <span style="white-space:nowrap;">Free: +$${freeDaily.toFixed(2)}/day</span> · <span style="white-space:nowrap;">Total: <strong>${formatMiningRateUsd(combinedDaily, "daily")}/day</strong></span></span>
+          <span><span style="white-space:nowrap;">Deposit: <strong>+${rateFormatted}/day</strong></span> · <span style="white-space:nowrap;">Free: +$${freeDaily.toFixed(2)}/day</span> · <span style="white-space:nowrap;">Total: <strong>${formatMiningRateUsd(combinedDaily, "daily")}/day</strong></span></span>
           <span style="white-space:nowrap;">Earned: <strong>$${earnedNum.toFixed(2)} USDT</strong></span>
         </div>
       `;
       summaryEl.style.display = "flex";
-    } else {
+    }
+  } else {
+    if (rateBoxEl) rateBoxEl.style.display = "none";
+    if (subEl) subEl.textContent = "Top up and earn higher daily rewards";
+    if (summaryEl) {
       summaryEl.style.display = "none";
       summaryEl.innerHTML = "";
     }
