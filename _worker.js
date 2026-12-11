@@ -257,6 +257,8 @@ function calculateDepositMiningSnapshot(state, config = {}, now = Date.now()) {
     ? [...new Set(existingDm.activatedDepositIds.map(String))]
     : uniqueDeposits.map(d => String(d.id || '')).filter(Boolean);
 
+  const depositClaimable = roundUsd(Math.floor((livePending + 1e-9) * 100) / 100);
+
   return {
     depositMining: {
       active,
@@ -274,6 +276,7 @@ function calculateDepositMiningSnapshot(state, config = {}, now = Date.now()) {
         : (active ? (uniqueDeposits[0]?.approvedAt || uniqueDeposits[0]?.createdAt || now) : null),
       lastAccruedAt: typeof existingDm.lastAccruedAt === 'number' ? existingDm.lastAccruedAt : null,
       pendingAccrued: livePending,
+      claimableReward: active && !miningPaused ? depositClaimable : 0,
       totalEarned: baseCredited,
       earnedUsd: roundMiningRate(baseCredited + livePending),
       activatedDepositIds
@@ -291,6 +294,7 @@ function calculateDepositMiningSnapshot(state, config = {}, now = Date.now()) {
       depositDailyReward,
       depositHourlyReward,
       depositMonthlyReward,
+      depositClaimableReward: active && !miningPaused ? depositClaimable : 0,
       combinedDailyReward,
       combinedHourlyReward,
       combinedMonthlyReward,
@@ -372,15 +376,21 @@ function syncDepositMiningState(state, config = {}, now = Date.now(), options = 
     if (typeof dm.lastAccruedAt !== 'number' || dm.lastAccruedAt <= 0) {
       dm.lastAccruedAt = typeof options.initialAccrualAnchor === 'number' ? options.initialAccrualAnchor : now;
       accruedUpdated = true;
-    } else if (now > dm.lastAccruedAt) {
-      const elapsedMs = now - dm.lastAccruedAt;
+    } else if (now > dm.lastAccruedAt || (!options.accrueOnly && (dm.pendingAccrued || 0) >= 0.01)) {
+      const elapsedMs = Math.max(0, now - dm.lastAccruedAt);
       if (!miningPaused && dailyReward > 0) {
         const newlyAccrued = roundMiningRate((elapsedMs / MS_PER_DAY) * dailyReward);
         const totalPending = roundMiningRate((dm.pendingAccrued || 0) + newlyAccrued);
         const wholeCents = Math.floor((totalPending + 1e-9) * 100) / 100;
         const cleanSettled = roundUsd(wholeCents);
 
-        if (cleanSettled >= 0.01) {
+        if (options.accrueOnly) {
+          if (elapsedMs >= DEPOSIT_MINING_PERSIST_INTERVAL_MS || options.forceCommitAccrual) {
+            dm.pendingAccrued = totalPending;
+            dm.lastAccruedAt = now;
+            accruedUpdated = true;
+          }
+        } else if (cleanSettled >= 0.01) {
           settledAmount = cleanSettled;
           state.balance = roundUsd((state.balance || 0) + cleanSettled);
           state.totalEarned = roundUsd((state.totalEarned || 0) + cleanSettled);
@@ -2665,7 +2675,7 @@ export default {
         await unlockMatureDepositsForUser(state, env, now);
 
         const appConfig = await buildPublicAppConfigPayload(env);
-        const miningSync = await syncDepositMiningForUser(state, env, appConfig, now);
+        const miningSync = await syncDepositMiningForUser(state, env, appConfig, now, { accrueOnly: true });
         const freeMining = getFreeMiningTiming(state, now);
         const balances = calculateUserBalances(state);
         return jsonResponse({
@@ -2716,7 +2726,7 @@ export default {
         const now = Date.now();
         await unlockMatureDepositsForUser(state, env, now);
         const cfg = await getAppConfig(env);
-        const miningSync = await syncDepositMiningForUser(state, env, cfg, now);
+        const miningSync = await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true });
         const freeMining = getFreeMiningTiming(state, now);
         const balances = calculateUserBalances(state);
         return jsonResponse({
@@ -2750,7 +2760,7 @@ export default {
         const now = Date.now();
         await unlockMatureDepositsForUser(state, env, now);
         const cfg = await getAppConfig(env);
-        const miningSync = await syncDepositMiningForUser(state, env, cfg, now);
+        const miningSync = await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true });
         const balances = calculateUserBalances(state);
         return jsonResponse({
           ok: true,
@@ -2799,8 +2809,8 @@ export default {
         }, 200);
       }
 
-      // 2a-2. POST /api/mining/free/claim
-      if (pathname === '/api/mining/free/claim' && request.method === 'POST') {
+      // 2a-2. POST /api/mining/claim & POST /api/mining/free/claim (unified backend claim logic)
+      if ((pathname === '/api/mining/claim' || pathname === '/api/mining/free/claim') && request.method === 'POST') {
         const cfg = await getAppConfig(env);
         if (cfg.maintenanceMode) {
           return jsonResponse({
@@ -2821,7 +2831,7 @@ export default {
             ok: false,
             claimed: false,
             error: 'INVALID_USER_ID',
-            message: 'Valid Telegram user ID is required to claim free mining.'
+            message: 'Valid Telegram user ID is required to claim mining rewards.'
           }, 400);
         }
 
@@ -2859,21 +2869,62 @@ export default {
 
           const now = Date.now();
           await unlockMatureDepositsForUser(state, env, now);
-          await syncDepositMiningForUser(state, env, cfg, now, { skipSave: true });
+
+          // 1. Settle genuinely accrued whole-cent Deposit Mining rewards (never claims future/unaccrued rewards)
+          const miningSync = await syncDepositMiningForUser(state, env, cfg, now, { forceCommitAccrual: true, skipSave: true });
+          const depositClaimed = roundUsd(miningSync.settledAmount || 0);
+
+          // 2. Check Free Mining 24h cooldown and claim if eligible
           const timingCheck = getFreeMiningTiming(state, now);
-          if (timingCheck.nextFreeMiningClaimAt && now < timingCheck.nextFreeMiningClaimAt) {
+          const freeEligible = !timingCheck.nextFreeMiningClaimAt || now >= timingCheck.nextFreeMiningClaimAt;
+          let freeClaimed = 0;
+          if (freeEligible) {
+            freeClaimed = roundUsd(cfg.freeMiningReward);
+            if (freeClaimed > 0) {
+              state.lastFreeMiningClaimAt = now;
+              state.nextFreeMiningClaimAt = now + FREE_MINING_COOLDOWN_MS;
+              state.balance = roundUsd(state.balance + freeClaimed);
+              state.totalEarned = roundUsd((state.totalEarned || 0) + freeClaimed);
+              state.miningEarnings = roundUsd((state.miningEarnings || 0) + freeClaimed);
+              if (!Array.isArray(state.rewardHistory)) state.rewardHistory = [];
+              state.rewardHistory.push({
+                type: 'free_mining',
+                taskId: 'free_mining',
+                amount: freeClaimed,
+                claimedAt: now,
+                nextClaimAt: state.nextFreeMiningClaimAt
+              });
+            }
+          }
+
+          const totalClaimed = roundUsd(freeClaimed + depositClaimed);
+
+          if (totalClaimed <= 0) {
+            if (miningSync.shouldPersist) {
+              await saveUserState(cleanId, state, env);
+            }
             const balances = calculateUserBalances(state);
             const snap = calculateDepositMiningSnapshot(state, cfg, now);
+            const pendingAccrued = Number(snap.depositMining?.pendingAccrued || 0);
+            const remS = Math.max(0, Math.floor(Number(timingCheck.remainingSeconds) || 0));
+            const cdStr = `${String(Math.floor(remS / 3600)).padStart(2, '0')}:${String(Math.floor((remS % 3600) / 60)).padStart(2, '0')}:${String(remS % 60).padStart(2, '0')}`;
+            const cooldownMsg = snap.depositMining?.active
+              ? `No claimable rewards yet. Free Mining resets in ${cdStr}; Deposit Mining accrued $${pendingAccrued.toFixed(4)} ($0.0100 minimum to claim).`
+              : 'Your free mining reward is still on cooldown.';
             return jsonResponse({
               success: false,
               ok: false,
               claimed: false,
               error: 'COOLDOWN_ACTIVE',
-              message: 'Your free mining reward is still on cooldown.',
+              message: cooldownMsg,
+              freeClaimed: 0,
+              depositClaimed: 0,
+              depositPendingAccrued: pendingAccrued,
               balance: balances.withdrawableBalance,
               withdrawableBalance: balances.withdrawableBalance,
               lockedBalance: balances.lockedBalance,
               totalBalance: balances.totalBalance,
+              lockedDeposits: getActiveLockedDeposits(state.deposits),
               totalEarned: state.totalEarned,
               miningEarnings: state.miningEarnings || 0.00,
               miningPower: state.miningPower || 0.00,
@@ -2883,21 +2934,6 @@ export default {
             }, 429);
           }
 
-          const reward = roundUsd(cfg.freeMiningReward);
-          state.lastFreeMiningClaimAt = now;
-          state.nextFreeMiningClaimAt = now + FREE_MINING_COOLDOWN_MS;
-          state.balance = roundUsd(state.balance + reward);
-          state.totalEarned = roundUsd((state.totalEarned || 0) + reward);
-          state.miningEarnings = roundUsd((state.miningEarnings || 0) + reward);
-          if (!Array.isArray(state.rewardHistory)) state.rewardHistory = [];
-          state.rewardHistory.push({
-            type: 'free_mining',
-            taskId: 'free_mining',
-            amount: reward,
-            claimedAt: now,
-            nextClaimAt: state.nextFreeMiningClaimAt
-          });
-
           await saveUserState(cleanId, state, env);
           const timing = getFreeMiningTiming(state, now);
           const balances = calculateUserBalances(state);
@@ -2906,7 +2942,9 @@ export default {
             success: true,
             ok: true,
             claimed: true,
-            reward,
+            reward: totalClaimed,
+            freeClaimed,
+            depositClaimed,
             newBalance: balances.withdrawableBalance,
             balance: balances.withdrawableBalance,
             withdrawableBalance: balances.withdrawableBalance,
@@ -3071,7 +3109,7 @@ export default {
         const now = Date.now();
         await unlockMatureDepositsForUser(state, env, now);
         const cfg = await getAppConfig(env);
-        const miningSync = await syncDepositMiningForUser(state, env, cfg, now);
+        const miningSync = await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true });
         const balances = calculateUserBalances(state);
         return jsonResponse({
           ok: true,
@@ -3123,7 +3161,7 @@ export default {
           await syncUserProfileFromRequest(request, state, env, body.initData);
           const nowPre = Date.now();
           await unlockMatureDepositsForUser(state, env, nowPre);
-          await syncDepositMiningForUser(state, env, cfg, nowPre);
+          await syncDepositMiningForUser(state, env, cfg, nowPre, { accrueOnly: true });
           const minWithdrawal = cfg.minWithdrawal;
           const withdrawalFee = cfg.withdrawalFee;
           const cleanRequestId = requestId ? String(requestId).trim().slice(0, 80) : null;
@@ -3248,7 +3286,7 @@ export default {
         const state = await getUserState(cleanId, env);
         const now = Date.now();
         await unlockMatureDepositsForUser(state, env, now);
-        const miningSync = await syncDepositMiningForUser(state, env, cfg, now);
+        const miningSync = await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true });
         const balances = calculateUserBalances(state);
         return jsonResponse({
           ok: true,
@@ -3480,7 +3518,7 @@ export default {
           };
 
           freshState.deposits = [deposit, ...normalizeDeposits(freshState.deposits, targetDepositAddress)];
-          const pendingSnap = await syncDepositMiningForUser(freshState, env, cfg, now, { skipSave: true });
+          const pendingSnap = await syncDepositMiningForUser(freshState, env, cfg, now, { accrueOnly: true, skipSave: true });
           await saveUserState(cleanId, freshState, env);
           await saveDepositRecord(deposit, env);
           const balances = calculateUserBalances(freshState);
@@ -3859,7 +3897,7 @@ export default {
         const state = await getUserState(cleanId, env);
         const now = Date.now();
         await unlockMatureDepositsForUser(state, env, now);
-        const miningSync = await syncDepositMiningForUser(state, env, cfg, now);
+        const miningSync = await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true });
         return jsonResponse({
           ok: true,
           success: true,
