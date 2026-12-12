@@ -532,7 +532,9 @@ function normalizeDeposits(list, depositAddressFallback = SHARED_DEPOSIT_ADDRESS
       autoVerifyAttempted: Boolean(item.autoVerifyAttempted),
       autoVerifyError: item.autoVerifyError ? String(item.autoVerifyError) : null,
       autoVerifyReason: item.autoVerifyReason ? String(item.autoVerifyReason) : null,
-      adminNote: item.adminNote ? String(item.adminNote) : null
+      adminNote: item.adminNote ? String(item.adminNote) : null,
+      miningActivated: Boolean(item.miningActivated),
+      miningActivatedAt: item.miningActivatedAt ? Number(item.miningActivatedAt) : null
     }))
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 }

@@ -87,13 +87,13 @@
     "firstName": null,
     "status": "active",
     "miningDisabled": false,
-    "balance": 0.35,
-    "withdrawableBalance": 0.35,
+    "balance": 0.42,
+    "withdrawableBalance": 0.42,
     "lockedBalance": 3,
-    "totalBalance": 3.35,
+    "totalBalance": 3.42,
     "reservedBalance": 0,
-    "totalEarned": 0.35,
-    "miningEarnings": 0.09,
+    "totalEarned": 0.42,
+    "miningEarnings": 0.24,
     "referralEarnings": 0,
     "totalReferrals": 0,
     "miningPower": 30,
@@ -107,17 +107,17 @@
       "hourlyReward": 0.003125,
       "monthlyReward": 2.25,
       "activatedAt": 1796985301762,
-      "lastAccruedAt": 1796987340596,
-      "pendingAccrued": 0.005071,
-      "totalEarned": 0.07,
+      "lastAccruedAt": 1797072595271,
+      "pendingAccrued": 0.00832,
+      "totalEarned": 0.14,
       "activatedDepositIds": [
         "DEP-STARTER-UI-1"
       ]
     },
     "wallet": null,
     "createdAt": 1796985159459,
-    "nextFreeMiningClaimAt": 1797073735880,
-    "lastFreeMiningClaimAt": 1796987335880,
+    "nextFreeMiningClaimAt": 1797074582076,
+    "lastFreeMiningClaimAt": 1796988182076,
     "claimedTasks": [],
     "rewardHistory": [
       {
@@ -138,6 +138,37 @@
         "amount": 0.01,
         "claimedAt": 1796987335880,
         "nextClaimAt": 1797073735880
+      },
+      {
+        "type": "deposit_mining",
+        "taskId": "deposit_mining",
+        "tierId": "starter",
+        "tierName": "Starter",
+        "principal": 3,
+        "dailyRate": 2.5,
+        "amount": 0.07,
+        "claimedAt": 1796988182076,
+        "periodStart": 1796988167879,
+        "periodEnd": 1796988182076
+      },
+      {
+        "type": "free_mining",
+        "taskId": "free_mining",
+        "amount": 0.01,
+        "claimedAt": 1796988182076,
+        "nextClaimAt": 1797074582076
+      },
+      {
+        "type": "deposit_mining",
+        "taskId": "deposit_mining",
+        "tierId": "starter",
+        "tierName": "Starter",
+        "principal": 3,
+        "dailyRate": 2.5,
+        "amount": 0.07,
+        "claimedAt": 1797072595271,
+        "periodStart": 1797072567459,
+        "periodEnd": 1797072595271
       }
     ],
     "balanceAdjustments": [],
@@ -156,7 +187,7 @@
         "createdAt": 1796985219459,
         "updatedAt": 1796985219459,
         "approvedAt": 1796985219459,
-        "unlockAt": 1797365258302,
+        "unlockAt": 1797366130624,
         "unlockedAt": null,
         "credited": true,
         "unlocked": false,
@@ -170,7 +201,9 @@
         "autoVerifyAttempted": false,
         "autoVerifyError": null,
         "autoVerifyReason": null,
-        "adminNote": null
+        "adminNote": null,
+        "miningActivated": true,
+        "miningActivatedAt": 1797072567459
       }
     ],
     "referralData": {
@@ -324,8 +357,8 @@
       "hourlyReward": 0.003125,
       "monthlyReward": 2.25,
       "activatedAt": 1796985343369,
-      "lastAccruedAt": 1796987332155,
-      "pendingAccrued": 0.001726,
+      "lastAccruedAt": 1797072544063,
+      "pendingAccrued": 0.075695,
       "totalEarned": 0,
       "activatedDepositIds": [
         "DEP-TEST-UNLOCKED-1"
@@ -740,8 +773,8 @@
       "hourlyReward": 0.003125,
       "monthlyReward": 2.25,
       "activatedAt": 1796985343369,
-      "lastAccruedAt": 1796987332155,
-      "pendingAccrued": 0.001726,
+      "lastAccruedAt": 1797072544063,
+      "pendingAccrued": 0.075695,
       "totalEarned": 0,
       "activatedDepositIds": [
         "DEP-TEST-UNLOCKED-1"
@@ -872,13 +905,13 @@
     "firstName": null,
     "status": "active",
     "miningDisabled": false,
-    "balance": 0.35,
-    "withdrawableBalance": 0.35,
+    "balance": 0.42,
+    "withdrawableBalance": 0.42,
     "lockedBalance": 3,
-    "totalBalance": 3.35,
+    "totalBalance": 3.42,
     "reservedBalance": 0,
-    "totalEarned": 0.35,
-    "miningEarnings": 0.09,
+    "totalEarned": 0.42,
+    "miningEarnings": 0.24,
     "referralEarnings": 0,
     "totalReferrals": 0,
     "miningPower": 30,
@@ -892,17 +925,17 @@
       "hourlyReward": 0.003125,
       "monthlyReward": 2.25,
       "activatedAt": 1796985301762,
-      "lastAccruedAt": 1796987340596,
-      "pendingAccrued": 0.005071,
-      "totalEarned": 0.07,
+      "lastAccruedAt": 1797072595271,
+      "pendingAccrued": 0.00832,
+      "totalEarned": 0.14,
       "activatedDepositIds": [
         "DEP-STARTER-UI-1"
       ]
     },
     "wallet": null,
     "createdAt": 1796985159459,
-    "nextFreeMiningClaimAt": 1797073735880,
-    "lastFreeMiningClaimAt": 1796987335880,
+    "nextFreeMiningClaimAt": 1797074582076,
+    "lastFreeMiningClaimAt": 1796988182076,
     "claimedTasks": [],
     "rewardHistory": [
       {
@@ -923,6 +956,37 @@
         "amount": 0.01,
         "claimedAt": 1796987335880,
         "nextClaimAt": 1797073735880
+      },
+      {
+        "type": "deposit_mining",
+        "taskId": "deposit_mining",
+        "tierId": "starter",
+        "tierName": "Starter",
+        "principal": 3,
+        "dailyRate": 2.5,
+        "amount": 0.07,
+        "claimedAt": 1796988182076,
+        "periodStart": 1796988167879,
+        "periodEnd": 1796988182076
+      },
+      {
+        "type": "free_mining",
+        "taskId": "free_mining",
+        "amount": 0.01,
+        "claimedAt": 1796988182076,
+        "nextClaimAt": 1797074582076
+      },
+      {
+        "type": "deposit_mining",
+        "taskId": "deposit_mining",
+        "tierId": "starter",
+        "tierName": "Starter",
+        "principal": 3,
+        "dailyRate": 2.5,
+        "amount": 0.07,
+        "claimedAt": 1797072595271,
+        "periodStart": 1797072567459,
+        "periodEnd": 1797072595271
       }
     ],
     "balanceAdjustments": [],
@@ -941,7 +1005,7 @@
         "createdAt": 1796985219459,
         "updatedAt": 1796985219459,
         "approvedAt": 1796985219459,
-        "unlockAt": 1797365258302,
+        "unlockAt": 1797366130624,
         "unlockedAt": null,
         "credited": true,
         "unlocked": false,
@@ -955,7 +1019,9 @@
         "autoVerifyAttempted": false,
         "autoVerifyError": null,
         "autoVerifyReason": null,
-        "adminNote": null
+        "adminNote": null,
+        "miningActivated": true,
+        "miningActivatedAt": 1797072567459
       }
     ],
     "referralData": {
@@ -1041,6 +1107,51 @@
       "task_group": {
         "verified": false,
         "claimed": false
+      }
+    }
+  },
+  "users": {
+    "888999777": {
+      "userId": "888999777",
+      "username": "starter_test",
+      "firstName": "StarterTest",
+      "balance": 0.27,
+      "lockedBalance": 3,
+      "totalEarned": 0.27,
+      "miningEarnings": 0,
+      "lastFreeMiningClaimAt": null,
+      "deposits": [
+        {
+          "id": "DEP-STARTER-UI",
+          "userId": "888999777",
+          "txid": "0x9999999999999999999999999999999999999999999999999999999999999999",
+          "amount": 3,
+          "verifiedAmount": 3,
+          "status": "Locked (120h)",
+          "credited": true,
+          "unlocked": false,
+          "approvedAt": 1796986132468,
+          "unlockAt": 1797418132468,
+          "miningActivated": true,
+          "miningActivatedAt": 1796986132468
+        }
+      ],
+      "depositMining": {
+        "active": true,
+        "tierId": "starter",
+        "tierName": "Starter",
+        "dailyRate": 2.5,
+        "activePrincipal": 3,
+        "dailyReward": 0.075,
+        "hourlyReward": 0.003125,
+        "monthlyReward": 2.25,
+        "activatedAt": 1796986132468,
+        "lastAccruedAt": 1797072532468,
+        "pendingAccrued": 0.075,
+        "totalEarned": 0,
+        "activatedDepositIds": [
+          "DEP-STARTER-UI"
+        ]
       }
     }
   }

@@ -809,113 +809,6 @@ button:active {
   font-weight: 600;
 }
 
-.reward-claim-trigger {
-  margin-top: 7px;
-  width: 100%;
-  padding: 7px 9px 6px;
-  border-radius: 11px;
-  border: 1.25px solid rgba(56, 189, 248, 0.52);
-  background: linear-gradient(135deg, rgba(14, 165, 233, 0.2) 0%, rgba(2, 132, 199, 0.09) 100%);
-  box-shadow: 0 4px 12px rgba(2, 132, 199, 0.16), inset 0 1px 0 rgba(186, 230, 253, 0.14);
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  text-align: left;
-  cursor: pointer;
-  font-family: inherit;
-  transition: transform 0.14s ease, border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
-}
-
-.reward-claim-trigger:hover:not(:disabled) {
-  border-color: rgba(34, 211, 238, 0.85);
-  box-shadow: 0 6px 16px rgba(34, 211, 238, 0.26), inset 0 1px 0 rgba(224, 242, 254, 0.22);
-  transform: translateY(-1px);
-}
-
-.reward-claim-trigger:active:not(:disabled) {
-  transform: scale(0.985);
-}
-
-.reward-claim-trigger:disabled {
-  opacity: 0.72;
-  cursor: wait;
-}
-
-.reward-claim-trigger.is-claimable {
-  border-color: rgba(16, 185, 129, 0.75);
-  background: linear-gradient(135deg, rgba(16, 185, 129, 0.2) 0%, rgba(14, 165, 233, 0.14) 100%);
-  box-shadow: 0 5px 15px rgba(16, 185, 129, 0.24), inset 0 1px 0 rgba(167, 243, 208, 0.2);
-}
-
-.reward-claim-label {
-  font-size: 9px;
-  font-weight: 800;
-  letter-spacing: 0.45px;
-  text-transform: uppercase;
-  color: #7dd3fc;
-  line-height: 1.1;
-}
-
-.reward-claim-trigger.is-claimable .reward-claim-label {
-  color: #6ee7b7;
-}
-
-.reward-claim-value-row {
-  width: 100%;
-  display: flex;
-  align-items: baseline;
-  gap: 3px;
-  line-height: 1.05;
-  font-variant-numeric: tabular-nums;
-}
-
-.reward-claim-amount {
-  color: #22d3ee;
-  font-size: 17px;
-  font-weight: 900;
-  letter-spacing: -0.3px;
-}
-
-.reward-claim-unit {
-  font-size: 11px;
-  color: var(--text-secondary);
-  font-weight: 700;
-}
-
-.reward-claim-cta {
-  margin-left: auto;
-  font-size: 9.5px;
-  font-weight: 800;
-  padding: 2.5px 7px;
-  border-radius: 7px;
-  background: rgba(34, 211, 238, 0.22);
-  border: 1px solid rgba(56, 189, 248, 0.52);
-  color: #e0f2fe;
-  letter-spacing: 0.2px;
-  white-space: nowrap;
-}
-
-.reward-claim-trigger.is-claimable .reward-claim-cta {
-  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
-  border-color: rgba(110, 231, 183, 0.72);
-  color: #ffffff;
-}
-
-.reward-claim-trigger.is-cooldown .reward-claim-cta {
-  background: rgba(148, 163, 184, 0.16);
-  border-color: rgba(148, 163, 184, 0.32);
-  color: #cbd5e1;
-}
-
-.reward-claim-meta {
-  font-size: 9.5px;
-  font-weight: 600;
-  color: #bae6fd;
-  line-height: 1.25;
-  opacity: 0.92;
-}
-
 .free-note {
   display: flex;
   align-items: center;
@@ -962,12 +855,14 @@ button:active {
 
 .free-buttons {
   display: flex;
+  align-items: stretch;
   gap: 8px;
   margin-top: 10px;
 }
 
 .free-claim-btn {
   flex: 1;
+  min-height: 44px;
   padding: 10px 12px;
   border-radius: 12px;
   background: linear-gradient(90deg, #0ea5e9 0%, #0284c7 100%);
@@ -989,6 +884,7 @@ button:active {
 
 .free-withdraw-btn {
   flex: 1;
+  min-height: 44px;
   padding: 10px 12px;
   border-radius: 12px;
   background: rgba(8, 22, 52, 0.9);
@@ -5905,50 +5801,6 @@ html[data-theme="day"] .admin-auto-msg {
   color: #0062e6;
 }
 
-html[data-theme="day"] .reward-claim-trigger {
-  background: linear-gradient(135deg, rgba(224, 242, 254, 0.96) 0%, rgba(240, 249, 255, 0.98) 100%);
-  border-color: rgba(2, 132, 199, 0.45);
-  box-shadow: 0 4px 12px rgba(2, 132, 199, 0.13), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-}
-
-html[data-theme="day"] .reward-claim-trigger.is-claimable {
-  background: linear-gradient(135deg, rgba(236, 253, 245, 0.98) 0%, rgba(224, 242, 254, 0.96) 100%);
-  border-color: rgba(5, 150, 105, 0.62);
-  box-shadow: 0 4px 14px rgba(5, 150, 105, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.92);
-}
-
-html[data-theme="day"] .reward-claim-label {
-  color: #0369a1;
-}
-
-html[data-theme="day"] .reward-claim-trigger.is-claimable .reward-claim-label {
-  color: #047857;
-}
-
-html[data-theme="day"] .reward-claim-amount {
-  color: #0062e6;
-}
-
-html[data-theme="day"] .reward-claim-unit {
-  color: #475569;
-}
-
-html[data-theme="day"] .reward-claim-cta {
-  background: linear-gradient(135deg, #2ca3ff 0%, #0062e6 100%);
-  border-color: rgba(147, 213, 255, 0.72);
-  color: #ffffff;
-}
-
-html[data-theme="day"] .reward-claim-trigger.is-cooldown .reward-claim-cta {
-  background: #e2e8f0;
-  border-color: #cbd5e1;
-  color: #475569;
-}
-
-html[data-theme="day"] .reward-claim-meta {
-  color: #334155;
-}
-
 html[data-theme="day"] .claim-box {
   background: linear-gradient(180deg, #eff8ff 0%, #ddf1ff 100%);
   border: 1.3px solid rgba(56, 189, 248, 0.62);
@@ -6859,60 +6711,7 @@ html[data-theme="day"] .deposit-empty-state {
   <!-- STANDALONE LOCKED VAULT BALANCE CARD (HIDDEN WHEN ZERO ACTIVE LOCKED DEPOSITS) -->
   <div class="locked-balance-section" id="lockedBalanceSection" style="display:none;"></div>
 
-  <!-- HOME QUICK SHORTCUTS (TASK, REFERRAL, MINE, GIFT, PROFILE) -->
-  <div class="home-quick-nav" aria-label="Quick Navigation">
-    <button type="button" class="home-quick-btn" onclick="handleNavClick('task')">
-      <span class="home-quick-icon hq-task">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="3" y="3" width="18" height="18" rx="5"></rect>
-          <path d="M8.5 12l2.5 2.5 4.5-5"></path>
-        </svg>
-      </span>
-      <span>Task</span>
-    </button>
-    <button type="button" class="home-quick-btn" onclick="handleNavClick('friends')">
-      <span class="home-quick-icon hq-ref">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M16 21v-2a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 19v2"></path>
-          <circle cx="10" cy="7.5" r="3.5"></circle>
-          <path d="M17.5 11a2.8 2.8 0 0 1 0 5.5"></path>
-          <path d="M21 21v-1.5a3 3 0 0 0-2.2-2.9"></path>
-        </svg>
-      </span>
-      <span>Referral</span>
-    </button>
-    <button type="button" class="home-quick-btn" onclick="handleNavClick('farm')">
-      <span class="home-quick-icon hq-mine">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
-          <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
-        </svg>
-      </span>
-      <span>Mine</span>
-    </button>
-    <button type="button" class="home-quick-btn" onclick="handleNavClick('gift')">
-      <span class="home-quick-icon hq-gift">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <polyline points="20 12 20 22 4 22 4 12"></polyline>
-          <rect x="2" y="7" width="20" height="5"></rect>
-          <line x1="12" y1="22" x2="12" y2="7"></line>
-          <path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"></path>
-          <path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"></path>
-        </svg>
-      </span>
-      <span>Gift</span>
-    </button>
-    <button type="button" class="home-quick-btn" onclick="handleNavClick('profile')">
-      <span class="home-quick-icon hq-profile">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="7.5" r="3.75"></circle>
-          <path d="M5.5 20.5a6.5 6.5 0 0 1 13 0"></path>
-        </svg>
-      </span>
-      <span>Profile</span>
-    </button>
-  </div>
-
-  <!-- FREE MINING CARD -->
+  <!-- DAILY MINING CARD (UNIFIED FREE + DEPOSIT MINING CLAIM) -->
   <div class="free-card">
     <div class="free-top">
       <div class="free-info">
@@ -6925,17 +6724,9 @@ html[data-theme="day"] .deposit-empty-state {
           </svg>
         </div>
         <div>
-          <div class="free-title">Free Mining</div>
+          <div class="free-title">Daily Mining</div>
           <div class="free-desc" id="freeMiningCardDesc">Login daily and earn free USDT</div>
-          <button type="button" class="reward-claim-trigger" id="freeMiningRewardDisplay" onclick="claimFreeMining()" aria-label="Claim Total Daily Mining Reward">
-            <span class="reward-claim-label" id="totalDailyMiningLabel">TOTAL DAILY MINING</span>
-            <span class="reward-claim-value-row">
-              <span class="reward-claim-amount" id="totalDailyMiningAmount">$0.01</span>
-              <span class="reward-claim-unit">/day</span>
-              <span class="reward-claim-cta" id="totalDailyMiningCta">Claim</span>
-            </span>
-            <span class="reward-claim-meta" id="totalDailyMiningMeta">Tap rate or Claim Now ($0.01/day)</span>
-          </button>
+          <div class="reward" id="freeMiningRewardDisplay">$0.01 <span>/ day</span></div>
           <div id="freeMiningPausedBadge" style="display:none;font-size:10.5px;font-weight:700;color:#fbbf24;margin-top:2px;">Mining temporarily paused</div>
           <div class="free-note">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -6957,20 +6748,19 @@ html[data-theme="day"] .deposit-empty-state {
     </div>
 
     <div class="two-buttons free-buttons">
-      <button class="big-btn free-claim-btn" id="freeClaimBtn" onclick="claimFreeMining()" disabled style="opacity:0.65;cursor:not-allowed;">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <button class="big-btn free-claim-btn" id="freeClaimBtn" onclick="claimFreeMining()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <polyline points="20 12 20 22 4 22 4 12"></polyline>
           <rect x="2" y="7" width="20" height="5"></rect>
           <line x1="12" y1="22" x2="12" y2="7"></line>
           <path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"></path>
           <path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"></path>
         </svg>
-        <span id="freeClaimBtnLabel">Claim Now</span>
+        <span id="freeClaimBtnLabel">Claim</span>
         <svg class="chevron-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
           <polyline points="9 18 15 12 9 6"></polyline>
         </svg>
       </button>
-
       <button class="big-btn free-withdraw-btn" onclick="withdraw()">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <rect x="2" y="5" width="20" height="14" rx="3"></rect>
@@ -9434,9 +9224,12 @@ function applyFreeMiningState(data, userIdOverride) {
   } catch (e) {}
 })();
 
+var activeDepositMiningState = null;
+var activeMiningSummaryState = null;
+
 function getCurrentDepositClaimable() {
-  const dm = activeDepositMiningState || {};
-  const summary = activeMiningSummaryState || {};
+  const dm = (typeof activeDepositMiningState !== "undefined" && activeDepositMiningState) ? activeDepositMiningState : {};
+  const summary = (typeof activeMiningSummaryState !== "undefined" && activeMiningSummaryState) ? activeMiningSummaryState : {};
   if (dm.paused || summary.paused) return 0;
   const val = Number.isFinite(Number(dm.claimableReward))
     ? Number(dm.claimableReward)
@@ -9449,8 +9242,6 @@ function updateTimer() {
   const nextEl = document.getElementById("nextTimer");
   const claimBtn = document.getElementById("freeClaimBtn");
   const claimLabel = document.getElementById("freeClaimBtnLabel");
-  const rateTrigger = document.getElementById("freeMiningRewardDisplay");
-  const rateCta = document.getElementById("totalDailyMiningCta");
 
   if (!freeMiningStatusLoaded && nextFreeMiningClaimAt === null) {
     if (freeEl) freeEl.textContent = "--:--:--";
@@ -9460,10 +9251,7 @@ function updateTimer() {
       claimBtn.style.opacity = "0.65";
       claimBtn.style.cursor = "not-allowed";
     }
-    if (rateTrigger) {
-      rateTrigger.classList.remove("is-claimable", "is-cooldown");
-    }
-    if (rateCta) rateCta.textContent = "Claim";
+    if (claimLabel) claimLabel.textContent = "Claim";
     return;
   }
 
@@ -9480,24 +9268,6 @@ function updateTimer() {
   const freeReady = remaining === 0;
   const hasAnyClaimable = freeReady || depositClaimable >= 0.01;
 
-  if (rateTrigger && !isClaimingFreeMining) {
-    rateTrigger.disabled = false;
-    rateTrigger.classList.toggle("is-claimable", hasAnyClaimable);
-    rateTrigger.classList.toggle("is-cooldown", !hasAnyClaimable);
-    if (rateCta) {
-      if (freeReady && depositClaimable >= 0.01) {
-        const freeBase = Number(liveAppConfig && liveAppConfig.freeMiningReward) || 0.01;
-        rateCta.textContent = "Claim $" + (freeBase + depositClaimable).toFixed(2);
-      } else if (freeReady) {
-        rateCta.textContent = "Claim Now";
-      } else if (depositClaimable >= 0.01) {
-        rateCta.textContent = "Claim $" + depositClaimable.toFixed(2);
-      } else {
-        rateCta.textContent = "Claimed";
-      }
-    }
-  }
-
   if (claimBtn && !isClaimingFreeMining) {
     if (!hasAnyClaimable) {
       claimBtn.disabled = true;
@@ -9512,7 +9282,7 @@ function updateTimer() {
         if (!freeReady && depositClaimable >= 0.01) {
           claimLabel.textContent = "Claim $" + depositClaimable.toFixed(2);
         } else {
-          claimLabel.textContent = "Claim Now";
+          claimLabel.textContent = "Claim";
         }
       }
     }
@@ -9564,19 +9334,15 @@ document.addEventListener("visibilitychange", function () {
   }
 });
 
-// Unified Mining Claim Handler (shared by TOTAL DAILY MINING rate button & Claim Now button)
+// Unified Mining Claim Handler (claims eligible Free Mining + Deposit Mining rewards)
 async function claimFreeMining() {
   if (isClaimingFreeMining) return;
 
   isClaimingFreeMining = true;
   const claimBtn = document.getElementById("freeClaimBtn");
   const claimLabel = document.getElementById("freeClaimBtnLabel");
-  const rateTrigger = document.getElementById("freeMiningRewardDisplay");
-  const rateCta = document.getElementById("totalDailyMiningCta");
   if (claimBtn) claimBtn.disabled = true;
   if (claimLabel) claimLabel.textContent = "Claiming...";
-  if (rateTrigger) rateTrigger.disabled = true;
-  if (rateCta) rateCta.textContent = "Claiming...";
 
   const userId = (typeof getActiveTelegramUserId === "function") ? getActiveTelegramUserId() : (localStorage.getItem("zenivora_uid") || "363361802");
   const initData = (typeof getTelegramInitData === "function") ? getTelegramInitData() : "";
@@ -9660,7 +9426,6 @@ async function claimFreeMining() {
   } finally {
     isClaimingFreeMining = false;
     if (claimBtn) claimBtn.disabled = false;
-    if (rateTrigger) rateTrigger.disabled = false;
     updateTimer();
   }
 }
@@ -10701,8 +10466,7 @@ function updateDisplayedBalance(newBalance, explicitTotalBalance) {
   } catch (e) {}
 }
 
-let activeDepositMiningState = null;
-let activeMiningSummaryState = null;
+// activeDepositMiningState & activeMiningSummaryState are declared above updateTimer() to avoid TDZ errors
 
 function formatMiningRateUsd(value, mode = "daily") {
   const num = Number(value);
@@ -10750,30 +10514,16 @@ function renderDepositMiningSummaryUI() {
   if (dailyEl) dailyEl.textContent = formatMiningRateUsd(combinedDaily, "daily");
   if (monthlyEl) monthlyEl.textContent = formatMiningRateUsd(combinedMonthly, "monthly");
 
-  const totalDailyAmountEl = document.getElementById("totalDailyMiningAmount");
-  const totalDailyMetaEl = document.getElementById("totalDailyMiningMeta");
+  const freeRewardEl = document.getElementById("freeMiningRewardDisplay");
   const freeDescEl = document.getElementById("freeMiningCardDesc");
-  const depositClaimable = Number.isFinite(Number(dm.claimableReward))
-    ? Number(dm.claimableReward)
-    : (Number.isFinite(Number(summary.depositClaimableReward)) ? Number(summary.depositClaimableReward) : 0);
-  const depositPending = Number.isFinite(Number(dm.pendingAccrued)) ? Number(dm.pendingAccrued) : 0;
 
-  if (totalDailyAmountEl) {
-    totalDailyAmountEl.textContent = formatMiningRateUsd(combinedDaily, "daily");
+  if (freeRewardEl) {
+    freeRewardEl.innerHTML = `${escapeHtml(formatMiningRateUsd(combinedDaily, "daily"))} <span>/ day</span>`;
   }
   if (freeDescEl) {
     freeDescEl.textContent = dm && dm.active
       ? `Free ($${freeDaily.toFixed(2)}) + ${dm.tierName} Deposit (${formatMiningRateUsd(depositDaily, "daily")})`
       : "Login daily and earn free USDT";
-  }
-  if (totalDailyMetaEl) {
-    if (dm && dm.active) {
-      totalDailyMetaEl.textContent = depositClaimable >= 0.01
-        ? `Accrued claimable: +$${depositClaimable.toFixed(2)} USDT`
-        : `Accrued deposit: $${depositPending.toFixed(4)} USDT`;
-    } else {
-      totalDailyMetaEl.textContent = `Tap rate or Claim Now ($${freeDaily.toFixed(2)}/day)`;
-    }
   }
   if (typeof updateTimer === "function") {
     updateTimer();
