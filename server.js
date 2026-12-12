@@ -10,6 +10,13 @@ import {
   calculateDepositMiningSnapshot,
   syncDepositMiningState
 } from './lib/mining.js';
+import {
+  DAILY_GIFT_PACK_LIMIT,
+  normalizeGiftPackState,
+  getGiftPackStatus,
+  verifyAndCreditReferral,
+  openUserGiftPack
+} from './lib/gifts.js';
 
 // Load .env file automatically in Node.js 22 if present
 try {
@@ -212,6 +219,8 @@ function writeDiskStore(data) {
 const FREE_MINING_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 const FREE_MINING_REWARD = 0.01;
 const freeMiningClaimLocks = new Set();
+const activeGiftPackOpens = new Set();
+const referralRegisterLocks = new Set();
 
 const DEFAULT_MIN_WITHDRAWAL = 0.10;
 const DEFAULT_WITHDRAWAL_FEE = 0.00;
@@ -644,11 +653,13 @@ function verifyTelegramInitData(initDataRaw, botToken) {
       return { ok: false, reason: 'MISSING_TELEGRAM_USER' };
     }
 
+    const startParamRaw = params.get('start_param');
     return {
       ok: true,
       userId: uid,
       username: user.username ? String(user.username).replace(/^@/, '') : null,
-      firstName: user.first_name ? String(user.first_name) : null
+      firstName: user.first_name ? String(user.first_name) : null,
+      startParam: startParamRaw ? String(startParamRaw).trim() : null
     };
   } catch (err) {
     return { ok: false, reason: 'INIT_DATA_PARSE_ERROR' };
@@ -1975,6 +1986,8 @@ function hydrateUserState(rawState, cleanId) {
     lockedBalance: typeof state.lockedBalance === 'number' ? state.lockedBalance : (parseFloat(state.lockedBalance) || 0.00)
   });
 
+  const giftPackNormalized = normalizeGiftPackState(state);
+
   return {
     userId: cleanId,
     username: state.username ? String(state.username).replace(/^@/, '') : null,
@@ -2003,8 +2016,18 @@ function hydrateUserState(rawState, cleanId) {
     withdrawals: normalizeWithdrawals(state.withdrawals),
     deposits: normalizeDeposits(state.deposits),
     referralData: state.referralData || { referredBy: null, referrals: [] },
+    giftPacksAvailable: giftPackNormalized.giftPacksAvailable,
+    giftPackStats: giftPackNormalized.giftPackStats,
     tasks
   };
+}
+
+function userExistsInDisk(userId) {
+  const cleanId = cleanUserIdStr(userId);
+  if (!cleanId || !/^\d+$/.test(cleanId)) return false;
+  const kvKey = getCanonicalUserKey(cleanId);
+  const disk = loadDiskStore();
+  return Boolean(disk[kvKey] || disk[cleanId]);
 }
 
 function getUserState(userId, options = {}) {
@@ -2045,6 +2068,8 @@ function getUserState(userId, options = {}) {
       withdrawals: [],
       deposits: [],
       referralData: { referredBy: null, referrals: [] },
+      giftPacksAvailable: 0,
+      giftPackStats: normalizeGiftPackState({}).giftPackStats,
       tasks: {
         task_channel: { verified: false, claimed: false },
         task_group: { verified: false, claimed: false }
@@ -2336,6 +2361,7 @@ app.get('/api/tasks/status', (req, res) => {
       createdAt: state.createdAt || null,
       claimedTasks: state.claimedTasks || [],
       redeemedGiftCodes: state.redeemedGiftCodes || [],
+      giftPacks: getGiftPackStatus(state, now),
       appConfig: appPayload,
       ...freeMining
     });
@@ -2829,6 +2855,347 @@ app.post('/api/gifts/redeem', (req, res) => {
     });
   }
 });
+
+// Mystery Gift Pack Status & Open Routes
+app.get('/api/gifts/packs/status', (req, res) => {
+  try {
+    const cleanId = cleanUserIdStr(req.query.userId);
+    if (!cleanId || cleanId === 'anonymous' || cleanId === 'undefined' || cleanId === 'null') {
+      return res.status(400).json({
+        ok: false,
+        success: false,
+        error: 'INVALID_USER_ID',
+        message: 'Valid Telegram user ID is required.'
+      });
+    }
+    const cfg = getAppConfig();
+    const state = getUserState(cleanId);
+    syncUserProfileFromHeaders(req, state);
+    const now = Date.now();
+    unlockMatureDepositsForUser(state, now);
+    syncDepositMiningForUser(state, cfg, now, { accrueOnly: true });
+    const balances = calculateUserBalances(state);
+    res.json({
+      ok: true,
+      success: true,
+      userId: state.userId,
+      balance: balances.withdrawableBalance,
+      withdrawableBalance: balances.withdrawableBalance,
+      lockedBalance: balances.lockedBalance,
+      totalBalance: balances.totalBalance,
+      totalEarned: state.totalEarned,
+      serverTime: now,
+      giftPacks: getGiftPackStatus(state, now)
+    });
+  } catch (err) {
+    res.status(500).json({
+      ok: false,
+      success: false,
+      error: 'SERVER_ERROR',
+      message: 'Failed to load Gift Pack status.'
+    });
+  }
+});
+
+app.post('/api/gifts/packs/open', (req, res) => {
+  const cfg = getAppConfig();
+  if (cfg.maintenanceMode) {
+    return res.status(503).json({
+      ok: false,
+      success: false,
+      opened: false,
+      error: 'MAINTENANCE_MODE',
+      message: cfg.maintenanceMessage
+    });
+  }
+
+  const cleanId = cleanUserIdStr((req.body && req.body.userId) || req.query.userId);
+  if (!cleanId || cleanId === 'anonymous' || cleanId === 'undefined' || cleanId === 'null') {
+    return res.status(400).json({
+      ok: false,
+      success: false,
+      opened: false,
+      error: 'INVALID_USER_ID',
+      message: 'Valid Telegram user ID is required.'
+    });
+  }
+
+  if (activeGiftPackOpens.has(cleanId)) {
+    return res.status(429).json({
+      ok: false,
+      success: false,
+      opened: false,
+      error: 'OPEN_IN_PROGRESS',
+      message: 'Gift Pack opening already in progress. Please wait.'
+    });
+  }
+
+  activeGiftPackOpens.add(cleanId);
+  try {
+    const state = getUserState(cleanId);
+    syncUserProfileFromHeaders(req, state);
+    const now = Date.now();
+    unlockMatureDepositsForUser(state, now);
+    const result = openUserGiftPack(state, { now });
+
+    if (!result.ok) {
+      return res.status(result.statusCode || 400).json({
+        ok: false,
+        success: false,
+        opened: false,
+        error: result.error,
+        message: result.message,
+        serverTime: now,
+        giftPacks: result.giftPacks || getGiftPackStatus(state, now)
+      });
+    }
+
+    saveUserState(cleanId, state);
+    return res.json({
+      ok: true,
+      success: true,
+      opened: true,
+      openingId: result.openingId,
+      outcome: result.outcome,
+      reward: result.reward,
+      label: result.label,
+      newBalance: result.newBalance,
+      balance: result.balance,
+      withdrawableBalance: result.withdrawableBalance,
+      lockedBalance: result.lockedBalance,
+      totalBalance: result.totalBalance,
+      totalEarned: result.totalEarned,
+      serverTime: now,
+      giftPacks: result.giftPacks
+    });
+  } catch (err) {
+    console.error('[Gift Pack Open Error]:', err);
+    return res.status(500).json({
+      ok: false,
+      success: false,
+      opened: false,
+      error: 'SERVER_ERROR',
+      message: 'Failed to open Gift Pack. Please try again.'
+    });
+  } finally {
+    activeGiftPackOpens.delete(cleanId);
+  }
+});
+
+// Verified Referral Attribution & Gift Pack Awarding
+function handleVerifiedReferralAttribution(rawReferredId, rawReferrerId, options = {}) {
+  const cleanReferredId = cleanUserIdStr(rawReferredId);
+  const cleanReferrerId = cleanUserIdStr(String(rawReferrerId || '').replace(/^ref_/i, ''));
+
+  if (!/^\d+$/.test(cleanReferredId) || !/^\d+$/.test(cleanReferrerId)) {
+    return {
+      ok: false,
+      statusCode: 400,
+      credited: false,
+      error: 'INVALID_REFERRAL_USER',
+      message: 'Valid numeric Telegram user IDs are required.'
+    };
+  }
+  if (cleanReferredId === cleanReferrerId) {
+    return {
+      ok: false,
+      statusCode: 400,
+      credited: false,
+      error: 'SELF_REFERRAL',
+      message: 'Self-referrals are not eligible for Gift Packs.'
+    };
+  }
+  if (!userExistsInDisk(cleanReferrerId)) {
+    return {
+      ok: false,
+      statusCode: 404,
+      credited: false,
+      error: 'REFERRER_NOT_FOUND',
+      message: 'Referrer account not found.'
+    };
+  }
+
+  const referrerState = getUserState(cleanReferrerId);
+  const referredState = getUserState(cleanReferredId, {
+    username: options.username || null,
+    firstName: options.firstName || null
+  });
+  if (options.username && !referredState.username) referredState.username = String(options.username).replace(/^@/, '');
+  if (options.firstName && !referredState.firstName) referredState.firstName = String(options.firstName);
+
+  const result = verifyAndCreditReferral(referrerState, referredState, { now: options.now || Date.now() });
+  if (!result.ok) {
+    return {
+      ok: false,
+      statusCode: result.error === 'DUPLICATE_REFERRAL' || result.error === 'ALREADY_REFERRED' ? 409 : 400,
+      credited: false,
+      error: result.error,
+      message: result.message
+    };
+  }
+
+  saveUserState(cleanReferrerId, referrerState);
+  saveUserState(cleanReferredId, referredState);
+  return {
+    ok: true,
+    statusCode: 200,
+    ...result,
+    referrerGiftPacks: getGiftPackStatus(referrerState, options.now || Date.now())
+  };
+}
+
+app.post('/api/referrals/register', (req, res) => {
+  const { userId, referrerId, initData } = req.body || {};
+  const initDataHeader = req.headers['x-telegram-init-data'] || initData || '';
+  const botToken = (process.env.TELEGRAM_BOT_TOKEN || process.env.BOT_TOKEN || '').trim();
+
+  let cleanReferredId = cleanUserIdStr(userId);
+  let cleanReferrerId = cleanUserIdStr(String(referrerId || '').replace(/^ref_/i, ''));
+  let tgUser = null;
+
+  if (botToken) {
+    const tg = verifyTelegramInitData(initDataHeader, botToken);
+    if (!tg.ok) {
+      return res.status(401).json({
+        ok: false,
+        credited: false,
+        error: 'TELEGRAM_VERIFICATION_REQUIRED',
+        message: 'Valid Telegram session verification is required for referral attribution.'
+      });
+    }
+    tgUser = tg;
+    if (cleanReferredId && cleanReferredId !== tg.userId) {
+      return res.status(403).json({
+        ok: false,
+        credited: false,
+        error: 'USER_MISMATCH',
+        message: 'Telegram identity mismatch.'
+      });
+    }
+    cleanReferredId = tg.userId;
+    if (tg.startParam) {
+      const signedRef = cleanUserIdStr(String(tg.startParam).replace(/^ref_/i, ''));
+      if (/^\d+$/.test(signedRef)) {
+        if (cleanReferrerId && cleanReferrerId !== signedRef) {
+          return res.status(403).json({
+            ok: false,
+            credited: false,
+            error: 'REFERRAL_PARAM_MISMATCH',
+            message: 'Referral parameter mismatch.'
+          });
+        }
+        cleanReferrerId = signedRef;
+      }
+    }
+  }
+
+  if (!/^\d+$/.test(cleanReferredId) || !/^\d+$/.test(cleanReferrerId)) {
+    return res.status(400).json({
+      ok: false,
+      credited: false,
+      error: 'INVALID_REFERRAL_USER',
+      message: 'Valid numeric Telegram user IDs are required.'
+    });
+  }
+
+  if (referralRegisterLocks.has(cleanReferredId)) {
+    return res.status(429).json({
+      ok: false,
+      credited: false,
+      error: 'REFERRAL_IN_PROGRESS',
+      message: 'Referral verification already in progress.'
+    });
+  }
+
+  referralRegisterLocks.add(cleanReferredId);
+  try {
+    const outcome = handleVerifiedReferralAttribution(cleanReferredId, cleanReferrerId, {
+      username: tgUser?.username || null,
+      firstName: tgUser?.firstName || null
+    });
+    return res.status(outcome.statusCode || 200).json({
+      ok: outcome.ok,
+      success: outcome.ok,
+      credited: Boolean(outcome.credited),
+      error: outcome.error || undefined,
+      message: outcome.message || 'Referral verified and 1 Gift Pack awarded.',
+      packsAwarded: outcome.packsAwarded || 0,
+      referrerId: outcome.referrerId || cleanReferrerId,
+      referredId: outcome.referredId || cleanReferredId
+    });
+  } finally {
+    referralRegisterLocks.delete(cleanReferredId);
+  }
+});
+
+async function handleTelegramBotWebhook(req, res) {
+  const configuredWebhookSecret = String(process.env.TELEGRAM_WEBHOOK_SECRET || '').trim();
+  if (configuredWebhookSecret) {
+    const headerToken = String(req.headers['x-telegram-bot-api-secret-token'] || '').trim();
+    if (!safeTimingEqual(headerToken, configuredWebhookSecret)) {
+      return res.status(401).json({ ok: false, error: 'INVALID_WEBHOOK_SECRET' });
+    }
+  }
+
+  const update = req.body || {};
+  const msg = update.message || update.edited_message || null;
+  const from = msg?.from || null;
+  const text = typeof msg?.text === 'string' ? msg.text.trim() : '';
+
+  let referralResult = null;
+  if (msg && from && from.id && from.is_bot !== true && /^\/start(?:\s+|$)/i.test(text)) {
+    const referredId = cleanUserIdStr(from.id);
+    const match = text.match(/^\/start(?:@[a-zA-Z0-9_]+)?\s+([A-Za-z0-9_-]+)/i);
+    const rawPayload = match ? match[1] : '';
+    const referrerId = cleanUserIdStr(rawPayload.replace(/^ref_/i, ''));
+
+    if (/^\d+$/.test(referredId)) {
+      getUserState(referredId, {
+        username: from.username || null,
+        firstName: from.first_name || null
+      });
+
+      if (/^\d+$/.test(referrerId) && !referralRegisterLocks.has(referredId)) {
+        referralRegisterLocks.add(referredId);
+        try {
+          referralResult = handleVerifiedReferralAttribution(referredId, referrerId, {
+            username: from.username || null,
+            firstName: from.first_name || null
+          });
+        } finally {
+          referralRegisterLocks.delete(referredId);
+        }
+      }
+
+      const botToken = (process.env.TELEGRAM_BOT_TOKEN || process.env.BOT_TOKEN || '').trim();
+      const chatId = msg.chat?.id;
+      const miniAppUrl = (process.env.WEBAPP_URL || process.env.APP_URL || '').trim();
+      if (botToken && chatId) {
+        try {
+          const payload = {
+            chat_id: chatId,
+            text: 'Welcome to Zenivora Mining! Tap below to open the Mini App and start earning daily USDT.'
+          };
+          if (miniAppUrl) {
+            payload.reply_markup = {
+              inline_keyboard: [[{ text: 'Open Zenivora', web_app: { url: miniAppUrl } }]]
+            };
+          }
+          await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+        } catch (e) {}
+      }
+    }
+  }
+
+  res.json({ ok: true, referralResult });
+}
+
+app.post('/api/telegram/webhook', handleTelegramBotWebhook);
+app.post('/webhook', handleTelegramBotWebhook);
 
 // Withdrawal Routes
 app.get('/api/withdrawals', (req, res) => {

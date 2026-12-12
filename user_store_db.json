@@ -357,8 +357,8 @@
       "hourlyReward": 0.003125,
       "monthlyReward": 2.25,
       "activatedAt": 1796985343369,
-      "lastAccruedAt": 1797076136323,
-      "pendingAccrued": 0.078813,
+      "lastAccruedAt": 1797078286164,
+      "pendingAccrued": 0.080678,
       "totalEarned": 0,
       "activatedDepositIds": [
         "DEP-TEST-UNLOCKED-1"
@@ -408,6 +408,17 @@
     "referralData": {
       "referredBy": null,
       "referrals": []
+    },
+    "giftPacksAvailable": 0,
+    "giftPackStats": {
+      "totalAwarded": 0,
+      "totalOpened": 0,
+      "totalWonUsd": 0,
+      "awardedReferralIds": [],
+      "dailyOpenDate": null,
+      "dailyOpenCount": 0,
+      "lastOpenedAt": null,
+      "recentHistory": []
     },
     "tasks": {
       "task_channel": {
@@ -775,8 +786,8 @@
       "hourlyReward": 0.003125,
       "monthlyReward": 2.25,
       "activatedAt": 1796985343369,
-      "lastAccruedAt": 1797076136323,
-      "pendingAccrued": 0.078813,
+      "lastAccruedAt": 1797078286164,
+      "pendingAccrued": 0.080678,
       "totalEarned": 0,
       "activatedDepositIds": [
         "DEP-TEST-UNLOCKED-1"
@@ -826,6 +837,17 @@
     "referralData": {
       "referredBy": null,
       "referrals": []
+    },
+    "giftPacksAvailable": 0,
+    "giftPackStats": {
+      "totalAwarded": 0,
+      "totalOpened": 0,
+      "totalWonUsd": 0,
+      "awardedReferralIds": [],
+      "dailyOpenDate": null,
+      "dailyOpenCount": 0,
+      "lastOpenedAt": null,
+      "recentHistory": []
     },
     "tasks": {
       "task_channel": {

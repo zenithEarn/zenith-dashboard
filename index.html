@@ -4070,51 +4070,6 @@ button:active {
   box-shadow: var(--gold-glow);
 }
 
-.gift-redeem-row {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  margin-top: 10px;
-}
-
-.gift-redeem-input {
-  flex: 1;
-  min-width: 0;
-  height: 42px;
-  border-radius: 12px;
-  border: 1.4px solid rgba(56, 189, 248, 0.34);
-  background: var(--bg-input);
-  padding: 0 12px;
-  font-size: 13px;
-  font-weight: 700;
-  color: #ffffff;
-  text-transform: uppercase;
-  outline: none;
-}
-
-.gift-redeem-input:focus {
-  border-color: #22d3ee;
-  background: rgba(4, 12, 30, 0.98);
-}
-
-.gift-redeem-btn {
-  height: 42px;
-  padding: 0 16px;
-  border-radius: 12px;
-  border: 1px solid rgba(125, 211, 252, 0.42);
-  background: linear-gradient(135deg, #0ea5e9, #0284c7);
-  color: #ffffff;
-  font-size: 12.5px;
-  font-weight: 800;
-  cursor: pointer;
-  white-space: nowrap;
-  box-shadow: 0 4px 12px rgba(14, 165, 233, 0.32);
-}
-
-.gift-redeem-btn:disabled {
-  opacity: 0.65;
-  cursor: not-allowed;
-}
 
 /* ZENIVORA ADMIN CONSOLE SHELL */
 .admin-modal-overlay {
@@ -5809,7 +5764,6 @@ html[data-theme="day"] .task-action-btn,
 html[data-theme="day"] .profile-btn-blue,
 html[data-theme="day"] .wallet-btn-save,
 html[data-theme="day"] .deposit-submit-btn,
-html[data-theme="day"] .gift-redeem-btn,
 html[data-theme="day"] .calc-submit-btn,
 html[data-theme="day"] .friends-share-btn {
   background: linear-gradient(135deg, #2ca3ff 0%, #0062e6 100%);
@@ -6066,7 +6020,6 @@ html[data-theme="day"] .admin-badge.is-gray {
 html[data-theme="day"] .profile-input,
 html[data-theme="day"] .wallet-modal-input,
 html[data-theme="day"] .deposit-input,
-html[data-theme="day"] .gift-redeem-input,
 html[data-theme="day"] .calc-amount-input,
 html[data-theme="day"] .admin-input,
 html[data-theme="day"] .admin-select,
@@ -6079,7 +6032,6 @@ html[data-theme="day"] .admin-textarea {
 html[data-theme="day"] .profile-input:focus,
 html[data-theme="day"] .wallet-modal-input:focus,
 html[data-theme="day"] .deposit-input:focus,
-html[data-theme="day"] .gift-redeem-input:focus,
 html[data-theme="day"] .calc-amount-input:focus,
 html[data-theme="day"] .admin-input:focus,
 html[data-theme="day"] .admin-select:focus,
@@ -6363,6 +6315,603 @@ html[data-theme="day"] .deposit-empty-state {
 @media (max-width: 430px) {
   .container, .page-view {
     overflow-x: hidden;
+  }
+}
+
+/* =====================================================
+   ZENIVORA MYSTERY GIFT PACK EXPERIENCE
+   ===================================================== */
+.mystery-gift-hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: 22px;
+  padding: 18px 16px 20px;
+  margin-bottom: 12px;
+  background: linear-gradient(165deg, rgba(12, 34, 78, 0.96) 0%, rgba(6, 18, 46, 0.98) 100%);
+  border: 1.4px solid rgba(56, 189, 248, 0.42);
+  box-shadow: 0 14px 34px rgba(2, 12, 34, 0.55), inset 0 1px 0 rgba(125, 211, 252, 0.22);
+  text-align: center;
+}
+
+.mystery-gift-hero::before {
+  content: "";
+  position: absolute;
+  inset: -40% -20% auto -20%;
+  height: 220px;
+  background: radial-gradient(circle at 50% 40%, rgba(34, 211, 238, 0.2), rgba(245, 196, 81, 0.08) 45%, transparent 72%);
+  pointer-events: none;
+}
+
+.gift-pack-stats-grid {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.gift-pack-stat {
+  border-radius: 14px;
+  padding: 10px 6px;
+  background: rgba(8, 25, 62, 0.78);
+  border: 1px solid rgba(56, 189, 248, 0.26);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+
+.gift-pack-stat-label {
+  font-size: 10px;
+  font-weight: 700;
+  color: #93c5fd;
+  letter-spacing: 0.01em;
+  line-height: 1.2;
+}
+
+.gift-pack-stat-value {
+  font-size: 17px;
+  font-weight: 900;
+  color: #ffffff;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+
+.gift-pack-stat.is-highlight .gift-pack-stat-value {
+  color: #f5c451;
+}
+
+.mystery-pack-stage {
+  position: relative;
+  z-index: 1;
+  min-height: 236px;
+  margin: 2px auto 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.mystery-pack-aura {
+  position: absolute;
+  width: 210px;
+  height: 210px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(34, 211, 238, 0.36) 0%, rgba(14, 165, 233, 0.16) 50%, transparent 74%);
+  filter: blur(4px);
+  transform: scale(0.95);
+  opacity: 0.85;
+  transition: transform 0.35s ease, opacity 0.35s ease, background 0.35s ease;
+  pointer-events: none;
+}
+
+.mystery-pack-btn {
+  position: relative;
+  border: none;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  outline: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mystery-pack-btn:disabled {
+  cursor: default;
+}
+
+.mystery-pack-visual {
+  position: relative;
+  width: 158px;
+  height: 208px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform-origin: center center;
+  filter: drop-shadow(0 16px 26px rgba(2, 16, 48, 0.55));
+}
+
+.mystery-pack-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+}
+
+/* Foil shimmer sweep clipped to packet shape */
+.mystery-pack-sheen-layer {
+  position: absolute;
+  left: 23px;
+  right: 23px;
+  top: 15px;
+  bottom: 16px;
+  border-radius: 8px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.mystery-pack-sheen {
+  position: absolute;
+  top: -30%;
+  left: -90%;
+  width: 65%;
+  height: 160%;
+  background: linear-gradient(
+    105deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(224, 242, 254, 0.12) 38%,
+    rgba(255, 255, 255, 0.42) 50%,
+    rgba(125, 211, 252, 0.14) 62%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  transform: translateX(0) skewX(-18deg);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mystery-pack-stage.is-sealed .mystery-pack-visual {
+  animation: mysteryPackHover 3.4s ease-in-out infinite;
+}
+
+.mystery-pack-stage.is-sealed .mystery-pack-sheen {
+  animation: mysteryPackFoilSweep 3.8s ease-in-out infinite;
+}
+
+.mystery-pack-stage.is-opening .mystery-pack-visual {
+  animation: mysteryPackChargeTear 0.78s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+.mystery-pack-stage.is-opening .mystery-pack-aura,
+.mystery-pack-stage.is-win .mystery-pack-aura {
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.52) 0%, rgba(34, 211, 238, 0.28) 48%, transparent 74%);
+  transform: scale(1.18);
+  opacity: 1;
+}
+
+.mystery-pack-tear-strip {
+  transform-origin: 36px 46px;
+  transition: transform 0.46s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.4s ease;
+}
+
+.mystery-pack-inner-glow {
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 0.35s ease, transform 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mystery-pack-stage.is-opening .mystery-pack-tear-strip {
+  transform: translate(4px, -10px) rotate(-4deg);
+  opacity: 0.92;
+}
+
+.mystery-pack-stage.is-win .mystery-pack-tear-strip,
+.mystery-pack-stage.is-loss .mystery-pack-tear-strip {
+  transform: translate(16px, -32px) rotate(13deg);
+  opacity: 0.22;
+}
+
+.mystery-pack-stage.is-win .mystery-pack-inner-glow,
+.mystery-pack-stage.is-loss .mystery-pack-inner-glow {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.mystery-pack-stage.is-empty .mystery-pack-visual,
+.mystery-pack-stage.is-limit .mystery-pack-visual {
+  opacity: 0.86;
+  filter: saturate(0.88) drop-shadow(0 12px 20px rgba(2, 16, 48, 0.38));
+}
+
+.mystery-gift-particles {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.mystery-spark {
+  position: absolute;
+  left: 50%;
+  top: 42%;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.4);
+}
+
+.mystery-pack-stage.is-win .mystery-spark {
+  animation: mysterySparkBurst 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.mystery-spark.s1 { background: #38bdf8; --tx: -74px; --ty: -72px; }
+.mystery-spark.s2 { background: #ffffff; --tx: 76px; --ty: -66px; }
+.mystery-spark.s3 { background: #22d3ee; --tx: -86px; --ty: 14px; }
+.mystery-spark.s4 { background: #7dd3fc; --tx: 84px; --ty: 18px; }
+.mystery-spark.s5 { background: #34d399; --tx: -42px; --ty: -92px; }
+.mystery-spark.s6 { background: #f5c451; --tx: 44px; --ty: -90px; }
+
+.mystery-reveal-panel {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  max-width: 312px;
+  margin: 6px auto 0;
+  padding: 14px 14px 12px;
+  border-radius: 18px;
+  background: rgba(5, 17, 44, 0.94);
+  border: 1.4px solid rgba(56, 189, 248, 0.46);
+  box-shadow: 0 12px 26px rgba(2, 8, 22, 0.5);
+  animation: mysteryRevealPop 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mystery-reveal-panel.is-win {
+  border-color: rgba(56, 189, 248, 0.78);
+  background: linear-gradient(160deg, rgba(12, 37, 82, 0.96), rgba(7, 21, 52, 0.98));
+  box-shadow: 0 12px 30px rgba(14, 165, 233, 0.28);
+}
+
+.mystery-reveal-panel.is-loss {
+  border-color: rgba(148, 163, 184, 0.38);
+}
+
+.mystery-reveal-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 4px 10px;
+  border-radius: 8px;
+  margin-bottom: 6px;
+}
+
+.mystery-reveal-panel.is-win .mystery-reveal-badge {
+  background: rgba(14, 165, 233, 0.2);
+  color: #bae6fd;
+  border: 1px solid rgba(56, 189, 248, 0.48);
+}
+
+.mystery-reveal-panel.is-loss .mystery-reveal-badge {
+  background: rgba(148, 163, 184, 0.15);
+  color: #cbd5e1;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+}
+
+.mystery-reveal-amount {
+  font-size: 26px;
+  font-weight: 900;
+  color: #34d399;
+  line-height: 1.15;
+  margin: 2px 0 4px;
+}
+
+.mystery-reveal-panel.is-loss .mystery-reveal-amount {
+  font-size: 19px;
+  color: #e2e8f0;
+}
+
+.mystery-reveal-sub {
+  font-size: 12.5px;
+  color: #cbd5e1;
+  margin: 0 0 12px;
+  line-height: 1.38;
+}
+
+.mystery-collect-btn {
+  width: 100%;
+  min-height: 44px;
+  border-radius: 12px;
+  border: 1px solid rgba(125, 211, 252, 0.65);
+  background: linear-gradient(135deg, #2ca3ff 0%, #0ea5e9 55%, #0284c7 100%);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 900;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(14, 165, 233, 0.34);
+}
+
+.mystery-continue-btn {
+  width: 100%;
+  min-height: 42px;
+  border-radius: 12px;
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  background: rgba(14, 165, 233, 0.16);
+  color: #e0f2fe;
+  font-size: 13.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.mystery-open-cta {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  min-height: 50px;
+  border-radius: 15px;
+  border: 1px solid rgba(125, 211, 252, 0.58);
+  background: linear-gradient(135deg, #2ca3ff 0%, #0ea5e9 48%, #0284c7 100%);
+  color: #ffffff;
+  font-size: 15.5px;
+  font-weight: 900;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-shadow: 0 8px 22px rgba(14, 165, 233, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.32);
+  transition: transform 0.16s ease, opacity 0.2s ease, box-shadow 0.2s ease;
+}
+
+.mystery-open-cta:active:not(:disabled) {
+  transform: scale(0.975);
+}
+
+.mystery-open-cta:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.gift-pack-status-note {
+  position: relative;
+  z-index: 1;
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.38;
+  background: rgba(8, 25, 62, 0.72);
+  border: 1px solid rgba(56, 189, 248, 0.24);
+  color: #bae6fd;
+}
+
+.gift-pack-status-note.is-limit {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 196, 81, 0.45);
+  color: #fde68a;
+}
+
+.gift-pack-invite-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  background: rgba(14, 165, 233, 0.16);
+  color: #7dd3fc;
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.gift-recent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.gift-recent-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(7, 20, 50, 0.72);
+  border: 1px solid rgba(56, 189, 248, 0.18);
+  text-align: left;
+}
+
+.gift-recent-outcome {
+  font-size: 13px;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.gift-recent-outcome.is-win {
+  color: #34d399;
+}
+
+.gift-recent-date {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+/* Day Theme Adaptation for Mystery Pack */
+html[data-theme="day"] .mystery-gift-hero {
+  background: linear-gradient(170deg, rgba(255, 255, 255, 0.97) 0%, rgba(235, 246, 255, 0.96) 100%);
+  border: 1.4px solid rgba(56, 189, 248, 0.56);
+  box-shadow: 0 12px 28px rgba(2, 88, 196, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+html[data-theme="day"] .mystery-pack-visual {
+  filter: drop-shadow(0 14px 24px rgba(0, 74, 173, 0.24));
+}
+
+html[data-theme="day"] .mystery-pack-stage.is-empty .mystery-pack-visual,
+html[data-theme="day"] .mystery-pack-stage.is-limit .mystery-pack-visual {
+  opacity: 0.86;
+  filter: saturate(0.86) drop-shadow(0 10px 18px rgba(0, 74, 173, 0.18));
+}
+
+html[data-theme="day"] .gift-pack-stat {
+  background: #f0f8ff;
+  border-color: rgba(56, 189, 248, 0.42);
+}
+
+html[data-theme="day"] .gift-pack-stat-label {
+  color: #2f5589;
+}
+
+html[data-theme="day"] .gift-pack-stat-value {
+  color: #0c1e3e;
+}
+
+html[data-theme="day"] .gift-pack-stat.is-highlight .gift-pack-stat-value {
+  color: #0062e6;
+}
+
+html[data-theme="day"] .mystery-reveal-panel {
+  background: #ffffff;
+  border-color: rgba(14, 165, 233, 0.48);
+  box-shadow: 0 12px 28px rgba(2, 88, 196, 0.16);
+}
+
+html[data-theme="day"] .mystery-reveal-panel.is-win {
+  background: linear-gradient(165deg, #ffffff 0%, #f0f9ff 100%);
+  border-color: rgba(14, 165, 233, 0.65);
+  box-shadow: 0 12px 28px rgba(14, 165, 233, 0.2);
+}
+
+html[data-theme="day"] .mystery-reveal-panel.is-win .mystery-reveal-badge {
+  background: #eff8ff;
+  color: #0369a1;
+  border-color: rgba(14, 165, 233, 0.44);
+}
+
+html[data-theme="day"] .mystery-reveal-panel.is-loss .mystery-reveal-badge {
+  background: #f1f5f9;
+  color: #475569;
+  border-color: rgba(148, 163, 184, 0.42);
+}
+
+html[data-theme="day"] .mystery-reveal-amount {
+  color: #059669;
+}
+
+html[data-theme="day"] .mystery-reveal-panel.is-loss .mystery-reveal-amount {
+  color: #0c1e3e;
+}
+
+html[data-theme="day"] .mystery-reveal-sub {
+  color: #3b5882;
+}
+
+html[data-theme="day"] .mystery-collect-btn {
+  background: linear-gradient(135deg, #2ca3ff 0%, #0062e6 100%);
+  border-color: rgba(147, 213, 255, 0.85);
+  box-shadow: 0 8px 20px rgba(0, 98, 230, 0.26);
+}
+
+html[data-theme="day"] .mystery-continue-btn {
+  background: #eff8ff;
+  color: #0062e6;
+  border-color: rgba(14, 165, 233, 0.45);
+}
+
+html[data-theme="day"] .mystery-open-cta {
+  background: linear-gradient(135deg, #2ca3ff 0%, #0062e6 100%);
+  border-color: rgba(147, 213, 255, 0.85);
+  box-shadow: 0 8px 22px rgba(0, 98, 230, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+}
+
+html[data-theme="day"] .gift-pack-status-note {
+  background: #eff8ff;
+  border-color: rgba(56, 189, 248, 0.42);
+  color: #0c4a6e;
+}
+
+html[data-theme="day"] .gift-pack-status-note.is-limit {
+  background: #fffbeb;
+  border-color: rgba(245, 158, 11, 0.48);
+  color: #b45309;
+}
+
+html[data-theme="day"] .gift-pack-invite-link {
+  background: #ffffff;
+  color: #0062e6;
+  border-color: rgba(14, 165, 233, 0.45);
+}
+
+html[data-theme="day"] .gift-recent-item {
+  background: #f5faff;
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+html[data-theme="day"] .gift-recent-outcome {
+  color: #0c1e3e;
+}
+
+html[data-theme="day"] .gift-recent-outcome.is-win {
+  color: #059669;
+}
+
+@keyframes mysteryPackHover {
+  0%, 100% { transform: translateY(0px) scale(1); }
+  50% { transform: translateY(-5px) scale(1.018); }
+}
+
+@keyframes mysteryPackFoilSweep {
+  0% { transform: translateX(0%) skewX(-18deg); opacity: 0; }
+  12% { opacity: 0.9; }
+  45% { transform: translateX(360%) skewX(-18deg); opacity: 0.7; }
+  55%, 100% { transform: translateX(360%) skewX(-18deg); opacity: 0; }
+}
+
+@keyframes mysteryPackChargeTear {
+  0% { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); }
+  20% { transform: translate3d(-4px, -2px, 0) scale(1.04) rotate(-2.5deg); }
+  40% { transform: translate3d(5px, -3px, 0) scale(1.06) rotate(2.5deg); }
+  60% { transform: translate3d(-4px, -2px, 0) scale(1.07) rotate(-2deg); }
+  80% { transform: translate3d(3px, -4px, 0) scale(1.04) rotate(1.5deg); }
+  100% { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); }
+}
+
+@keyframes mysteryRevealPop {
+  0% { opacity: 0; transform: translateY(10px) scale(0.94); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes mysterySparkBurst {
+  0% { opacity: 1; transform: translate(-50%, -50%) scale(0.5); }
+  70% { opacity: 0.95; transform: translate(calc(-50% + var(--tx)), calc(-50% + var(--ty))) scale(1.15); }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--tx) * 1.18), calc(-50% + var(--ty) * 1.18)) scale(0.3); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mystery-pack-stage.is-sealed .mystery-pack-visual,
+  .mystery-pack-stage.is-sealed .mystery-pack-sheen,
+  .mystery-pack-stage.is-opening .mystery-pack-visual,
+  .mystery-pack-stage.is-win .mystery-spark,
+  .mystery-reveal-panel {
+    animation: none !important;
+  }
+  .mystery-pack-tear-strip,
+  .mystery-pack-inner-glow {
+    transition: none;
   }
 }
 </style>
@@ -7065,43 +7614,194 @@ html[data-theme="day"] .deposit-empty-state {
     </div>
 </div>
 
-<!-- REFERRAL GIFTS PAGE -->
+<!-- ZENIVORA GIFT PAGE -->
 <div id="referralGiftModal" class="container page-view" style="display:none;">
   <div class="page-view-header">
-    <div class="page-view-header-icon is-gold">
-      <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
-        <path d="M20 6h-2.18c.11-.31.18-.65.18-1 0-1.66-1.34-3-3-3-1.05 0-1.96.54-2.5 1.35l-.5.65-.5-.65C10.96 2.54 10.05 2 9 2 7.34 2 6 3.34 6 5c0 .35.07.69.18 1H4c-1.11 0-1.99.89-1.99 2L2 19c0 1.11.89 2 2 2h16c1.1 0 2-.89 2-2V8c0-1.1-.89-2-2-2zm-5-2c.55 0 1 .45 1 1s-.45 1-1 1h-2V5c0-.55.45-1 1-1zM9 4c.55 0 1 .45 1 1v1H8c-.55 0-1-.45-1-1s.45-1 1-1zm11 15H4v-2h16v2zm0-5H4V8h5.08L7 10.83 8.62 12 11 8.76V14h2V8.76L15.38 12 17 10.83 14.92 8H20v6z"/>
+    <div class="page-view-header-icon">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="5" y="3" width="14" height="18" rx="2.5"/>
+        <path d="M5 7h14"/>
+        <path d="M12 10.5l1.1 2.4 2.4 1.1-2.4 1.1-1.1 2.4-1.1-2.4-2.4-1.1 2.4-1.1 1.1-2.4z" fill="currentColor" stroke="none"/>
       </svg>
     </div>
     <div>
-      <h1 class="page-view-title">Referral Gifts</h1>
-      <p class="page-view-sub">Invite friends and open amazing rewards!</p>
+      <h1 class="page-view-title">Zenivora Gift</h1>
+      <p class="page-view-sub">Open your mystery packs and win rewards!</p>
     </div>
   </div>
 
-  <div class="task-card" style="margin-bottom:12px;">
-    <h2 class="gift-section-title">Redeem Gift Code</h2>
-    <p style="color:var(--text-secondary);font-size:12px;margin:4px 0 0;">Enter an official Zenivora promo or gift code to claim instant USDT.</p>
-    <div class="gift-redeem-row">
-      <input id="promoInput" type="text" class="gift-redeem-input" placeholder="ENTER GIFT CODE" autocomplete="off" maxlength="32">
-      <button type="button" id="giftRedeemBtn" class="gift-redeem-btn" onclick="redeemCode()">Redeem</button>
+  <!-- MYSTERY PACK HERO -->
+  <div class="mystery-gift-hero">
+    <div class="gift-pack-stats-grid">
+      <div class="gift-pack-stat is-highlight">
+        <span class="gift-pack-stat-label">Available Packs</span>
+        <span class="gift-pack-stat-value" id="giftAvailablePacksCount">0</span>
+      </div>
+      <div class="gift-pack-stat">
+        <span class="gift-pack-stat-label">Daily Open</span>
+        <span class="gift-pack-stat-value" id="giftOpenedTodayCount">0/5</span>
+      </div>
+      <div class="gift-pack-stat">
+        <span class="gift-pack-stat-label">Remaining</span>
+        <span class="gift-pack-stat-value" id="giftRemainingTodayCount">5</span>
+      </div>
     </div>
-    <div id="giftRedeemFeedback" class="withdraw-feedback" style="display:none;margin-top:8px;"></div>
+
+    <div id="mysteryGiftBoxStage" class="mystery-pack-stage is-sealed">
+      <div class="mystery-pack-aura" aria-hidden="true"></div>
+      <div class="mystery-gift-particles" aria-hidden="true">
+        <span class="mystery-spark s1"></span>
+        <span class="mystery-spark s2"></span>
+        <span class="mystery-spark s3"></span>
+        <span class="mystery-spark s4"></span>
+        <span class="mystery-spark s5"></span>
+        <span class="mystery-spark s6"></span>
+      </div>
+
+      <button type="button" id="mysteryBoxTapBtn" class="mystery-pack-btn" onclick="openMysteryGiftPack()" aria-label="Open Mystery Pack">
+        <div class="mystery-pack-visual">
+          <svg class="mystery-pack-svg" viewBox="0 0 180 236" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="zgPackFoil" x1="22" y1="16" x2="158" y2="220" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#0a2e7a"/>
+                <stop offset="28%" stop-color="#0284c7"/>
+                <stop offset="52%" stop-color="#38bdf8"/>
+                <stop offset="76%" stop-color="#0369a1"/>
+                <stop offset="100%" stop-color="#082056"/>
+              </linearGradient>
+              <linearGradient id="zgPackFoilTop" x1="22" y1="12" x2="158" y2="54" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#08286b"/>
+                <stop offset="46%" stop-color="#38bdf8"/>
+                <stop offset="68%" stop-color="#bae6fd"/>
+                <stop offset="100%" stop-color="#0284c7"/>
+              </linearGradient>
+              <linearGradient id="zgPackFoilCrimp" x1="22" y1="0" x2="158" y2="0" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#061d4f"/>
+                <stop offset="22%" stop-color="#0ea5e9"/>
+                <stop offset="50%" stop-color="#e0f2fe"/>
+                <stop offset="78%" stop-color="#0284c7"/>
+                <stop offset="100%" stop-color="#07225a"/>
+              </linearGradient>
+              <linearGradient id="zgPackSideRimL" x1="24" y1="0" x2="36" y2="0" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#bae6fd" stop-opacity="0.72"/>
+                <stop offset="100%" stop-color="#0284c7" stop-opacity="0"/>
+              </linearGradient>
+              <linearGradient id="zgPackSideRimR" x1="144" y1="0" x2="156" y2="0" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#0284c7" stop-opacity="0"/>
+                <stop offset="100%" stop-color="#041236" stop-opacity="0.65"/>
+              </linearGradient>
+              <linearGradient id="zgPackStreak" x1="20" y1="50" x2="160" y2="195" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#ffffff" stop-opacity="0.34"/>
+                <stop offset="55%" stop-color="#e0f2fe" stop-opacity="0.1"/>
+                <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+              </linearGradient>
+              <linearGradient id="zgPackMedallion" x1="60" y1="74" x2="120" y2="134" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#e0f2fe"/>
+                <stop offset="45%" stop-color="#38bdf8"/>
+                <stop offset="100%" stop-color="#0052cc"/>
+              </linearGradient>
+              <linearGradient id="zgPackInnerGlow" x1="90" y1="26" x2="90" y2="66" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#e0f2fe" stop-opacity="0.95"/>
+                <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+              </linearGradient>
+            </defs>
+
+            <!-- Soft Ground Shadow -->
+            <ellipse cx="90" cy="227" rx="52" ry="7" fill="#020b24" fill-opacity="0.32"/>
+
+            <!-- Inner Energy Glow Visible When Top Seal Tears Open -->
+            <g class="mystery-pack-inner-glow">
+              <path d="M36 48C48 26 70 20 90 20C110 20 132 26 144 48H36Z" fill="url(#zgPackInnerGlow)"/>
+              <rect x="44" y="34" width="92" height="16" rx="4" fill="#ffffff" fill-opacity="0.88"/>
+            </g>
+
+            <!-- Sealed Foil Packet Lower Body (with serrated bottom edge) -->
+            <g class="mystery-pack-body">
+              <path d="M24 46H156V208C156 210 155 212 153 213L150 219L144 214L138 219L132 214L126 219L120 214L114 219L108 214L102 219L96 214L90 219L84 214L78 219L72 214L66 219L60 214L54 219L48 214L42 219L36 214L30 219L27 213C25 212 24 210 24 208V46Z" fill="url(#zgPackFoil)" stroke="#7dd3fc" stroke-width="1.35"/>
+
+              <!-- Glossy Diagonal Metallic Foil Reflections -->
+              <path d="M25 60L128 46H155V86L25 148V60Z" fill="url(#zgPackStreak)"/>
+              <path d="M25 162L155 104V132L25 190V162Z" fill="#ffffff" fill-opacity="0.1"/>
+              <rect x="24.5" y="46" width="12" height="164" fill="url(#zgPackSideRimL)"/>
+              <rect x="143.5" y="46" width="12" height="164" fill="url(#zgPackSideRimR)"/>
+
+              <!-- Subtle Inner Metallic Border Frame -->
+              <rect x="35" y="56" width="110" height="140" rx="8" fill="#061b4d" fill-opacity="0.34" stroke="#bae6fd" stroke-opacity="0.45" stroke-width="1"/>
+              <rect x="39" y="60" width="102" height="132" rx="6" stroke="#38bdf8" stroke-opacity="0.28" stroke-width="0.8"/>
+
+              <!-- Top Brand Tag -->
+              <text x="90" y="75" text-anchor="middle" fill="#e0f2fe" font-family="Inter, Arial, sans-serif" font-size="9.5" font-weight="800" letter-spacing="2.4">ZENIVORA</text>
+
+              <!-- Unique Zenivora Emblem Medallion -->
+              <circle cx="90" cy="112" r="30" fill="#04153d" fill-opacity="0.72" stroke="url(#zgPackMedallion)" stroke-width="2.2"/>
+              <circle cx="90" cy="112" r="24" fill="url(#zgPackMedallion)" fill-opacity="0.22" stroke="#bae6fd" stroke-opacity="0.65" stroke-width="1"/>
+              <!-- Geometric Zenivora Z Mark -->
+              <path d="M77 99H103L86 119H104L100 125H75L92 105H74L77 99Z" fill="#ffffff"/>
+              <path d="M77 99H103L100.8 102.5H75.2L77 99Z" fill="#bae6fd"/>
+
+              <!-- MYSTERY PACK Foil Typography -->
+              <text x="90" y="160" text-anchor="middle" fill="#ffffff" font-family="Inter, Arial, sans-serif" font-size="14.5" font-weight="900" letter-spacing="1.2">MYSTERY</text>
+              <text x="90" y="175" text-anchor="middle" fill="#7dd3fc" font-family="Inter, Arial, sans-serif" font-size="13.5" font-weight="900" letter-spacing="2.2">PACK</text>
+
+              <!-- Foil Seal Detail Lines -->
+              <line x1="50" y1="184" x2="130" y2="184" stroke="#bae6fd" stroke-opacity="0.42" stroke-width="0.9"/>
+              <text x="90" y="191.5" text-anchor="middle" fill="#bae6fd" fill-opacity="0.88" font-family="Inter, Arial, sans-serif" font-size="6.4" font-weight="700" letter-spacing="1.4">SEALED REWARD PACK</text>
+
+              <!-- Bottom Crimped Foil Seal Ridges -->
+              <rect x="25" y="201" width="130" height="12" fill="url(#zgPackFoilCrimp)" fill-opacity="0.58"/>
+              <line x1="26" y1="204" x2="154" y2="204" stroke="#e0f2fe" stroke-opacity="0.45" stroke-width="0.9"/>
+              <line x1="26" y1="208" x2="154" y2="208" stroke="#082461" stroke-opacity="0.55" stroke-width="0.9"/>
+              <line x1="26" y1="211.5" x2="154" y2="211.5" stroke="#bae6fd" stroke-opacity="0.4" stroke-width="0.8"/>
+
+              <!-- Dashed Tear Perforation Along Seam -->
+              <line x1="31" y1="47.5" x2="149" y2="47.5" stroke="#e0f2fe" stroke-opacity="0.72" stroke-width="1.1" stroke-dasharray="3 3"/>
+            </g>
+
+            <!-- Top Sealed Foil Strip & Tear Notches (Peels open on tap) -->
+            <g class="mystery-pack-tear-strip">
+              <path d="M24 46L29 42L24 38V21L27 16L30 12L36 17L42 12L48 17L54 12L60 17L66 12L72 17L78 12L84 17L90 12L96 17L102 12L108 17L114 12L120 17L126 12L132 17L138 12L144 17L150 12L153 16L156 21V38L151 42L156 46H24Z" fill="url(#zgPackFoilTop)" stroke="#bae6fd" stroke-width="1.35"/>
+              <!-- Horizontal Foil Crimp Ridges -->
+              <rect x="26" y="19" width="128" height="11" fill="url(#zgPackFoilCrimp)" fill-opacity="0.62"/>
+              <line x1="27" y1="21.5" x2="153" y2="21.5" stroke="#ffffff" stroke-opacity="0.55" stroke-width="0.9"/>
+              <line x1="27" y1="25" x2="153" y2="25" stroke="#082461" stroke-opacity="0.48" stroke-width="0.9"/>
+              <line x1="27" y1="28.5" x2="153" y2="28.5" stroke="#e0f2fe" stroke-opacity="0.52" stroke-width="0.9"/>
+              <rect x="48" y="32.5" width="84" height="11" rx="3" fill="#06215c" fill-opacity="0.62"/>
+              <text x="90" y="40.2" text-anchor="middle" fill="#e0f2fe" font-family="Inter, Arial, sans-serif" font-size="6.1" font-weight="800" letter-spacing="1.4">TEAR TO OPEN</text>
+            </g>
+          </svg>
+          <div class="mystery-pack-sheen-layer" aria-hidden="true">
+            <span class="mystery-pack-sheen"></span>
+          </div>
+        </div>
+      </button>
+
+      <!-- Dynamic Reward / Consolation Reveal Container -->
+      <div id="mysteryGiftRevealPanel" class="mystery-reveal-panel" style="display:none;"></div>
+    </div>
+
+    <button type="button" id="openGiftPackBtn" class="mystery-open-cta" onclick="openMysteryGiftPack()">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="5" y="3" width="14" height="18" rx="2.5"/>
+        <path d="M5 7h14"/>
+        <path d="M12 10.5l1.1 2.4 2.4 1.1-2.4 1.1-1.1 2.4-1.1-2.4-2.4-1.1 2.4-1.1 1.1-2.4z" fill="currentColor" stroke="none"/>
+      </svg>
+      <span id="openGiftPackBtnLabel">Open Mystery Pack</span>
+    </button>
+
+    <div id="giftPackStatusNote" class="gift-pack-status-note">
+      Invite 1 verified friend to earn 1 Mystery Pack!
+    </div>
+    <div id="giftPackInviteActionWrap" style="display:none;">
+      <button type="button" class="gift-pack-invite-link" onclick="switchTab('friends', true)">
+        Invite Friends to Earn Packs
+      </button>
+    </div>
   </div>
 
-  <div class="task-card" style="text-align:center;">
-    <h2 class="gift-section-title is-lg">Your Gifts</h2>
-
-    <p style="color:var(--text-secondary);margin:6px 0 18px;">
-      Open your gifts and win instant USDT rewards!
-    </p>
-
-    <div id="referralGiftBoxes"
-         style="display:grid;grid-template-columns:repeat(2,1fr);gap:12px;">
-    </div>
-
-    <div id="referralGiftResult" class="gift-result-text">
-    </div>
+  <!-- RECENT MYSTERY PACK OPENINGS -->
+  <div class="task-card" id="giftRecentHistoryCard" style="display:none;">
+    <h2 class="gift-section-title">Recent Mystery Pack Openings</h2>
+    <div id="giftPackRecentList" class="gift-recent-list"></div>
   </div>
 </div>
   
@@ -10813,6 +11513,9 @@ async function fetchTaskStatuses() {
         if (typeof applyDepositMiningUI === "function") {
           applyDepositMiningUI(data, userId);
         }
+        if (data.giftPacks && typeof applyGiftPackStatusUI === "function") {
+          applyGiftPackStatusUI(data.giftPacks, userId);
+        }
       } else {
         freeMiningStatusLoaded = true;
         updateTimer();
@@ -11038,7 +11741,11 @@ async function claimTaskReward(taskId) {
 }
 
 fetchPublicAppConfig();
-fetchTaskStatuses();
+if (typeof registerPendingReferral === "function") {
+  registerPendingReferral().finally(() => fetchTaskStatuses());
+} else {
+  fetchTaskStatuses();
+}
 
 // =======================================================
 // UNIFIED PAGE NAVIGATION & BROWSER/TELEGRAM HISTORY
@@ -11201,6 +11908,8 @@ function switchTab(tab, pushToHistory = true) {
     }
   } else if (tab === "task") {
     if (typeof fetchTaskStatuses === "function") fetchTaskStatuses();
+  } else if (tab === "gift") {
+    if (typeof fetchGiftPackStatus === "function") fetchGiftPackStatus();
   } else if (tab === "profile") {
     populateProfileData();
     if (typeof refreshProfileAdminAccess === "function") refreshProfileAdminAccess();
@@ -11390,60 +12099,350 @@ function shareOnTelegram() {
   a.remove();
 }
 
-async function redeemCode() {
-  const inputEl = document.getElementById("promoInput");
-  const btnEl = document.getElementById("giftRedeemBtn");
-  const fbEl = document.getElementById("giftRedeemFeedback");
-  const code = inputEl ? inputEl.value.trim().toUpperCase() : "";
+// =======================================================
+// MYSTERY PACK INTERACTION & REFERRAL ATTRIBUTION
+// =======================================================
+let giftPackClientState = {
+  availablePacks: 0,
+  openedToday: 0,
+  dailyLimit: 5,
+  remainingToday: 5,
+  canOpen: false,
+  limitReached: false,
+  recentHistory: []
+};
+let isOpeningGiftPack = false;
+let pendingGiftReveal = null;
 
-  const setFb = (type, text) => {
-    if (!fbEl) return;
-    if (!text) {
-      fbEl.style.display = "none";
-      fbEl.textContent = "";
-      return;
+function extractPendingReferrerId() {
+  try {
+    const tg = window.Telegram && window.Telegram.WebApp;
+    const rawStartParam = tg?.initDataUnsafe?.start_param || "";
+    const initDataStr = typeof getTelegramInitData === "function" ? getTelegramInitData() : "";
+    let paramFromInit = "";
+    if (!rawStartParam && initDataStr) {
+      paramFromInit = new URLSearchParams(initDataStr).get("start_param") || "";
     }
-    fbEl.className = "withdraw-feedback " + (type === "success" ? "is-success" : "is-error");
-    fbEl.textContent = text;
-    fbEl.style.display = "block";
-  };
+    const qParams = new URLSearchParams((window.location.search || "") + "&" + (window.location.hash.replace(/^#/, "") || ""));
+    const urlRef = qParams.get("startapp") || qParams.get("start_param") || qParams.get("ref") || qParams.get("start") || "";
+    const candidate = String(rawStartParam || paramFromInit || urlRef || "").trim().replace(/^ref_/i, "").replace(/^tg_/, "").replace(/_tg$/, "");
+    return /^\d+$/.test(candidate) ? candidate : null;
+  } catch (e) {
+    return null;
+  }
+}
 
-  if (!code || code.length < 3) {
-    setFb("error", "Please enter a valid gift code.");
+async function registerPendingReferral() {
+  try {
+    const userId = getActiveTelegramUserId();
+    const referrerId = extractPendingReferrerId();
+    if (!userId || !referrerId || userId === referrerId || userId === "anonymous") return;
+
+    const cacheKey = "zenivora_ref_registered_" + userId;
+    if (localStorage.getItem(cacheKey)) return;
+
+    const initData = typeof getTelegramInitData === "function" ? getTelegramInitData() : "";
+    const headers = { "Content-Type": "application/json" };
+    if (initData) headers["X-Telegram-Init-Data"] = initData;
+
+    const res = await fetch(`${API_BASE}/api/referrals/register`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ userId, referrerId, initData })
+    });
+    const data = await res.json().catch(() => null);
+    if (res.ok || (data && ["ALREADY_REFERRED", "DUPLICATE_REFERRAL", "EXISTING_ACCOUNT"].includes(data.error))) {
+      localStorage.setItem(cacheKey, referrerId);
+    }
+  } catch (e) {}
+}
+
+function formatGiftHistoryTime(ts) {
+  const num = Number(ts) || 0;
+  if (!num) return "";
+  try {
+    return new Date(num).toLocaleString(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit"
+    });
+  } catch (e) {
+    return "";
+  }
+}
+
+function renderGiftPackUI() {
+  const availEl = document.getElementById("giftAvailablePacksCount");
+  const openedEl = document.getElementById("giftOpenedTodayCount");
+  const remEl = document.getElementById("giftRemainingTodayCount");
+  const btnEl = document.getElementById("openGiftPackBtn");
+  const btnLabelEl = document.getElementById("openGiftPackBtnLabel");
+  const tapBtnEl = document.getElementById("mysteryBoxTapBtn");
+  const stageEl = document.getElementById("mysteryGiftBoxStage");
+  const revealEl = document.getElementById("mysteryGiftRevealPanel");
+  const noteEl = document.getElementById("giftPackStatusNote");
+  const inviteWrapEl = document.getElementById("giftPackInviteActionWrap");
+  const histCardEl = document.getElementById("giftRecentHistoryCard");
+  const histListEl = document.getElementById("giftPackRecentList");
+
+  const availablePacks = Math.max(0, Number(giftPackClientState.availablePacks) || 0);
+  const dailyLimit = Math.max(1, Number(giftPackClientState.dailyLimit) || 5);
+  const openedToday = Math.min(dailyLimit, Math.max(0, Number(giftPackClientState.openedToday) || 0));
+  const remainingToday = Math.max(0, Number(giftPackClientState.remainingToday ?? (dailyLimit - openedToday)));
+  const limitReached = openedToday >= dailyLimit || remainingToday <= 0;
+  const canOpen = availablePacks > 0 && remainingToday > 0 && !isOpeningGiftPack && !pendingGiftReveal;
+
+  if (availEl) availEl.textContent = String(availablePacks);
+  if (openedEl) openedEl.textContent = `${openedToday}/${dailyLimit}`;
+  if (remEl) remEl.textContent = String(remainingToday);
+
+  if (stageEl && !isOpeningGiftPack) {
+    stageEl.classList.remove("is-sealed", "is-opening", "is-win", "is-loss", "is-empty", "is-limit");
+    if (pendingGiftReveal) {
+      stageEl.classList.add(pendingGiftReveal.outcome === "reward" ? "is-win" : "is-loss");
+    } else if (limitReached) {
+      stageEl.classList.add("is-limit");
+    } else if (availablePacks <= 0) {
+      stageEl.classList.add("is-empty");
+    } else {
+      stageEl.classList.add("is-sealed");
+    }
+  }
+
+  if (revealEl) {
+    if (pendingGiftReveal) {
+      const isWin = pendingGiftReveal.outcome === "reward" && Number(pendingGiftReveal.reward) > 0;
+      revealEl.className = "mystery-reveal-panel " + (isWin ? "is-win" : "is-loss");
+      if (isWin) {
+        const amtText = `+$${Number(pendingGiftReveal.reward).toFixed(2)} USDT`;
+        revealEl.innerHTML = `
+          <div class="mystery-reveal-badge">Mystery Reward Unlocked</div>
+          <div class="mystery-reveal-amount">${escapeHtml(amtText)}</div>
+          <p class="mystery-reveal-sub">Congratulations! Your USDT reward has been unlocked from your Mystery Pack.</p>
+          <button type="button" id="giftCollectRewardBtn" class="mystery-collect-btn" onclick="collectGiftReward()">Collect Reward</button>
+        `;
+      } else {
+        revealEl.innerHTML = `
+          <div class="mystery-reveal-badge">Mystery Pack Opened</div>
+          <div class="mystery-reveal-amount">Better Luck Next Time</div>
+          <p class="mystery-reveal-sub">No USDT reward in this pack. Open another Mystery Pack or invite a friend for more!</p>
+          <button type="button" id="giftConsolationBtn" class="mystery-continue-btn" onclick="collectGiftReward()">Continue</button>
+        `;
+      }
+      revealEl.style.display = "block";
+    } else {
+      revealEl.style.display = "none";
+      revealEl.innerHTML = "";
+    }
+  }
+
+  if (btnEl && btnLabelEl) {
+    if (isOpeningGiftPack) {
+      btnEl.disabled = true;
+      btnLabelEl.textContent = "Opening Mystery Pack...";
+    } else if (pendingGiftReveal) {
+      btnEl.disabled = true;
+      btnLabelEl.textContent = pendingGiftReveal.outcome === "reward" ? "Collect Reward Above" : "Continue Above";
+    } else if (limitReached) {
+      btnEl.disabled = true;
+      btnLabelEl.textContent = "Daily Limit Reached";
+    } else if (availablePacks <= 0) {
+      btnEl.disabled = true;
+      btnLabelEl.textContent = "No Mystery Packs Available";
+    } else {
+      btnEl.disabled = false;
+      btnLabelEl.textContent = "Open Mystery Pack";
+    }
+  }
+
+  if (tapBtnEl) {
+    tapBtnEl.disabled = !canOpen;
+  }
+
+  if (noteEl) {
+    noteEl.className = "gift-pack-status-note";
+    if (limitReached) {
+      noteEl.classList.add("is-limit");
+      noteEl.textContent = "Daily limit reached. Come back tomorrow!";
+    } else if (availablePacks <= 0) {
+      noteEl.textContent = "Every 1 verified friend you invite adds 1 Mystery Pack to your account.";
+    } else {
+      noteEl.textContent = `You have ${availablePacks} unopened pack${availablePacks === 1 ? "" : "s"} saved. Up to ${dailyLimit} opens allowed per day.`;
+    }
+  }
+
+  if (inviteWrapEl) {
+    inviteWrapEl.style.display = availablePacks <= 0 && !limitReached ? "block" : "none";
+  }
+
+  if (histCardEl && histListEl) {
+    const history = Array.isArray(giftPackClientState.recentHistory) ? giftPackClientState.recentHistory : [];
+    if (history.length > 0) {
+      histListEl.innerHTML = history.slice(0, 6).map(item => {
+        const isWin = item.outcome === "reward" && Number(item.amount) > 0;
+        const label = isWin ? `+$${Number(item.amount).toFixed(2)} USDT` : "Better Luck Next Time";
+        return `
+          <div class="gift-recent-item">
+            <span class="gift-recent-outcome ${isWin ? "is-win" : ""}">${escapeHtml(label)}</span>
+            <span class="gift-recent-date">${escapeHtml(formatGiftHistoryTime(item.openedAt))}</span>
+          </div>
+        `;
+      }).join("");
+      histCardEl.style.display = "block";
+    } else {
+      histCardEl.style.display = "none";
+      histListEl.innerHTML = "";
+    }
+  }
+}
+
+function applyGiftPackStatusUI(statusObj, userId) {
+  if (!statusObj || typeof statusObj !== "object") return;
+  giftPackClientState = {
+    availablePacks: Math.max(0, Number(statusObj.availablePacks) || 0),
+    openedToday: Math.max(0, Number(statusObj.openedToday) || 0),
+    dailyLimit: Math.max(1, Number(statusObj.dailyLimit) || 5),
+    remainingToday: Math.max(0, Number(statusObj.remainingToday) || 0),
+    canOpen: Boolean(statusObj.canOpen),
+    limitReached: Boolean(statusObj.limitReached),
+    recentHistory: Array.isArray(statusObj.recentHistory) ? statusObj.recentHistory : []
+  };
+  try {
+    const uid = userId || getActiveTelegramUserId();
+    localStorage.setItem("zenivora_gift_packs_" + uid, JSON.stringify(giftPackClientState));
+  } catch (e) {}
+  renderGiftPackUI();
+}
+
+async function fetchGiftPackStatus() {
+  const userId = getActiveTelegramUserId();
+  try {
+    const cached = localStorage.getItem("zenivora_gift_packs_" + userId);
+    if (cached && !isOpeningGiftPack && !pendingGiftReveal) {
+      applyGiftPackStatusUI(JSON.parse(cached), userId);
+    }
+  } catch (e) {}
+
+  try {
+    const headers = {};
+    const initData = typeof getTelegramInitData === "function" ? getTelegramInitData() : "";
+    if (initData) headers["X-Telegram-Init-Data"] = initData;
+
+    const res = await fetch(`${API_BASE}/api/gifts/packs/status?userId=` + encodeURIComponent(userId), {
+      headers,
+      cache: "no-store"
+    });
+    const data = await res.json().catch(() => null);
+    if (res.ok && data && data.ok && data.giftPacks) {
+      applyGiftPackStatusUI(data.giftPacks, userId);
+      if (typeof data.balance === "number") {
+        updateDisplayedBalance(data.balance, data.totalBalance);
+      }
+      if (typeof data.lockedBalance === "number") {
+        updateDisplayedLockedBalance(data.lockedBalance, data.lockedDeposits, data.serverTime);
+      }
+    }
+  } catch (e) {}
+}
+
+async function openMysteryGiftPack() {
+  if (isOpeningGiftPack || pendingGiftReveal) return;
+
+  const limitReached = (Number(giftPackClientState.openedToday) || 0) >= (Number(giftPackClientState.dailyLimit) || 5)
+    || (Number(giftPackClientState.remainingToday) || 0) <= 0;
+  if (limitReached) {
+    if (typeof showZenivoraToast === "function") {
+      showZenivoraToast("Daily limit reached. Come back tomorrow!", "gold");
+    }
+    renderGiftPackUI();
     return;
   }
 
-  if (btnEl) {
-    btnEl.disabled = true;
-    btnEl.textContent = "Redeeming...";
-  }
-  setFb(null, "");
-  try {
-    const userId = getActiveTelegramUserId();
-    const res = await fetch(`${API_BASE}/api/gifts/redeem`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ userId, code })
-    });
-    const data = await res.json().catch(() => null);
-    if (!res.ok || !data || !data.ok) {
-      throw new Error((data && data.message) || "Could not redeem gift code.");
+  if ((Number(giftPackClientState.availablePacks) || 0) <= 0) {
+    if (typeof showZenivoraToast === "function") {
+      showZenivoraToast("No available Mystery Packs. Invite a verified friend to earn 1!", "info");
     }
+    renderGiftPackUI();
+    return;
+  }
+
+  isOpeningGiftPack = true;
+  const stageEl = document.getElementById("mysteryGiftBoxStage");
+  if (stageEl) {
+    stageEl.classList.remove("is-sealed", "is-win", "is-loss", "is-empty", "is-limit");
+    stageEl.classList.add("is-opening");
+  }
+  renderGiftPackUI();
+
+  const userId = getActiveTelegramUserId();
+  const initData = typeof getTelegramInitData === "function" ? getTelegramInitData() : "";
+  const animMinDelay = new Promise(resolve => setTimeout(resolve, 820));
+
+  try {
+    const headers = { "Content-Type": "application/json" };
+    if (initData) headers["X-Telegram-Init-Data"] = initData;
+
+    const [res] = await Promise.all([
+      fetch(`${API_BASE}/api/gifts/packs/open`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ userId, initData })
+      }),
+      animMinDelay
+    ]);
+    const data = await res.json().catch(() => null);
+
+    if (!res.ok || !data || !data.ok) {
+      if (data && data.giftPacks) {
+        applyGiftPackStatusUI(data.giftPacks, userId);
+      }
+      if (typeof showZenivoraToast === "function") {
+        showZenivoraToast((data && data.message) || "Could not open Mystery Pack right now.", data?.error === "DAILY_LIMIT_REACHED" ? "gold" : "error");
+      }
+      return;
+    }
+
     if (typeof data.newBalance === "number") {
       updateDisplayedBalance(data.newBalance, data.totalBalance);
     }
     if (typeof data.lockedBalance === "number") {
       updateDisplayedLockedBalance(data.lockedBalance, data.lockedDeposits, data.serverTime);
     }
-    if (inputEl) inputEl.value = "";
-    setFb("success", data.message || `✓ Gift redeemed (+$${Number(data.reward || 0).toFixed(2)} USDT).`);
-  } catch (err) {
-    setFb("error", (err && err.message) || "Failed to redeem gift code.");
-  } finally {
-    if (btnEl) {
-      btnEl.disabled = false;
-      btnEl.textContent = "Redeem";
+    if (typeof data.totalEarned === "number") {
+      try {
+        localStorage.setItem("zenivora_total_earned_" + userId, data.totalEarned.toFixed(2));
+        localStorage.setItem("zenivora_total_earned", data.totalEarned.toFixed(2));
+        const earnedEl = document.getElementById("profileTotalEarned");
+        if (earnedEl) earnedEl.textContent = "$" + data.totalEarned.toFixed(2);
+      } catch (e) {}
     }
+
+    pendingGiftReveal = {
+      openingId: data.openingId || "",
+      outcome: data.outcome || "better_luck",
+      reward: Number(data.reward) || 0,
+      label: data.label || "Better Luck Next Time"
+    };
+    if (data.giftPacks) {
+      applyGiftPackStatusUI(data.giftPacks, userId);
+    }
+  } catch (err) {
+    if (typeof showZenivoraToast === "function") {
+      showZenivoraToast("Connection error while opening Mystery Pack. Please try again.", "error");
+    }
+  } finally {
+    isOpeningGiftPack = false;
+    renderGiftPackUI();
+  }
+}
+
+function collectGiftReward() {
+  const prev = pendingGiftReveal;
+  pendingGiftReveal = null;
+  renderGiftPackUI();
+  if (prev && prev.outcome === "reward" && Number(prev.reward) > 0 && typeof showZenivoraToast === "function") {
+    showZenivoraToast(`✓ +$${Number(prev.reward).toFixed(2)} USDT collected!`, "success");
   }
 }
 
