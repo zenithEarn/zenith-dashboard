@@ -6384,6 +6384,40 @@ html[data-theme="day"] .deposit-empty-state {
 }
 
 .mystery-pack-stage {
+  --pack-foil-1: #0a2e7a;
+  --pack-foil-2: #0284c7;
+  --pack-foil-3: #38bdf8;
+  --pack-foil-4: #0369a1;
+  --pack-foil-5: #082056;
+  --pack-top-1: #08286b;
+  --pack-top-2: #38bdf8;
+  --pack-top-3: #bae6fd;
+  --pack-top-4: #0284c7;
+  --pack-crimp-1: #061d4f;
+  --pack-crimp-2: #0ea5e9;
+  --pack-crimp-3: #e0f2fe;
+  --pack-crimp-4: #0284c7;
+  --pack-crimp-5: #07225a;
+  --pack-rim-bright: #bae6fd;
+  --pack-rim-mid: #7dd3fc;
+  --pack-rim-dark: #041236;
+  --pack-streak-end: #38bdf8;
+  --pack-medallion-1: #e0f2fe;
+  --pack-medallion-2: #38bdf8;
+  --pack-medallion-3: #0052cc;
+  --pack-inner-1: #e0f2fe;
+  --pack-inner-2: #38bdf8;
+  --pack-frame-fill: #061b4d;
+  --pack-medallion-bg: #04153d;
+  --pack-tag-bg: #06215c;
+  --pack-crimp-dark: #082461;
+  --pack-text-light: #e0f2fe;
+  --pack-pack-word: #7dd3fc;
+  --pack-aura-idle: radial-gradient(circle, rgba(34, 211, 238, 0.36) 0%, rgba(14, 165, 233, 0.16) 50%, transparent 74%);
+  --pack-aura-active: radial-gradient(circle, rgba(56, 189, 248, 0.52) 0%, rgba(34, 211, 238, 0.28) 48%, transparent 74%);
+  --pack-spark-1: #38bdf8;
+  --pack-spark-2: #22d3ee;
+  --pack-spark-3: #7dd3fc;
   position: relative;
   z-index: 1;
   min-height: 236px;
@@ -6394,12 +6428,160 @@ html[data-theme="day"] .deposit-empty-state {
   justify-content: center;
 }
 
+.mystery-pack-stage[data-pack-color="purple"] {
+  --pack-foil-1: #3b0764;
+  --pack-foil-2: #7e22ce;
+  --pack-foil-3: #c084fc;
+  --pack-foil-4: #6b21a8;
+  --pack-foil-5: #2e1065;
+  --pack-top-1: #31105f;
+  --pack-top-2: #a855f7;
+  --pack-top-3: #e9d5ff;
+  --pack-top-4: #7e22ce;
+  --pack-crimp-1: #280b4f;
+  --pack-crimp-2: #9333ea;
+  --pack-crimp-3: #f3e8ff;
+  --pack-crimp-4: #7e22ce;
+  --pack-crimp-5: #2e1065;
+  --pack-rim-bright: #e9d5ff;
+  --pack-rim-mid: #d8b4fe;
+  --pack-rim-dark: #1b0536;
+  --pack-streak-end: #c084fc;
+  --pack-medallion-1: #f3e8ff;
+  --pack-medallion-2: #c084fc;
+  --pack-medallion-3: #6d28d9;
+  --pack-inner-1: #f3e8ff;
+  --pack-inner-2: #c084fc;
+  --pack-frame-fill: #270b4d;
+  --pack-medallion-bg: #220944;
+  --pack-tag-bg: #2e0f59;
+  --pack-crimp-dark: #331161;
+  --pack-text-light: #f3e8ff;
+  --pack-pack-word: #d8b4fe;
+  --pack-aura-idle: radial-gradient(circle, rgba(192, 132, 252, 0.4) 0%, rgba(147, 51, 234, 0.18) 50%, transparent 74%);
+  --pack-aura-active: radial-gradient(circle, rgba(216, 180, 254, 0.56) 0%, rgba(168, 85, 247, 0.3) 48%, transparent 74%);
+  --pack-spark-1: #c084fc;
+  --pack-spark-2: #a855f7;
+  --pack-spark-3: #e9d5ff;
+}
+
+.mystery-pack-stage[data-pack-color="green"] {
+  --pack-foil-1: #064e3b;
+  --pack-foil-2: #059669;
+  --pack-foil-3: #34d399;
+  --pack-foil-4: #047857;
+  --pack-foil-5: #022c22;
+  --pack-top-1: #054233;
+  --pack-top-2: #10b981;
+  --pack-top-3: #a7f3d0;
+  --pack-top-4: #059669;
+  --pack-crimp-1: #022c22;
+  --pack-crimp-2: #10b981;
+  --pack-crimp-3: #d1fae5;
+  --pack-crimp-4: #059669;
+  --pack-crimp-5: #04392b;
+  --pack-rim-bright: #a7f3d0;
+  --pack-rim-mid: #6ee7b7;
+  --pack-rim-dark: #012018;
+  --pack-streak-end: #34d399;
+  --pack-medallion-1: #d1fae5;
+  --pack-medallion-2: #34d399;
+  --pack-medallion-3: #047857;
+  --pack-inner-1: #d1fae5;
+  --pack-inner-2: #34d399;
+  --pack-frame-fill: #043b2d;
+  --pack-medallion-bg: #033326;
+  --pack-tag-bg: #054434;
+  --pack-crimp-dark: #064d3b;
+  --pack-text-light: #d1fae5;
+  --pack-pack-word: #6ee7b7;
+  --pack-aura-idle: radial-gradient(circle, rgba(52, 211, 153, 0.38) 0%, rgba(16, 185, 129, 0.18) 50%, transparent 74%);
+  --pack-aura-active: radial-gradient(circle, rgba(110, 231, 183, 0.54) 0%, rgba(16, 185, 129, 0.3) 48%, transparent 74%);
+  --pack-spark-1: #34d399;
+  --pack-spark-2: #10b981;
+  --pack-spark-3: #a7f3d0;
+}
+
+.mystery-pack-stage[data-pack-color="gold"] {
+  --pack-foil-1: #713f12;
+  --pack-foil-2: #d97706;
+  --pack-foil-3: #fde047;
+  --pack-foil-4: #b45309;
+  --pack-foil-5: #451a03;
+  --pack-top-1: #6b340c;
+  --pack-top-2: #f59e0b;
+  --pack-top-3: #fef08a;
+  --pack-top-4: #b45309;
+  --pack-crimp-1: #451a03;
+  --pack-crimp-2: #f59e0b;
+  --pack-crimp-3: #fef9c3;
+  --pack-crimp-4: #d97706;
+  --pack-crimp-5: #5c2808;
+  --pack-rim-bright: #fef08a;
+  --pack-rim-mid: #fde047;
+  --pack-rim-dark: #2f1102;
+  --pack-streak-end: #fbbf24;
+  --pack-medallion-1: #fef9c3;
+  --pack-medallion-2: #fbbf24;
+  --pack-medallion-3: #b45309;
+  --pack-inner-1: #fef9c3;
+  --pack-inner-2: #fbbf24;
+  --pack-frame-fill: #3d1c05;
+  --pack-medallion-bg: #3b1904;
+  --pack-tag-bg: #4a2206;
+  --pack-crimp-dark: #542807;
+  --pack-text-light: #fef9c3;
+  --pack-pack-word: #fde047;
+  --pack-aura-idle: radial-gradient(circle, rgba(251, 191, 36, 0.42) 0%, rgba(217, 119, 6, 0.2) 50%, transparent 74%);
+  --pack-aura-active: radial-gradient(circle, rgba(253, 224, 71, 0.58) 0%, rgba(245, 158, 11, 0.32) 48%, transparent 74%);
+  --pack-spark-1: #fbbf24;
+  --pack-spark-2: #fde047;
+  --pack-spark-3: #fef08a;
+}
+
+.mystery-pack-stage[data-pack-color="red"] {
+  --pack-foil-1: #7f1d1d;
+  --pack-foil-2: #dc2626;
+  --pack-foil-3: #fb7185;
+  --pack-foil-4: #b91c1c;
+  --pack-foil-5: #450a0a;
+  --pack-top-1: #6e1414;
+  --pack-top-2: #ef4444;
+  --pack-top-3: #fecdd3;
+  --pack-top-4: #b91c1c;
+  --pack-crimp-1: #450a0a;
+  --pack-crimp-2: #ef4444;
+  --pack-crimp-3: #ffe4e6;
+  --pack-crimp-4: #dc2626;
+  --pack-crimp-5: #5c1010;
+  --pack-rim-bright: #fecdd3;
+  --pack-rim-mid: #fda4af;
+  --pack-rim-dark: #2c0505;
+  --pack-streak-end: #f87171;
+  --pack-medallion-1: #ffe4e6;
+  --pack-medallion-2: #f87171;
+  --pack-medallion-3: #991b1b;
+  --pack-inner-1: #ffe4e6;
+  --pack-inner-2: #f87171;
+  --pack-frame-fill: #450a0a;
+  --pack-medallion-bg: #3f0808;
+  --pack-tag-bg: #520d0d;
+  --pack-crimp-dark: #5e1010;
+  --pack-text-light: #ffe4e6;
+  --pack-pack-word: #fda4af;
+  --pack-aura-idle: radial-gradient(circle, rgba(248, 113, 113, 0.4) 0%, rgba(220, 38, 38, 0.2) 50%, transparent 74%);
+  --pack-aura-active: radial-gradient(circle, rgba(252, 165, 165, 0.56) 0%, rgba(239, 68, 68, 0.3) 48%, transparent 74%);
+  --pack-spark-1: #f87171;
+  --pack-spark-2: #fb7185;
+  --pack-spark-3: #fecdd3;
+}
+
 .mystery-pack-aura {
   position: absolute;
   width: 210px;
   height: 210px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(34, 211, 238, 0.36) 0%, rgba(14, 165, 233, 0.16) 50%, transparent 74%);
+  background: var(--pack-aura-idle);
   filter: blur(4px);
   transform: scale(0.95);
   opacity: 0.85;
@@ -6487,7 +6669,7 @@ html[data-theme="day"] .deposit-empty-state {
 
 .mystery-pack-stage.is-opening .mystery-pack-aura,
 .mystery-pack-stage.is-win .mystery-pack-aura {
-  background: radial-gradient(circle, rgba(56, 189, 248, 0.52) 0%, rgba(34, 211, 238, 0.28) 48%, transparent 74%);
+  background: var(--pack-aura-active);
   transform: scale(1.18);
   opacity: 1;
 }
@@ -6548,10 +6730,10 @@ html[data-theme="day"] .deposit-empty-state {
   animation: mysterySparkBurst 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-.mystery-spark.s1 { background: #38bdf8; --tx: -74px; --ty: -72px; }
+.mystery-spark.s1 { background: var(--pack-spark-1); --tx: -74px; --ty: -72px; }
 .mystery-spark.s2 { background: #ffffff; --tx: 76px; --ty: -66px; }
-.mystery-spark.s3 { background: #22d3ee; --tx: -86px; --ty: 14px; }
-.mystery-spark.s4 { background: #7dd3fc; --tx: 84px; --ty: 18px; }
+.mystery-spark.s3 { background: var(--pack-spark-2); --tx: -86px; --ty: 14px; }
+.mystery-spark.s4 { background: var(--pack-spark-3); --tx: 84px; --ty: 18px; }
 .mystery-spark.s5 { background: #34d399; --tx: -42px; --ty: -92px; }
 .mystery-spark.s6 { background: #f5c451; --tx: 44px; --ty: -90px; }
 
@@ -7647,7 +7829,7 @@ html[data-theme="day"] .gift-recent-outcome.is-win {
       </div>
     </div>
 
-    <div id="mysteryGiftBoxStage" class="mystery-pack-stage is-sealed">
+    <div id="mysteryGiftBoxStage" class="mystery-pack-stage is-sealed" data-pack-color="blue">
       <div class="mystery-pack-aura" aria-hidden="true"></div>
       <div class="mystery-gift-particles" aria-hidden="true">
         <span class="mystery-spark s1"></span>
@@ -7663,46 +7845,46 @@ html[data-theme="day"] .gift-recent-outcome.is-win {
           <svg class="mystery-pack-svg" viewBox="0 0 180 236" fill="none" xmlns="http://www.w3.org/2000/svg">
             <defs>
               <linearGradient id="zgPackFoil" x1="22" y1="16" x2="158" y2="220" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#0a2e7a"/>
-                <stop offset="28%" stop-color="#0284c7"/>
-                <stop offset="52%" stop-color="#38bdf8"/>
-                <stop offset="76%" stop-color="#0369a1"/>
-                <stop offset="100%" stop-color="#082056"/>
+                <stop offset="0%" style="stop-color:var(--pack-foil-1)"/>
+                <stop offset="28%" style="stop-color:var(--pack-foil-2)"/>
+                <stop offset="52%" style="stop-color:var(--pack-foil-3)"/>
+                <stop offset="76%" style="stop-color:var(--pack-foil-4)"/>
+                <stop offset="100%" style="stop-color:var(--pack-foil-5)"/>
               </linearGradient>
               <linearGradient id="zgPackFoilTop" x1="22" y1="12" x2="158" y2="54" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#08286b"/>
-                <stop offset="46%" stop-color="#38bdf8"/>
-                <stop offset="68%" stop-color="#bae6fd"/>
-                <stop offset="100%" stop-color="#0284c7"/>
+                <stop offset="0%" style="stop-color:var(--pack-top-1)"/>
+                <stop offset="46%" style="stop-color:var(--pack-top-2)"/>
+                <stop offset="68%" style="stop-color:var(--pack-top-3)"/>
+                <stop offset="100%" style="stop-color:var(--pack-top-4)"/>
               </linearGradient>
               <linearGradient id="zgPackFoilCrimp" x1="22" y1="0" x2="158" y2="0" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#061d4f"/>
-                <stop offset="22%" stop-color="#0ea5e9"/>
-                <stop offset="50%" stop-color="#e0f2fe"/>
-                <stop offset="78%" stop-color="#0284c7"/>
-                <stop offset="100%" stop-color="#07225a"/>
+                <stop offset="0%" style="stop-color:var(--pack-crimp-1)"/>
+                <stop offset="22%" style="stop-color:var(--pack-crimp-2)"/>
+                <stop offset="50%" style="stop-color:var(--pack-crimp-3)"/>
+                <stop offset="78%" style="stop-color:var(--pack-crimp-4)"/>
+                <stop offset="100%" style="stop-color:var(--pack-crimp-5)"/>
               </linearGradient>
               <linearGradient id="zgPackSideRimL" x1="24" y1="0" x2="36" y2="0" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#bae6fd" stop-opacity="0.72"/>
-                <stop offset="100%" stop-color="#0284c7" stop-opacity="0"/>
+                <stop offset="0%" style="stop-color:var(--pack-rim-bright);stop-opacity:0.72"/>
+                <stop offset="100%" style="stop-color:var(--pack-foil-2);stop-opacity:0"/>
               </linearGradient>
               <linearGradient id="zgPackSideRimR" x1="144" y1="0" x2="156" y2="0" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#0284c7" stop-opacity="0"/>
-                <stop offset="100%" stop-color="#041236" stop-opacity="0.65"/>
+                <stop offset="0%" style="stop-color:var(--pack-foil-2);stop-opacity:0"/>
+                <stop offset="100%" style="stop-color:var(--pack-rim-dark);stop-opacity:0.65"/>
               </linearGradient>
               <linearGradient id="zgPackStreak" x1="20" y1="50" x2="160" y2="195" gradientUnits="userSpaceOnUse">
                 <stop offset="0%" stop-color="#ffffff" stop-opacity="0.34"/>
-                <stop offset="55%" stop-color="#e0f2fe" stop-opacity="0.1"/>
-                <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+                <stop offset="55%" style="stop-color:var(--pack-text-light);stop-opacity:0.1"/>
+                <stop offset="100%" style="stop-color:var(--pack-streak-end);stop-opacity:0"/>
               </linearGradient>
               <linearGradient id="zgPackMedallion" x1="60" y1="74" x2="120" y2="134" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#e0f2fe"/>
-                <stop offset="45%" stop-color="#38bdf8"/>
-                <stop offset="100%" stop-color="#0052cc"/>
+                <stop offset="0%" style="stop-color:var(--pack-medallion-1)"/>
+                <stop offset="45%" style="stop-color:var(--pack-medallion-2)"/>
+                <stop offset="100%" style="stop-color:var(--pack-medallion-3)"/>
               </linearGradient>
               <linearGradient id="zgPackInnerGlow" x1="90" y1="26" x2="90" y2="66" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#e0f2fe" stop-opacity="0.95"/>
-                <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+                <stop offset="0%" style="stop-color:var(--pack-inner-1);stop-opacity:0.95"/>
+                <stop offset="100%" style="stop-color:var(--pack-inner-2);stop-opacity:0"/>
               </linearGradient>
             </defs>
 
@@ -7717,7 +7899,7 @@ html[data-theme="day"] .gift-recent-outcome.is-win {
 
             <!-- Sealed Foil Packet Lower Body (with serrated bottom edge) -->
             <g class="mystery-pack-body">
-              <path d="M24 46H156V208C156 210 155 212 153 213L150 219L144 214L138 219L132 214L126 219L120 214L114 219L108 214L102 219L96 214L90 219L84 214L78 219L72 214L66 219L60 214L54 219L48 214L42 219L36 214L30 219L27 213C25 212 24 210 24 208V46Z" fill="url(#zgPackFoil)" stroke="#7dd3fc" stroke-width="1.35"/>
+              <path d="M24 46H156V208C156 210 155 212 153 213L150 219L144 214L138 219L132 214L126 219L120 214L114 219L108 214L102 219L96 214L90 219L84 214L78 219L72 214L66 219L60 214L54 219L48 214L42 219L36 214L30 219L27 213C25 212 24 210 24 208V46Z" fill="url(#zgPackFoil)" style="stroke:var(--pack-rim-mid)" stroke-width="1.35"/>
 
               <!-- Glossy Diagonal Metallic Foil Reflections -->
               <path d="M25 60L128 46H155V86L25 148V60Z" fill="url(#zgPackStreak)"/>
@@ -7726,47 +7908,47 @@ html[data-theme="day"] .gift-recent-outcome.is-win {
               <rect x="143.5" y="46" width="12" height="164" fill="url(#zgPackSideRimR)"/>
 
               <!-- Subtle Inner Metallic Border Frame -->
-              <rect x="35" y="56" width="110" height="140" rx="8" fill="#061b4d" fill-opacity="0.34" stroke="#bae6fd" stroke-opacity="0.45" stroke-width="1"/>
-              <rect x="39" y="60" width="102" height="132" rx="6" stroke="#38bdf8" stroke-opacity="0.28" stroke-width="0.8"/>
+              <rect x="35" y="56" width="110" height="140" rx="8" style="fill:var(--pack-frame-fill);stroke:var(--pack-rim-bright)" fill-opacity="0.42" stroke-opacity="0.48" stroke-width="1"/>
+              <rect x="39" y="60" width="102" height="132" rx="6" style="stroke:var(--pack-foil-3)" stroke-opacity="0.32" stroke-width="0.8"/>
 
               <!-- Top Brand Tag -->
-              <text x="90" y="75" text-anchor="middle" fill="#e0f2fe" font-family="Inter, Arial, sans-serif" font-size="9.5" font-weight="800" letter-spacing="2.4">ZENIVORA</text>
+              <text x="90" y="75" text-anchor="middle" style="fill:var(--pack-text-light)" font-family="Inter, Arial, sans-serif" font-size="9.5" font-weight="800" letter-spacing="2.4">ZENIVORA</text>
 
               <!-- Unique Zenivora Emblem Medallion -->
-              <circle cx="90" cy="112" r="30" fill="#04153d" fill-opacity="0.72" stroke="url(#zgPackMedallion)" stroke-width="2.2"/>
-              <circle cx="90" cy="112" r="24" fill="url(#zgPackMedallion)" fill-opacity="0.22" stroke="#bae6fd" stroke-opacity="0.65" stroke-width="1"/>
+              <circle cx="90" cy="112" r="30" style="fill:var(--pack-medallion-bg)" fill-opacity="0.76" stroke="url(#zgPackMedallion)" stroke-width="2.2"/>
+              <circle cx="90" cy="112" r="24" fill="url(#zgPackMedallion)" fill-opacity="0.22" style="stroke:var(--pack-rim-bright)" stroke-opacity="0.65" stroke-width="1"/>
               <!-- Geometric Zenivora Z Mark -->
               <path d="M77 99H103L86 119H104L100 125H75L92 105H74L77 99Z" fill="#ffffff"/>
-              <path d="M77 99H103L100.8 102.5H75.2L77 99Z" fill="#bae6fd"/>
+              <path d="M77 99H103L100.8 102.5H75.2L77 99Z" style="fill:var(--pack-rim-bright)"/>
 
               <!-- MYSTERY PACK Foil Typography -->
               <text x="90" y="160" text-anchor="middle" fill="#ffffff" font-family="Inter, Arial, sans-serif" font-size="14.5" font-weight="900" letter-spacing="1.2">MYSTERY</text>
-              <text x="90" y="175" text-anchor="middle" fill="#7dd3fc" font-family="Inter, Arial, sans-serif" font-size="13.5" font-weight="900" letter-spacing="2.2">PACK</text>
+              <text x="90" y="175" text-anchor="middle" style="fill:var(--pack-pack-word)" font-family="Inter, Arial, sans-serif" font-size="13.5" font-weight="900" letter-spacing="2.2">PACK</text>
 
               <!-- Foil Seal Detail Lines -->
-              <line x1="50" y1="184" x2="130" y2="184" stroke="#bae6fd" stroke-opacity="0.42" stroke-width="0.9"/>
-              <text x="90" y="191.5" text-anchor="middle" fill="#bae6fd" fill-opacity="0.88" font-family="Inter, Arial, sans-serif" font-size="6.4" font-weight="700" letter-spacing="1.4">SEALED REWARD PACK</text>
+              <line x1="50" y1="184" x2="130" y2="184" style="stroke:var(--pack-rim-bright)" stroke-opacity="0.42" stroke-width="0.9"/>
+              <text x="90" y="191.5" text-anchor="middle" style="fill:var(--pack-rim-bright)" fill-opacity="0.88" font-family="Inter, Arial, sans-serif" font-size="6.4" font-weight="700" letter-spacing="1.4">SEALED REWARD PACK</text>
 
               <!-- Bottom Crimped Foil Seal Ridges -->
               <rect x="25" y="201" width="130" height="12" fill="url(#zgPackFoilCrimp)" fill-opacity="0.58"/>
-              <line x1="26" y1="204" x2="154" y2="204" stroke="#e0f2fe" stroke-opacity="0.45" stroke-width="0.9"/>
-              <line x1="26" y1="208" x2="154" y2="208" stroke="#082461" stroke-opacity="0.55" stroke-width="0.9"/>
-              <line x1="26" y1="211.5" x2="154" y2="211.5" stroke="#bae6fd" stroke-opacity="0.4" stroke-width="0.8"/>
+              <line x1="26" y1="204" x2="154" y2="204" style="stroke:var(--pack-text-light)" stroke-opacity="0.45" stroke-width="0.9"/>
+              <line x1="26" y1="208" x2="154" y2="208" style="stroke:var(--pack-crimp-dark)" stroke-opacity="0.55" stroke-width="0.9"/>
+              <line x1="26" y1="211.5" x2="154" y2="211.5" style="stroke:var(--pack-rim-bright)" stroke-opacity="0.4" stroke-width="0.8"/>
 
               <!-- Dashed Tear Perforation Along Seam -->
-              <line x1="31" y1="47.5" x2="149" y2="47.5" stroke="#e0f2fe" stroke-opacity="0.72" stroke-width="1.1" stroke-dasharray="3 3"/>
+              <line x1="31" y1="47.5" x2="149" y2="47.5" style="stroke:var(--pack-text-light)" stroke-opacity="0.72" stroke-width="1.1" stroke-dasharray="3 3"/>
             </g>
 
             <!-- Top Sealed Foil Strip & Tear Notches (Peels open on tap) -->
             <g class="mystery-pack-tear-strip">
-              <path d="M24 46L29 42L24 38V21L27 16L30 12L36 17L42 12L48 17L54 12L60 17L66 12L72 17L78 12L84 17L90 12L96 17L102 12L108 17L114 12L120 17L126 12L132 17L138 12L144 17L150 12L153 16L156 21V38L151 42L156 46H24Z" fill="url(#zgPackFoilTop)" stroke="#bae6fd" stroke-width="1.35"/>
+              <path d="M24 46L29 42L24 38V21L27 16L30 12L36 17L42 12L48 17L54 12L60 17L66 12L72 17L78 12L84 17L90 12L96 17L102 12L108 17L114 12L120 17L126 12L132 17L138 12L144 17L150 12L153 16L156 21V38L151 42L156 46H24Z" fill="url(#zgPackFoilTop)" style="stroke:var(--pack-rim-bright)" stroke-width="1.35"/>
               <!-- Horizontal Foil Crimp Ridges -->
               <rect x="26" y="19" width="128" height="11" fill="url(#zgPackFoilCrimp)" fill-opacity="0.62"/>
               <line x1="27" y1="21.5" x2="153" y2="21.5" stroke="#ffffff" stroke-opacity="0.55" stroke-width="0.9"/>
-              <line x1="27" y1="25" x2="153" y2="25" stroke="#082461" stroke-opacity="0.48" stroke-width="0.9"/>
-              <line x1="27" y1="28.5" x2="153" y2="28.5" stroke="#e0f2fe" stroke-opacity="0.52" stroke-width="0.9"/>
-              <rect x="48" y="32.5" width="84" height="11" rx="3" fill="#06215c" fill-opacity="0.62"/>
-              <text x="90" y="40.2" text-anchor="middle" fill="#e0f2fe" font-family="Inter, Arial, sans-serif" font-size="6.1" font-weight="800" letter-spacing="1.4">TEAR TO OPEN</text>
+              <line x1="27" y1="25" x2="153" y2="25" style="stroke:var(--pack-crimp-dark)" stroke-opacity="0.48" stroke-width="0.9"/>
+              <line x1="27" y1="28.5" x2="153" y2="28.5" style="stroke:var(--pack-text-light)" stroke-opacity="0.52" stroke-width="0.9"/>
+              <rect x="48" y="32.5" width="84" height="11" rx="3" style="fill:var(--pack-tag-bg)" fill-opacity="0.68"/>
+              <text x="90" y="40.2" text-anchor="middle" style="fill:var(--pack-text-light)" font-family="Inter, Arial, sans-serif" font-size="6.1" font-weight="800" letter-spacing="1.4">TEAR TO OPEN</text>
             </g>
           </svg>
           <div class="mystery-pack-sheen-layer" aria-hidden="true">
@@ -12102,6 +12284,16 @@ function shareOnTelegram() {
 // =======================================================
 // MYSTERY PACK INTERACTION & REFERRAL ATTRIBUTION
 // =======================================================
+const MYSTERY_PACK_COLOR_LIST = ["blue", "purple", "green", "gold", "red"];
+function resolveMysteryPackColor(color, fallbackIndex = 0) {
+  if (typeof color === "string" && MYSTERY_PACK_COLOR_LIST.includes(color)) {
+    return color;
+  }
+  const idx = Math.floor(Number(fallbackIndex) || 0);
+  const len = MYSTERY_PACK_COLOR_LIST.length;
+  return MYSTERY_PACK_COLOR_LIST[((idx % len) + len) % len];
+}
+
 let giftPackClientState = {
   availablePacks: 0,
   openedToday: 0,
@@ -12109,9 +12301,13 @@ let giftPackClientState = {
   remainingToday: 5,
   canOpen: false,
   limitReached: false,
+  welcomePackGranted: false,
+  currentPackIndex: 0,
+  currentPackColor: "blue",
   recentHistory: []
 };
 let isOpeningGiftPack = false;
+let activeOpeningPackColor = null;
 let pendingGiftReveal = null;
 
 function extractPendingReferrerId() {
@@ -12196,6 +12392,14 @@ function renderGiftPackUI() {
   if (availEl) availEl.textContent = String(availablePacks);
   if (openedEl) openedEl.textContent = `${openedToday}/${dailyLimit}`;
   if (remEl) remEl.textContent = String(remainingToday);
+
+  const activePackColor = pendingGiftReveal?.packColor
+    || (isOpeningGiftPack ? activeOpeningPackColor : null)
+    || resolveMysteryPackColor(giftPackClientState.currentPackColor, giftPackClientState.currentPackIndex);
+
+  if (stageEl) {
+    stageEl.setAttribute("data-pack-color", activePackColor);
+  }
 
   if (stageEl && !isOpeningGiftPack) {
     stageEl.classList.remove("is-sealed", "is-opening", "is-win", "is-loss", "is-empty", "is-limit");
@@ -12299,6 +12503,8 @@ function renderGiftPackUI() {
 
 function applyGiftPackStatusUI(statusObj, userId) {
   if (!statusObj || typeof statusObj !== "object") return;
+  const totalOpenedVal = Math.max(0, Number(statusObj.totalOpened) || 0);
+  const packIndexVal = Math.max(0, Number(statusObj.currentPackIndex ?? totalOpenedVal) || 0);
   giftPackClientState = {
     availablePacks: Math.max(0, Number(statusObj.availablePacks) || 0),
     openedToday: Math.max(0, Number(statusObj.openedToday) || 0),
@@ -12306,6 +12512,9 @@ function applyGiftPackStatusUI(statusObj, userId) {
     remainingToday: Math.max(0, Number(statusObj.remainingToday) || 0),
     canOpen: Boolean(statusObj.canOpen),
     limitReached: Boolean(statusObj.limitReached),
+    welcomePackGranted: Boolean(statusObj.welcomePackGranted),
+    currentPackIndex: packIndexVal,
+    currentPackColor: resolveMysteryPackColor(statusObj.currentPackColor, packIndexVal),
     recentHistory: Array.isArray(statusObj.recentHistory) ? statusObj.recentHistory : []
   };
   try {
@@ -12367,9 +12576,14 @@ async function openMysteryGiftPack() {
     return;
   }
 
+  activeOpeningPackColor = resolveMysteryPackColor(
+    giftPackClientState.currentPackColor,
+    giftPackClientState.currentPackIndex
+  );
   isOpeningGiftPack = true;
   const stageEl = document.getElementById("mysteryGiftBoxStage");
   if (stageEl) {
+    stageEl.setAttribute("data-pack-color", activeOpeningPackColor);
     stageEl.classList.remove("is-sealed", "is-win", "is-loss", "is-empty", "is-limit");
     stageEl.classList.add("is-opening");
   }
@@ -12420,6 +12634,7 @@ async function openMysteryGiftPack() {
 
     pendingGiftReveal = {
       openingId: data.openingId || "",
+      packColor: resolveMysteryPackColor(data.packColor || activeOpeningPackColor, data.packIndex ?? giftPackClientState.currentPackIndex),
       outcome: data.outcome || "better_luck",
       reward: Number(data.reward) || 0,
       label: data.label || "Better Luck Next Time"
@@ -12433,6 +12648,7 @@ async function openMysteryGiftPack() {
     }
   } finally {
     isOpeningGiftPack = false;
+    activeOpeningPackColor = null;
     renderGiftPackUI();
   }
 }

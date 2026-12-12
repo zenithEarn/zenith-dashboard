@@ -12,7 +12,10 @@ import {
 } from './lib/mining.js';
 import {
   DAILY_GIFT_PACK_LIMIT,
+  MYSTERY_PACK_COLORS,
+  getPackColorForSequence,
   normalizeGiftPackState,
+  ensureWelcomePackGranted,
   getGiftPackStatus,
   verifyAndCreditReferral,
   openUserGiftPack
@@ -2017,6 +2020,7 @@ function hydrateUserState(rawState, cleanId) {
     deposits: normalizeDeposits(state.deposits),
     referralData: state.referralData || { referredBy: null, referrals: [] },
     giftPacksAvailable: giftPackNormalized.giftPacksAvailable,
+    welcomePackGranted: giftPackNormalized.welcomePackGranted,
     giftPackStats: giftPackNormalized.giftPackStats,
     tasks
   };
@@ -2069,6 +2073,7 @@ function getUserState(userId, options = {}) {
       deposits: [],
       referralData: { referredBy: null, referrals: [] },
       giftPacksAvailable: 0,
+      welcomePackGranted: false,
       giftPackStats: normalizeGiftPackState({}).giftPackStats,
       tasks: {
         task_channel: { verified: false, claimed: false },
@@ -2078,7 +2083,8 @@ function getUserState(userId, options = {}) {
   }
 
   const hydrated = hydrateUserState(existing, cleanId);
-  if (created || !disk[kvKey]) {
+  const welcomeGrant = ensureWelcomePackGranted(hydrated, { now: Date.now() });
+  if (created || !disk[kvKey] || welcomeGrant.granted) {
     disk[kvKey] = hydrated;
     disk[cleanId] = hydrated;
     const idx = Array.isArray(disk[USER_INDEX_KEY]) ? disk[USER_INDEX_KEY] : [];
@@ -2089,6 +2095,57 @@ function getUserState(userId, options = {}) {
     writeDiskStore(disk);
   }
   return hydrated;
+}
+
+function migrateExistingAccountsWelcomePack() {
+  try {
+    const disk = loadDiskStore();
+    const now = Date.now();
+    const users = listAllUsersFromDisk();
+    const idx = Array.isArray(disk[USER_INDEX_KEY]) ? [...disk[USER_INDEX_KEY]] : [];
+    let migratedCount = 0;
+
+    for (const user of users) {
+      const uid = cleanUserIdStr(user && user.userId);
+      if (!uid || !/^\d+$/.test(uid)) continue;
+      const kvKey = getCanonicalUserKey(uid);
+      const rawCan = disk[kvKey];
+      const rawBare = disk[uid];
+      const alreadyGranted = Boolean(
+        rawCan?.welcomePackGranted === true ||
+        rawCan?.giftPackStats?.welcomePackGranted === true ||
+        rawCan?.giftPackStats?.welcomePackGrantId ||
+        rawBare?.welcomePackGranted === true ||
+        rawBare?.giftPackStats?.welcomePackGranted === true ||
+        rawBare?.giftPackStats?.welcomePackGrantId
+      );
+      if (alreadyGranted) {
+        if (user.giftPacksAvailable !== rawCan?.giftPacksAvailable || !rawCan?.welcomePackGranted) {
+          ensureWelcomePackGranted(user, { now });
+          disk[kvKey] = user;
+          disk[uid] = user;
+          migratedCount += 1;
+        }
+        continue;
+      }
+
+      const res = ensureWelcomePackGranted(user, { now });
+      if (res.granted) {
+        disk[kvKey] = user;
+        disk[uid] = user;
+        if (!idx.includes(uid)) idx.push(uid);
+        migratedCount += 1;
+      }
+    }
+
+    if (migratedCount > 0) {
+      disk[USER_INDEX_KEY] = idx;
+      writeDiskStore(disk);
+      console.log(`[Migration] Granted one-time Welcome Mystery Pack to ${migratedCount} existing account(s).`);
+    }
+  } catch (err) {
+    console.warn('[Migration] Welcome Pack migration warning:', err && err.message ? err.message : err);
+  }
 }
 
 function saveUserState(userId, state) {
@@ -2956,6 +3013,8 @@ app.post('/api/gifts/packs/open', (req, res) => {
       success: true,
       opened: true,
       openingId: result.openingId,
+      packIndex: result.packIndex,
+      packColor: result.packColor,
       outcome: result.outcome,
       reward: result.reward,
       label: result.label,
@@ -5739,6 +5798,8 @@ setInterval(() => {
     processAllMatureDeposits();
   } catch (e) {}
 }, 60000);
+
+migrateExistingAccountsWelcomePack();
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`Server running at http://0.0.0.0:${PORT}`);

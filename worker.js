@@ -140,6 +140,14 @@ function calculateUserBalances(state) {
 
 const DAILY_GIFT_PACK_LIMIT = 5;
 const DHAKA_OFFSET_MS = 6 * 60 * 60 * 1000;
+const MYSTERY_PACK_COLORS = Object.freeze(['blue', 'purple', 'green', 'gold', 'red']);
+
+function getPackColorForSequence(index = 0) {
+  const idx = Math.floor(Number(index) || 0);
+  const len = MYSTERY_PACK_COLORS.length;
+  return MYSTERY_PACK_COLORS[((idx % len) + len) % len];
+}
+
 const HIDDEN_REWARD_TABLE = Object.freeze([
   { min: 0, max: 29, outcome: 'reward', amount: 0.01, label: '+$0.01 USDT' },
   { min: 30, max: 39, outcome: 'reward', amount: 0.02, label: '+$0.02 USDT' },
@@ -222,6 +230,21 @@ function normalizeGiftPackState(rawData = {}) {
   const awardedReferralIds = Array.isArray(rawStats.awardedReferralIds)
     ? [...new Set(rawStats.awardedReferralIds.map(id => cleanGiftUserId(id)).filter(id => /^\d+$/.test(id)))]
     : [];
+  const welcomeGrantId = typeof rawStats.welcomePackGrantId === 'string' && rawStats.welcomePackGrantId.trim()
+    ? rawStats.welcomePackGrantId.trim()
+    : (typeof rawData?.welcomePackGrantId === 'string' && rawData.welcomePackGrantId.trim()
+        ? rawData.welcomePackGrantId.trim()
+        : null);
+  const welcomePackGranted = Boolean(
+    rawStats.welcomePackGranted === true ||
+    rawData?.welcomePackGranted === true ||
+    welcomeGrantId
+  );
+  const welcomePackGrantedAt = typeof rawStats.welcomePackGrantedAt === 'number' && rawStats.welcomePackGrantedAt > 0
+    ? rawStats.welcomePackGrantedAt
+    : (typeof rawData?.welcomePackGrantedAt === 'number' && rawData.welcomePackGrantedAt > 0
+        ? rawData.welcomePackGrantedAt
+        : null);
   const recentHistory = Array.isArray(rawStats.recentHistory)
     ? rawStats.recentHistory
         .filter(item => item && typeof item === 'object')
@@ -231,6 +254,8 @@ function normalizeGiftPackState(rawData = {}) {
           outcome: item.outcome === 'reward' ? 'reward' : 'better_luck',
           amount: roundUsd(item.amount || 0),
           label: String(item.label || (Number(item.amount) > 0 ? `+$${roundUsd(item.amount).toFixed(2)} USDT` : 'Better Luck Next Time')),
+          packColor: MYSTERY_PACK_COLORS.includes(item.packColor) ? item.packColor : null,
+          packIndex: Number.isInteger(item.packIndex) && item.packIndex >= 0 ? item.packIndex : null,
           openedAt: Number(item.openedAt) || 0,
           dhakaDate: typeof item.dhakaDate === 'string' ? item.dhakaDate : ''
         }))
@@ -238,11 +263,15 @@ function normalizeGiftPackState(rawData = {}) {
 
   return {
     giftPacksAvailable: availablePacks,
+    welcomePackGranted,
     giftPackStats: {
       totalAwarded: Math.max(0, parseInt(rawStats.totalAwarded, 10) || 0),
       totalOpened: Math.max(0, parseInt(rawStats.totalOpened, 10) || 0),
       totalWonUsd: roundUsd(typeof rawStats.totalWonUsd === 'number' ? rawStats.totalWonUsd : (parseFloat(rawStats.totalWonUsd) || 0)),
       awardedReferralIds,
+      welcomePackGranted,
+      welcomePackGrantedAt,
+      welcomePackGrantId: welcomeGrantId,
       dailyOpenDate: typeof rawStats.dailyOpenDate === 'string' ? rawStats.dailyOpenDate : null,
       dailyOpenCount: Math.max(0, parseInt(rawStats.dailyOpenCount, 10) || 0),
       lastOpenedAt: typeof rawStats.lastOpenedAt === 'number' && rawStats.lastOpenedAt > 0 ? rawStats.lastOpenedAt : null,
@@ -254,6 +283,7 @@ function normalizeGiftPackState(rawData = {}) {
 function ensureGiftPackFields(state) {
   const normalized = normalizeGiftPackState(state);
   state.giftPacksAvailable = normalized.giftPacksAvailable;
+  state.welcomePackGranted = normalized.welcomePackGranted;
   state.giftPackStats = normalized.giftPackStats;
   if (!state.referralData || typeof state.referralData !== 'object') {
     state.referralData = { referredBy: null, referrals: [] };
@@ -262,6 +292,53 @@ function ensureGiftPackFields(state) {
     state.referralData.referrals = [];
   }
   return state;
+}
+
+function ensureWelcomePackGranted(state, options = {}) {
+  if (!state || typeof state !== 'object') {
+    return { ok: false, granted: false, alreadyGranted: false, error: 'USER_NOT_FOUND' };
+  }
+  ensureGiftPackFields(state);
+
+  if (
+    state.giftPackStats.welcomePackGranted === true ||
+    state.welcomePackGranted === true ||
+    Boolean(state.giftPackStats.welcomePackGrantId)
+  ) {
+    state.giftPackStats.welcomePackGranted = true;
+    state.welcomePackGranted = true;
+    if (!state.giftPackStats.welcomePackGrantId) {
+      const cleanId = cleanGiftUserId(state.userId);
+      if (cleanId) state.giftPackStats.welcomePackGrantId = `WELCOME_${cleanId}`;
+    }
+    return {
+      ok: true,
+      granted: false,
+      alreadyGranted: true,
+      grantId: state.giftPackStats.welcomePackGrantId,
+      availablePacks: state.giftPacksAvailable
+    };
+  }
+
+  const now = Number.isFinite(Number(options.now)) ? Number(options.now) : Date.now();
+  const cleanId = cleanGiftUserId(state.userId);
+  const grantId = cleanId ? `WELCOME_${cleanId}` : `WELCOME_${now}`;
+
+  state.giftPackStats.welcomePackGranted = true;
+  state.giftPackStats.welcomePackGrantedAt = now;
+  state.giftPackStats.welcomePackGrantId = grantId;
+  state.welcomePackGranted = true;
+  state.giftPacksAvailable += 1;
+  state.giftPackStats.totalAwarded += 1;
+
+  return {
+    ok: true,
+    granted: true,
+    alreadyGranted: false,
+    grantId,
+    grantedAt: now,
+    availablePacks: state.giftPacksAvailable
+  };
 }
 
 function getGiftPackStatus(state, nowMs = Date.now()) {
@@ -276,6 +353,8 @@ function getGiftPackStatus(state, nowMs = Date.now()) {
   const availablePacks = normalized.giftPacksAvailable;
   const canOpen = availablePacks > 0 && remainingToday > 0;
   const limitReached = availablePacks > 0 && remainingToday === 0;
+  const currentPackIndex = normalized.giftPackStats.totalOpened;
+  const currentPackColor = getPackColorForSequence(currentPackIndex);
 
   return {
     availablePacks,
@@ -284,6 +363,10 @@ function getGiftPackStatus(state, nowMs = Date.now()) {
     remainingToday,
     canOpen,
     limitReached,
+    welcomePackGranted: normalized.giftPackStats.welcomePackGranted,
+    currentPackIndex,
+    currentPackColor,
+    packColorSequence: MYSTERY_PACK_COLORS,
     dhakaDate,
     nextResetAt,
     totalAwarded: normalized.giftPackStats.totalAwarded,
@@ -396,7 +479,7 @@ function openUserGiftPack(state, options = {}) {
       ok: false,
       statusCode: 400,
       error: 'NO_GIFT_PACKS',
-      message: 'You have no available Gift Packs. Invite a verified friend to earn 1 Gift Pack!',
+      message: 'You have no available Mystery Packs. Invite a verified friend to earn 1 Mystery Pack!',
       giftPacks: getGiftPackStatus(state, now)
     };
   }
@@ -410,6 +493,9 @@ function openUserGiftPack(state, options = {}) {
       giftPacks: getGiftPackStatus(state, now)
     };
   }
+
+  const packIndex = state.giftPackStats.totalOpened;
+  const packColor = getPackColorForSequence(packIndex);
 
   state.giftPacksAvailable -= 1;
   state.giftPackStats.dailyOpenCount += 1;
@@ -434,6 +520,8 @@ function openUserGiftPack(state, options = {}) {
     outcome: rollResult.outcome,
     amount: reward,
     label: rollResult.label,
+    packColor,
+    packIndex,
     dhakaDate,
     claimedAt: now
   });
@@ -443,6 +531,8 @@ function openUserGiftPack(state, options = {}) {
     outcome: rollResult.outcome,
     amount: reward,
     label: rollResult.label,
+    packColor,
+    packIndex,
     openedAt: now,
     dhakaDate
   });
@@ -460,6 +550,8 @@ function openUserGiftPack(state, options = {}) {
     statusCode: 200,
     opened: true,
     openingId,
+    packIndex,
+    packColor,
     outcome: rollResult.outcome,
     reward,
     label: rollResult.label,
@@ -2653,6 +2745,7 @@ function hydrateUserState(rawState, cleanId) {
     deposits: normalizeDeposits(data.deposits),
     referralData: data.referralData || { referredBy: null, referrals: [] },
     giftPacksAvailable: giftPackNormalized.giftPacksAvailable,
+    welcomePackGranted: giftPackNormalized.welcomePackGranted,
     giftPackStats: giftPackNormalized.giftPackStats,
     tasks
   };
@@ -2691,6 +2784,7 @@ async function getUserState(userId, env, createIfMissing = false) {
 
   if (!raw) {
     const fresh = hydrateUserState({}, cleanId);
+    const welcomeGrant = ensureWelcomePackGranted(fresh);
     if (createIfMissing) {
       await kv.put(kvKey, JSON.stringify(fresh));
       await ensureUserInIndex(cleanId, kv);
@@ -2703,7 +2797,13 @@ async function getUserState(userId, env, createIfMissing = false) {
     throw new Error('KV_DATA_INVALID: Unexpected data structure in KV.');
   }
 
-  return hydrateUserState(data, cleanId);
+  const hydrated = hydrateUserState(data, cleanId);
+  const welcomeGrant = ensureWelcomePackGranted(hydrated);
+  if (welcomeGrant.granted) {
+    await kv.put(kvKey, JSON.stringify(hydrated));
+    await ensureUserInIndex(cleanId, kv);
+  }
+  return hydrated;
 }
 
 async function saveUserState(userId, state, env) {
@@ -3512,6 +3612,8 @@ export default {
             success: true,
             opened: true,
             openingId: result.openingId,
+            packIndex: result.packIndex,
+            packColor: result.packColor,
             outcome: result.outcome,
             reward: result.reward,
             label: result.label,

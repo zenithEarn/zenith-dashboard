@@ -6,13 +6,16 @@
     "status": "active",
     "miningDisabled": false,
     "balance": 0,
+    "withdrawableBalance": 0,
     "lockedBalance": 0,
+    "totalBalance": 0,
     "reservedBalance": 0,
     "totalEarned": 0,
     "miningEarnings": 0,
     "referralEarnings": 0,
     "totalReferrals": 0,
     "miningPower": 0,
+    "depositMining": null,
     "wallet": null,
     "createdAt": 1791038714943,
     "nextFreeMiningClaimAt": null,
@@ -26,6 +29,21 @@
     "referralData": {
       "referredBy": null,
       "referrals": []
+    },
+    "giftPacksAvailable": 1,
+    "welcomePackGranted": true,
+    "giftPackStats": {
+      "totalAwarded": 1,
+      "totalOpened": 0,
+      "totalWonUsd": 0,
+      "awardedReferralIds": [],
+      "welcomePackGranted": true,
+      "welcomePackGrantedAt": 1797080368551,
+      "welcomePackGrantId": "WELCOME_363361802",
+      "dailyOpenDate": null,
+      "dailyOpenCount": 0,
+      "lastOpenedAt": null,
+      "recentHistory": []
     },
     "tasks": {
       "task_channel": {
@@ -49,13 +67,16 @@
     "status": "active",
     "miningDisabled": false,
     "balance": 0,
+    "withdrawableBalance": 0,
     "lockedBalance": 0,
+    "totalBalance": 0,
     "reservedBalance": 0,
     "totalEarned": 0,
     "miningEarnings": 0,
     "referralEarnings": 0,
     "totalReferrals": 0,
     "miningPower": 0,
+    "depositMining": null,
     "wallet": null,
     "createdAt": 1796789559918,
     "nextFreeMiningClaimAt": null,
@@ -69,6 +90,21 @@
     "referralData": {
       "referredBy": null,
       "referrals": []
+    },
+    "giftPacksAvailable": 1,
+    "welcomePackGranted": true,
+    "giftPackStats": {
+      "totalAwarded": 1,
+      "totalOpened": 0,
+      "totalWonUsd": 0,
+      "awardedReferralIds": [],
+      "welcomePackGranted": true,
+      "welcomePackGrantedAt": 1797080368551,
+      "welcomePackGrantId": "WELCOME_888000222",
+      "dailyOpenDate": null,
+      "dailyOpenCount": 0,
+      "lastOpenedAt": null,
+      "recentHistory": []
     },
     "tasks": {
       "task_channel": {
@@ -210,6 +246,21 @@
       "referredBy": null,
       "referrals": []
     },
+    "giftPacksAvailable": 1,
+    "welcomePackGranted": true,
+    "giftPackStats": {
+      "totalAwarded": 1,
+      "totalOpened": 0,
+      "totalWonUsd": 0,
+      "awardedReferralIds": [],
+      "welcomePackGranted": true,
+      "welcomePackGrantedAt": 1797080368551,
+      "welcomePackGrantId": "WELCOME_888999777",
+      "dailyOpenDate": null,
+      "dailyOpenCount": 0,
+      "lastOpenedAt": null,
+      "recentHistory": []
+    },
     "tasks": {
       "task_channel": {
         "verified": false,
@@ -274,12 +325,29 @@
         "autoVerifyAttempted": false,
         "autoVerifyError": null,
         "autoVerifyReason": null,
-        "adminNote": null
+        "adminNote": null,
+        "miningActivated": false,
+        "miningActivatedAt": null
       }
     ],
     "referralData": {
       "referredBy": null,
       "referrals": []
+    },
+    "giftPacksAvailable": 1,
+    "welcomePackGranted": true,
+    "giftPackStats": {
+      "totalAwarded": 1,
+      "totalOpened": 0,
+      "totalWonUsd": 0,
+      "awardedReferralIds": [],
+      "welcomePackGranted": true,
+      "welcomePackGrantedAt": 1797080368551,
+      "welcomePackGrantId": "WELCOME_888999778",
+      "dailyOpenDate": null,
+      "dailyOpenCount": 0,
+      "lastOpenedAt": null,
+      "recentHistory": []
     },
     "tasks": {
       "task_channel": {
@@ -299,13 +367,16 @@
     "status": "active",
     "miningDisabled": false,
     "balance": 0,
+    "withdrawableBalance": 0,
     "lockedBalance": 0,
+    "totalBalance": 0,
     "reservedBalance": 0,
     "totalEarned": 0,
     "miningEarnings": 0,
     "referralEarnings": 0,
     "totalReferrals": 0,
     "miningPower": 0,
+    "depositMining": null,
     "wallet": null,
     "createdAt": 1796789557171,
     "nextFreeMiningClaimAt": null,
@@ -319,6 +390,21 @@
     "referralData": {
       "referredBy": null,
       "referrals": []
+    },
+    "giftPacksAvailable": 1,
+    "welcomePackGranted": true,
+    "giftPackStats": {
+      "totalAwarded": 1,
+      "totalOpened": 0,
+      "totalWonUsd": 0,
+      "awardedReferralIds": [],
+      "welcomePackGranted": true,
+      "welcomePackGrantedAt": 1797080368551,
+      "welcomePackGrantId": "WELCOME_999000111",
+      "dailyOpenDate": null,
+      "dailyOpenCount": 0,
+      "lastOpenedAt": null,
+      "recentHistory": []
     },
     "tasks": {
       "task_channel": {
@@ -357,8 +443,8 @@
       "hourlyReward": 0.003125,
       "monthlyReward": 2.25,
       "activatedAt": 1796985343369,
-      "lastAccruedAt": 1797078286164,
-      "pendingAccrued": 0.080678,
+      "lastAccruedAt": 1797080341141,
+      "pendingAccrued": 0.082461,
       "totalEarned": 0,
       "activatedDepositIds": [
         "DEP-TEST-UNLOCKED-1"
@@ -409,12 +495,16 @@
       "referredBy": null,
       "referrals": []
     },
-    "giftPacksAvailable": 0,
+    "giftPacksAvailable": 1,
+    "welcomePackGranted": true,
     "giftPackStats": {
-      "totalAwarded": 0,
+      "totalAwarded": 1,
       "totalOpened": 0,
       "totalWonUsd": 0,
       "awardedReferralIds": [],
+      "welcomePackGranted": true,
+      "welcomePackGrantedAt": 1797080368551,
+      "welcomePackGrantId": "WELCOME_999888777",
       "dailyOpenDate": null,
       "dailyOpenCount": 0,
       "lastOpenedAt": null,
@@ -511,12 +601,25 @@
   },
   "zenivora:user:7788991122": {
     "userId": "7788991122",
+    "username": null,
+    "firstName": null,
+    "status": "active",
+    "miningDisabled": false,
     "balance": 0.03,
+    "withdrawableBalance": 0.03,
+    "lockedBalance": 0,
+    "totalBalance": 0.03,
+    "reservedBalance": 0,
     "totalEarned": 0.03,
+    "miningEarnings": 0,
+    "referralEarnings": 0,
     "totalReferrals": 0,
     "miningPower": 0,
+    "depositMining": null,
     "wallet": null,
     "createdAt": 1791039178145,
+    "nextFreeMiningClaimAt": null,
+    "lastFreeMiningClaimAt": null,
     "claimedTasks": [
       "task_channel",
       "task_group",
@@ -539,9 +642,28 @@
         "claimedAt": 1791039178177
       }
     ],
+    "balanceAdjustments": [],
+    "redeemedGiftCodes": [],
+    "withdrawals": [],
+    "deposits": [],
     "referralData": {
       "referredBy": null,
       "referrals": []
+    },
+    "giftPacksAvailable": 1,
+    "welcomePackGranted": true,
+    "giftPackStats": {
+      "totalAwarded": 1,
+      "totalOpened": 0,
+      "totalWonUsd": 0,
+      "awardedReferralIds": [],
+      "welcomePackGranted": true,
+      "welcomePackGrantedAt": 1797080368551,
+      "welcomePackGrantId": "WELCOME_7788991122",
+      "dailyOpenDate": null,
+      "dailyOpenCount": 0,
+      "lastOpenedAt": null,
+      "recentHistory": []
     },
     "tasks": {
       "task_channel": {
@@ -560,12 +682,25 @@
   },
   "7788991122": {
     "userId": "7788991122",
+    "username": null,
+    "firstName": null,
+    "status": "active",
+    "miningDisabled": false,
     "balance": 0.03,
+    "withdrawableBalance": 0.03,
+    "lockedBalance": 0,
+    "totalBalance": 0.03,
+    "reservedBalance": 0,
     "totalEarned": 0.03,
+    "miningEarnings": 0,
+    "referralEarnings": 0,
     "totalReferrals": 0,
     "miningPower": 0,
+    "depositMining": null,
     "wallet": null,
     "createdAt": 1791039178145,
+    "nextFreeMiningClaimAt": null,
+    "lastFreeMiningClaimAt": null,
     "claimedTasks": [
       "task_channel",
       "task_group",
@@ -588,9 +723,28 @@
         "claimedAt": 1791039178177
       }
     ],
+    "balanceAdjustments": [],
+    "redeemedGiftCodes": [],
+    "withdrawals": [],
+    "deposits": [],
     "referralData": {
       "referredBy": null,
       "referrals": []
+    },
+    "giftPacksAvailable": 1,
+    "welcomePackGranted": true,
+    "giftPackStats": {
+      "totalAwarded": 1,
+      "totalOpened": 0,
+      "totalWonUsd": 0,
+      "awardedReferralIds": [],
+      "welcomePackGranted": true,
+      "welcomePackGrantedAt": 1797080368551,
+      "welcomePackGrantId": "WELCOME_7788991122",
+      "dailyOpenDate": null,
+      "dailyOpenCount": 0,
+      "lastOpenedAt": null,
+      "recentHistory": []
     },
     "tasks": {
       "task_channel": {
@@ -614,13 +768,16 @@
     "status": "active",
     "miningDisabled": false,
     "balance": 0,
+    "withdrawableBalance": 0,
     "lockedBalance": 0,
+    "totalBalance": 0,
     "reservedBalance": 0,
     "totalEarned": 0,
     "miningEarnings": 0,
     "referralEarnings": 0,
     "totalReferrals": 0,
     "miningPower": 0,
+    "depositMining": null,
     "wallet": null,
     "createdAt": 1791038714943,
     "nextFreeMiningClaimAt": null,
@@ -634,6 +791,21 @@
     "referralData": {
       "referredBy": null,
       "referrals": []
+    },
+    "giftPacksAvailable": 1,
+    "welcomePackGranted": true,
+    "giftPackStats": {
+      "totalAwarded": 1,
+      "totalOpened": 0,
+      "totalWonUsd": 0,
+      "awardedReferralIds": [],
+      "welcomePackGranted": true,
+      "welcomePackGrantedAt": 1797080368551,
+      "welcomePackGrantId": "WELCOME_363361802",
+      "dailyOpenDate": null,
+      "dailyOpenCount": 0,
+      "lastOpenedAt": null,
+      "recentHistory": []
     },
     "tasks": {
       "task_channel": {
@@ -656,7 +828,8 @@
     "888000222",
     "999888777",
     "888999777",
-    "888999778"
+    "888999778",
+    "7788991122"
   ],
   "zenivora:tasks:config": [
     {
@@ -689,13 +862,16 @@
     "status": "active",
     "miningDisabled": false,
     "balance": 0,
+    "withdrawableBalance": 0,
     "lockedBalance": 0,
+    "totalBalance": 0,
     "reservedBalance": 0,
     "totalEarned": 0,
     "miningEarnings": 0,
     "referralEarnings": 0,
     "totalReferrals": 0,
     "miningPower": 0,
+    "depositMining": null,
     "wallet": null,
     "createdAt": 1796789557171,
     "nextFreeMiningClaimAt": null,
@@ -709,6 +885,21 @@
     "referralData": {
       "referredBy": null,
       "referrals": []
+    },
+    "giftPacksAvailable": 1,
+    "welcomePackGranted": true,
+    "giftPackStats": {
+      "totalAwarded": 1,
+      "totalOpened": 0,
+      "totalWonUsd": 0,
+      "awardedReferralIds": [],
+      "welcomePackGranted": true,
+      "welcomePackGrantedAt": 1797080368551,
+      "welcomePackGrantId": "WELCOME_999000111",
+      "dailyOpenDate": null,
+      "dailyOpenCount": 0,
+      "lastOpenedAt": null,
+      "recentHistory": []
     },
     "tasks": {
       "task_channel": {
@@ -728,13 +919,16 @@
     "status": "active",
     "miningDisabled": false,
     "balance": 0,
+    "withdrawableBalance": 0,
     "lockedBalance": 0,
+    "totalBalance": 0,
     "reservedBalance": 0,
     "totalEarned": 0,
     "miningEarnings": 0,
     "referralEarnings": 0,
     "totalReferrals": 0,
     "miningPower": 0,
+    "depositMining": null,
     "wallet": null,
     "createdAt": 1796789559918,
     "nextFreeMiningClaimAt": null,
@@ -748,6 +942,21 @@
     "referralData": {
       "referredBy": null,
       "referrals": []
+    },
+    "giftPacksAvailable": 1,
+    "welcomePackGranted": true,
+    "giftPackStats": {
+      "totalAwarded": 1,
+      "totalOpened": 0,
+      "totalWonUsd": 0,
+      "awardedReferralIds": [],
+      "welcomePackGranted": true,
+      "welcomePackGrantedAt": 1797080368551,
+      "welcomePackGrantId": "WELCOME_888000222",
+      "dailyOpenDate": null,
+      "dailyOpenCount": 0,
+      "lastOpenedAt": null,
+      "recentHistory": []
     },
     "tasks": {
       "task_channel": {
@@ -786,8 +995,8 @@
       "hourlyReward": 0.003125,
       "monthlyReward": 2.25,
       "activatedAt": 1796985343369,
-      "lastAccruedAt": 1797078286164,
-      "pendingAccrued": 0.080678,
+      "lastAccruedAt": 1797080341141,
+      "pendingAccrued": 0.082461,
       "totalEarned": 0,
       "activatedDepositIds": [
         "DEP-TEST-UNLOCKED-1"
@@ -838,12 +1047,16 @@
       "referredBy": null,
       "referrals": []
     },
-    "giftPacksAvailable": 0,
+    "giftPacksAvailable": 1,
+    "welcomePackGranted": true,
     "giftPackStats": {
-      "totalAwarded": 0,
+      "totalAwarded": 1,
       "totalOpened": 0,
       "totalWonUsd": 0,
       "awardedReferralIds": [],
+      "welcomePackGranted": true,
+      "welcomePackGrantedAt": 1797080368551,
+      "welcomePackGrantId": "WELCOME_999888777",
       "dailyOpenDate": null,
       "dailyOpenCount": 0,
       "lastOpenedAt": null,
@@ -1054,6 +1267,21 @@
       "referredBy": null,
       "referrals": []
     },
+    "giftPacksAvailable": 1,
+    "welcomePackGranted": true,
+    "giftPackStats": {
+      "totalAwarded": 1,
+      "totalOpened": 0,
+      "totalWonUsd": 0,
+      "awardedReferralIds": [],
+      "welcomePackGranted": true,
+      "welcomePackGrantedAt": 1797080368551,
+      "welcomePackGrantId": "WELCOME_888999777",
+      "dailyOpenDate": null,
+      "dailyOpenCount": 0,
+      "lastOpenedAt": null,
+      "recentHistory": []
+    },
     "tasks": {
       "task_channel": {
         "verified": false,
@@ -1118,12 +1346,29 @@
         "autoVerifyAttempted": false,
         "autoVerifyError": null,
         "autoVerifyReason": null,
-        "adminNote": null
+        "adminNote": null,
+        "miningActivated": false,
+        "miningActivatedAt": null
       }
     ],
     "referralData": {
       "referredBy": null,
       "referrals": []
+    },
+    "giftPacksAvailable": 1,
+    "welcomePackGranted": true,
+    "giftPackStats": {
+      "totalAwarded": 1,
+      "totalOpened": 0,
+      "totalWonUsd": 0,
+      "awardedReferralIds": [],
+      "welcomePackGranted": true,
+      "welcomePackGrantedAt": 1797080368551,
+      "welcomePackGrantId": "WELCOME_888999778",
+      "dailyOpenDate": null,
+      "dailyOpenCount": 0,
+      "lastOpenedAt": null,
+      "recentHistory": []
     },
     "tasks": {
       "task_channel": {
