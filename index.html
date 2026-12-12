@@ -1127,59 +1127,6 @@ button:active {
   line-height: 1;
 }
 
-.deposit-active-summary {
-  margin-bottom: 10px;
-  padding: 9px 11px;
-  border-radius: 13px;
-  background: linear-gradient(155deg, rgba(9, 32, 58, 0.88) 0%, rgba(6, 20, 44, 0.94) 100%);
-  border: 1px solid rgba(52, 211, 153, 0.42);
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  box-shadow: inset 0 1px 0 rgba(167, 243, 208, 0.08);
-}
-
-.deposit-active-summary-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.deposit-active-tier-label {
-  font-size: 12px;
-  font-weight: 800;
-  color: #6ee7b7;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.deposit-active-principal {
-  font-size: 11px;
-  font-weight: 700;
-  color: #e0f2fe;
-  font-variant-numeric: tabular-nums;
-}
-
-.deposit-active-breakdown {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  font-size: 11px;
-  font-weight: 600;
-  color: #cbd5e1;
-  font-variant-numeric: tabular-nums;
-}
-
-.deposit-active-breakdown strong {
-  color: #38bdf8;
-  font-weight: 800;
-}
-
 .daily {
   color: var(--text-muted);
   font-size: 8.5px;
@@ -1212,12 +1159,51 @@ button:active {
   height: 16px;
 }
 
+@keyframes topUpPressPulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow:
+      0 6px 18px rgba(0, 98, 230, 0.36),
+      0 0 18px rgba(34, 211, 238, 0.45),
+      inset 0 1px 0 rgba(255, 255, 255, 0.42);
+  }
+  50% {
+    transform: scale(0.96);
+    box-shadow:
+      0 3px 10px rgba(0, 98, 230, 0.28),
+      0 0 10px rgba(34, 211, 238, 0.3),
+      inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  }
+}
+
 .deposit-btn {
   flex: 1;
-  background: linear-gradient(90deg, #0ea5e9 0%, #0284c7 100%);
+  position: relative;
+  background: linear-gradient(135deg, #2ca3ff 0%, #0ea5e9 46%, #0062e6 100%);
   color: #ffffff;
-  border: 1px solid rgba(125, 211, 252, 0.4);
-  box-shadow: 0 4px 16px rgba(14, 165, 233, 0.35);
+  border: 1px solid rgba(147, 213, 255, 0.78);
+  box-shadow:
+    0 6px 18px rgba(0, 98, 230, 0.36),
+    0 0 18px rgba(34, 211, 238, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.42);
+  transform-origin: center center;
+  animation: topUpPressPulse 2s ease-in-out infinite;
+  will-change: transform, box-shadow;
+}
+
+.deposit-btn svg {
+  color: #ffffff;
+}
+
+.deposit-btn:active {
+  transform: scale(0.95);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .deposit-btn {
+    animation: none;
+    transform: scale(1);
+  }
 }
 
 .calc-btn {
@@ -5817,7 +5803,6 @@ html[data-theme="day"] .claim-time {
 
 /* Primary Glossy Blue Buttons */
 html[data-theme="day"] .free-claim-btn,
-html[data-theme="day"] .deposit-btn,
 html[data-theme="day"] .ref-invite-btn,
 html[data-theme="day"] .task-btn-verify,
 html[data-theme="day"] .task-action-btn,
@@ -5831,6 +5816,25 @@ html[data-theme="day"] .friends-share-btn {
   color: #ffffff;
   border: 1px solid rgba(147, 213, 255, 0.78);
   box-shadow: 0 6px 16px rgba(0, 98, 230, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+html[data-theme="day"] .deposit-btn {
+  background: linear-gradient(135deg, #2ca3ff 0%, #0ea5e9 45%, #0062e6 100%);
+  color: #ffffff;
+  border: 1px solid rgba(147, 213, 255, 0.85);
+  box-shadow:
+    0 6px 18px rgba(0, 98, 230, 0.34),
+    0 0 16px rgba(34, 211, 238, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.42);
+  transform-origin: center center;
+  animation: topUpPressPulse 2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme="day"] .deposit-btn {
+    animation: none;
+    transform: scale(1);
+  }
 }
 
 /* Secondary Crisp White Buttons */
@@ -5882,28 +5886,6 @@ html[data-theme="day"] .tier-active-tag {
   background: #059669;
   border-color: #047857;
   color: #ffffff;
-}
-
-html[data-theme="day"] .deposit-active-summary {
-  background: linear-gradient(155deg, rgba(236, 253, 245, 0.96) 0%, rgba(224, 242, 254, 0.92) 100%);
-  border-color: rgba(16, 185, 129, 0.48);
-  box-shadow: 0 4px 12px rgba(16, 185, 129, 0.08);
-}
-
-html[data-theme="day"] .deposit-active-tier-label {
-  color: #047857;
-}
-
-html[data-theme="day"] .deposit-active-principal {
-  color: #0c1e3e;
-}
-
-html[data-theme="day"] .deposit-active-breakdown {
-  color: #334155;
-}
-
-html[data-theme="day"] .deposit-active-breakdown strong {
-  color: #0284c7;
 }
 
 html[data-theme="day"] .deposit-rate-box {
@@ -6796,8 +6778,6 @@ html[data-theme="day"] .deposit-empty-state {
         <div class="deposit-rate-val" id="depositMiningRateVal">$0.075<span>/day</span></div>
       </div>
     </div>
-
-    <div class="deposit-active-summary" id="depositMiningActiveSummary" style="display:none;"></div>
 
     <div class="tiers" id="homeMiningTiersGrid">
       <div class="tier" onclick="topUpTier('Starter')">
@@ -10529,7 +10509,6 @@ function renderDepositMiningSummaryUI() {
     updateTimer();
   }
 
-  const summaryEl = document.getElementById("depositMiningActiveSummary");
   const rateBoxEl = document.getElementById("depositMiningRateBox");
   const rateTierEl = document.getElementById("depositMiningRateTier");
   const rateValEl = document.getElementById("depositMiningRateVal");
@@ -10537,7 +10516,6 @@ function renderDepositMiningSummaryUI() {
 
   if (dm && dm.active && dm.tierName) {
     const principalNum = roundClientUsd(dm.activePrincipal || summary.activeDepositPrincipal || 0);
-    const earnedNum = roundClientUsd(dm.totalEarned || 0);
     const pausedText = dm.paused ? " · Paused" : "";
     const rateFormatted = formatMiningRateUsd(depositDaily, "daily");
 
@@ -10553,27 +10531,9 @@ function renderDepositMiningSummaryUI() {
     if (subEl) {
       subEl.textContent = `${dm.tierName} Active · $${principalNum.toFixed(2)} USDT · ${dm.dailyRate || 0}%/day${pausedText}`;
     }
-
-    if (summaryEl) {
-      summaryEl.innerHTML = `
-        <div class="deposit-active-summary-top">
-          <div class="deposit-active-tier-label">⚡ ${escapeHtml(dm.tierName)} Tier Active (${escapeHtml(String(dm.dailyRate || 0))}%/day)${escapeHtml(pausedText)}</div>
-          <div class="deposit-active-principal">Active Deposit: $${principalNum.toFixed(2)} USDT</div>
-        </div>
-        <div class="deposit-active-breakdown">
-          <span><span style="white-space:nowrap;">Deposit: <strong>+${rateFormatted}/day</strong></span> · <span style="white-space:nowrap;">Free: +$${freeDaily.toFixed(2)}/day</span> · <span style="white-space:nowrap;">Total: <strong>${formatMiningRateUsd(combinedDaily, "daily")}/day</strong></span></span>
-          <span style="white-space:nowrap;">Earned: <strong>$${earnedNum.toFixed(2)} USDT</strong></span>
-        </div>
-      `;
-      summaryEl.style.display = "flex";
-    }
   } else {
     if (rateBoxEl) rateBoxEl.style.display = "none";
     if (subEl) subEl.textContent = "Top up and earn higher daily rewards";
-    if (summaryEl) {
-      summaryEl.style.display = "none";
-      summaryEl.innerHTML = "";
-    }
   }
 
   if (typeof renderHomeMiningTiersFromConfig === "function") {

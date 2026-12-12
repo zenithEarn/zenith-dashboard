@@ -107,8 +107,8 @@
       "hourlyReward": 0.003125,
       "monthlyReward": 2.25,
       "activatedAt": 1796985301762,
-      "lastAccruedAt": 1797072595271,
-      "pendingAccrued": 0.00832,
+      "lastAccruedAt": 1797076096792,
+      "pendingAccrued": 0.01136,
       "totalEarned": 0.14,
       "activatedDepositIds": [
         "DEP-STARTER-UI-1"
@@ -357,8 +357,8 @@
       "hourlyReward": 0.003125,
       "monthlyReward": 2.25,
       "activatedAt": 1796985343369,
-      "lastAccruedAt": 1797072544063,
-      "pendingAccrued": 0.075695,
+      "lastAccruedAt": 1797076136323,
+      "pendingAccrued": 0.078813,
       "totalEarned": 0,
       "activatedDepositIds": [
         "DEP-TEST-UNLOCKED-1"
@@ -400,7 +400,9 @@
         "autoVerifyAttempted": false,
         "autoVerifyError": null,
         "autoVerifyReason": null,
-        "adminNote": null
+        "adminNote": null,
+        "miningActivated": true,
+        "miningActivatedAt": 1797074058299
       }
     ],
     "referralData": {
@@ -773,8 +775,8 @@
       "hourlyReward": 0.003125,
       "monthlyReward": 2.25,
       "activatedAt": 1796985343369,
-      "lastAccruedAt": 1797072544063,
-      "pendingAccrued": 0.075695,
+      "lastAccruedAt": 1797076136323,
+      "pendingAccrued": 0.078813,
       "totalEarned": 0,
       "activatedDepositIds": [
         "DEP-TEST-UNLOCKED-1"
@@ -816,7 +818,9 @@
         "autoVerifyAttempted": false,
         "autoVerifyError": null,
         "autoVerifyReason": null,
-        "adminNote": null
+        "adminNote": null,
+        "miningActivated": true,
+        "miningActivatedAt": 1797074058299
       }
     ],
     "referralData": {
@@ -925,8 +929,8 @@
       "hourlyReward": 0.003125,
       "monthlyReward": 2.25,
       "activatedAt": 1796985301762,
-      "lastAccruedAt": 1797072595271,
-      "pendingAccrued": 0.00832,
+      "lastAccruedAt": 1797076096792,
+      "pendingAccrued": 0.01136,
       "totalEarned": 0.14,
       "activatedDepositIds": [
         "DEP-STARTER-UI-1"
@@ -1130,10 +1134,10 @@
           "status": "Locked (120h)",
           "credited": true,
           "unlocked": false,
-          "approvedAt": 1796986132468,
-          "unlockAt": 1797418132468,
+          "approvedAt": 1796987727916,
+          "unlockAt": 1797419727916,
           "miningActivated": true,
-          "miningActivatedAt": 1796986132468
+          "miningActivatedAt": 1796987727916
         }
       ],
       "depositMining": {
@@ -1145,8 +1149,8 @@
         "dailyReward": 0.075,
         "hourlyReward": 0.003125,
         "monthlyReward": 2.25,
-        "activatedAt": 1796986132468,
-        "lastAccruedAt": 1797072532468,
+        "activatedAt": 1796987727916,
+        "lastAccruedAt": 1797074127916,
         "pendingAccrued": 0.075,
         "totalEarned": 0,
         "activatedDepositIds": [
