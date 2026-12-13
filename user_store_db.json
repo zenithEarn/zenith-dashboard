@@ -443,8 +443,8 @@
       "hourlyReward": 0.003125,
       "monthlyReward": 2.25,
       "activatedAt": 1796985343369,
-      "lastAccruedAt": 1797080341141,
-      "pendingAccrued": 0.082461,
+      "lastAccruedAt": 1797163250520,
+      "pendingAccrued": 0.15443,
       "totalEarned": 0,
       "activatedDepositIds": [
         "DEP-TEST-UNLOCKED-1"
@@ -502,6 +502,8 @@
       "totalOpened": 0,
       "totalWonUsd": 0,
       "awardedReferralIds": [],
+      "claimedOpeningIds": [],
+      "pendingReward": null,
       "welcomePackGranted": true,
       "welcomePackGrantedAt": 1797080368551,
       "welcomePackGrantId": "WELCOME_999888777",
@@ -995,8 +997,8 @@
       "hourlyReward": 0.003125,
       "monthlyReward": 2.25,
       "activatedAt": 1796985343369,
-      "lastAccruedAt": 1797080341141,
-      "pendingAccrued": 0.082461,
+      "lastAccruedAt": 1797163250520,
+      "pendingAccrued": 0.15443,
       "totalEarned": 0,
       "activatedDepositIds": [
         "DEP-TEST-UNLOCKED-1"
@@ -1054,6 +1056,8 @@
       "totalOpened": 0,
       "totalWonUsd": 0,
       "awardedReferralIds": [],
+      "claimedOpeningIds": [],
+      "pendingReward": null,
       "welcomePackGranted": true,
       "welcomePackGrantedAt": 1797080368551,
       "welcomePackGrantId": "WELCOME_999888777",

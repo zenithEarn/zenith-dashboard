@@ -75,6 +75,7 @@ const FREE_MINING_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 const FREE_MINING_REWARD = 0.01;
 const activeFreeMiningClaims = new Set();
 const activeGiftPackOpens = new Set();
+const activeGiftPackClaims = new Set();
 const referralRegisterLocks = new Set();
 
 const DEFAULT_MIN_WITHDRAWAL = 0.10;
@@ -245,20 +246,65 @@ function normalizeGiftPackState(rawData = {}) {
     : (typeof rawData?.welcomePackGrantedAt === 'number' && rawData.welcomePackGrantedAt > 0
         ? rawData.welcomePackGrantedAt
         : null);
+  const claimedOpeningIds = Array.isArray(rawStats.claimedOpeningIds)
+    ? [...new Set(rawStats.claimedOpeningIds.map(id => String(id || '').trim()).filter(Boolean))].slice(-200)
+    : [];
+  const rewardHistoryIds = new Set(
+    Array.isArray(rawData?.rewardHistory)
+      ? rawData.rewardHistory
+          .filter(item => item && item.type === 'gift_pack' && item.id && item.claimed !== false && Number(item.amount) > 0)
+          .map(item => String(item.id))
+      : []
+  );
+
+  let pendingReward = null;
+  if (
+    rawStats.pendingReward &&
+    typeof rawStats.pendingReward === 'object' &&
+    rawStats.pendingReward.claimed !== true
+  ) {
+    const pId = String(rawStats.pendingReward.openingId || '').trim();
+    const pAmount = roundUsd(rawStats.pendingReward.reward ?? rawStats.pendingReward.amount ?? 0);
+    if (pId && pAmount > 0 && !claimedOpeningIds.includes(pId) && !rewardHistoryIds.has(pId)) {
+      pendingReward = {
+        openingId: pId,
+        outcome: 'reward',
+        reward: pAmount,
+        label: String(rawStats.pendingReward.label || `+$${pAmount.toFixed(2)} USDT`),
+        packColor: MYSTERY_PACK_COLORS.includes(rawStats.pendingReward.packColor)
+          ? rawStats.pendingReward.packColor
+          : getPackColorForSequence(rawStats.pendingReward.packIndex || 0),
+        packIndex: Number.isInteger(rawStats.pendingReward.packIndex) && rawStats.pendingReward.packIndex >= 0
+          ? rawStats.pendingReward.packIndex
+          : 0,
+        openedAt: Number(rawStats.pendingReward.openedAt) || 0,
+        dhakaDate: typeof rawStats.pendingReward.dhakaDate === 'string' ? rawStats.pendingReward.dhakaDate : '',
+        claimed: false
+      };
+    }
+  }
+
   const recentHistory = Array.isArray(rawStats.recentHistory)
     ? rawStats.recentHistory
         .filter(item => item && typeof item === 'object')
         .slice(0, 50)
-        .map(item => ({
-          id: String(item.id || ''),
-          outcome: item.outcome === 'reward' ? 'reward' : 'better_luck',
-          amount: roundUsd(item.amount || 0),
-          label: String(item.label || (Number(item.amount) > 0 ? `+$${roundUsd(item.amount).toFixed(2)} USDT` : 'Better Luck Next Time')),
-          packColor: MYSTERY_PACK_COLORS.includes(item.packColor) ? item.packColor : null,
-          packIndex: Number.isInteger(item.packIndex) && item.packIndex >= 0 ? item.packIndex : null,
-          openedAt: Number(item.openedAt) || 0,
-          dhakaDate: typeof item.dhakaDate === 'string' ? item.dhakaDate : ''
-        }))
+        .map(item => {
+          const itemId = String(item.id || '');
+          const isReward = item.outcome === 'reward' && roundUsd(item.amount || 0) > 0;
+          const isPending = Boolean(pendingReward && pendingReward.openingId === itemId);
+          return {
+            id: itemId,
+            outcome: item.outcome === 'reward' ? 'reward' : 'better_luck',
+            amount: roundUsd(item.amount || 0),
+            label: String(item.label || (Number(item.amount) > 0 ? `+$${roundUsd(item.amount).toFixed(2)} USDT` : 'Better Luck Next Time')),
+            packColor: MYSTERY_PACK_COLORS.includes(item.packColor) ? item.packColor : null,
+            packIndex: Number.isInteger(item.packIndex) && item.packIndex >= 0 ? item.packIndex : null,
+            claimed: isReward ? (typeof item.claimed === 'boolean' ? item.claimed : !isPending) : false,
+            claimedAt: Number(item.claimedAt) || 0,
+            openedAt: Number(item.openedAt) || 0,
+            dhakaDate: typeof item.dhakaDate === 'string' ? item.dhakaDate : ''
+          };
+        })
     : [];
 
   return {
@@ -269,6 +315,8 @@ function normalizeGiftPackState(rawData = {}) {
       totalOpened: Math.max(0, parseInt(rawStats.totalOpened, 10) || 0),
       totalWonUsd: roundUsd(typeof rawStats.totalWonUsd === 'number' ? rawStats.totalWonUsd : (parseFloat(rawStats.totalWonUsd) || 0)),
       awardedReferralIds,
+      claimedOpeningIds,
+      pendingReward,
       welcomePackGranted,
       welcomePackGrantedAt,
       welcomePackGrantId: welcomeGrantId,
@@ -351,7 +399,8 @@ function getGiftPackStatus(state, nowMs = Date.now()) {
     : 0;
   const remainingToday = Math.max(0, DAILY_GIFT_PACK_LIMIT - openedToday);
   const availablePacks = normalized.giftPacksAvailable;
-  const canOpen = availablePacks > 0 && remainingToday > 0;
+  const pendingReward = normalized.giftPackStats.pendingReward;
+  const canOpen = availablePacks > 0 && remainingToday > 0 && !pendingReward;
   const limitReached = availablePacks > 0 && remainingToday === 0;
   const currentPackIndex = normalized.giftPackStats.totalOpened;
   const currentPackColor = getPackColorForSequence(currentPackIndex);
@@ -363,6 +412,8 @@ function getGiftPackStatus(state, nowMs = Date.now()) {
     remainingToday,
     canOpen,
     limitReached,
+    hasPendingReward: Boolean(pendingReward),
+    pendingReward,
     welcomePackGranted: normalized.giftPackStats.welcomePackGranted,
     currentPackIndex,
     currentPackColor,
@@ -474,6 +525,17 @@ function openUserGiftPack(state, options = {}) {
     state.giftPackStats.dailyOpenCount = 0;
   }
 
+  if (state.giftPackStats.pendingReward && !state.giftPackStats.pendingReward.claimed) {
+    return {
+      ok: false,
+      statusCode: 409,
+      error: 'PENDING_REWARD_UNCLAIMED',
+      message: 'Please claim your unlocked Mystery Pack reward first!',
+      pendingReward: state.giftPackStats.pendingReward,
+      giftPacks: getGiftPackStatus(state, now)
+    };
+  }
+
   if (state.giftPacksAvailable <= 0) {
     return {
       ok: false,
@@ -505,26 +567,38 @@ function openUserGiftPack(state, options = {}) {
   const rollResult = rollHiddenGiftOutcome(rngFn);
   const reward = roundUsd(rollResult.amount);
   const openingId = `GP-${now}-${secureRandomInt(100000).toString().padStart(5, '0')}`;
+  const isWinningReward = rollResult.outcome === 'reward' && reward > 0;
 
-  if (rollResult.outcome === 'reward' && reward > 0) {
-    state.balance = roundUsd((Number(state.balance) || 0) + reward);
-    state.totalEarned = roundUsd((Number(state.totalEarned) || 0) + reward);
-    state.giftPackStats.totalWonUsd = roundUsd((state.giftPackStats.totalWonUsd || 0) + reward);
+  if (isWinningReward) {
+    state.giftPackStats.pendingReward = {
+      openingId,
+      outcome: 'reward',
+      reward,
+      label: rollResult.label,
+      packColor,
+      packIndex,
+      openedAt: now,
+      dhakaDate,
+      claimed: false
+    };
+  } else {
+    state.giftPackStats.pendingReward = null;
+    if (!Array.isArray(state.rewardHistory)) state.rewardHistory = [];
+    state.rewardHistory.push({
+      id: openingId,
+      type: 'gift_pack',
+      taskId: 'gift_pack',
+      outcome: 'better_luck',
+      amount: 0,
+      label: rollResult.label,
+      packColor,
+      packIndex,
+      dhakaDate,
+      openedAt: now,
+      claimedAt: now,
+      claimed: false
+    });
   }
-
-  if (!Array.isArray(state.rewardHistory)) state.rewardHistory = [];
-  state.rewardHistory.push({
-    id: openingId,
-    type: 'gift_pack',
-    taskId: 'gift_pack',
-    outcome: rollResult.outcome,
-    amount: reward,
-    label: rollResult.label,
-    packColor,
-    packIndex,
-    dhakaDate,
-    claimedAt: now
-  });
 
   state.giftPackStats.recentHistory.unshift({
     id: openingId,
@@ -533,6 +607,8 @@ function openUserGiftPack(state, options = {}) {
     label: rollResult.label,
     packColor,
     packIndex,
+    claimed: false,
+    claimedAt: isWinningReward ? 0 : now,
     openedAt: now,
     dhakaDate
   });
@@ -555,6 +631,138 @@ function openUserGiftPack(state, options = {}) {
     outcome: rollResult.outcome,
     reward,
     label: rollResult.label,
+    pendingClaim: isWinningReward,
+    claimed: false,
+    newBalance: balances.withdrawableBalance,
+    balance: balances.withdrawableBalance,
+    withdrawableBalance: balances.withdrawableBalance,
+    lockedBalance: balances.lockedBalance,
+    totalBalance: balances.totalBalance,
+    totalEarned: state.totalEarned,
+    giftPacks: getGiftPackStatus(state, now)
+  };
+}
+
+function claimUserGiftPackReward(state, options = {}) {
+  const now = Number.isFinite(Number(options.now)) ? Number(options.now) : Date.now();
+  const requestedOpeningId = String(options.openingId || '').trim();
+
+  if (!state || typeof state !== 'object') {
+    return { ok: false, statusCode: 404, error: 'USER_NOT_FOUND', message: 'User account not found.' };
+  }
+  if (state.status === 'suspended') {
+    return { ok: false, statusCode: 403, error: 'USER_SUSPENDED', message: 'Your account is suspended.' };
+  }
+
+  ensureGiftPackFields(state);
+  if (!Array.isArray(state.rewardHistory)) state.rewardHistory = [];
+  if (!Array.isArray(state.giftPackStats.claimedOpeningIds)) {
+    state.giftPackStats.claimedOpeningIds = [];
+  }
+
+  if (
+    requestedOpeningId &&
+    (
+      state.giftPackStats.claimedOpeningIds.includes(requestedOpeningId) ||
+      state.rewardHistory.some(item => item && item.id === requestedOpeningId && item.type === 'gift_pack' && item.claimed === true)
+    )
+  ) {
+    return {
+      ok: false,
+      statusCode: 409,
+      error: 'ALREADY_CLAIMED',
+      message: 'This Mystery Pack reward has already been claimed.',
+      giftPacks: getGiftPackStatus(state, now)
+    };
+  }
+
+  const pending = state.giftPackStats.pendingReward;
+  if (!pending || pending.claimed === true || roundUsd(pending.reward) <= 0) {
+    return {
+      ok: false,
+      statusCode: 404,
+      error: 'NO_PENDING_REWARD',
+      message: 'No pending Mystery Pack reward found to claim.',
+      giftPacks: getGiftPackStatus(state, now)
+    };
+  }
+
+  if (requestedOpeningId && pending.openingId !== requestedOpeningId) {
+    return {
+      ok: false,
+      statusCode: 409,
+      error: 'REWARD_ID_MISMATCH',
+      message: 'Pending reward does not match this Mystery Pack opening.',
+      giftPacks: getGiftPackStatus(state, now)
+    };
+  }
+
+  const openingId = pending.openingId;
+  if (
+    state.giftPackStats.claimedOpeningIds.includes(openingId) ||
+    state.rewardHistory.some(item => item && item.id === openingId && item.type === 'gift_pack' && item.claimed === true)
+  ) {
+    state.giftPackStats.pendingReward = null;
+    return {
+      ok: false,
+      statusCode: 409,
+      error: 'ALREADY_CLAIMED',
+      message: 'This Mystery Pack reward has already been claimed.',
+      giftPacks: getGiftPackStatus(state, now)
+    };
+  }
+
+  const reward = roundUsd(pending.reward);
+  state.balance = roundUsd((Number(state.balance) || 0) + reward);
+  state.totalEarned = roundUsd((Number(state.totalEarned) || 0) + reward);
+  state.giftPackStats.totalWonUsd = roundUsd((state.giftPackStats.totalWonUsd || 0) + reward);
+
+  state.giftPackStats.claimedOpeningIds.push(openingId);
+  if (state.giftPackStats.claimedOpeningIds.length > 200) {
+    state.giftPackStats.claimedOpeningIds = state.giftPackStats.claimedOpeningIds.slice(-200);
+  }
+  state.giftPackStats.pendingReward = null;
+
+  const recentIdx = state.giftPackStats.recentHistory.findIndex(item => item && item.id === openingId);
+  if (recentIdx >= 0) {
+    state.giftPackStats.recentHistory[recentIdx] = {
+      ...state.giftPackStats.recentHistory[recentIdx],
+      claimed: true,
+      claimedAt: now
+    };
+  }
+
+  state.rewardHistory.push({
+    id: openingId,
+    type: 'gift_pack',
+    taskId: 'gift_pack',
+    outcome: 'reward',
+    amount: reward,
+    label: pending.label || `+$${reward.toFixed(2)} USDT`,
+    packColor: pending.packColor || getPackColorForSequence(pending.packIndex || 0),
+    packIndex: Number.isInteger(pending.packIndex) ? pending.packIndex : 0,
+    dhakaDate: pending.dhakaDate || getDhakaDateKey(now),
+    openedAt: pending.openedAt || now,
+    claimedAt: now,
+    claimed: true
+  });
+
+  const balances = calculateUserBalances(state);
+  state.withdrawableBalance = balances.withdrawableBalance;
+  state.lockedBalance = balances.lockedBalance;
+  state.totalBalance = balances.totalBalance;
+
+  return {
+    ok: true,
+    statusCode: 200,
+    claimed: true,
+    openingId,
+    packIndex: Number.isInteger(pending.packIndex) ? pending.packIndex : 0,
+    packColor: pending.packColor || 'blue',
+    outcome: 'reward',
+    reward,
+    label: pending.label || `+$${reward.toFixed(2)} USDT`,
+    message: 'Reward Successfully Added!',
     newBalance: balances.withdrawableBalance,
     balance: balances.withdrawableBalance,
     withdrawableBalance: balances.withdrawableBalance,
@@ -3617,6 +3825,8 @@ export default {
             outcome: result.outcome,
             reward: result.reward,
             label: result.label,
+            pendingClaim: Boolean(result.pendingClaim),
+            claimed: Boolean(result.claimed),
             newBalance: result.newBalance,
             balance: result.balance,
             withdrawableBalance: result.withdrawableBalance,
@@ -3628,6 +3838,68 @@ export default {
           }, 200);
         } finally {
           activeGiftPackOpens.delete(cleanId);
+        }
+      }
+
+      // 2c-4b. POST /api/gifts/packs/claim
+      if (pathname === '/api/gifts/packs/claim' && request.method === 'POST') {
+        const cfg = await getAppConfig(env);
+        if (cfg.maintenanceMode) {
+          return jsonResponse({ ok: false, success: false, claimed: false, error: 'MAINTENANCE_MODE', message: cfg.maintenanceMessage }, 503);
+        }
+        const body = await request.json().catch(() => ({}));
+        const cleanId = cleanUserIdStr(body.userId || url.searchParams.get('userId'));
+        if (!cleanId || cleanId === 'anonymous' || cleanId === 'undefined' || cleanId === 'null') {
+          return jsonResponse({ ok: false, success: false, claimed: false, error: 'INVALID_USER_ID', message: 'Valid Telegram user ID is required.' }, 400);
+        }
+
+        if (activeGiftPackClaims.has(cleanId)) {
+          return jsonResponse({ ok: false, success: false, claimed: false, error: 'CLAIM_IN_PROGRESS', message: 'Reward claim already in progress. Please wait.' }, 429);
+        }
+
+        activeGiftPackClaims.add(cleanId);
+        try {
+          const state = await getUserState(cleanId, env, false);
+          await syncUserProfileFromRequest(request, state, env, body.initData);
+          const now = Date.now();
+          await unlockMatureDepositsForUser(state, env, now);
+          const openingId = body.openingId ? String(body.openingId).trim() : '';
+          const result = claimUserGiftPackReward(state, { openingId, now });
+          if (!result.ok) {
+            return jsonResponse({
+              ok: false,
+              success: false,
+              claimed: false,
+              error: result.error,
+              message: result.message,
+              serverTime: now,
+              giftPacks: result.giftPacks || getGiftPackStatus(state, now)
+            }, result.statusCode || 400);
+          }
+
+          await saveUserState(cleanId, state, env);
+          return jsonResponse({
+            ok: true,
+            success: true,
+            claimed: true,
+            openingId: result.openingId,
+            packIndex: result.packIndex,
+            packColor: result.packColor,
+            outcome: result.outcome,
+            reward: result.reward,
+            label: result.label,
+            message: result.message || 'Reward Successfully Added!',
+            newBalance: result.newBalance,
+            balance: result.balance,
+            withdrawableBalance: result.withdrawableBalance,
+            lockedBalance: result.lockedBalance,
+            totalBalance: result.totalBalance,
+            totalEarned: result.totalEarned,
+            serverTime: now,
+            giftPacks: result.giftPacks
+          }, 200);
+        } finally {
+          activeGiftPackClaims.delete(cleanId);
         }
       }
 

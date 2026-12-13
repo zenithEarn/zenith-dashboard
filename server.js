@@ -18,7 +18,8 @@ import {
   ensureWelcomePackGranted,
   getGiftPackStatus,
   verifyAndCreditReferral,
-  openUserGiftPack
+  openUserGiftPack,
+  claimUserGiftPackReward
 } from './lib/gifts.js';
 
 // Load .env file automatically in Node.js 22 if present
@@ -223,6 +224,7 @@ const FREE_MINING_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 const FREE_MINING_REWARD = 0.01;
 const freeMiningClaimLocks = new Set();
 const activeGiftPackOpens = new Set();
+const activeGiftPackClaims = new Set();
 const referralRegisterLocks = new Set();
 
 const DEFAULT_MIN_WITHDRAWAL = 0.10;
@@ -3018,6 +3020,8 @@ app.post('/api/gifts/packs/open', (req, res) => {
       outcome: result.outcome,
       reward: result.reward,
       label: result.label,
+      pendingClaim: Boolean(result.pendingClaim),
+      claimed: Boolean(result.claimed),
       newBalance: result.newBalance,
       balance: result.balance,
       withdrawableBalance: result.withdrawableBalance,
@@ -3038,6 +3042,95 @@ app.post('/api/gifts/packs/open', (req, res) => {
     });
   } finally {
     activeGiftPackOpens.delete(cleanId);
+  }
+});
+
+app.post('/api/gifts/packs/claim', (req, res) => {
+  const cfg = getAppConfig();
+  if (cfg.maintenanceMode) {
+    return res.status(503).json({
+      ok: false,
+      success: false,
+      claimed: false,
+      error: 'MAINTENANCE_MODE',
+      message: cfg.maintenanceMessage
+    });
+  }
+
+  const cleanId = cleanUserIdStr((req.body && req.body.userId) || req.query.userId);
+  if (!cleanId || cleanId === 'anonymous' || cleanId === 'undefined' || cleanId === 'null') {
+    return res.status(400).json({
+      ok: false,
+      success: false,
+      claimed: false,
+      error: 'INVALID_USER_ID',
+      message: 'Valid Telegram user ID is required.'
+    });
+  }
+
+  if (activeGiftPackClaims.has(cleanId)) {
+    return res.status(429).json({
+      ok: false,
+      success: false,
+      claimed: false,
+      error: 'CLAIM_IN_PROGRESS',
+      message: 'Reward claim already in progress. Please wait.'
+    });
+  }
+
+  activeGiftPackClaims.add(cleanId);
+  try {
+    const state = getUserState(cleanId);
+    syncUserProfileFromHeaders(req, state);
+    const now = Date.now();
+    unlockMatureDepositsForUser(state, now);
+    const openingId = req.body && req.body.openingId ? String(req.body.openingId).trim() : '';
+    const result = claimUserGiftPackReward(state, { openingId, now });
+
+    if (!result.ok) {
+      return res.status(result.statusCode || 400).json({
+        ok: false,
+        success: false,
+        claimed: false,
+        error: result.error,
+        message: result.message,
+        serverTime: now,
+        giftPacks: result.giftPacks || getGiftPackStatus(state, now)
+      });
+    }
+
+    saveUserState(cleanId, state);
+    return res.json({
+      ok: true,
+      success: true,
+      claimed: true,
+      openingId: result.openingId,
+      packIndex: result.packIndex,
+      packColor: result.packColor,
+      outcome: result.outcome,
+      reward: result.reward,
+      label: result.label,
+      message: result.message || 'Reward Successfully Added!',
+      newBalance: result.newBalance,
+      balance: result.balance,
+      withdrawableBalance: result.withdrawableBalance,
+      lockedBalance: result.lockedBalance,
+      totalBalance: result.totalBalance,
+      totalEarned: result.totalEarned,
+      serverTime: now,
+      giftPacks: result.giftPacks
+    });
+  } catch (err) {
+    console.error('[Gift Pack Claim Error]:', err);
+    return res.status(500).json({
+      ok: false,
+      success: false,
+      claimed: false,
+      error: 'SERVER_ERROR',
+      message: 'Failed to claim Mystery Pack reward. Please try again.'
+    });
+  } finally {
+    activeGiftPackClaims.delete(cleanId);
   }
 });
 
