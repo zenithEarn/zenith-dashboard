@@ -796,14 +796,34 @@ function isDepositEligibleForMining(dep) {
   return amt > 0;
 }
 
+function getDepositRemainingPrincipal(dep) {
+  if (!isDepositEligibleForMining(dep)) return 0;
+  const original = roundUsd(dep.verifiedAmount ?? dep.amount);
+  const withdrawn = roundUsd(Math.max(0, Math.min(original, Number(dep.withdrawnPrincipal) || 0)));
+  return roundUsd(Math.max(0, original - withdrawn));
+}
+
 function getUniqueCreditedDeposits(deposits) {
   if (!Array.isArray(deposits) || deposits.length === 0) {
-    return { uniqueDeposits: [], activePrincipal: 0 };
+    return {
+      uniqueDeposits: [],
+      activePrincipal: 0,
+      lockedPrincipal: 0,
+      unlockedPrincipal: 0,
+      originalPrincipalTotal: 0,
+      withdrawnPrincipalTotal: 0,
+      activeDepositsCount: 0
+    };
   }
   const seenIds = new Set();
   const seenTxids = new Set();
   const uniqueDeposits = [];
-  let sum = 0;
+  let sumRemaining = 0;
+  let sumLocked = 0;
+  let sumUnlocked = 0;
+  let sumOriginal = 0;
+  let sumWithdrawn = 0;
+  let activeCount = 0;
 
   for (const dep of deposits) {
     if (!isDepositEligibleForMining(dep)) continue;
@@ -813,15 +833,174 @@ function getUniqueCreditedDeposits(deposits) {
     if (txKey && seenTxids.has(txKey)) continue;
     if (idKey) seenIds.add(idKey);
     if (txKey) seenTxids.add(txKey);
-    const principal = roundUsd(dep.verifiedAmount ?? dep.amount);
-    uniqueDeposits.push({ ...dep, _principal: principal });
-    sum += principal;
+
+    const originalPrincipal = roundUsd(dep.verifiedAmount ?? dep.amount);
+    const withdrawnPrincipal = roundUsd(Math.max(0, Math.min(originalPrincipal, Number(dep.withdrawnPrincipal) || 0)));
+    const remainingPrincipal = roundUsd(Math.max(0, originalPrincipal - withdrawnPrincipal));
+    const isLocked = dep.status === 'Locked (120h)' && dep.unlocked !== true;
+
+    uniqueDeposits.push({
+      ...dep,
+      _principal: remainingPrincipal,
+      _originalPrincipal: originalPrincipal,
+      _withdrawnPrincipal: withdrawnPrincipal,
+      _isLocked: isLocked
+    });
+
+    sumOriginal += originalPrincipal;
+    sumWithdrawn += withdrawnPrincipal;
+    sumRemaining += remainingPrincipal;
+    if (isLocked) {
+      sumLocked += remainingPrincipal;
+    } else {
+      sumUnlocked += remainingPrincipal;
+    }
+    if (remainingPrincipal > 0) {
+      activeCount += 1;
+    }
   }
 
   return {
     uniqueDeposits,
-    activePrincipal: roundUsd(sum)
+    activePrincipal: roundUsd(sumRemaining),
+    lockedPrincipal: roundUsd(sumLocked),
+    unlockedPrincipal: roundUsd(sumUnlocked),
+    originalPrincipalTotal: roundUsd(sumOriginal),
+    withdrawnPrincipalTotal: roundUsd(sumWithdrawn),
+    activeDepositsCount: activeCount
   };
+}
+
+function applyPrincipalReductionToDeposits(state, reductionAmount, options = {}) {
+  const bucket = options.bucket === 'locked' ? 'locked' : 'unlocked';
+  let toReduce = roundUsd(Math.max(0, Number(reductionAmount) || 0));
+  if (!state || !Array.isArray(state.deposits) || !(toReduce > 0)) {
+    return { reducedTotal: 0, reductions: [] };
+  }
+
+  const { uniqueDeposits } = getUniqueCreditedDeposits(state.deposits);
+  const candidates = uniqueDeposits
+    .filter(d => (bucket === 'locked' ? d._isLocked : !d._isLocked) && d._principal > 0)
+    .sort((a, b) => ((Number(a.approvedAt) || Number(a.createdAt) || 0) - (Number(b.approvedAt) || Number(b.createdAt) || 0)));
+
+  const reductions = [];
+  let reducedTotal = 0;
+
+  for (const cand of candidates) {
+    if (!(toReduce > 0)) break;
+    const take = roundUsd(Math.min(cand._principal, toReduce));
+    if (!(take > 0)) continue;
+
+    const newWithdrawn = roundUsd(Math.min(cand._originalPrincipal, cand._withdrawnPrincipal + take));
+    const candId = cand.id ? String(cand.id) : '';
+    const candTx = cand.txid ? String(cand.txid).toLowerCase() : '';
+
+    for (let i = 0; i < state.deposits.length; i++) {
+      const row = state.deposits[i];
+      if (!row || typeof row !== 'object') continue;
+      const matchesId = candId && String(row.id || '') === candId;
+      const matchesTx = candTx && String(row.txid || '').toLowerCase() === candTx;
+      if (matchesId || matchesTx) {
+        state.deposits[i] = {
+          ...row,
+          withdrawnPrincipal: newWithdrawn
+        };
+      }
+    }
+
+    reductions.push({ depositId: candId || candTx, amount: take });
+    reducedTotal = roundUsd(reducedTotal + take);
+    toReduce = roundUsd(Math.max(0, toReduce - take));
+  }
+
+  return { reducedTotal, reductions };
+}
+
+function applyWithdrawalPrincipalReduction(state, newBalanceOverride) {
+  if (!state || !Array.isArray(state.deposits) || state.deposits.length === 0) {
+    return { reducedTotal: 0, reductions: [] };
+  }
+  const { unlockedPrincipal } = getUniqueCreditedDeposits(state.deposits);
+  const effectiveBalance = roundUsd(Math.max(0, Number(newBalanceOverride !== undefined ? newBalanceOverride : state.balance) || 0));
+  const excess = roundUsd(Math.max(0, unlockedPrincipal - effectiveBalance));
+  if (!(excess > 0)) {
+    return { reducedTotal: 0, reductions: [] };
+  }
+  return applyPrincipalReductionToDeposits(state, excess, { bucket: 'unlocked' });
+}
+
+function restoreWithdrawalPrincipalReductions(state, withdrawal) {
+  if (!state || !Array.isArray(state.deposits) || !withdrawal || typeof withdrawal !== 'object') {
+    return { restoredTotal: 0 };
+  }
+  const reductions = Array.isArray(withdrawal.principalReductions) ? withdrawal.principalReductions : [];
+  if (reductions.length === 0) {
+    return { restoredTotal: 0 };
+  }
+
+  let restoredTotal = 0;
+  for (const item of reductions) {
+    const depId = item && item.depositId ? String(item.depositId) : '';
+    const restoreAmt = roundUsd(Math.max(0, Number(item && item.amount) || 0));
+    if (!depId || !(restoreAmt > 0)) continue;
+
+    let appliedRestore = 0;
+    for (let i = 0; i < state.deposits.length; i++) {
+      const row = state.deposits[i];
+      if (!row || typeof row !== 'object') continue;
+      if (String(row.id || '') === depId || String(row.txid || '').toLowerCase() === depId.toLowerCase()) {
+        const currentWithdrawn = roundUsd(Math.max(0, Number(row.withdrawnPrincipal) || 0));
+        const actualRestore = roundUsd(Math.min(currentWithdrawn, restoreAmt));
+        if (actualRestore > 0) {
+          state.deposits[i] = {
+            ...row,
+            withdrawnPrincipal: roundUsd(Math.max(0, currentWithdrawn - actualRestore))
+          };
+          appliedRestore = Math.max(appliedRestore, actualRestore);
+        }
+      }
+    }
+    restoredTotal = roundUsd(restoredTotal + appliedRestore);
+  }
+
+  applyWithdrawalPrincipalReduction(state, state.balance);
+  return { restoredTotal };
+}
+
+function reconcileDepositPrincipalsWithBalances(state, { scope = 'both' } = {}) {
+  if (!state || !Array.isArray(state.deposits) || state.deposits.length === 0) {
+    return { changed: false, unlockedReduced: 0, lockedReduced: 0 };
+  }
+  let unlockedReduced = 0;
+  let lockedReduced = 0;
+
+  if (scope === 'both' || scope === 'unlocked') {
+    const { unlockedPrincipal } = getUniqueCreditedDeposits(state.deposits);
+    const balCap = roundUsd(Math.max(0, Number(state.balance) || 0));
+    const excessUnlocked = roundUsd(Math.max(0, unlockedPrincipal - balCap));
+    if (excessUnlocked > 0) {
+      unlockedReduced = applyPrincipalReductionToDeposits(state, excessUnlocked, { bucket: 'unlocked' }).reducedTotal;
+    }
+  }
+
+  if (scope === 'both' || scope === 'locked') {
+    const { lockedPrincipal } = getUniqueCreditedDeposits(state.deposits);
+    const lockedCap = roundUsd(Math.max(0, Number(state.lockedBalance) || 0));
+    const excessLocked = roundUsd(Math.max(0, lockedPrincipal - lockedCap));
+    if (excessLocked > 0) {
+      lockedReduced = applyPrincipalReductionToDeposits(state, excessLocked, { bucket: 'locked' }).reducedTotal;
+    }
+  }
+
+  return {
+    changed: unlockedReduced > 0 || lockedReduced > 0,
+    unlockedReduced,
+    lockedReduced
+  };
+}
+
+function roundRateSafe(val) {
+  return Math.max(0, roundMiningRate(val));
 }
 
 function matchMiningTier(amount, tiers = DEFAULT_MINING_TIERS) {
@@ -922,7 +1101,13 @@ function calculateFreeMiningAccrual(state, config = {}, now = Date.now()) {
 }
 
 function calculateDepositMiningSnapshot(state, config = {}, now = Date.now()) {
-  const { uniqueDeposits, activePrincipal } = getUniqueCreditedDeposits(state?.deposits);
+  const {
+    uniqueDeposits,
+    activePrincipal,
+    lockedPrincipal,
+    unlockedPrincipal,
+    activeDepositsCount
+  } = getUniqueCreditedDeposits(state?.deposits);
   const tiers = Array.isArray(config?.miningTiers) && config.miningTiers.length > 0
     ? config.miningTiers
     : DEFAULT_MINING_TIERS;
@@ -958,11 +1143,13 @@ function calculateDepositMiningSnapshot(state, config = {}, now = Date.now()) {
     ? [...new Set(existingDm.activatedDepositIds.map(String))]
     : uniqueDeposits.map(d => String(d.id || '')).filter(Boolean);
 
-  const depositClaimable = active && !miningPaused ? roundMiningSettlement(livePending) : 0;
-  const totalAccruedReward = roundMiningRate(freeAccrual.accrued + (active && !miningPaused ? livePending : 0));
+  const depositClaimable = !miningPaused ? roundMiningSettlement(livePending) : 0;
+  const effectiveDepositPending = !miningPaused ? livePending : basePending;
+  const totalAccruedReward = roundMiningRate(freeAccrual.accrued + (!miningPaused ? livePending : 0));
   const totalClaimableReward = freeAccrual.eligible
     ? roundBalanceUsd(freeAccrual.claimable + depositClaimable)
     : 0;
+  const claimedMiningRewards = roundBalanceUsd(state?.miningEarnings || 0);
 
   return {
     depositMining: {
@@ -972,7 +1159,9 @@ function calculateDepositMiningSnapshot(state, config = {}, now = Date.now()) {
       tierName: tier ? tier.name : null,
       dailyRate: tier ? tier.dailyRate : 0,
       activePrincipal,
-      activeDepositsCount: uniqueDeposits.length,
+      lockedPrincipal,
+      unlockedPrincipal,
+      activeDepositsCount,
       dailyReward: depositDailyReward,
       hourlyReward: depositHourlyReward,
       monthlyReward: depositMonthlyReward,
@@ -998,11 +1187,15 @@ function calculateDepositMiningSnapshot(state, config = {}, now = Date.now()) {
       depositTierName: tier ? tier.name : null,
       depositDailyRate: tier ? tier.dailyRate : 0,
       activeDepositPrincipal: activePrincipal,
+      eligibleDepositPrincipal: activePrincipal,
+      lockedDepositPrincipal: lockedPrincipal,
+      unlockedDepositPrincipal: unlockedPrincipal,
       depositDailyReward,
       depositHourlyReward,
       depositMonthlyReward,
-      depositPendingAccrued: active && !miningPaused ? livePending : 0,
+      depositPendingAccrued: effectiveDepositPending,
       depositClaimableReward: depositClaimable,
+      claimedMiningRewards,
       totalAccruedReward,
       totalClaimableReward,
       combinedDailyReward,
@@ -1049,6 +1242,13 @@ function syncDepositMiningState(state, config = {}, now = Date.now(), options = 
 
   const dm = state.depositMining;
   if (!Array.isArray(dm.activatedDepositIds)) dm.activatedDepositIds = [];
+  let legacyMultiTierCleaned = false;
+  if (Array.isArray(dm.activeTiers) || Array.isArray(dm.tiers) || Array.isArray(dm.packages)) {
+    delete dm.activeTiers;
+    delete dm.tiers;
+    delete dm.packages;
+    legacyMultiTierCleaned = true;
+  }
 
   const { uniqueDeposits, activePrincipal } = getUniqueCreditedDeposits(state.deposits);
   const activatedSet = new Set(dm.activatedDepositIds.map(String));
@@ -1110,7 +1310,7 @@ function syncDepositMiningState(state, config = {}, now = Date.now(), options = 
           state.totalEarned = roundBalanceUsd((state.totalEarned || 0) + cleanSettled);
           state.miningEarnings = roundBalanceUsd((state.miningEarnings || 0) + cleanSettled);
           dm.totalEarned = roundBalanceUsd((dm.totalEarned || 0) + cleanSettled);
-          dm.pendingAccrued = Math.max(0, roundMiningRate(totalPending - cleanSettled));
+          dm.pendingAccrued = roundRateSafe(totalPending - cleanSettled);
           if (!Array.isArray(state.rewardHistory)) state.rewardHistory = [];
           state.rewardHistory.push({
             type: 'deposit_mining',
@@ -1136,6 +1336,35 @@ function syncDepositMiningState(state, config = {}, now = Date.now(), options = 
         accruedUpdated = true;
       }
     }
+  } else {
+    const existingPending = roundMiningRate(dm.pendingAccrued || 0);
+    const cleanSettled = roundMiningSettlement(existingPending);
+    if (!options.accrueOnly && !miningPaused && cleanSettled >= 0.001) {
+      settledAmount = cleanSettled;
+      state.balance = roundBalanceUsd((state.balance || 0) + cleanSettled);
+      state.totalEarned = roundBalanceUsd((state.totalEarned || 0) + cleanSettled);
+      state.miningEarnings = roundBalanceUsd((state.miningEarnings || 0) + cleanSettled);
+      dm.totalEarned = roundBalanceUsd((dm.totalEarned || 0) + cleanSettled);
+      dm.pendingAccrued = roundRateSafe(existingPending - cleanSettled);
+      if (!Array.isArray(state.rewardHistory)) state.rewardHistory = [];
+      state.rewardHistory.push({
+        type: 'deposit_mining',
+        taskId: 'deposit_mining',
+        tierId: dm.tierId || null,
+        tierName: dm.tierName || 'Previous Tier',
+        principal: dm.activePrincipal || activePrincipal,
+        dailyRate: dm.dailyRate || 0,
+        amount: cleanSettled,
+        claimedAt: now,
+        periodStart: dm.lastAccruedAt || now,
+        periodEnd: now
+      });
+      accruedUpdated = true;
+    }
+    if (dm.lastAccruedAt !== null) {
+      dm.lastAccruedAt = null;
+      accruedUpdated = true;
+    }
   }
 
   const prevSnapshotSig = `${dm.active}:${dm.tierId}:${dm.dailyRate}:${dm.activePrincipal}:${dm.dailyReward}:${state.miningPower}`;
@@ -1158,10 +1387,61 @@ function syncDepositMiningState(state, config = {}, now = Date.now(), options = 
 
   const snapshot = calculateDepositMiningSnapshot(state, config, now);
   return {
-    changed: newlyActivated || metadataChanged || accruedUpdated,
-    shouldPersist: newlyActivated || metadataChanged || accruedUpdated,
+    changed: newlyActivated || metadataChanged || accruedUpdated || legacyMultiTierCleaned,
+    shouldPersist: newlyActivated || metadataChanged || accruedUpdated || legacyMultiTierCleaned,
     settledAmount,
     ...snapshot
+  };
+}
+
+function migrateSingleMiningPackageForUser(state, config = {}, now = Date.now()) {
+  if (!state || typeof state !== 'object') {
+    return { migrated: false, changed: false };
+  }
+
+  const prevDm = state.depositMining && typeof state.depositMining === 'object' ? state.depositMining : null;
+  const hadLegacyMulti = Boolean(
+    Array.isArray(state.activeTiers) ||
+    Array.isArray(state.miningPackages) ||
+    (prevDm && (Array.isArray(prevDm.activeTiers) || Array.isArray(prevDm.tiers) || Array.isArray(prevDm.packages)))
+  );
+
+  let legacyCleaned = false;
+  if (Array.isArray(state.activeTiers)) {
+    delete state.activeTiers;
+    legacyCleaned = true;
+  }
+  if (Array.isArray(state.miningPackages)) {
+    delete state.miningPackages;
+    legacyCleaned = true;
+  }
+
+  const recon = reconcileDepositPrincipalsWithBalances(state, { scope: 'both' });
+  const syncRes = syncDepositMiningState(state, config, now, { accrueOnly: true });
+  const prevTierId = prevDm ? (prevDm.tierId || null) : null;
+  const nextTierId = syncRes.depositMining?.tierId || null;
+
+  const hadStamp = Boolean(state.miningPackageMigrationV1);
+  const needsStamp = !hadStamp || recon.changed || legacyCleaned || syncRes.changed || prevTierId !== nextTierId;
+  let stampedNow = false;
+  if (needsStamp && !hadStamp) {
+    state.miningPackageMigrationV1 = {
+      migratedAt: now,
+      previousTierId: prevTierId,
+      nextTierId,
+      activePrincipal: syncRes.depositMining?.activePrincipal || 0,
+      hadLegacyMultiTier: hadLegacyMulti
+    };
+    stampedNow = true;
+  }
+
+  return {
+    migrated: needsStamp,
+    changed: recon.changed || legacyCleaned || syncRes.changed || stampedNow,
+    previousTierId: prevTierId,
+    nextTierId,
+    activePrincipal: syncRes.depositMining?.activePrincipal || 0,
+    hadLegacyMultiTier: hadLegacyMulti
   };
 }
 
@@ -1466,9 +1746,19 @@ function normalizeDeposits(list, depositAddressFallback = SHARED_DEPOSIT_ADDRESS
       autoVerifyReason: item.autoVerifyReason ? String(item.autoVerifyReason) : null,
       adminNote: item.adminNote ? String(item.adminNote) : null,
       miningActivated: Boolean(item.miningActivated),
-      miningActivatedAt: item.miningActivatedAt ? Number(item.miningActivatedAt) : null
+      miningActivatedAt: item.miningActivatedAt ? Number(item.miningActivatedAt) : null,
+      withdrawnPrincipal: roundUsd(Math.max(0, Number(item.withdrawnPrincipal) || 0))
     }))
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+}
+
+function getDepositUnlockAt(dep) {
+  if (!dep || typeof dep !== 'object') return 0;
+  const explicit = Number(dep.unlockAt);
+  if (Number.isFinite(explicit) && explicit > 0) return explicit;
+  const approved = Number(dep.approvedAt);
+  if (Number.isFinite(approved) && approved > 0) return approved + DEPOSIT_LOCK_MS;
+  return 0;
 }
 
 function getActiveLockedDeposits(deposits) {
@@ -1479,15 +1769,20 @@ function getActiveLockedDeposits(deposits) {
       item.status === 'Locked (120h)' &&
       item.credited === true &&
       item.unlocked !== true &&
-      Number(item.unlockAt) > 0
+      getDepositUnlockAt(item) > 0
     )
-    .map(item => ({
-      id: String(item.id),
-      amount: roundUsd(item.verifiedAmount ?? item.amount),
-      approvedAt: item.approvedAt ? Number(item.approvedAt) : null,
-      unlockAt: Number(item.unlockAt),
-      status: 'Locked (120h)'
-    }))
+    .map(item => {
+      const original = roundUsd(item.verifiedAmount ?? item.amount);
+      const withdrawn = roundUsd(Math.max(0, Math.min(original, Number(item.withdrawnPrincipal) || 0)));
+      const remaining = roundUsd(Math.max(0, original - withdrawn));
+      return {
+        id: String(item.id),
+        amount: remaining,
+        approvedAt: item.approvedAt ? Number(item.approvedAt) : null,
+        unlockAt: getDepositUnlockAt(item),
+        status: 'Locked (120h)'
+      };
+    })
     .filter(item => item.amount > 0)
     .sort((a, b) => a.unlockAt - b.unlockAt);
 }
@@ -1510,7 +1805,13 @@ function normalizeWithdrawals(list) {
       createdAt: Number(item.createdAt) || Date.now(),
       updatedAt: Number(item.updatedAt) || Number(item.createdAt) || Date.now(),
       paidAt: item.paidAt ? Number(item.paidAt) : null,
-      refunded: Boolean(item.refunded)
+      refunded: Boolean(item.refunded),
+      withdrawnPrincipalDelta: roundUsd(Math.max(0, Number(item.withdrawnPrincipalDelta) || 0)),
+      principalReductions: Array.isArray(item.principalReductions)
+        ? item.principalReductions
+            .filter(r => r && r.depositId && Number(r.amount) > 0)
+            .map(r => ({ depositId: String(r.depositId), amount: roundUsd(r.amount) }))
+        : []
     }))
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 }
@@ -2870,27 +3171,64 @@ async function unlockMatureDepositsForUser(state, env, now = Date.now()) {
   let changed = false;
   for (let i = 0; i < state.deposits.length; i++) {
     const dep = state.deposits[i];
+    const effectiveUnlockAt = getDepositUnlockAt(dep);
     if (
+      dep &&
       dep.status === 'Locked (120h)' &&
       dep.credited === true &&
       dep.unlocked !== true &&
-      dep.unlockAt &&
-      now >= dep.unlockAt
+      effectiveUnlockAt > 0 &&
+      now >= effectiveUnlockAt
     ) {
       if (activeDepositUnlockLocks.has(dep.id)) continue;
       activeDepositUnlockLocks.add(dep.id);
       try {
-        const unlockAmount = roundUsd(dep.verifiedAmount ?? dep.amount);
-        if (!(unlockAmount > 0)) continue;
+        const originalAmount = roundUsd(dep.verifiedAmount ?? dep.amount);
+        const withdrawnAmount = roundUsd(Math.max(0, Math.min(originalAmount, Number(dep.withdrawnPrincipal) || 0)));
+        const unlockAmount = roundUsd(Math.max(0, originalAmount - withdrawnAmount));
+        if (!(unlockAmount > 0)) {
+          state.deposits[i] = {
+            ...dep,
+            status: 'Completed',
+            unlocked: true,
+            unlockAt: effectiveUnlockAt,
+            unlockedAt: dep.unlockedAt || now,
+            updatedAt: now
+          };
+          const remainingLocked = getActiveLockedDeposits(state.deposits)
+            .reduce((sum, item) => sum + item.amount, 0);
+          state.lockedBalance = roundBalanceUsd(Math.max(0, remainingLocked));
+          changed = true;
+          continue;
+        }
 
         const unlockGuardKey = `zenivora:deposit:unlocked:${dep.id}`;
-        const alreadyUnlocked = await kv.get(unlockGuardKey);
-        if (alreadyUnlocked) continue;
+        const alreadyUnlockedRaw = await kv.get(unlockGuardKey);
+        if (alreadyUnlockedRaw) {
+          let guardObj = null;
+          try {
+            guardObj = typeof alreadyUnlockedRaw === 'string' ? JSON.parse(alreadyUnlockedRaw) : alreadyUnlockedRaw;
+          } catch (e) {}
+          state.deposits[i] = {
+            ...dep,
+            status: 'Completed',
+            unlocked: true,
+            unlockAt: effectiveUnlockAt,
+            unlockedAt: dep.unlockedAt || (guardObj && Number(guardObj.unlockedAt)) || now,
+            updatedAt: now
+          };
+          const remainingLocked = getActiveLockedDeposits(state.deposits)
+            .reduce((sum, item) => sum + item.amount, 0);
+          state.lockedBalance = roundBalanceUsd(Math.max(0, remainingLocked));
+          changed = true;
+          continue;
+        }
 
         const updatedDep = {
           ...dep,
           status: 'Completed',
           unlocked: true,
+          unlockAt: effectiveUnlockAt,
           unlockedAt: now,
           updatedAt: now
         };
@@ -3026,6 +3364,9 @@ function hydrateUserState(rawState, cleanId) {
     giftPacksAvailable: giftPackNormalized.giftPacksAvailable,
     welcomePackGranted: giftPackNormalized.welcomePackGranted,
     giftPackStats: giftPackNormalized.giftPackStats,
+    miningPackageMigrationV1: (data.miningPackageMigrationV1 && typeof data.miningPackageMigrationV1 === 'object')
+      ? { ...data.miningPackageMigrationV1 }
+      : null,
     tasks
   };
 }
@@ -3078,7 +3419,13 @@ async function getUserState(userId, env, createIfMissing = false) {
 
   const hydrated = hydrateUserState(data, cleanId);
   const welcomeGrant = ensureWelcomePackGranted(hydrated);
-  if (welcomeGrant.granted) {
+  let miningMigChanged = false;
+  if (!hydrated.miningPackageMigrationV1) {
+    const cfgForMig = await getAppConfig(env);
+    const mig = migrateSingleMiningPackageForUser(hydrated, cfgForMig, Date.now());
+    miningMigChanged = Boolean(mig.changed || mig.migrated);
+  }
+  if (welcomeGrant.granted || miningMigChanged) {
     await kv.put(kvKey, JSON.stringify(hydrated));
     await ensureUserInIndex(cleanId, kv);
   }
@@ -4283,6 +4630,7 @@ export default {
             const existingByReq = state.withdrawals.find(w => w.requestId && w.requestId === cleanRequestId);
             if (existingByReq) {
               const balances = calculateUserBalances(state);
+              const snapDup = calculateDepositMiningSnapshot(state, cfg, nowPre);
               return jsonResponse({
                 ok: true,
                 success: true,
@@ -4292,7 +4640,12 @@ export default {
                 withdrawableBalance: balances.withdrawableBalance,
                 lockedBalance: balances.lockedBalance,
                 totalBalance: balances.totalBalance,
+                lockedDeposits: getActiveLockedDeposits(state.deposits),
+                serverTime: nowPre,
                 reservedBalance: state.reservedBalance || 0.00,
+                miningPower: state.miningPower || 0.00,
+                depositMining: snapDup.depositMining,
+                miningSummary: snapDup.miningSummary,
                 minWithdrawal,
                 withdrawalFee,
                 withdrawal: existingByReq,
@@ -4306,6 +4659,7 @@ export default {
             return jsonResponse({ ok: false, success: false, error: 'INVALID_WALLET', message: 'Invalid BEP20 wallet address. Must start with 0x and be 42 characters long.' }, 400);
           }
 
+          const balancesPre = calculateUserBalances(state);
           const parsedAmount = Number(rawAmount);
           if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
             return jsonResponse({ ok: false, success: false, error: 'INVALID_AMOUNT', message: 'Please enter a valid withdrawal amount.' }, 400);
@@ -4321,8 +4675,19 @@ export default {
           if (amount <= withdrawalFee) {
             return jsonResponse({ ok: false, success: false, error: 'AMOUNT_TOO_LOW', message: `Withdrawal amount must exceed the $${withdrawalFee.toFixed(2)} USDT fee.` }, 400);
           }
-          if (amount > state.balance) {
-            return jsonResponse({ ok: false, success: false, error: 'INSUFFICIENT_BALANCE', message: `Insufficient available balance. Available: $${state.balance.toFixed(2)} USDT.` }, 400);
+          if (amount > balancesPre.withdrawableBalance) {
+            return jsonResponse({
+              ok: false,
+              success: false,
+              error: 'INSUFFICIENT_BALANCE',
+              message: `Insufficient available balance. Available: $${balancesPre.withdrawableBalance.toFixed(2)} USDT.`,
+              balance: balancesPre.withdrawableBalance,
+              withdrawableBalance: balancesPre.withdrawableBalance,
+              lockedBalance: balancesPre.lockedBalance,
+              totalBalance: balancesPre.totalBalance,
+              lockedDeposits: getActiveLockedDeposits(state.deposits),
+              serverTime: nowPre
+            }, 400);
           }
 
           const now = Date.now();
@@ -4336,8 +4701,20 @@ export default {
             return jsonResponse({ ok: false, success: false, error: 'DUPLICATE_WITHDRAWAL', message: 'A matching pending withdrawal was just submitted. Please wait before retrying.', withdrawal: rapidDup }, 409);
           }
 
+          await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
+
           const netAmount = roundUsd(amount - withdrawalFee);
           const rand = Math.random().toString(36).slice(2, 8).toUpperCase();
+          state.balance = roundBalanceUsd(state.balance - amount);
+          state.reservedBalance = roundUsd((state.reservedBalance || 0) + amount);
+
+          const principalReduction = applyWithdrawalPrincipalReduction(state, state.balance);
+          const miningSync = await syncDepositMiningForUser(state, env, cfg, now, {
+            accrueOnly: true,
+            forceCommitAccrual: true,
+            skipSave: true
+          });
+
           const withdrawal = {
             id: `WD-${now}-${rand}`,
             requestId: cleanRequestId,
@@ -4352,11 +4729,11 @@ export default {
             createdAt: now,
             updatedAt: now,
             paidAt: null,
-            refunded: false
+            refunded: false,
+            withdrawnPrincipalDelta: principalReduction.reducedTotal || 0,
+            principalReductions: principalReduction.reductions || []
           };
 
-          state.balance = roundBalanceUsd(state.balance - amount);
-          state.reservedBalance = roundUsd((state.reservedBalance || 0) + amount);
           if (!state.wallet) state.wallet = trimmedWallet;
           state.withdrawals = [withdrawal, ...normalizeWithdrawals(state.withdrawals)];
 
@@ -4372,7 +4749,12 @@ export default {
             withdrawableBalance: balances.withdrawableBalance,
             lockedBalance: balances.lockedBalance,
             totalBalance: balances.totalBalance,
+            lockedDeposits: getActiveLockedDeposits(state.deposits),
+            serverTime: now,
             reservedBalance: state.reservedBalance,
+            miningPower: state.miningPower || 0.00,
+            depositMining: miningSync.depositMining,
+            miningSummary: miningSync.miningSummary,
             wallet: state.wallet,
             minWithdrawal,
             withdrawalFee,
@@ -4551,9 +4933,16 @@ export default {
             }));
             await kv.put(`zenivora:deposit:tx:${trimmedTxid}`, depositId);
 
+            await syncDepositMiningForUser(freshState, env, cfg, now, {
+              accrueOnly: true,
+              forceCommitAccrual: true,
+              skipSave: true
+            });
             freshState.lockedBalance = roundUsd(prevLocked + verifiedAmt);
             freshState.deposits = [deposit, ...normalizeDeposits(freshState.deposits, targetDepositAddress)];
             const miningSync = await syncDepositMiningForUser(freshState, env, cfg, now, {
+              accrueOnly: true,
+              forceCommitAccrual: true,
               activationTime: now,
               initialAccrualAnchor: now,
               skipSave: true
@@ -5112,9 +5501,18 @@ export default {
           }, 400);
         }
 
+        const nowAdj = Date.now();
+        const cfgAdj = await getAppConfig(env);
+        await syncDepositMiningForUser(state, env, cfgAdj, nowAdj, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
+
         state[field] = newBalance;
+        if (operation === 'debit') {
+          reconcileDepositPrincipalsWithBalances(state, { scope: balanceType === 'locked' ? 'locked' : 'unlocked' });
+        }
+        const miningSyncAdj = await syncDepositMiningForUser(state, env, cfgAdj, nowAdj, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
+
         const adjRecord = {
-          id: `ADJ-${Date.now()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
+          id: `ADJ-${nowAdj}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
           idempotencyKey: cleanIdem || null,
           balanceType,
           operation,
@@ -5123,7 +5521,7 @@ export default {
           newBalance,
           reason: cleanReason,
           adminId: auth.adminId,
-          createdAt: Date.now()
+          createdAt: nowAdj
         };
         if (!Array.isArray(state.balanceAdjustments)) state.balanceAdjustments = [];
         state.balanceAdjustments.unshift(adjRecord);
@@ -5139,11 +5537,20 @@ export default {
           action: balanceType === 'locked' ? 'ADMIN_LOCKED_BALANCE_ADJUST' : 'ADMIN_MAIN_BALANCE_ADJUST',
           target: `user:${cleanId}`,
           previousValue: { [field]: previousBalance },
-          newValue: { [field]: newBalance, operation, amount },
+          newValue: { [field]: newBalance, operation, amount, tier: miningSyncAdj.depositMining?.tierName || null },
           reason: cleanReason
         }, env);
 
-        return jsonResponse({ ok: true, success: true, adjustment: adjRecord, user: state }, 200);
+        return jsonResponse({
+          ok: true,
+          success: true,
+          adjustment: adjRecord,
+          user: {
+            ...state,
+            depositMining: miningSyncAdj.depositMining,
+            miningSummary: miningSyncAdj.miningSummary
+          }
+        }, 200);
       }
 
       if (pathname === '/api/admin/deposits' && request.method === 'GET') {
@@ -5267,13 +5674,20 @@ export default {
             adminNote: adminNote !== undefined && adminNote !== null ? String(adminNote).trim() : (record.adminNote || null)
           };
 
+          const cfg = await getAppConfig(env);
+          await syncDepositMiningForUser(state, env, cfg, now, {
+            accrueOnly: true,
+            forceCommitAccrual: true,
+            skipSave: true
+          });
           state.lockedBalance = roundUsd(prevLocked + chainCheck.verifiedAmount);
           const idx = state.deposits.findIndex(d => d.id === cleanDepositId);
           if (idx >= 0) state.deposits[idx] = updatedRecord;
           else state.deposits.unshift(updatedRecord);
 
-          const cfg = await getAppConfig(env);
           const miningSync = await syncDepositMiningForUser(state, env, cfg, now, {
+            accrueOnly: true,
+            forceCommitAccrual: true,
             activationTime: now,
             initialAccrualAnchor: now,
             skipSave: true
@@ -5497,11 +5911,16 @@ export default {
             paidAt: nextStatus === 'Paid' ? now : (record.paidAt || null)
           };
 
+          const cfgWd = await getAppConfig(env);
+          let miningSyncWd = null;
           if (nextStatus === 'Rejected') {
             if (!updatedRecord.refunded) {
+              await syncDepositMiningForUser(state, env, cfgWd, now, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
               state.balance = roundBalanceUsd(state.balance + roundUsd(updatedRecord.amount));
               state.reservedBalance = roundUsd(Math.max(0, (state.reservedBalance || 0) - roundUsd(updatedRecord.amount)));
               updatedRecord.refunded = true;
+              restoreWithdrawalPrincipalReductions(state, updatedRecord);
+              miningSyncWd = await syncDepositMiningForUser(state, env, cfgWd, now, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
             }
           } else if (nextStatus === 'Paid') {
             state.reservedBalance = roundUsd(Math.max(0, (state.reservedBalance || 0) - roundUsd(updatedRecord.amount)));
@@ -5530,6 +5949,7 @@ export default {
           }
 
           const balances = calculateUserBalances(state);
+          const dmSnapshot = miningSyncWd || calculateDepositMiningSnapshot(state, cfgWd, now);
           return jsonResponse({
             ok: true,
             success: true,
@@ -5539,6 +5959,9 @@ export default {
             userLockedBalance: balances.lockedBalance,
             userTotalBalance: balances.totalBalance,
             userReservedBalance: state.reservedBalance,
+            userMiningPower: state.miningPower || 0.00,
+            depositMining: dmSnapshot.depositMining,
+            miningSummary: dmSnapshot.miningSummary,
             notification: notificationResult
               ? {
                   sent: Boolean(notificationResult.sent),

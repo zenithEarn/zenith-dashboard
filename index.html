@@ -3345,6 +3345,81 @@ button:active {
   border-radius: 12px;
 }
 
+.withdraw-locked-section {
+  background: linear-gradient(135deg, rgba(10, 29, 66, 0.92) 0%, rgba(5, 15, 38, 0.97) 100%);
+  border: 1.2px solid rgba(56, 189, 248, 0.36);
+  border-radius: 13px;
+  padding: 9px 10px;
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.withdraw-locked-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.withdraw-locked-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 800;
+  color: #7dd3fc;
+  letter-spacing: 0.15px;
+  white-space: nowrap;
+}
+
+.withdraw-locked-total {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.withdraw-locked-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.withdraw-locked-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(4, 12, 30, 0.78);
+  border: 1px solid rgba(56, 189, 248, 0.26);
+}
+
+.withdraw-locked-amt {
+  font-size: 11px;
+  font-weight: 800;
+  color: #f8fbff;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.withdraw-locked-timer {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #9bb8db;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .withdraw-locked-note {
   font-size: 11px;
   font-weight: 600;
@@ -5606,6 +5681,11 @@ html[data-theme="day"] .admin-confirm-card {
   box-shadow: var(--blue-neon-glow);
 }
 
+html[data-theme="day"] .wallet-modal-dialog,
+html[data-theme="day"] .deposit-modal-dialog {
+  background: linear-gradient(155deg, #ffffff 0%, #edf7ff 100%);
+}
+
 html[data-theme="day"] .balance-card::after {
   background: linear-gradient(125deg, rgba(255, 255, 255, 0.55) 0%, transparent 45%);
 }
@@ -5940,6 +6020,32 @@ html[data-theme="day"] .deposit-countdown-pill {
   background: #eff8ff;
   border-color: rgba(14, 165, 233, 0.44);
   color: #0062e6;
+}
+
+html[data-theme="day"] .withdraw-locked-section {
+  background: #f0f8ff;
+  border-color: rgba(56, 189, 248, 0.48);
+}
+
+html[data-theme="day"] .withdraw-locked-title {
+  color: #0052cc;
+}
+
+html[data-theme="day"] .withdraw-locked-total {
+  color: #0c1e3e;
+}
+
+html[data-theme="day"] .withdraw-locked-row {
+  background: #ffffff;
+  border-color: rgba(56, 189, 248, 0.42);
+}
+
+html[data-theme="day"] .withdraw-locked-amt {
+  color: #0c1e3e;
+}
+
+html[data-theme="day"] .withdraw-locked-timer {
+  color: #3b5882;
 }
 
 html[data-theme="day"] .deposit-feedback.is-error,
@@ -7587,9 +7693,6 @@ html[data-theme="day"] .gift-recent-outcome.is-win {
     </div>
   </div>
 
-  <!-- STANDALONE LOCKED VAULT BALANCE CARD (HIDDEN WHEN ZERO ACTIVE LOCKED DEPOSITS) -->
-  <div class="locked-balance-section" id="lockedBalanceSection" style="display:none;"></div>
-
   <!-- DAILY MINING CARD (UNIFIED FREE + DEPOSIT MINING CLAIM) -->
   <div class="free-card">
     <div class="free-top">
@@ -8656,7 +8759,13 @@ html[data-theme="day"] .gift-recent-outcome.is-win {
         </div>
         <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;">
           <div id="withdrawReservedNote" class="withdraw-reserved-note" style="display:none;">Pending: $0.00</div>
-          <div id="withdrawLockedNote" class="withdraw-locked-note" style="display:none;">Locked (120h): $0.00</div>
+        </div>
+      </div>
+
+      <div id="withdrawLockedSection" class="withdraw-locked-section">
+        <div class="withdraw-locked-header">
+          <span class="withdraw-locked-title">🔒 Locked Balance</span>
+          <span class="withdraw-locked-total">$0.00 USDT</span>
         </div>
       </div>
 
@@ -10550,20 +10659,89 @@ function showWithdrawFeedback(type, message) {
   el.style.display = "block";
 }
 
+function renderWithdrawLockedSection() {
+  const sectionEl = document.getElementById("withdrawLockedSection");
+  if (!sectionEl) return;
+
+  const active = typeof getActiveLockedDepositsClient === "function" ? getActiveLockedDepositsClient() : [];
+  const stateLocked = Number(withdrawalClientState.lockedBalance);
+  const fallbackLocked = typeof depositClientState !== "undefined" ? Number(depositClientState.lockedBalance) : 0;
+  const numericLocked = Number.isFinite(stateLocked) && stateLocked > 0
+    ? stateLocked
+    : (Number.isFinite(fallbackLocked) && fallbackLocked > 0 ? fallbackLocked : 0);
+
+  if (active.length > 0) {
+    const activeTotal = active.reduce((sum, item) => sum + item.amount, 0);
+    const totalLabel = typeof formatClientUsdValue === "function"
+      ? formatClientUsdValue(activeTotal)
+      : activeTotal.toFixed(2);
+    const rowsHtml = active.map(dep => {
+      const amtStr = dep.amount.toFixed(2);
+      const countdownText = typeof formatRemainingLockTime === "function"
+        ? formatRemainingLockTime(dep.unlockAt)
+        : "00h : 00m : 00s";
+      return `
+        <div class="withdraw-locked-row">
+          <span class="withdraw-locked-amt">🔒 $${escapeWithdrawHtml(amtStr)} USDT</span>
+          <span class="withdraw-locked-timer">Unlocks in: <span class="locked-deposit-countdown" data-unlock-at="${dep.unlockAt}">${escapeWithdrawHtml(countdownText)}</span></span>
+        </div>
+      `;
+    }).join("");
+
+    sectionEl.innerHTML = `
+      <div class="withdraw-locked-header">
+        <span class="withdraw-locked-title">🔒 Locked Balance (120h Hold)</span>
+        <span class="withdraw-locked-total" id="withdrawLockedTotalVal">$${escapeWithdrawHtml(totalLabel)} USDT</span>
+      </div>
+      <div class="withdraw-locked-list">${rowsHtml}</div>
+    `;
+    sectionEl.style.display = "flex";
+    if (typeof startDepositLockTicker === "function") {
+      startDepositLockTicker();
+    }
+    return;
+  }
+
+  if (numericLocked > 0) {
+    const lockedLabel = typeof formatClientUsdValue === "function"
+      ? formatClientUsdValue(numericLocked)
+      : numericLocked.toFixed(2);
+    sectionEl.innerHTML = `
+      <div class="withdraw-locked-header">
+        <span class="withdraw-locked-title">🔒 Locked Balance (120h Hold)</span>
+        <span class="withdraw-locked-total" id="withdrawLockedTotalVal">$${escapeWithdrawHtml(lockedLabel)} USDT</span>
+      </div>
+      <div class="withdraw-locked-row">
+        <span class="withdraw-locked-amt">🔒 $${escapeWithdrawHtml(lockedLabel)} USDT</span>
+        <span class="withdraw-locked-timer">Syncing unlock timer...</span>
+      </div>
+    `;
+    sectionEl.style.display = "flex";
+    return;
+  }
+
+  sectionEl.innerHTML = `
+    <div class="withdraw-locked-header">
+      <span class="withdraw-locked-title">🔒 Locked Balance</span>
+      <span class="withdraw-locked-total" id="withdrawLockedTotalVal">$0.00 USDT</span>
+    </div>
+  `;
+  sectionEl.style.display = "flex";
+}
+
 function renderWithdrawSummaryUI() {
   const balEl = document.getElementById("withdrawAvailableBalance");
   const resEl = document.getElementById("withdrawReservedNote");
-  const lockEl = document.getElementById("withdrawLockedNote");
   const minEl = document.getElementById("withdrawMinValue");
   const feeEl = document.getElementById("withdrawFeeValue");
 
   const bal = Number(withdrawalClientState.balance) || 0;
   const reserved = Number(withdrawalClientState.reservedBalance) || 0;
-  const locked = Number(withdrawalClientState.lockedBalance) || 0;
   const minW = Number(withdrawalClientState.minWithdrawal) || 0.10;
   const fee = Number(withdrawalClientState.withdrawalFee) || 0.00;
+  const balText = typeof formatClientUsdValue === "function" ? formatClientUsdValue(bal) : bal.toFixed(2);
 
-  if (balEl) balEl.textContent = "$" + bal.toFixed(2) + " USDT";
+  if (balEl) balEl.textContent = "$" + balText + " USDT";
   if (resEl) {
     if (reserved > 0) {
       resEl.textContent = "Pending: $" + reserved.toFixed(2);
@@ -10572,20 +10750,10 @@ function renderWithdrawSummaryUI() {
       resEl.style.display = "none";
     }
   }
-  if (lockEl) {
-    const hasActiveLocked = typeof getActiveLockedDepositsClient === "function"
-      ? (depositClientState.hasLockedDepositsData ? getActiveLockedDepositsClient().length > 0 : locked > 0)
-      : locked > 0;
-    if (locked > 0 && hasActiveLocked) {
-      lockEl.textContent = "Locked (120h): $" + locked.toFixed(2);
-      lockEl.style.display = "inline-block";
-    } else {
-      lockEl.style.display = "none";
-    }
-  }
   if (minEl) minEl.textContent = "$" + minW.toFixed(2) + " USDT";
   if (feeEl) feeEl.textContent = "$" + fee.toFixed(2) + " USDT";
 
+  renderWithdrawLockedSection();
   updateWithdrawNetPreview();
 }
 
@@ -10720,13 +10888,17 @@ async function openWithdrawModal() {
   if (Number.isFinite(cachedBalance)) {
     withdrawalClientState.balance = cachedBalance;
   }
+  const cachedLocked = parseFloat(currentLockedBalanceVal);
+  if (Number.isFinite(cachedLocked)) {
+    withdrawalClientState.lockedBalance = Math.max(0, cachedLocked);
+  }
   const cachedWallet = localStorage.getItem("zenivora_wallet") || withdrawalClientState.wallet || "";
   if (walletEl && cachedWallet) {
     walletEl.value = cachedWallet;
   }
 
-  renderWithdrawSummaryUI();
   modal.style.display = "flex";
+  renderWithdrawSummaryUI();
 
   try {
     const data = await loadWithdrawalData();
@@ -10755,7 +10927,8 @@ function fillMaxWithdrawAmount() {
   const amountEl = document.getElementById("withdrawAmountInput");
   if (!amountEl) return;
   const bal = Number(withdrawalClientState.balance) || 0;
-  amountEl.value = bal > 0 ? bal.toFixed(2) : "";
+  const maxTwoDec = Math.floor((bal + 1e-12) * 100) / 100;
+  amountEl.value = maxTwoDec > 0 ? maxTwoDec.toFixed(2) : "";
   pendingWithdrawRequestId = generateWithdrawRequestId();
   showWithdrawFeedback(null, "");
   updateWithdrawNetPreview();
@@ -10862,7 +11035,17 @@ async function submitWithdrawalRequest() {
     if (!res.ok || !data || !data.ok) {
       if (data && typeof data.balance === "number") {
         withdrawalClientState.balance = data.balance;
+        if (typeof data.lockedBalance === "number") {
+          withdrawalClientState.lockedBalance = data.lockedBalance;
+        }
         updateDisplayedBalance(data.balance, data.totalBalance);
+        if (typeof data.lockedBalance === "number" || Array.isArray(data.lockedDeposits)) {
+          updateDisplayedLockedBalance(
+            typeof data.lockedBalance === "number" ? data.lockedBalance : withdrawalClientState.lockedBalance,
+            data.lockedDeposits,
+            data.serverTime
+          );
+        }
         renderWithdrawSummaryUI();
       }
       throw new Error((data && data.message) || "Failed to submit withdrawal request.");
@@ -10990,9 +11173,9 @@ function historyPage() {
   }
 }
 
-function getMiningCalculatorTier(amount) {
+function getMiningCalculatorTier(rawAmount) {
   const sourceTiers = (typeof liveAppConfig !== "undefined" && Array.isArray(liveAppConfig.miningTiers) && liveAppConfig.miningTiers.length > 0)
-    ? liveAppConfig.miningTiers.filter(t => t && t.enabled !== false)
+    ? liveAppConfig.miningTiers.filter(t => t && t.enabled !== false && Number(t.minAmount) > 0 && Number(t.dailyRate) > 0)
     : [
         { name: "Starter", minAmount: 3, maxAmount: 14.99, dailyRate: 2.5 },
         { name: "Bronze", minAmount: 15, maxAmount: 24.99, dailyRate: 3 },
@@ -11000,7 +11183,8 @@ function getMiningCalculatorTier(amount) {
         { name: "Gold", minAmount: 50, maxAmount: 99.99, dailyRate: 4 },
         { name: "VIP", minAmount: 100, maxAmount: null, dailyRate: 4.5 }
       ];
-  if (sourceTiers.length === 0 || !Number.isFinite(amount)) return null;
+  if (sourceTiers.length === 0 || !Number.isFinite(rawAmount)) return null;
+  const amount = Math.round((Number(rawAmount) + Number.EPSILON) * 100) / 100;
   const sorted = [...sourceTiers].sort((a, b) => Number(a.minAmount) - Number(b.minAmount));
   const lowestMin = Number(sorted[0].minAmount) || 3;
   if (amount < lowestMin) return { belowMin: true, minReq: lowestMin };
@@ -11008,7 +11192,7 @@ function getMiningCalculatorTier(amount) {
   for (let i = sorted.length - 1; i >= 0; i--) {
     const t = sorted[i];
     const min = Number(t.minAmount) || 0;
-    const max = (t.maxAmount === null || t.maxAmount === undefined) ? Infinity : Number(t.maxAmount);
+    const max = (t.maxAmount === null || t.maxAmount === undefined || t.maxAmount === "") ? Infinity : Number(t.maxAmount);
     if (amount >= min && amount <= max) {
       picked = t;
       break;
@@ -11018,7 +11202,7 @@ function getMiningCalculatorTier(amount) {
       break;
     }
   }
-  const rangeStr = (picked.maxAmount === null || picked.maxAmount === undefined)
+  const rangeStr = (picked.maxAmount === null || picked.maxAmount === undefined || picked.maxAmount === "")
     ? `$${Number(picked.minAmount)}+`
     : `$${Number(picked.minAmount)}–$${Number(picked.maxAmount)}`;
   return { label: `${picked.name} Tier (${rangeStr})`, rate: Number(picked.dailyRate) || 0 };
@@ -11197,10 +11381,19 @@ function renderHomeMiningTiersFromConfig() {
     ? String(activeDepositMiningState.tierId || activeDepositMiningState.tierName || "").toLowerCase()
     : "";
 
+  let activeTierIdx = -1;
+  if (activeTierId) {
+    activeTierIdx = tiers.findIndex(t => {
+      const tid = String(t.id || t.name || "").toLowerCase();
+      const tname = String(t.name || "").toLowerCase();
+      return tid === activeTierId || tname === activeTierId;
+    });
+  }
+
   grid.innerHTML = tiers.map((t, idx) => {
     const safeName = escapeHtml(t.name || "");
     const tierIdLower = String(t.id || t.name || "").toLowerCase();
-    const isActiveTier = Boolean(activeTierId && (tierIdLower === activeTierId || String(t.name || "").toLowerCase() === activeTierId));
+    const isActiveTier = idx === activeTierIdx;
     const minStr = Number.isInteger(Number(t.minAmount)) ? String(t.minAmount) : Number(t.minAmount).toFixed(2);
     const rateVal = Number(t.dailyRate) || 0;
     const icon = idx === tiers.length - 1 ? diamondSvg : (idx % 2 === 1 ? crownSvg : starSvg);
@@ -11369,7 +11562,7 @@ let lockedDepositsFallbackFetchTriggered = false;
 
 function getActiveLockedDepositsClient() {
   const source = depositClientState.hasLockedDepositsData && Array.isArray(depositClientState.lockedDeposits)
-    ? depositClientState.lockedDeposits
+    ? depositClientState.lockedDeposits.filter(d => d && d.status === "Locked (120h)" && d.unlocked !== true)
     : (Array.isArray(depositClientState.deposits)
         ? depositClientState.deposits.filter(d => d && d.status === "Locked (120h)" && d.credited === true && d.unlocked !== true)
         : []);
@@ -11377,7 +11570,7 @@ function getActiveLockedDepositsClient() {
   return source
     .map(d => {
       const amount = Math.round(((Number(d && (d.verifiedAmount !== undefined && d.verifiedAmount !== null ? d.verifiedAmount : d.amount)) || 0) + Number.EPSILON) * 100) / 100;
-      const unlockAt = Number(d && d.unlockAt) || 0;
+      const unlockAt = Number(d && d.unlockAt) || (Number(d && d.approvedAt) > 0 ? Number(d.approvedAt) + 120 * 3600 * 1000 : 0);
       return {
         id: d && d.id ? String(d.id) : "",
         amount,
@@ -11389,7 +11582,6 @@ function getActiveLockedDepositsClient() {
 }
 
 function renderLockedBalanceSection() {
-  const sectionEl = document.getElementById("lockedBalanceSection");
   const active = getActiveLockedDepositsClient();
 
   const metaGridEl = document.getElementById("depositHistMetaGrid");
@@ -11399,48 +11591,20 @@ function renderLockedBalanceSection() {
   if (histMainEl) histMainEl.textContent = "$" + currentBalanceVal + " USDT";
 
   if (active.length === 0) {
-    if (sectionEl) {
-      sectionEl.style.display = "none";
-      sectionEl.innerHTML = "";
-    }
     if (lockedChipEl) lockedChipEl.style.display = "none";
     if (metaGridEl) metaGridEl.style.gridTemplateColumns = "1fr";
-    return;
+  } else {
+    const activeTotal = active.reduce((sum, item) => sum + item.amount, 0);
+    if (histLockedEl) histLockedEl.textContent = "$" + activeTotal.toFixed(2) + " USDT";
+    if (lockedChipEl) lockedChipEl.style.display = "";
+    if (metaGridEl) metaGridEl.style.gridTemplateColumns = "repeat(2, 1fr)";
   }
 
-  const activeTotal = active.reduce((sum, item) => sum + item.amount, 0);
-  if (histLockedEl) histLockedEl.textContent = "$" + activeTotal.toFixed(2) + " USDT";
-  if (lockedChipEl) lockedChipEl.style.display = "";
-  if (metaGridEl) metaGridEl.style.gridTemplateColumns = "repeat(2, 1fr)";
-
-  if (sectionEl) {
-    const headerHtml = `
-      <div class="locked-vault-header">
-        <span class="locked-vault-title">🔒 Locked Balance</span>
-        <span class="locked-vault-sub">120h Hold</span>
-      </div>
-    `;
-    const rowsHtml = active.map(dep => {
-      const rawAmt = dep.amount.toFixed(2);
-      const shownAmt = balanceVisible ? rawAmt : "••••••";
-      const countdownText = typeof formatRemainingLockTime === "function"
-        ? formatRemainingLockTime(dep.unlockAt)
-        : "00h : 00m : 00s";
-      return `
-        <div class="locked-deposit-item">
-          <div class="locked-deposit-amount">
-            <span aria-hidden="true">🔒</span>
-            <span>$<span class="locked-deposit-amt-val" data-raw-amount="${rawAmt}">${shownAmt}</span> USDT</span>
-          </div>
-          <div class="locked-deposit-timer">Unlocks in: <span class="locked-deposit-countdown" data-unlock-at="${dep.unlockAt}">${escapeHtml(countdownText)}</span></div>
-        </div>
-      `;
-    }).join("");
-    sectionEl.innerHTML = headerHtml + rowsHtml;
-    sectionEl.style.display = "flex";
+  if (typeof renderWithdrawLockedSection === "function") {
+    renderWithdrawLockedSection();
   }
 
-  if (typeof startDepositLockTicker === "function") {
+  if (active.length > 0 && typeof startDepositLockTicker === "function") {
     startDepositLockTicker();
   }
 }
@@ -13500,13 +13664,16 @@ function renderDepositHistoryList() {
 }
 
 function tickDepositLockCountdowns() {
-  const lockedSection = document.getElementById("lockedBalanceSection");
+  const withdrawModal = document.getElementById("withdrawModal");
+  const withdrawLockedEl = document.getElementById("withdrawLockedSection");
+  const withdrawVisible = Boolean(withdrawModal && withdrawModal.style.display !== "none");
+
   const modal = document.getElementById("depositHistoryModal");
   const modalVisible = Boolean(modal && modal.style.display !== "none");
 
   const targets = [];
-  if (lockedSection && lockedSection.style.display !== "none") {
-    lockedSection.querySelectorAll("[data-unlock-at]").forEach(el => targets.push(el));
+  if (withdrawVisible && withdrawLockedEl) {
+    withdrawLockedEl.querySelectorAll("[data-unlock-at]").forEach(el => targets.push(el));
   }
   if (modalVisible && modal) {
     modal.querySelectorAll("[data-unlock-at]").forEach(el => targets.push(el));
@@ -13533,11 +13700,14 @@ function tickDepositLockCountdowns() {
   if (needsRefresh && !depositUnlockRefreshPending && (Date.now() - lastDepositUnlockRefreshAt >= 1500)) {
     depositUnlockRefreshPending = true;
     lastDepositUnlockRefreshAt = Date.now();
-    loadDepositData()
+    const wModal = document.getElementById("withdrawModal");
+    const refreshTask = (wModal && wModal.style.display !== "none")
+      ? loadWithdrawalData()
+      : loadDepositData();
+    Promise.resolve(refreshTask)
       .then(() => {
-        const wModal = document.getElementById("withdrawModal");
         if (wModal && wModal.style.display !== "none") {
-          return loadWithdrawalData();
+          return loadDepositData().catch(() => {});
         }
       })
       .catch(() => {})

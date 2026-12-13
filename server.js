@@ -4,13 +4,24 @@ import path from 'path';
 import fs from 'fs';
 import zlib from 'zlib';
 import { fileURLToPath } from 'url';
-import { roundUsd, roundBalanceUsd, calculateUserBalances } from './lib/balances.js';
+import {
+  roundUsd,
+  roundBalanceUsd,
+  getActiveLockedDepositsList,
+  unlockMatureDepositsSync,
+  validateWithdrawalRequestAmount,
+  calculateUserBalances
+} from './lib/balances.js';
 import {
   DEFAULT_MINING_TIERS,
   calculateFreeMiningAccrual,
   calculateDepositMiningSnapshot,
   syncDepositMiningState,
-  claimUnifiedDailyMining
+  claimUnifiedDailyMining,
+  applyWithdrawalPrincipalReduction,
+  restoreWithdrawalPrincipalReductions,
+  reconcileDepositPrincipalsWithBalances,
+  migrateSingleMiningPackageForUser
 } from './lib/mining.js';
 import {
   DAILY_GIFT_PACK_LIMIT,
@@ -550,30 +561,14 @@ function normalizeDeposits(list, depositAddressFallback = SHARED_DEPOSIT_ADDRESS
       autoVerifyReason: item.autoVerifyReason ? String(item.autoVerifyReason) : null,
       adminNote: item.adminNote ? String(item.adminNote) : null,
       miningActivated: Boolean(item.miningActivated),
-      miningActivatedAt: item.miningActivatedAt ? Number(item.miningActivatedAt) : null
+      miningActivatedAt: item.miningActivatedAt ? Number(item.miningActivatedAt) : null,
+      withdrawnPrincipal: item.withdrawnPrincipal !== undefined && item.withdrawnPrincipal !== null ? roundUsd(Math.max(0, Number(item.withdrawnPrincipal) || 0)) : 0
     }))
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 }
 
 function getActiveLockedDeposits(deposits) {
-  if (!Array.isArray(deposits)) return [];
-  return deposits
-    .filter(item =>
-      item &&
-      item.status === 'Locked (120h)' &&
-      item.credited === true &&
-      item.unlocked !== true &&
-      Number(item.unlockAt) > 0
-    )
-    .map(item => ({
-      id: String(item.id),
-      amount: roundUsd(item.verifiedAmount ?? item.amount),
-      approvedAt: item.approvedAt ? Number(item.approvedAt) : null,
-      unlockAt: Number(item.unlockAt),
-      status: 'Locked (120h)'
-    }))
-    .filter(item => item.amount > 0)
-    .sort((a, b) => a.unlockAt - b.unlockAt);
+  return getActiveLockedDepositsList(deposits);
 }
 
 function normalizeWithdrawals(list) {
@@ -594,7 +589,13 @@ function normalizeWithdrawals(list) {
       createdAt: Number(item.createdAt) || Date.now(),
       updatedAt: Number(item.updatedAt) || Number(item.createdAt) || Date.now(),
       paidAt: item.paidAt ? Number(item.paidAt) : null,
-      refunded: Boolean(item.refunded)
+      refunded: Boolean(item.refunded),
+      withdrawnPrincipalDelta: item.withdrawnPrincipalDelta !== undefined && item.withdrawnPrincipalDelta !== null ? roundUsd(Math.max(0, Number(item.withdrawnPrincipalDelta) || 0)) : 0,
+      principalReductions: Array.isArray(item.principalReductions)
+        ? item.principalReductions
+            .filter(p => p && p.depositId && Number(p.amount) > 0)
+            .map(p => ({ depositId: String(p.depositId), amount: roundUsd(p.amount) }))
+        : []
     }))
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 }
@@ -2020,6 +2021,7 @@ function hydrateUserState(rawState, cleanId) {
     giftPacksAvailable: giftPackNormalized.giftPacksAvailable,
     welcomePackGranted: giftPackNormalized.welcomePackGranted,
     giftPackStats: giftPackNormalized.giftPackStats,
+    miningPackageMigrationV1: (state.miningPackageMigrationV1 && typeof state.miningPackageMigrationV1 === 'object') ? { ...state.miningPackageMigrationV1 } : null,
     tasks
   };
 }
@@ -2146,6 +2148,35 @@ function migrateExistingAccountsWelcomePack() {
   }
 }
 
+function migrateExistingAccountsSingleMiningPackage() {
+  try {
+    const disk = loadDiskStore();
+    const cfg = getAppConfig();
+    const now = Date.now();
+    const users = listAllUsersFromDisk();
+    let updatedCount = 0;
+
+    for (const user of users) {
+      const uid = cleanUserIdStr(user && user.userId);
+      if (!uid || !/^\d+$/.test(uid)) continue;
+      const mig = migrateSingleMiningPackageForUser(user, cfg, now);
+      if (mig.changed) {
+        const kvKey = getCanonicalUserKey(uid);
+        disk[kvKey] = user;
+        disk[uid] = user;
+        updatedCount += 1;
+      }
+    }
+
+    if (updatedCount > 0) {
+      writeDiskStore(disk);
+      console.log(`[Migration] Reconciled single active mining package for ${updatedCount} existing account(s).`);
+    }
+  } catch (err) {
+    console.warn('[Migration] Single mining package migration warning:', err && err.message ? err.message : err);
+  }
+}
+
 function saveUserState(userId, state) {
   const cleanId = cleanUserIdStr(userId);
   if (!cleanId || cleanId === 'anonymous' || cleanId === 'undefined' || cleanId === 'null') {
@@ -2263,48 +2294,24 @@ function unlockMatureDepositsForUser(state, now = Date.now()) {
   if (!state || !Array.isArray(state.deposits) || state.deposits.length === 0) {
     return false;
   }
-  const disk = loadDiskStore();
-  let changed = false;
-
-  for (let i = 0; i < state.deposits.length; i++) {
-    const dep = state.deposits[i];
-    if (
-      dep.status === 'Locked (120h)' &&
-      dep.credited === true &&
-      dep.unlocked !== true &&
-      dep.unlockAt &&
-      now >= dep.unlockAt
-    ) {
-      if (depositUnlockLocks.has(dep.id)) continue;
-      depositUnlockLocks.add(dep.id);
-      try {
-        const unlockAmount = roundUsd(dep.verifiedAmount ?? dep.amount);
-        if (!(unlockAmount > 0)) continue;
-
-        const unlockGuardKey = `zenivora:deposit:unlocked:${dep.id}`;
-        if (disk[unlockGuardKey]) continue;
-
-        const updatedDep = {
-          ...dep,
-          status: 'Completed',
-          unlocked: true,
-          unlockedAt: now,
-          updatedAt: now
-        };
-        state.deposits[i] = updatedDep;
-        state.lockedBalance = roundBalanceUsd(Math.max(0, (state.lockedBalance || 0) - unlockAmount));
-        state.balance = roundBalanceUsd((state.balance || 0) + unlockAmount);
-
-        const freshDisk = loadDiskStore();
-        freshDisk[unlockGuardKey] = { depositId: dep.id, userId: state.userId, amount: unlockAmount, unlockedAt: now };
-        writeDiskStore(freshDisk);
-        upsertGlobalDeposit(updatedDep);
-        changed = true;
-      } finally {
-        depositUnlockLocks.delete(dep.id);
-      }
+  const changed = unlockMatureDepositsSync(state, now, {
+    lockSet: depositUnlockLocks,
+    isAlreadyUnlocked: (depId) => {
+      const freshDisk = loadDiskStore();
+      return freshDisk[`zenivora:deposit:unlocked:${depId}`] || null;
+    },
+    recordUnlock: (updatedDep, unlockAmount) => {
+      const freshDisk = loadDiskStore();
+      freshDisk[`zenivora:deposit:unlocked:${updatedDep.id}`] = {
+        depositId: updatedDep.id,
+        userId: state.userId,
+        amount: unlockAmount,
+        unlockedAt: now
+      };
+      writeDiskStore(freshDisk);
+      upsertGlobalDeposit(updatedDep);
     }
-  }
+  });
 
   if (changed) {
     saveUserState(state.userId, state);
@@ -3322,6 +3329,7 @@ app.post('/api/withdrawals/request', async (req, res) => {
       const existingByReq = state.withdrawals.find(w => w.requestId && w.requestId === cleanRequestId);
       if (existingByReq) {
         const balances = calculateUserBalances(state);
+        const dupMining = calculateDepositMiningSnapshot(state, cfg, nowPre);
         return res.status(200).json({
           ok: true,
           success: true,
@@ -3331,7 +3339,12 @@ app.post('/api/withdrawals/request', async (req, res) => {
           withdrawableBalance: balances.withdrawableBalance,
           lockedBalance: balances.lockedBalance,
           totalBalance: balances.totalBalance,
+          lockedDeposits: getActiveLockedDeposits(state.deposits),
+          serverTime: nowPre,
           reservedBalance: state.reservedBalance || 0.00,
+          miningPower: state.miningPower || 0.00,
+          depositMining: dupMining.depositMining,
+          miningSummary: dupMining.miningSummary,
           minWithdrawal,
           withdrawalFee,
           withdrawal: existingByReq,
@@ -3350,53 +3363,23 @@ app.post('/api/withdrawals/request', async (req, res) => {
       });
     }
 
-    const parsedAmount = Number(rawAmount);
-    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-      return res.status(400).json({
+    const validation = validateWithdrawalRequestAmount(state, rawAmount, { minWithdrawal, withdrawalFee });
+    if (!validation.ok) {
+      return res.status(validation.statusCode || 400).json({
         ok: false,
         success: false,
-        error: 'INVALID_AMOUNT',
-        message: 'Please enter a valid withdrawal amount.'
+        error: validation.error,
+        message: validation.message,
+        balance: validation.balances.withdrawableBalance,
+        withdrawableBalance: validation.balances.withdrawableBalance,
+        lockedBalance: validation.balances.lockedBalance,
+        totalBalance: validation.balances.totalBalance,
+        lockedDeposits: getActiveLockedDeposits(state.deposits),
+        serverTime: nowPre
       });
     }
 
-    const amount = roundUsd(parsedAmount);
-    if (Math.abs(parsedAmount - amount) > 0.0001) {
-      return res.status(400).json({
-        ok: false,
-        success: false,
-        error: 'INVALID_AMOUNT_PRECISION',
-        message: 'Withdrawal amount can have at most 2 decimal places.'
-      });
-    }
-
-    if (amount < minWithdrawal) {
-      return res.status(400).json({
-        ok: false,
-        success: false,
-        error: 'BELOW_MINIMUM',
-        message: `Minimum withdrawal amount is $${minWithdrawal.toFixed(2)} USDT.`
-      });
-    }
-
-    if (amount <= withdrawalFee) {
-      return res.status(400).json({
-        ok: false,
-        success: false,
-        error: 'AMOUNT_TOO_LOW',
-        message: `Withdrawal amount must exceed the $${withdrawalFee.toFixed(2)} USDT fee.`
-      });
-    }
-
-    if (amount > state.balance) {
-      return res.status(400).json({
-        ok: false,
-        success: false,
-        error: 'INSUFFICIENT_BALANCE',
-        message: `Insufficient available balance. Available: $${state.balance.toFixed(2)} USDT.`
-      });
-    }
-
+    const amount = validation.amount;
     const now = Date.now();
     const rapidDup = state.withdrawals.find(w =>
       w.status === 'Pending' &&
@@ -3414,8 +3397,24 @@ app.post('/api/withdrawals/request', async (req, res) => {
       });
     }
 
+    // Commit any deposit mining accrued at the pre-withdrawal tier up to the exact transaction timestamp
+    syncDepositMiningForUser(state, cfg, now, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
+
     const netAmount = roundUsd(amount - withdrawalFee);
     const rand = Math.random().toString(36).slice(2, 8).toUpperCase();
+    state.balance = roundBalanceUsd(state.balance - amount);
+    state.reservedBalance = roundUsd((state.reservedBalance || 0) + amount);
+
+    // Reduce unlocked eligible deposit package principal if withdrawal dips into deposit principal
+    const principalReduction = applyWithdrawalPrincipalReduction(state, state.balance);
+
+    // Immediately recalculate the highest single qualifying mining package (automatic downgrade / deactivation)
+    const miningSync = syncDepositMiningForUser(state, cfg, now, {
+      accrueOnly: true,
+      forceCommitAccrual: true,
+      skipSave: true
+    });
+
     const withdrawal = {
       id: `WD-${now}-${rand}`,
       requestId: cleanRequestId,
@@ -3430,11 +3429,11 @@ app.post('/api/withdrawals/request', async (req, res) => {
       createdAt: now,
       updatedAt: now,
       paidAt: null,
-      refunded: false
+      refunded: false,
+      withdrawnPrincipalDelta: principalReduction.reducedTotal || 0,
+      principalReductions: principalReduction.reductions || []
     };
 
-    state.balance = roundBalanceUsd(state.balance - amount);
-    state.reservedBalance = roundUsd((state.reservedBalance || 0) + amount);
     if (!state.wallet) {
       state.wallet = trimmedWallet;
     }
@@ -3452,7 +3451,12 @@ app.post('/api/withdrawals/request', async (req, res) => {
       withdrawableBalance: balances.withdrawableBalance,
       lockedBalance: balances.lockedBalance,
       totalBalance: balances.totalBalance,
+      lockedDeposits: getActiveLockedDeposits(state.deposits),
+      serverTime: now,
       reservedBalance: state.reservedBalance,
+      miningPower: state.miningPower || 0.00,
+      depositMining: miningSync.depositMining,
+      miningSummary: miningSync.miningSummary,
       wallet: state.wallet,
       minWithdrawal,
       withdrawalFee,
@@ -3709,9 +3713,17 @@ app.post('/api/deposits/request', async (req, res) => {
       guardDisk[`zenivora:deposit:tx:${trimmedTxid}`] = depositId;
       writeDiskStore(guardDisk);
 
+      // Commit any prior tier accrual up to exact deposit approval timestamp before upgrading tier
+      syncDepositMiningForUser(freshState, cfg, now, {
+        accrueOnly: true,
+        forceCommitAccrual: true,
+        skipSave: true
+      });
       freshState.lockedBalance = roundUsd(prevLocked + verifiedAmt);
       freshState.deposits = [deposit, ...normalizeDeposits(freshState.deposits, targetDepositAddress)];
       const miningSync = syncDepositMiningForUser(freshState, cfg, now, {
+        accrueOnly: true,
+        forceCommitAccrual: true,
         activationTime: now,
         initialAccrualAnchor: now,
         skipSave: true
@@ -4428,7 +4440,16 @@ app.post('/api/admin/users/balance', (req, res) => {
       });
     }
 
+    const nowAdj = Date.now();
+    const cfgAdj = getAppConfig();
+    syncDepositMiningForUser(state, cfgAdj, nowAdj, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
+
     state[field] = newBalance;
+    if (operation === 'debit') {
+      reconcileDepositPrincipalsWithBalances(state, { scope: balanceType === 'locked' ? 'locked' : 'unlocked' });
+    }
+    const miningSyncAdj = syncDepositMiningForUser(state, cfgAdj, nowAdj, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
+
     const adjRecord = {
       id: `ADJ-${Date.now()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
       idempotencyKey: cleanIdem || null,
@@ -4439,7 +4460,7 @@ app.post('/api/admin/users/balance', (req, res) => {
       newBalance,
       reason: cleanReason,
       adminId: auth.adminId,
-      createdAt: Date.now()
+      createdAt: nowAdj
     };
     if (!Array.isArray(state.balanceAdjustments)) state.balanceAdjustments = [];
     state.balanceAdjustments.unshift(adjRecord);
@@ -4457,7 +4478,7 @@ app.post('/api/admin/users/balance', (req, res) => {
       action: balanceType === 'locked' ? 'ADMIN_LOCKED_BALANCE_ADJUST' : 'ADMIN_MAIN_BALANCE_ADJUST',
       target: `user:${cleanId}`,
       previousValue: { [field]: previousBalance },
-      newValue: { [field]: newBalance, operation, amount },
+      newValue: { [field]: newBalance, operation, amount, tier: miningSyncAdj.depositMining?.tierName || null },
       reason: cleanReason
     });
 
@@ -4465,7 +4486,11 @@ app.post('/api/admin/users/balance', (req, res) => {
       ok: true,
       success: true,
       adjustment: adjRecord,
-      user: state
+      user: {
+        ...state,
+        depositMining: miningSyncAdj.depositMining,
+        miningSummary: miningSyncAdj.miningSummary
+      }
     });
   } catch (err) {
     console.error('[Admin Balance Adjust Error]:', err);
@@ -4630,6 +4655,14 @@ app.post('/api/admin/deposits/approve', async (req, res) => {
       adminNote: adminNote !== undefined && adminNote !== null ? String(adminNote).trim() : (record.adminNote || null)
     };
 
+    const cfg = getAppConfig();
+    // Commit any prior tier accrual up to exact deposit approval timestamp before upgrading tier
+    syncDepositMiningForUser(state, cfg, now, {
+      accrueOnly: true,
+      forceCommitAccrual: true,
+      skipSave: true
+    });
+
     state.lockedBalance = roundUsd(prevLocked + chainCheck.verifiedAmount);
     const idx = state.deposits.findIndex(d => d.id === cleanDepositId);
     if (idx >= 0) {
@@ -4638,8 +4671,9 @@ app.post('/api/admin/deposits/approve', async (req, res) => {
       state.deposits.unshift(updatedRecord);
     }
 
-    const cfg = getAppConfig();
     const miningSync = syncDepositMiningForUser(state, cfg, now, {
+      accrueOnly: true,
+      forceCommitAccrual: true,
       activationTime: now,
       initialAccrualAnchor: now,
       skipSave: true
@@ -4954,11 +4988,16 @@ app.post('/api/admin/withdrawals/status', async (req, res) => {
         paidAt: nextStatus === 'Paid' ? now : (record.paidAt || null)
       };
 
+      const cfgWd = getAppConfig();
+      let miningSyncWd = null;
       if (nextStatus === 'Rejected') {
         if (!updatedRecord.refunded) {
+          syncDepositMiningForUser(state, cfgWd, now, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
           state.balance = roundBalanceUsd(state.balance + updatedRecord.amount);
           state.reservedBalance = roundUsd(Math.max(0, (state.reservedBalance || 0) - updatedRecord.amount));
           updatedRecord.refunded = true;
+          restoreWithdrawalPrincipalReductions(state, updatedRecord);
+          miningSyncWd = syncDepositMiningForUser(state, cfgWd, now, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
         }
       } else if (nextStatus === 'Paid') {
         state.reservedBalance = roundUsd(Math.max(0, (state.reservedBalance || 0) - updatedRecord.amount));
@@ -4990,6 +5029,7 @@ app.post('/api/admin/withdrawals/status', async (req, res) => {
       }
 
       const balances = calculateUserBalances(state);
+      const dmSnapshot = miningSyncWd || calculateDepositMiningSnapshot(state, cfgWd, now);
       res.json({
         ok: true,
         success: true,
@@ -4999,6 +5039,9 @@ app.post('/api/admin/withdrawals/status', async (req, res) => {
         userLockedBalance: balances.lockedBalance,
         userTotalBalance: balances.totalBalance,
         userReservedBalance: state.reservedBalance,
+        userMiningPower: state.miningPower || 0.00,
+        depositMining: dmSnapshot.depositMining,
+        miningSummary: dmSnapshot.miningSummary,
         notification: notificationResult
           ? {
               sent: Boolean(notificationResult.sent),
@@ -5762,6 +5805,7 @@ setInterval(() => {
 }, 60000);
 
 migrateExistingAccountsWelcomePack();
+migrateExistingAccountsSingleMiningPackage();
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`Server running at http://0.0.0.0:${PORT}`);
