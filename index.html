@@ -10097,7 +10097,19 @@ let balanceVisible = true;
 function roundClientUsd(val) {
   const num = Number(val);
   if (!Number.isFinite(num)) return 0;
-  return Math.round((num + Number.EPSILON) * 100) / 100;
+  return Math.round((num + 1e-12) * 10000) / 10000;
+}
+function formatClientUsdValue(val) {
+  const rounded4 = roundClientUsd(val);
+  const rounded2 = Math.round((rounded4 + 1e-12) * 100) / 100;
+  if (Math.abs(rounded4 - rounded2) < 0.00005) {
+    return rounded2.toFixed(2);
+  }
+  const rounded3 = Math.round((rounded4 + 1e-12) * 1000) / 1000;
+  if (Math.abs(rounded4 - rounded3) < 0.00005) {
+    return rounded3.toFixed(3);
+  }
+  return rounded4.toFixed(4);
 }
 function computeTotalBalanceNum(withdrawableVal, lockedVal) {
   return roundClientUsd(roundClientUsd(withdrawableVal) + Math.max(0, roundClientUsd(lockedVal)));
@@ -10132,7 +10144,7 @@ let currentLockedBalanceVal = (function () {
   } catch (e) {}
   return "0.00";
 })();
-let currentTotalBalanceVal = computeTotalBalanceNum(currentBalanceVal, currentLockedBalanceVal).toFixed(2);
+let currentTotalBalanceVal = formatClientUsdValue(computeTotalBalanceNum(currentBalanceVal, currentLockedBalanceVal));
 let currentUsdVal = currentTotalBalanceVal;
 
 // Immediately display restored balance on screen without waiting for fetch
@@ -10269,7 +10281,7 @@ function getCurrentDepositClaimable() {
   const val = Number.isFinite(Number(dm.claimableReward))
     ? Number(dm.claimableReward)
     : (Number.isFinite(Number(summary.depositClaimableReward)) ? Number(summary.depositClaimableReward) : 0);
-  return Number.isFinite(val) && val > 0 ? Math.round((val + 1e-9) * 100) / 100 : 0;
+  return Number.isFinite(val) && val > 0 ? roundClientUsd(val) : 0;
 }
 
 function updateTimer() {
@@ -10299,26 +10311,25 @@ function updateTimer() {
   if (freeEl) freeEl.textContent = time;
   if (nextEl) nextEl.textContent = time;
 
-  const depositClaimable = getCurrentDepositClaimable();
-  const freeReady = remaining === 0;
-  const hasAnyClaimable = freeReady || depositClaimable >= 0.01;
+  const isPaused = Boolean(
+    (activeMiningSummaryState && activeMiningSummaryState.paused) ||
+    (activeDepositMiningState && activeDepositMiningState.paused) ||
+    (typeof liveAppConfig !== "undefined" && liveAppConfig && liveAppConfig.miningEnabled === false)
+  );
+  const canClaimNow = remaining === 0 && !isPaused;
 
   if (claimBtn && !isClaimingFreeMining) {
-    if (!hasAnyClaimable) {
+    if (!canClaimNow) {
       claimBtn.disabled = true;
       claimBtn.style.opacity = "0.65";
       claimBtn.style.cursor = "not-allowed";
-      if (claimLabel) claimLabel.textContent = "Claimed";
+      if (claimLabel) claimLabel.textContent = isPaused ? "Paused" : "Claimed";
     } else {
       claimBtn.disabled = false;
       claimBtn.style.opacity = "1";
       claimBtn.style.cursor = "pointer";
       if (claimLabel) {
-        if (!freeReady && depositClaimable >= 0.01) {
-          claimLabel.textContent = "Claim $" + depositClaimable.toFixed(2);
-        } else {
-          claimLabel.textContent = "Claim";
-        }
+        claimLabel.textContent = "Claim";
       }
     }
   }
@@ -10343,10 +10354,11 @@ async function fetchFreeMiningStatus() {
         }
         if (typeof data.totalEarned === "number") {
           try {
-            localStorage.setItem("zenivora_total_earned_" + userId, data.totalEarned.toFixed(2));
-            localStorage.setItem("zenivora_total_earned", data.totalEarned.toFixed(2));
+            const formattedEarned = formatClientUsdValue(data.totalEarned);
+            localStorage.setItem("zenivora_total_earned_" + userId, formattedEarned);
+            localStorage.setItem("zenivora_total_earned", formattedEarned);
             const earnedEl = document.getElementById("profileTotalEarned");
-            if (earnedEl) earnedEl.textContent = "$" + data.totalEarned.toFixed(2);
+            if (earnedEl) earnedEl.textContent = "$" + formattedEarned;
           } catch (e) {}
         }
         if (typeof applyDepositMiningUI === "function") {
@@ -10415,10 +10427,11 @@ async function claimFreeMining() {
 
       if (typeof data.totalEarned === "number") {
         try {
-          localStorage.setItem("zenivora_total_earned_" + userId, data.totalEarned.toFixed(2));
-          localStorage.setItem("zenivora_total_earned", data.totalEarned.toFixed(2));
+          const formattedEarned = formatClientUsdValue(data.totalEarned);
+          localStorage.setItem("zenivora_total_earned_" + userId, formattedEarned);
+          localStorage.setItem("zenivora_total_earned", formattedEarned);
           const earnedEl = document.getElementById("profileTotalEarned");
-          if (earnedEl) earnedEl.textContent = "$" + data.totalEarned.toFixed(2);
+          if (earnedEl) earnedEl.textContent = "$" + formattedEarned;
         } catch (e) {}
       }
 
@@ -10434,11 +10447,11 @@ async function claimFreeMining() {
       }
 
       if (freeClaimed > 0 && depositClaimed > 0) {
-        showFreeMiningMessage("success", `✓ Claimed +$${claimedReward.toFixed(2)} USDT ($${freeClaimed.toFixed(2)} Free + $${depositClaimed.toFixed(2)} Deposit)!`, 6500);
+        showFreeMiningMessage("success", `✓ Claimed +$${formatClientUsdValue(claimedReward)} USDT ($${formatClientUsdValue(freeClaimed)} Free + $${formatClientUsdValue(depositClaimed)} Deposit)!`, 6500);
       } else if (depositClaimed > 0) {
-        showFreeMiningMessage("success", `✓ Claimed +$${depositClaimed.toFixed(2)} USDT from Deposit Mining!`, 6000);
+        showFreeMiningMessage("success", `✓ Claimed +$${formatClientUsdValue(depositClaimed)} USDT from Deposit Mining!`, 6000);
       } else {
-        showFreeMiningMessage("success", `✓ Claimed! +$${claimedReward.toFixed(2)} USDT added to your balance.`);
+        showFreeMiningMessage("success", `✓ Claimed! +$${formatClientUsdValue(claimedReward)} USDT added to your balance.`);
       }
     } else if (data && data.error === "COOLDOWN_ACTIVE") {
       if (typeof data.balance === "number" && typeof updateDisplayedBalance === "function") {
@@ -10460,7 +10473,6 @@ async function claimFreeMining() {
       : "Network error while claiming reward. Please try again.");
   } finally {
     isClaimingFreeMining = false;
-    if (claimBtn) claimBtn.disabled = false;
     updateTimer();
   }
 }
@@ -11120,7 +11132,7 @@ function closeTaskPage() {
 // -------------------------------------------------------------
 // LIVE APP CONFIG & DYNAMIC TASK VERIFICATION / CLAIM SYSTEM
 // -------------------------------------------------------------
-let liveAppConfig = {
+var liveAppConfig = {
   maintenanceMode: false,
   maintenanceMessage: "Zenivora is undergoing scheduled maintenance. Please check back soon.",
   minDeposit: 3.00,
@@ -11437,7 +11449,7 @@ function renderTotalBalanceUI(explicitTotal) {
   const computedTotal = (typeof explicitTotal === "number" && Number.isFinite(explicitTotal))
     ? roundClientUsd(explicitTotal)
     : computeTotalBalanceNum(currentBalanceVal, currentLockedBalanceVal);
-  const formattedTotal = computedTotal.toFixed(2);
+  const formattedTotal = formatClientUsdValue(computedTotal);
   currentTotalBalanceVal = formattedTotal;
   currentUsdVal = formattedTotal;
 
@@ -11454,7 +11466,7 @@ function updateDisplayedLockedBalance(newLocked, lockedDeposits, serverTime) {
     depositClientState.serverOffsetMs = serverTime - Date.now();
   }
   const num = Math.max(0, roundClientUsd(newLocked));
-  const formattedLocked = num.toFixed(2);
+  const formattedLocked = formatClientUsdValue(num);
   currentLockedBalanceVal = formattedLocked;
 
   if (typeof depositClientState !== "undefined") {
@@ -11479,7 +11491,7 @@ function updateDisplayedLockedBalance(newLocked, lockedDeposits, serverTime) {
 
 function updateDisplayedBalance(newBalance, explicitTotalBalance) {
   const num = roundClientUsd(newBalance);
-  const formatted = num.toFixed(2);
+  const formatted = formatClientUsdValue(num);
   currentBalanceVal = formatted;
 
   const profBalEl = document.getElementById("profileWithdrawBalance");
@@ -11766,7 +11778,7 @@ async function fetchTaskStatuses() {
     }
     const cachedLocked = localStorage.getItem("zenivora_locked_balance_" + userId);
     if (cachedLocked !== null && cachedLocked !== undefined && cachedLocked !== "") {
-      currentLockedBalanceVal = Math.max(0, roundClientUsd(cachedLocked)).toFixed(2);
+      currentLockedBalanceVal = formatClientUsdValue(Math.max(0, roundClientUsd(cachedLocked)));
     }
     const cachedBal = localStorage.getItem("zenivora_balance_" + userId);
     if (cachedBal !== null && cachedBal !== undefined && cachedBal !== "") {
@@ -11829,10 +11841,11 @@ async function fetchTaskStatuses() {
         }
         if (typeof data.totalEarned === "number") {
           try {
-            localStorage.setItem("zenivora_total_earned_" + userId, data.totalEarned.toFixed(2));
-            localStorage.setItem("zenivora_total_earned", data.totalEarned.toFixed(2));
+            const formattedEarned = formatClientUsdValue(data.totalEarned);
+            localStorage.setItem("zenivora_total_earned_" + userId, formattedEarned);
+            localStorage.setItem("zenivora_total_earned", formattedEarned);
             const earnedEl = document.getElementById("profileTotalEarned");
-            if (earnedEl) earnedEl.textContent = "$" + data.totalEarned.toFixed(2);
+            if (earnedEl) earnedEl.textContent = "$" + formattedEarned;
           } catch (e) {}
         }
         if (typeof data.totalReferrals === "number") {
@@ -12060,10 +12073,11 @@ async function claimTaskReward(taskId) {
 
       if (typeof data.totalEarned === "number") {
         try {
-          localStorage.setItem("zenivora_total_earned_" + userId, data.totalEarned.toFixed(2));
-          localStorage.setItem("zenivora_total_earned", data.totalEarned.toFixed(2));
+          const formattedEarned = formatClientUsdValue(data.totalEarned);
+          localStorage.setItem("zenivora_total_earned_" + userId, formattedEarned);
+          localStorage.setItem("zenivora_total_earned", formattedEarned);
           const earnedEl = document.getElementById("profileTotalEarned");
-          if (earnedEl) earnedEl.textContent = "$" + data.totalEarned.toFixed(2);
+          if (earnedEl) earnedEl.textContent = "$" + formattedEarned;
         } catch (e) {}
       }
 
@@ -12157,13 +12171,13 @@ function populateProfileData() {
 
     const balEl = document.getElementById("profileWithdrawBalance");
     if (balEl && typeof currentBalanceVal !== "undefined") {
-      balEl.textContent = "$" + (parseFloat(currentBalanceVal) || 0).toFixed(2);
+      balEl.textContent = "$" + formatClientUsdValue(currentBalanceVal);
     }
     const earnedEl = document.getElementById("profileTotalEarned");
     if (earnedEl) {
       const activeUidForEarned = getActiveTelegramUserId();
       const savedEarned = localStorage.getItem("zenivora_total_earned_" + activeUidForEarned) || localStorage.getItem("zenivora_total_earned") || (typeof currentBalanceVal !== "undefined" ? currentBalanceVal : "0.00");
-      earnedEl.textContent = "$" + (parseFloat(savedEarned) || 0).toFixed(2);
+      earnedEl.textContent = "$" + formatClientUsdValue(savedEarned);
     }
     const refCountEl = document.getElementById("profileTotalReferrals");
     if (refCountEl) {
@@ -12942,10 +12956,11 @@ async function claimMysteryGiftReward() {
     }
     if (typeof data.totalEarned === "number") {
       try {
-        localStorage.setItem("zenivora_total_earned_" + userId, data.totalEarned.toFixed(2));
-        localStorage.setItem("zenivora_total_earned", data.totalEarned.toFixed(2));
+        const formattedEarned = formatClientUsdValue(data.totalEarned);
+        localStorage.setItem("zenivora_total_earned_" + userId, formattedEarned);
+        localStorage.setItem("zenivora_total_earned", formattedEarned);
         const earnedEl = document.getElementById("profileTotalEarned");
-        if (earnedEl) earnedEl.textContent = "$" + data.totalEarned.toFixed(2);
+        if (earnedEl) earnedEl.textContent = "$" + formattedEarned;
       } catch (e) {}
     }
 

@@ -4,11 +4,13 @@ import path from 'path';
 import fs from 'fs';
 import zlib from 'zlib';
 import { fileURLToPath } from 'url';
-import { roundUsd, calculateUserBalances } from './lib/balances.js';
+import { roundUsd, roundBalanceUsd, calculateUserBalances } from './lib/balances.js';
 import {
   DEFAULT_MINING_TIERS,
+  calculateFreeMiningAccrual,
   calculateDepositMiningSnapshot,
-  syncDepositMiningState
+  syncDepositMiningState,
+  claimUnifiedDailyMining
 } from './lib/mining.js';
 import {
   DAILY_GIFT_PACK_LIMIT,
@@ -1949,22 +1951,16 @@ async function verifyBscUsdtDepositOnChain(txid, expectedAmount, expectedDeposit
   };
 }
 
-function getFreeMiningTiming(state, now = Date.now()) {
-  const lastClaimAt = (typeof state.lastFreeMiningClaimAt === 'number' && state.lastFreeMiningClaimAt > 0)
-    ? state.lastFreeMiningClaimAt
-    : null;
-  const nextClaimAt = lastClaimAt
-    ? (lastClaimAt + FREE_MINING_COOLDOWN_MS)
-    : ((typeof state.nextFreeMiningClaimAt === 'number' && state.nextFreeMiningClaimAt > 0)
-      ? state.nextFreeMiningClaimAt
-      : null);
-  const remainingMs = nextClaimAt ? Math.max(0, nextClaimAt - now) : 0;
-  const remainingSeconds = remainingMs > 0 ? Math.ceil(remainingMs / 1000) : 0;
+function getFreeMiningTiming(state, now = Date.now(), cfg = null) {
+  const activeCfg = cfg || getAppConfig();
+  const accrual = calculateFreeMiningAccrual(state, activeCfg, now);
   return {
-    nextFreeMiningClaimAt: nextClaimAt,
-    lastFreeMiningClaimAt: lastClaimAt,
-    remainingSeconds,
-    canClaim: remainingSeconds === 0,
+    nextFreeMiningClaimAt: accrual.nextFreeMiningClaimAt,
+    lastFreeMiningClaimAt: accrual.lastFreeMiningClaimAt,
+    remainingSeconds: accrual.remainingSeconds,
+    canClaim: accrual.eligible,
+    freeAccrued: accrual.accrued,
+    freeClaimable: accrual.claimable,
     serverTime: now
   };
 }
@@ -2004,8 +2000,8 @@ function hydrateUserState(rawState, cleanId) {
     lockedBalance: balances.lockedBalance,
     totalBalance: balances.totalBalance,
     reservedBalance: roundUsd(typeof state.reservedBalance === 'number' ? state.reservedBalance : (parseFloat(state.reservedBalance) || 0.00)),
-    totalEarned: roundUsd(typeof state.totalEarned === 'number' ? state.totalEarned : (parseFloat(state.totalEarned) || 0.00)),
-    miningEarnings: roundUsd(typeof state.miningEarnings === 'number' ? state.miningEarnings : computedMining),
+    totalEarned: roundBalanceUsd(typeof state.totalEarned === 'number' ? state.totalEarned : (parseFloat(state.totalEarned) || 0.00)),
+    miningEarnings: roundBalanceUsd(typeof state.miningEarnings === 'number' ? state.miningEarnings : computedMining),
     referralEarnings: roundUsd(typeof state.referralEarnings === 'number' ? state.referralEarnings : 0.00),
     totalReferrals: typeof state.totalReferrals === 'number' ? state.totalReferrals : (parseInt(state.totalReferrals, 10) || 0),
     miningPower: typeof state.miningPower === 'number' ? state.miningPower : (parseFloat(state.miningPower) || 0.00),
@@ -2296,8 +2292,8 @@ function unlockMatureDepositsForUser(state, now = Date.now()) {
           updatedAt: now
         };
         state.deposits[i] = updatedDep;
-        state.lockedBalance = roundUsd(Math.max(0, (state.lockedBalance || 0) - unlockAmount));
-        state.balance = roundUsd((state.balance || 0) + unlockAmount);
+        state.lockedBalance = roundBalanceUsd(Math.max(0, (state.lockedBalance || 0) - unlockAmount));
+        state.balance = roundBalanceUsd((state.balance || 0) + unlockAmount);
 
         const freshDisk = loadDiskStore();
         freshDisk[unlockGuardKey] = { depositId: dep.id, userId: state.userId, amount: unlockAmount, unlockedAt: now };
@@ -2503,46 +2499,7 @@ app.get('/api/mining/deposit/status', (req, res) => {
   }
 });
 
-app.post('/api/mining/deposit/claim', (req, res) => {
-  try {
-    const cleanId = cleanUserIdStr((req.body && req.body.userId) || req.query.userId);
-    if (!cleanId || cleanId === 'anonymous' || cleanId === 'undefined' || cleanId === 'null') {
-      return res.status(400).json({ ok: false, success: false, error: 'INVALID_USER_ID', message: 'Valid Telegram user ID is required.' });
-    }
-    const cfg = getAppConfig();
-    const state = getUserState(cleanId);
-    const now = Date.now();
-    unlockMatureDepositsForUser(state, now);
-    const miningSync = syncDepositMiningForUser(state, cfg, now, { forceCommitAccrual: true });
-    const balances = calculateUserBalances(state);
-    res.json({
-      ok: true,
-      success: true,
-      userId: state.userId,
-      settledAmount: miningSync.settledAmount || 0,
-      balance: balances.withdrawableBalance,
-      withdrawableBalance: balances.withdrawableBalance,
-      lockedBalance: balances.lockedBalance,
-      totalBalance: balances.totalBalance,
-      totalEarned: state.totalEarned,
-      miningEarnings: state.miningEarnings || 0.00,
-      miningPower: state.miningPower || 0.00,
-      depositMining: miningSync.depositMining,
-      miningSummary: miningSync.miningSummary,
-      serverTime: now
-    });
-  } catch (err) {
-    res.status(500).json({ ok: false, success: false, error: 'SERVER_ERROR', message: 'Failed to sync deposit mining earnings.' });
-  }
-});
-
-function formatCooldownHms(seconds) {
-  const s = Math.max(0, Math.floor(Number(seconds) || 0));
-  const h = String(Math.floor(s / 3600)).padStart(2, '0');
-  const m = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
-  const sec = String(s % 60).padStart(2, '0');
-  return `${h}:${m}:${sec}`;
-}
+app.post('/api/mining/deposit/claim', handleUnifiedMiningClaimRequest);
 
 function handleUnifiedMiningClaimRequest(req, res) {
   const cfg = getAppConfig();
@@ -2557,7 +2514,7 @@ function handleUnifiedMiningClaimRequest(req, res) {
   }
 
   const { userId } = req.body || {};
-  const cleanId = cleanUserIdStr(userId);
+  const cleanId = cleanUserIdStr(userId || req.query?.userId);
   if (!cleanId || cleanId === 'anonymous' || cleanId === 'undefined' || cleanId === 'null') {
     return res.status(400).json({
       ok: false,
@@ -2581,120 +2538,32 @@ function handleUnifiedMiningClaimRequest(req, res) {
   freeMiningClaimLocks.add(cleanId);
   try {
     const state = getUserState(cleanId);
-    if (state.status === 'suspended') {
-      return res.status(403).json({
-        ok: false,
-        success: false,
-        claimed: false,
-        error: 'USER_SUSPENDED',
-        message: 'Your account is suspended. Please contact support.'
-      });
-    }
-    if (!cfg.miningEnabled || state.miningDisabled) {
-      return res.status(403).json({
-        ok: false,
-        success: false,
-        claimed: false,
-        error: 'MINING_DISABLED',
-        message: 'Mining is currently paused.'
-      });
-    }
-
     const now = Date.now();
     unlockMatureDepositsForUser(state, now);
 
-    // 1. Settle genuinely accrued whole-cent Deposit Mining rewards (never claims future/unaccrued rewards)
-    const miningSync = syncDepositMiningForUser(state, cfg, now, { forceCommitAccrual: true, skipSave: true });
-    const depositClaimed = roundUsd(miningSync.settledAmount || 0);
+    const claimResult = claimUnifiedDailyMining(state, cfg, now, {
+      persistFn: (updatedState) => saveUserState(cleanId, updatedState)
+    });
 
-    // 2. Check Free Mining 24h cooldown and claim if eligible
-    const timingCheck = getFreeMiningTiming(state, now);
-    const freeEligible = !timingCheck.nextFreeMiningClaimAt || now >= timingCheck.nextFreeMiningClaimAt;
-    let freeClaimed = 0;
-    if (freeEligible) {
-      freeClaimed = roundUsd(cfg.freeMiningReward);
-      if (freeClaimed > 0) {
-        state.lastFreeMiningClaimAt = now;
-        state.nextFreeMiningClaimAt = now + FREE_MINING_COOLDOWN_MS;
-        state.balance = roundUsd(state.balance + freeClaimed);
-        state.totalEarned = roundUsd((state.totalEarned || 0) + freeClaimed);
-        state.miningEarnings = roundUsd((state.miningEarnings || 0) + freeClaimed);
-        if (!Array.isArray(state.rewardHistory)) state.rewardHistory = [];
-        state.rewardHistory.push({
-          type: 'free_mining',
-          taskId: 'free_mining',
-          amount: freeClaimed,
-          claimedAt: now,
-          nextClaimAt: state.nextFreeMiningClaimAt
-        });
-      }
-    }
-
-    const totalClaimed = roundUsd(freeClaimed + depositClaimed);
-
-    if (totalClaimed <= 0) {
-      if (miningSync.shouldPersist) {
+    if (!claimResult.ok) {
+      if (claimResult.shouldPersistAccrual) {
         saveUserState(cleanId, state);
       }
-      const balances = calculateUserBalances(state);
-      const snap = calculateDepositMiningSnapshot(state, cfg, now);
-      const pendingAccrued = Number(snap.depositMining?.pendingAccrued || 0);
-      const cooldownStr = formatCooldownHms(timingCheck.remainingSeconds);
-      const cooldownMsg = snap.depositMining?.active
-        ? `No claimable rewards yet. Free Mining resets in ${cooldownStr}; Deposit Mining accrued $${pendingAccrued.toFixed(4)} ($0.0100 minimum to claim).`
-        : 'Your free mining reward is still on cooldown.';
-      return res.status(429).json({
-        ok: false,
+      return res.status(claimResult.statusCode || 429).json({
+        ...claimResult,
         success: false,
-        claimed: false,
-        error: 'COOLDOWN_ACTIVE',
-        message: cooldownMsg,
-        freeClaimed: 0,
-        depositClaimed: 0,
-        depositPendingAccrued: pendingAccrued,
-        balance: balances.withdrawableBalance,
-        withdrawableBalance: balances.withdrawableBalance,
-        lockedBalance: balances.lockedBalance,
-        totalBalance: balances.totalBalance,
-        lockedDeposits: getActiveLockedDeposits(state.deposits),
-        totalEarned: state.totalEarned,
-        miningEarnings: state.miningEarnings || 0.00,
-        miningPower: state.miningPower || 0.00,
-        depositMining: snap.depositMining,
-        miningSummary: snap.miningSummary,
-        ...timingCheck
+        lockedDeposits: getActiveLockedDeposits(state.deposits)
       });
     }
 
-    saveUserState(cleanId, state);
-
-    const timing = getFreeMiningTiming(state, now);
-    const balances = calculateUserBalances(state);
-    const snap = calculateDepositMiningSnapshot(state, cfg, now);
-    res.json({
-      ok: true,
+    return res.status(200).json({
+      ...claimResult,
       success: true,
-      claimed: true,
-      reward: totalClaimed,
-      freeClaimed,
-      depositClaimed,
-      newBalance: balances.withdrawableBalance,
-      balance: balances.withdrawableBalance,
-      withdrawableBalance: balances.withdrawableBalance,
-      lockedBalance: balances.lockedBalance,
-      totalBalance: balances.totalBalance,
-      lockedDeposits: getActiveLockedDeposits(state.deposits),
-      serverTime: now,
-      totalEarned: state.totalEarned,
-      miningEarnings: state.miningEarnings || 0.00,
-      miningPower: state.miningPower || 0.00,
-      depositMining: snap.depositMining,
-      miningSummary: snap.miningSummary,
-      ...timing
+      lockedDeposits: getActiveLockedDeposits(state.deposits)
     });
   } catch (err) {
     console.error('[Mining Claim Error]:', err);
-    res.status(500).json({
+    return res.status(500).json({
       ok: false,
       success: false,
       claimed: false,
@@ -2864,8 +2733,8 @@ app.post('/api/gifts/redeem', (req, res) => {
     }
 
     const reward = roundUsd(gift.reward);
-    state.balance = roundUsd(state.balance + reward);
-    state.totalEarned = roundUsd((state.totalEarned || 0) + reward);
+    state.balance = roundBalanceUsd(state.balance + reward);
+    state.totalEarned = roundBalanceUsd((state.totalEarned || 0) + reward);
     if (!Array.isArray(state.redeemedGiftCodes)) state.redeemedGiftCodes = [];
     state.redeemedGiftCodes.push(code);
     if (!Array.isArray(state.rewardHistory)) state.rewardHistory = [];
@@ -3564,7 +3433,7 @@ app.post('/api/withdrawals/request', async (req, res) => {
       refunded: false
     };
 
-    state.balance = roundUsd(state.balance - amount);
+    state.balance = roundBalanceUsd(state.balance - amount);
     state.reservedBalance = roundUsd((state.reservedBalance || 0) + amount);
     if (!state.wallet) {
       state.wallet = trimmedWallet;
@@ -4181,8 +4050,8 @@ app.post('/api/tasks/claim', (req, res) => {
     if (!state.claimedTasks.includes(targetKey)) {
       state.claimedTasks.push(targetKey);
     }
-    state.balance = roundUsd(state.balance + reward);
-    state.totalEarned = roundUsd((state.totalEarned || 0) + reward);
+    state.balance = roundBalanceUsd(state.balance + reward);
+    state.totalEarned = roundBalanceUsd((state.totalEarned || 0) + reward);
     if (!Array.isArray(state.rewardHistory)) state.rewardHistory = [];
     state.rewardHistory.push({
       type: 'task',
@@ -4546,9 +4415,9 @@ app.post('/api/admin/users/balance', (req, res) => {
 
     const state = getUserState(cleanId);
     const field = balanceType === 'locked' ? 'lockedBalance' : 'balance';
-    const previousBalance = roundUsd(state[field] || 0);
+    const previousBalance = roundBalanceUsd(state[field] || 0);
     const delta = operation === 'credit' ? amount : -amount;
-    const newBalance = roundUsd(previousBalance + delta);
+    const newBalance = roundBalanceUsd(previousBalance + delta);
 
     if (newBalance < 0) {
       return res.status(400).json({
@@ -5087,7 +4956,7 @@ app.post('/api/admin/withdrawals/status', async (req, res) => {
 
       if (nextStatus === 'Rejected') {
         if (!updatedRecord.refunded) {
-          state.balance = roundUsd(state.balance + updatedRecord.amount);
+          state.balance = roundBalanceUsd(state.balance + updatedRecord.amount);
           state.reservedBalance = roundUsd(Math.max(0, (state.reservedBalance || 0) - updatedRecord.amount));
           updatedRecord.refunded = true;
         }
