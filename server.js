@@ -34,6 +34,13 @@ import {
   openUserGiftPack,
   claimUserGiftPackReward
 } from './lib/gifts.js';
+import {
+  buildReferralGraph,
+  buildReferralDashboardPayload,
+  buildReferralMembersPagePayload,
+  buildTopReferrersLeaderboard,
+  authorizeReferralCaller
+} from './lib/referrals.js';
 
 // Load .env file automatically in Node.js 22 if present
 try {
@@ -56,7 +63,7 @@ app.use((req, res, next) => {
   res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
   res.header(
     'Access-Control-Allow-Headers',
-    'Content-Type, Authorization, X-Requested-With, X-Admin-Secret, X-Telegram-Init-Data'
+    'Content-Type, Authorization, X-Requested-With, X-Admin-Secret, X-Telegram-Init-Data, X-Zenivora-User-Id'
   );
   if (req.method === 'OPTIONS') {
     return res.sendStatus(204);
@@ -3051,7 +3058,11 @@ function handleVerifiedReferralAttribution(rawReferredId, rawReferrerId, options
   if (options.username && !referredState.username) referredState.username = String(options.username).replace(/^@/, '');
   if (options.firstName && !referredState.firstName) referredState.firstName = String(options.firstName);
 
-  const result = verifyAndCreditReferral(referrerState, referredState, { now: options.now || Date.now() });
+  const diskSnapshot = loadDiskStore();
+  const result = verifyAndCreditReferral(referrerState, referredState, {
+    now: options.now || Date.now(),
+    lookupUser: (id) => diskSnapshot[getCanonicalUserKey(id)] || diskSnapshot[id] || null
+  });
   if (!result.ok) {
     return {
       ok: false,
@@ -3153,6 +3164,125 @@ app.post('/api/referrals/register', (req, res) => {
     });
   } finally {
     referralRegisterLocks.delete(cleanReferredId);
+  }
+});
+
+function authenticateReferralRequest(req) {
+  const botToken = (process.env.TELEGRAM_BOT_TOKEN || process.env.BOT_TOKEN || '').trim();
+  const initDataHeader = req.headers['x-telegram-init-data'] || req.query?.initData || '';
+  const tgCheck = botToken ? verifyTelegramInitData(initDataHeader, botToken) : null;
+  return authorizeReferralCaller({
+    queryUserId: req.query?.userId,
+    targetUserId: req.query?.targetUserId || req.query?.target || req.query?.memberUserId,
+    headerUserId: req.headers['x-zenivora-user-id'],
+    initDataRaw: initDataHeader,
+    tgCheck,
+    botConfigured: Boolean(botToken)
+  });
+}
+
+app.get('/api/referrals/dashboard', (req, res) => {
+  const auth = authenticateReferralRequest(req);
+  if (!auth.ok) {
+    return res.status(auth.statusCode || 401).json({
+      ok: false,
+      success: false,
+      error: auth.error,
+      message: auth.message
+    });
+  }
+
+  try {
+    const state = getUserState(auth.userId);
+    syncUserProfileFromHeaders(req, state);
+    const cfg = getAppConfig();
+    const allUsers = listAllUsersFromDisk();
+    const graph = buildReferralGraph(allUsers);
+    const payload = buildReferralDashboardPayload(state, allUsers, cfg, {
+      now: Date.now(),
+      graph,
+      historyPage: req.query.historyPage,
+      historyLimit: req.query.historyLimit
+    });
+    return res.json(payload);
+  } catch (err) {
+    return res.status(500).json({
+      ok: false,
+      success: false,
+      error: 'REFERRAL_DASHBOARD_ERROR',
+      message: 'Failed to load referral dashboard.'
+    });
+  }
+});
+
+app.get('/api/referrals/members', (req, res) => {
+  const auth = authenticateReferralRequest(req);
+  if (!auth.ok) {
+    return res.status(auth.statusCode || 401).json({
+      ok: false,
+      success: false,
+      error: auth.error,
+      message: auth.message
+    });
+  }
+
+  try {
+    getUserState(auth.userId);
+    const cfg = getAppConfig();
+    const allUsers = listAllUsersFromDisk();
+    const graph = buildReferralGraph(allUsers);
+    const payload = buildReferralMembersPagePayload(auth.userId, allUsers, {
+      level: req.query.level ?? 1,
+      page: req.query.page ?? 1,
+      limit: req.query.limit ?? 10,
+      graph,
+      config: cfg
+    });
+    if (!payload.ok) {
+      return res.status(payload.statusCode || 400).json({ ...payload, success: false });
+    }
+    return res.json(payload);
+  } catch (err) {
+    return res.status(500).json({
+      ok: false,
+      success: false,
+      error: 'REFERRAL_MEMBERS_ERROR',
+      message: 'Failed to load referral members.'
+    });
+  }
+});
+
+app.get('/api/referrals/leaderboard', (req, res) => {
+  const auth = authenticateReferralRequest(req);
+  if (!auth.ok) {
+    return res.status(auth.statusCode || 401).json({
+      ok: false,
+      success: false,
+      error: auth.error,
+      message: auth.message
+    });
+  }
+
+  try {
+    getUserState(auth.userId);
+    const allUsers = listAllUsersFromDisk();
+    const graph = buildReferralGraph(allUsers);
+    const result = buildTopReferrersLeaderboard(allUsers, auth.userId, { graph });
+    return res.json({
+      ok: true,
+      success: true,
+      leaderboard: result.leaderboard,
+      yourRank: result.yourRank,
+      totalRankedUsers: result.totalRankedUsers,
+      serverTime: Date.now()
+    });
+  } catch (err) {
+    return res.status(500).json({
+      ok: false,
+      success: false,
+      error: 'REFERRAL_LEADERBOARD_ERROR',
+      message: 'Failed to load referral leaderboard.'
+    });
   }
 });
 

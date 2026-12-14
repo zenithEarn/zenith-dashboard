@@ -5289,45 +5289,167 @@ html[data-theme="day"] .profile-theme-toggle-btn .theme-icon-moon {
 }
 
 .friends-hero-card {
-  text-align: center;
-  padding: 24px 16px;
+  text-align: left;
+  padding: 18px 16px;
+}
+
+.friends-section-card {
+  background: var(--card-bg, rgba(10, 25, 62, 0.78));
+  border: 1px solid rgba(56, 189, 248, 0.24);
+  border-radius: 18px;
+  padding: 16px;
+  margin-bottom: 14px;
+  box-shadow: 0 8px 26px rgba(2, 8, 24, 0.34), inset 0 1px 0 rgba(186, 230, 253, 0.08);
+  backdrop-filter: blur(12px);
+}
+
+.friends-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.friends-stat-card {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(155deg, rgba(14, 37, 86, 0.92), rgba(7, 20, 52, 0.95));
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  border-radius: 16px;
+  padding: 14px;
+  box-shadow: 0 6px 20px rgba(2, 10, 32, 0.35), 0 0 18px rgba(34, 211, 238, 0.08);
+}
+
+.friends-stat-card.is-featured {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: linear-gradient(135deg, rgba(10, 44, 96, 0.94), rgba(8, 28, 68, 0.96));
+  border-color: rgba(34, 211, 238, 0.42);
+  box-shadow: 0 8px 24px rgba(2, 132, 199, 0.2), inset 0 1px 0 rgba(125, 211, 252, 0.16);
+}
+
+.friends-stat-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.friends-stat-card.is-featured .friends-stat-top {
+  margin-bottom: 4px;
+}
+
+.friends-stat-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  color: #38bdf8;
+  flex-shrink: 0;
+}
+
+.friends-stat-icon.is-emerald {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.36);
+  color: #34d399;
+}
+
+.friends-stat-icon.is-cyan {
+  background: rgba(34, 211, 238, 0.16);
+  border-color: rgba(34, 211, 238, 0.44);
+  color: #22d3ee;
+}
+
+.friends-stat-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.friends-stat-val {
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1.15;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.friends-stat-card.is-featured .friends-stat-val {
+  font-size: 23px;
+  color: #67e8f9;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.friends-stat-sub {
+  font-size: 11px;
+  color: var(--text-secondary);
+  margin-top: 3px;
+}
+
+.friends-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.friends-card-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
 }
 
 .friends-hero-icon {
-  width: 48px;
-  height: 48px;
-  border-radius: 14px;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
   background: rgba(56, 189, 248, 0.14);
-  border: 1px solid rgba(56, 189, 248, 0.42);
+  border: 1px solid rgba(56, 189, 248, 0.4);
   display: flex;
   align-items: center;
   justify-content: center;
-  margin: 0 auto 10px;
+  margin: 0;
   color: #22d3ee;
   box-shadow: 0 0 14px rgba(34, 211, 238, 0.18);
+  flex-shrink: 0;
 }
 
 .friends-hero-title {
-  font-size: 18px;
-  margin: 0 0 6px;
+  font-size: 16px;
+  font-weight: 800;
+  margin: 0 0 2px;
   color: var(--text-primary);
 }
 
 .friends-hero-desc {
   color: var(--text-secondary);
-  font-size: 13px;
-  margin: 0 0 16px;
+  font-size: 12px;
+  line-height: 1.4;
+  margin: 0;
 }
 
 .friends-link-box {
   background: rgba(6, 17, 42, 0.88);
   border: 1px dashed rgba(56, 189, 248, 0.45);
   border-radius: 12px;
-  padding: 12px;
+  padding: 11px 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
+  margin-top: 12px;
 }
 
 .friends-link-text {
@@ -5336,29 +5458,495 @@ html[data-theme="day"] .profile-theme-toggle-btn .theme-icon-moon {
   font-weight: 600;
   word-break: break-all;
   text-align: left;
+  line-height: 1.35;
+}
+
+.friends-link-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.friends-copy-btn,
+.friends-share-btn {
+  min-height: 46px;
+  border-radius: 12px;
+  font-weight: 800;
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 10px 12px;
+  cursor: pointer;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
 }
 
 .friends-copy-btn {
-  background: linear-gradient(135deg, #22d3ee, #0284c7);
-  color: #041229;
-  font-weight: 800;
-  font-size: 12px;
-  padding: 6px 14px;
-  border-radius: 8px;
-  white-space: nowrap;
-  box-shadow: 0 2px 10px rgba(34, 211, 238, 0.3);
+  background: rgba(15, 38, 84, 0.9);
+  color: #e0f2fe;
+  border: 1px solid rgba(56, 189, 248, 0.46);
+  box-shadow: 0 3px 12px rgba(2, 132, 199, 0.14);
 }
 
 .friends-share-btn {
   width: 100%;
-  margin-top: 16px;
-  padding: 13px;
-  border-radius: 14px;
+  margin-top: 0;
   background: linear-gradient(135deg, #22d3ee, #0284c7);
   color: #041229;
+  border: 1px solid rgba(186, 230, 253, 0.45);
+  box-shadow: 0 4px 16px rgba(34, 211, 238, 0.3);
+}
+
+.friends-copy-btn:active,
+.friends-share-btn:active {
+  transform: scale(0.98);
+}
+
+.friends-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.friends-section-title {
+  margin: 0;
+  font-size: 15px;
   font-weight: 800;
+  color: var(--text-primary);
+}
+
+.friends-section-sub {
+  font-size: 11px;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+/* 5-Level Commission Chart */
+.friends-levels-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.friends-level-card {
+  position: relative;
+  text-align: left;
+  background: rgba(7, 20, 52, 0.78);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  border-radius: 14px;
+  padding: 12px;
+  cursor: pointer;
+  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+  color: var(--text-primary);
+}
+
+.friends-level-card.is-lvl-5 {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.friends-level-card.is-selected {
+  border-color: var(--lvl-accent, #38bdf8);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.25), 0 8px 20px rgba(2, 12, 36, 0.45);
+}
+
+.friends-level-card[data-level="1"] { --lvl-accent: #38bdf8; }
+.friends-level-card[data-level="2"] { --lvl-accent: #818cf8; }
+.friends-level-card[data-level="3"] { --lvl-accent: #34d399; }
+.friends-level-card[data-level="4"] { --lvl-accent: #fbbf24; }
+.friends-level-card[data-level="5"] { --lvl-accent: #fb7185; }
+
+.friends-level-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.friends-level-card.is-lvl-5 .friends-level-top {
+  margin-bottom: 0;
+}
+
+.friends-level-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.friends-level-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--lvl-accent, #38bdf8);
+  box-shadow: 0 0 8px var(--lvl-accent, #38bdf8);
+  flex-shrink: 0;
+}
+
+.friends-level-rate {
   font-size: 14px;
-  box-shadow: 0 4px 18px rgba(34, 211, 238, 0.34);
+  font-weight: 800;
+  color: var(--lvl-accent, #38bdf8);
+  font-variant-numeric: tabular-nums;
+}
+
+.friends-level-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.friends-level-card.is-lvl-5 .friends-level-meta {
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.friends-level-earned {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Interactive Level-Wise Tabs & Members List */
+.friends-level-tabs {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.friends-level-tab {
+  min-height: 44px;
+  border-radius: 11px;
+  background: rgba(7, 20, 52, 0.72);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 6px 4px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.friends-level-tab.is-active {
+  background: linear-gradient(135deg, rgba(34, 211, 238, 0.2), rgba(2, 132, 199, 0.26));
+  border-color: rgba(56, 189, 248, 0.72);
+  color: #e0f2fe;
+}
+
+.friends-level-tab-count {
+  font-size: 10px;
+  opacity: 0.85;
+  font-variant-numeric: tabular-nums;
+}
+
+.friends-members-meta-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 11px;
+  background: rgba(6, 17, 42, 0.68);
+  border: 1px solid rgba(56, 189, 248, 0.18);
+  margin-bottom: 10px;
+  font-size: 12px;
+}
+
+.friends-members-meta-bar strong {
+  color: var(--text-primary);
+}
+
+.friends-members-verified-count {
+  font-weight: 800;
+  color: #34d399;
+  font-variant-numeric: tabular-nums;
+}
+
+.friends-list-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.friends-member-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: 13px;
+  background: rgba(8, 22, 56, 0.65);
+  border: 1px solid rgba(56, 189, 248, 0.16);
+}
+
+.friends-member-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.friends-avatar-badge {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.26), rgba(2, 132, 199, 0.38));
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #e0f2fe;
+  font-size: 14px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.friends-member-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.friends-member-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.friends-member-sub {
+  font-size: 11px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.friends-member-status {
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.friends-member-status.is-verified {
+  color: #34d399;
+}
+
+.friends-member-status.is-unverified {
+  color: #fbbf24;
+}
+
+.friends-load-more-btn {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 10px;
+  border-radius: 12px;
+  background: rgba(14, 38, 84, 0.85);
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  color: #7dd3fc;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.friends-empty-box {
+  text-align: center;
+  padding: 20px 12px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: rgba(6, 17, 42, 0.46);
+  border: 1px dashed rgba(56, 189, 248, 0.22);
+  border-radius: 12px;
+}
+
+/* Top 20 Referrers Leaderboard */
+.friends-your-rank-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 13px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(14, 48, 104, 0.88), rgba(8, 28, 68, 0.92));
+  border: 1px solid rgba(34, 211, 238, 0.44);
+  margin-bottom: 12px;
+}
+
+.friends-your-rank-badge {
+  font-size: 18px;
+  font-weight: 900;
+  color: #22d3ee;
+  font-variant-numeric: tabular-nums;
+}
+
+.friends-your-rank-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.friends-your-rank-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.friends-your-rank-sub {
+  font-size: 11px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.friends-your-rank-count {
+  text-align: right;
+  font-size: 13px;
+  font-weight: 800;
+  color: #e0f2fe;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.friends-lb-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: rgba(8, 22, 56, 0.6);
+  border: 1px solid rgba(56, 189, 248, 0.14);
+}
+
+.friends-lb-row.is-rank-1 {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.18), rgba(14, 34, 78, 0.88));
+  border-color: rgba(251, 191, 36, 0.52);
+}
+
+.friends-lb-row.is-rank-2 {
+  background: linear-gradient(135deg, rgba(148, 163, 184, 0.16), rgba(14, 34, 78, 0.86));
+  border-color: rgba(203, 213, 225, 0.46);
+}
+
+.friends-lb-row.is-rank-3 {
+  background: linear-gradient(135deg, rgba(217, 119, 6, 0.17), rgba(14, 34, 78, 0.86));
+  border-color: rgba(251, 146, 60, 0.46);
+}
+
+.friends-lb-row.is-self {
+  box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.65);
+}
+
+.friends-lb-rank {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 900;
+  color: var(--text-secondary);
+  background: rgba(56, 189, 248, 0.1);
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.friends-lb-row.is-rank-1 .friends-lb-rank {
+  background: linear-gradient(135deg, #fde047, #f59e0b);
+  color: #422006;
+}
+
+.friends-lb-row.is-rank-2 .friends-lb-rank {
+  background: linear-gradient(135deg, #f1f5f9, #94a3b8);
+  color: #0f172a;
+}
+
+.friends-lb-row.is-rank-3 .friends-lb-rank {
+  background: linear-gradient(135deg, #fdba74, #d97706);
+  color: #431407;
+}
+
+.friends-lb-score {
+  font-size: 13px;
+  font-weight: 800;
+  color: #38bdf8;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Commission Breakdown & History */
+.friends-breakdown-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.friends-breakdown-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 11px;
+  background: rgba(6, 17, 42, 0.64);
+  border: 1px solid rgba(56, 189, 248, 0.14);
+  font-size: 12px;
+}
+
+.friends-breakdown-row.is-total {
+  background: rgba(14, 48, 102, 0.72);
+  border-color: rgba(34, 211, 238, 0.38);
+  font-weight: 800;
+}
+
+.friends-breakdown-amt {
+  font-weight: 800;
+  color: #34d399;
+  font-variant-numeric: tabular-nums;
+}
+
+.friends-tx-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(8, 22, 56, 0.56);
+  border: 1px solid rgba(56, 189, 248, 0.14);
+}
+
+.friends-tx-amount {
+  font-size: 13px;
+  font-weight: 800;
+  color: #34d399;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .gift-section-title {
@@ -5991,6 +6579,140 @@ html[data-theme="day"] .wallet-paste-btn,
 html[data-theme="day"] .deposit-paste-btn,
 html[data-theme="day"] .zenivora-maint-admin-btn {
   color: #0062e6;
+}
+
+/* Friends 5-Level Dashboard Day Theme Overrides */
+html[data-theme="day"] .friends-section-card {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(56, 189, 248, 0.48);
+  box-shadow: 0 8px 24px rgba(14, 165, 233, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+}
+
+html[data-theme="day"] .friends-stat-card {
+  background: linear-gradient(160deg, #ffffff 0%, #eaf6ff 100%);
+  border-color: rgba(56, 189, 248, 0.5);
+  box-shadow: 0 6px 18px rgba(14, 165, 233, 0.12);
+}
+
+html[data-theme="day"] .friends-stat-card.is-featured {
+  background: linear-gradient(135deg, #e0f2fe 0%, #f0f9ff 100%);
+  border-color: rgba(14, 165, 233, 0.55);
+}
+
+html[data-theme="day"] .friends-stat-card.is-featured .friends-stat-val {
+  color: #0062e6;
+}
+
+html[data-theme="day"] .friends-stat-icon {
+  background: rgba(14, 165, 233, 0.12);
+  border-color: rgba(14, 165, 233, 0.35);
+  color: #0284c7;
+}
+
+html[data-theme="day"] .friends-stat-icon.is-emerald {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #059669;
+}
+
+html[data-theme="day"] .friends-stat-icon.is-cyan {
+  background: rgba(2, 132, 199, 0.14);
+  border-color: rgba(2, 132, 199, 0.42);
+  color: #0062e6;
+}
+
+html[data-theme="day"] .friends-level-card {
+  background: linear-gradient(180deg, #ffffff 0%, #f0f9ff 100%);
+  border-color: rgba(56, 189, 248, 0.42);
+}
+
+html[data-theme="day"] .friends-level-card.is-selected {
+  box-shadow: 0 0 0 1px rgba(0, 98, 230, 0.25), 0 6px 16px rgba(14, 165, 233, 0.18);
+}
+
+html[data-theme="day"] .friends-level-card[data-level="1"] { --lvl-accent: #0284c7; }
+html[data-theme="day"] .friends-level-card[data-level="2"] { --lvl-accent: #6366f1; }
+html[data-theme="day"] .friends-level-card[data-level="3"] { --lvl-accent: #059669; }
+html[data-theme="day"] .friends-level-card[data-level="4"] { --lvl-accent: #d97706; }
+html[data-theme="day"] .friends-level-card[data-level="5"] { --lvl-accent: #e11d48; }
+
+html[data-theme="day"] .friends-level-tab {
+  background: #f0f8ff;
+  border-color: rgba(56, 189, 248, 0.4);
+  color: #3b5882;
+}
+
+html[data-theme="day"] .friends-level-tab.is-active {
+  background: linear-gradient(135deg, #2ca3ff 0%, #0062e6 100%);
+  border-color: rgba(0, 98, 230, 0.72);
+  color: #ffffff;
+}
+
+html[data-theme="day"] .friends-members-meta-bar,
+html[data-theme="day"] .friends-member-row,
+html[data-theme="day"] .friends-lb-row,
+html[data-theme="day"] .friends-breakdown-row,
+html[data-theme="day"] .friends-tx-row,
+html[data-theme="day"] .friends-empty-box {
+  background: #f4faff;
+  border-color: rgba(56, 189, 248, 0.34);
+}
+
+html[data-theme="day"] .friends-avatar-badge {
+  background: linear-gradient(135deg, #2ca3ff, #0062e6);
+  border-color: rgba(147, 213, 255, 0.8);
+  color: #ffffff;
+}
+
+html[data-theme="day"] .friends-member-status.is-verified,
+html[data-theme="day"] .friends-members-verified-count,
+html[data-theme="day"] .friends-breakdown-amt,
+html[data-theme="day"] .friends-tx-amount {
+  color: #059669;
+}
+
+html[data-theme="day"] .friends-member-status.is-unverified {
+  color: #b45309;
+}
+
+html[data-theme="day"] .friends-your-rank-card {
+  background: linear-gradient(135deg, #dbeafe 0%, #eff8ff 100%);
+  border-color: rgba(37, 138, 255, 0.55);
+}
+
+html[data-theme="day"] .friends-your-rank-badge,
+html[data-theme="day"] .friends-lb-score {
+  color: #0062e6;
+}
+
+html[data-theme="day"] .friends-your-rank-count {
+  color: #0c1e3e;
+}
+
+html[data-theme="day"] .friends-lb-row.is-rank-1 {
+  background: linear-gradient(135deg, #fef9c3 0%, #fffbeb 100%);
+  border-color: rgba(245, 158, 11, 0.55);
+}
+
+html[data-theme="day"] .friends-lb-row.is-rank-2 {
+  background: linear-gradient(135deg, #f1f5f9 0%, #f8fafc 100%);
+  border-color: rgba(148, 163, 184, 0.55);
+}
+
+html[data-theme="day"] .friends-lb-row.is-rank-3 {
+  background: linear-gradient(135deg, #ffedd5 0%, #fff7ed 100%);
+  border-color: rgba(234, 88, 12, 0.45);
+}
+
+html[data-theme="day"] .friends-load-more-btn {
+  background: #ffffff;
+  border-color: rgba(37, 138, 255, 0.48);
+  color: #0062e6;
+}
+
+html[data-theme="day"] .friends-breakdown-row.is-total {
+  background: #e0f2fe;
+  border-color: rgba(14, 165, 233, 0.5);
 }
 
 html[data-theme="day"] .deposit-bep20-label {
@@ -8036,33 +8758,186 @@ html[data-theme="day"] .gift-recent-outcome.is-win {
     </div>
     <div>
       <h1 class="page-view-title">Referral &amp; Friends</h1>
-      <p class="page-view-sub">Invite friends and earn <span id="friendsL1RateSub">10%</span> lifetime commission</p>
+      <p class="page-view-sub">5-Level Referral Network · Earn <span id="friendsL1RateSub">10%</span> on Level 1</p>
     </div>
   </div>
 
-    <div class="task-card friends-hero-card">
-      <div class="friends-hero-icon">
-        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M16 21v-2a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 19v2"></path>
-          <circle cx="10" cy="7.5" r="3.5"></circle>
-          <path d="M17.5 11a2.8 2.8 0 0 1 0 5.5"></path>
-          <path d="M21 21v-1.5a3 3 0 0 0-2.2-2.9"></path>
+  <!-- 1. TOP SUMMARY CARDS -->
+  <div class="friends-summary-grid">
+    <div class="friends-stat-card">
+      <div class="friends-stat-top">
+        <span class="friends-stat-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+            <circle cx="9" cy="7" r="4"></circle>
+            <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+            <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+          </svg>
+        </span>
+        <span class="friends-stat-label">Total Referrals</span>
+      </div>
+      <div class="friends-stat-val" id="friendsStatTotalReferrals">0</div>
+      <div class="friends-stat-sub">5-Level Network</div>
+    </div>
+
+    <div class="friends-stat-card">
+      <div class="friends-stat-top">
+        <span class="friends-stat-icon is-emerald" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+            <polyline points="22 4 12 14.01 9 11.01"></polyline>
+          </svg>
+        </span>
+        <span class="friends-stat-label">Verified Referrals</span>
+      </div>
+      <div class="friends-stat-val" id="friendsStatVerifiedReferrals">0</div>
+      <div class="friends-stat-sub" id="friendsStatDirectVerifiedSub">0 direct verified</div>
+    </div>
+
+    <div class="friends-stat-card is-featured">
+      <div>
+        <div class="friends-stat-top">
+          <span class="friends-stat-icon is-cyan" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9"></circle>
+              <path d="M14.8 9a2.5 2.5 0 0 0-2.3-1.5h-1a2 2 0 0 0 0 4h1a2 2 0 0 1 0 4h-1a2.5 2.5 0 0 1-2.3-1.5"></path>
+              <path d="M12 6v12"></path>
+            </svg>
+          </span>
+          <span class="friends-stat-label">Total Commission Earned</span>
+        </div>
+        <div class="friends-stat-sub">Credited directly to your USDT balance</div>
+      </div>
+      <div class="friends-stat-val" id="friendsStatTotalCommission">$0.00 USDT</div>
+    </div>
+  </div>
+
+  <!-- 2. PERSONAL REFERRAL LINK CARD -->
+  <div class="friends-section-card friends-hero-card">
+    <div class="friends-card-head">
+      <div class="friends-card-title-wrap">
+        <div class="friends-hero-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+            <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+          </svg>
+        </div>
+        <div>
+          <h2 class="friends-hero-title">Personal Referral Link</h2>
+          <p class="friends-hero-desc">
+            Earn <span id="friendsL1RateBody">10%</span> Level 1 + 4 deeper tiers &amp; 1 Mystery Pack per verified friend.
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <div class="friends-link-box">
+      <span id="refLink" class="friends-link-text">https://t.me/ZenivoraBot?start=363361802</span>
+    </div>
+
+    <div class="friends-link-actions">
+      <button type="button" onclick="copyRefLink()" class="friends-copy-btn">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
         </svg>
-      </div>
-      <h2 class="friends-hero-title">Invite Friends &amp; Earn</h2>
-      <p class="friends-hero-desc">
-        Share your unique referral link to earn <span id="friendsL1RateBody">10%</span> commission on all your friends' deposits and mining yields.
-      </p>
-
-      <div class="friends-link-box">
-        <span id="refLink" class="friends-link-text">https://t.me/ZenivoraBot?start=363361802</span>
-        <button onclick="copyRefLink()" class="friends-copy-btn">Copy</button>
-      </div>
-
-      <button onclick="shareOnTelegram()" class="friends-share-btn">
-        Send to Telegram Friends
+        Copy Referral Link
+      </button>
+      <button type="button" onclick="shareOnTelegram()" class="friends-share-btn">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="22" y1="2" x2="11" y2="13"></line>
+          <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+        </svg>
+        Invite Friends
       </button>
     </div>
+  </div>
+
+  <!-- 3. 5-LEVEL REFERRAL COMMISSION CHART -->
+  <div class="friends-section-card">
+    <div class="friends-section-head">
+      <h2 class="friends-section-title">5-Level Commission Chart</h2>
+      <span class="friends-section-sub">Tap a level to inspect</span>
+    </div>
+    <div class="friends-levels-grid" id="friendsCommissionChartGrid">
+      <div class="friends-empty-box" style="grid-column: 1 / -1;">Loading 5-level commission chart...</div>
+    </div>
+  </div>
+
+  <!-- 4. LEVEL-WISE REFERRAL MEMBER LISTS -->
+  <div class="friends-section-card">
+    <div class="friends-section-head">
+      <h2 class="friends-section-title">Referral Network Members</h2>
+      <span class="friends-section-sub" id="friendsMembersActiveRate">Level 1 · 10%</span>
+    </div>
+
+    <div class="friends-level-tabs" id="friendsLevelTabs" role="tablist" aria-label="Referral Levels">
+      <button type="button" class="friends-level-tab is-active" data-level="1" onclick="selectFriendsLevelTab(1)">L1<span class="friends-level-tab-count" id="friendsTabCount1">0</span></button>
+      <button type="button" class="friends-level-tab" data-level="2" onclick="selectFriendsLevelTab(2)">L2<span class="friends-level-tab-count" id="friendsTabCount2">0</span></button>
+      <button type="button" class="friends-level-tab" data-level="3" onclick="selectFriendsLevelTab(3)">L3<span class="friends-level-tab-count" id="friendsTabCount3">0</span></button>
+      <button type="button" class="friends-level-tab" data-level="4" onclick="selectFriendsLevelTab(4)">L4<span class="friends-level-tab-count" id="friendsTabCount4">0</span></button>
+      <button type="button" class="friends-level-tab" data-level="5" onclick="selectFriendsLevelTab(5)">L5<span class="friends-level-tab-count" id="friendsTabCount5">0</span></button>
+    </div>
+
+    <div class="friends-members-meta-bar">
+      <strong id="friendsMembersPanelTitle">Level 1 Members</strong>
+      <span class="friends-members-verified-count" id="friendsMembersVerifiedBadge">0 Verified</span>
+    </div>
+
+    <div class="friends-list-stack" id="friendsMembersList">
+      <div class="friends-empty-box">Loading referral members...</div>
+    </div>
+
+    <button type="button" id="friendsMembersLoadMoreBtn" class="friends-load-more-btn" style="display:none;" onclick="loadMoreFriendsMembers()">
+      Load More Members
+    </button>
+  </div>
+
+  <!-- 5. TOP 20 REFERRERS LEADERBOARD -->
+  <div class="friends-section-card">
+    <div class="friends-section-head">
+      <h2 class="friends-section-title">Top 20 Referrers</h2>
+      <span class="friends-section-sub">Verified Direct Invites</span>
+    </div>
+
+    <div class="friends-your-rank-card" id="friendsYourRankCard">
+      <div class="friends-your-rank-badge" id="friendsYourRankBadge">--</div>
+      <div class="friends-your-rank-info">
+        <div class="friends-your-rank-title">Your Rank</div>
+        <div class="friends-your-rank-sub" id="friendsYourRankSub">Loading rank...</div>
+      </div>
+      <div class="friends-your-rank-count" id="friendsYourRankCount">0 verified</div>
+    </div>
+
+    <div class="friends-list-stack" id="friendsLeaderboardList">
+      <div class="friends-empty-box">Loading leaderboard...</div>
+    </div>
+  </div>
+
+  <!-- 6. LEVEL-WISE COMMISSION DETAILS & HISTORY -->
+  <div class="friends-section-card">
+    <div class="friends-section-head">
+      <h2 class="friends-section-title">Commission Details &amp; History</h2>
+      <span class="friends-section-sub">Real Backend Ledger</span>
+    </div>
+
+    <div class="friends-breakdown-list" id="friendsCommissionBreakdown">
+      <div class="friends-empty-box">Loading commission breakdown...</div>
+    </div>
+
+    <div class="friends-section-head" style="margin-top: 12px; margin-bottom: 8px;">
+      <span class="friends-section-title" style="font-size: 13px;">Commission Transactions</span>
+      <span class="friends-section-sub" id="friendsCommissionTxTotal">0 entries</span>
+    </div>
+
+    <div class="friends-list-stack" id="friendsCommissionHistoryList">
+      <div class="friends-empty-box">No referral commission transactions yet.</div>
+    </div>
+
+    <button type="button" id="friendsHistoryLoadMoreBtn" class="friends-load-more-btn" style="display:none;" onclick="loadMoreCommissionHistory()">
+      Load More History
+    </button>
+  </div>
 </div>
 
 <!-- ZENIVORA GIFT PAGE -->
@@ -12441,6 +13316,8 @@ function switchTab(tab, pushToHistory = true) {
     }
   } else if (tab === "task") {
     if (typeof fetchTaskStatuses === "function") fetchTaskStatuses();
+  } else if (tab === "friends") {
+    if (typeof loadFriendsDashboard === "function") loadFriendsDashboard(false);
   } else if (tab === "gift") {
     if (typeof fetchGiftPackStatus === "function") fetchGiftPackStatus();
   } else if (tab === "profile") {
@@ -16184,12 +17061,496 @@ function toggleZenivoraTheme() {
   const next = getZenivoraTheme() === "day" ? "night" : "day";
   applyZenivoraTheme(next, true);
 }
+
+// =======================================================
+// FRIENDS & 5-LEVEL REFERRAL DASHBOARD CONTROLLER
+// =======================================================
+const friendsDashboardState = {
+  dashboard: null,
+  activeLevel: 1,
+  membersByLevel: {},
+  leaderboard: null,
+  historyItems: [],
+  historyPage: 1,
+  historyHasMore: false,
+  loadingMembers: false,
+  loadingHistory: false
+};
+
+function buildReferralRequestHeaders() {
+  const uid = getActiveTelegramUserId();
+  const initData = typeof getTelegramInitData === "function" ? getTelegramInitData() : "";
+  const headers = {};
+  if (initData) headers["X-Telegram-Init-Data"] = initData;
+  if (uid && uid !== "anonymous") headers["X-Zenivora-User-Id"] = uid;
+  return headers;
+}
+
+function formatFriendsDate(ts) {
+  const num = Number(ts) || 0;
+  if (!num) return "Joined recently";
+  try {
+    return new Date(num).toLocaleDateString(undefined, {
+      year: "numeric",
+      month: "short",
+      day: "numeric"
+    });
+  } catch (e) {
+    return "Joined recently";
+  }
+}
+
+function formatFriendsDateTime(ts) {
+  const num = Number(ts) || 0;
+  if (!num) return "—";
+  try {
+    return new Date(num).toLocaleString(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit"
+    });
+  } catch (e) {
+    return "—";
+  }
+}
+
+function renderFriendsSummaryAndChart(data) {
+  if (!data || !data.ok) return;
+  const summary = data.summary || {};
+  const rates = data.referralRates || { level1: 10, level2: 3, level3: 2, level4: 1, level5: 1 };
+  const levels = Array.isArray(data.levels) ? data.levels : [];
+
+  const totalRefEl = document.getElementById("friendsStatTotalReferrals");
+  const verifiedRefEl = document.getElementById("friendsStatVerifiedReferrals");
+  const directSubEl = document.getElementById("friendsStatDirectVerifiedSub");
+  const totalCommEl = document.getElementById("friendsStatTotalCommission");
+  const refLinkEl = document.getElementById("refLink");
+  const l1SubEl = document.getElementById("friendsL1RateSub");
+  const l1BodyEl = document.getElementById("friendsL1RateBody");
+
+  if (totalRefEl) totalRefEl.textContent = String(summary.totalReferrals || 0);
+  if (verifiedRefEl) verifiedRefEl.textContent = String(summary.totalVerifiedReferrals || 0);
+  if (directSubEl) directSubEl.textContent = `${summary.verifiedDirectReferrals || 0} direct verified`;
+  if (totalCommEl) totalCommEl.textContent = "$" + formatClientUsdValue(summary.totalCommissionEarned || 0) + " USDT";
+
+  if (refLinkEl && data.referralLink) {
+    refLinkEl.textContent = data.referralLink;
+  }
+  if (l1SubEl && typeof rates.level1 === "number") l1SubEl.textContent = rates.level1 + "%";
+  if (l1BodyEl && typeof rates.level1 === "number") l1BodyEl.textContent = rates.level1 + "%";
+
+  const chartGrid = document.getElementById("friendsCommissionChartGrid");
+  if (chartGrid) {
+    chartGrid.innerHTML = levels.map((lvl) => {
+      const isSelected = Number(lvl.level) === Number(friendsDashboardState.activeLevel);
+      const isLvl5 = Number(lvl.level) === 5;
+      return `
+        <button type="button"
+          class="friends-level-card ${isLvl5 ? "is-lvl-5" : ""} ${isSelected ? "is-selected" : ""}"
+          data-level="${Number(lvl.level)}"
+          onclick="selectFriendsLevelTab(${Number(lvl.level)})">
+          <div class="friends-level-top">
+            <span class="friends-level-badge">
+              <span class="friends-level-dot" aria-hidden="true"></span>
+              Level ${Number(lvl.level)}
+            </span>
+            <span class="friends-level-rate">${Number(lvl.rate)}%</span>
+          </div>
+          <div class="friends-level-meta">
+            <span>${Number(lvl.verifiedMembers || 0)} Verified</span>
+            <span class="friends-level-earned">$${formatClientUsdValue(lvl.totalCommission || 0)}</span>
+          </div>
+        </button>
+      `;
+    }).join("");
+  }
+
+  for (let i = 1; i <= 5; i++) {
+    const lvlData = levels.find(item => Number(item.level) === i);
+    const tabCountEl = document.getElementById("friendsTabCount" + i);
+    if (tabCountEl) tabCountEl.textContent = String(lvlData ? (lvlData.verifiedMembers || 0) : 0);
+  }
+
+  renderFriendsCommissionDetails(levels, summary.totalCommissionEarned || 0);
+}
+
+function renderFriendsCommissionDetails(levels, totalEarned) {
+  const breakdownEl = document.getElementById("friendsCommissionBreakdown");
+  if (breakdownEl) {
+    const rowsHtml = (Array.isArray(levels) ? levels : []).map((lvl) => `
+      <div class="friends-breakdown-row">
+        <span>Level ${Number(lvl.level)} (${Number(lvl.rate)}% · ${Number(lvl.verifiedMembers || 0)} verified)</span>
+        <span class="friends-breakdown-amt">$${formatClientUsdValue(lvl.totalCommission || 0)} USDT</span>
+      </div>
+    `).join("");
+
+    const totalRow = `
+      <div class="friends-breakdown-row is-total">
+        <span>Total Commission Earned</span>
+        <span class="friends-breakdown-amt">$${formatClientUsdValue(totalEarned || 0)} USDT</span>
+      </div>
+    `;
+    breakdownEl.innerHTML = rowsHtml + totalRow;
+  }
+}
+
+function renderFriendsCommissionHistory() {
+  const listEl = document.getElementById("friendsCommissionHistoryList");
+  const totalEl = document.getElementById("friendsCommissionTxTotal");
+  const loadMoreBtn = document.getElementById("friendsHistoryLoadMoreBtn");
+  const items = friendsDashboardState.historyItems || [];
+  const totalCount = friendsDashboardState.dashboard?.commissionHistory?.total ?? items.length;
+
+  if (totalEl) totalEl.textContent = `${totalCount} ${totalCount === 1 ? "entry" : "entries"}`;
+
+  if (listEl) {
+    if (items.length === 0) {
+      listEl.innerHTML = `<div class="friends-empty-box">No referral commission transactions yet.</div>`;
+    } else {
+      listEl.innerHTML = items.map((tx) => `
+        <div class="friends-tx-row">
+          <div>
+            <div class="friends-member-name">${escapeHtml(tx.label || ("Level " + tx.level + " Referral Commission"))}</div>
+            <div class="friends-member-sub">Level ${Number(tx.level)} · ${escapeHtml(formatFriendsDateTime(tx.createdAt))}</div>
+          </div>
+          <div class="friends-tx-amount">+$${formatClientUsdValue(tx.amount || 0)} USDT</div>
+        </div>
+      `).join("");
+    }
+  }
+
+  if (loadMoreBtn) {
+    loadMoreBtn.style.display = friendsDashboardState.historyHasMore ? "block" : "none";
+    loadMoreBtn.disabled = friendsDashboardState.loadingHistory;
+    loadMoreBtn.textContent = friendsDashboardState.loadingHistory ? "Loading..." : "Load More History";
+  }
+}
+
+function renderFriendsMembersList(levelNum) {
+  const lvl = Number(levelNum) || 1;
+  const bucket = friendsDashboardState.membersByLevel[lvl];
+  const titleEl = document.getElementById("friendsMembersPanelTitle");
+  const verifiedBadgeEl = document.getElementById("friendsMembersVerifiedBadge");
+  const activeRateEl = document.getElementById("friendsMembersActiveRate");
+  const listEl = document.getElementById("friendsMembersList");
+  const loadMoreBtn = document.getElementById("friendsMembersLoadMoreBtn");
+
+  const lvlSummary = friendsDashboardState.dashboard?.levels?.find(l => Number(l.level) === lvl);
+  const rateVal = bucket?.rate ?? lvlSummary?.rate ?? (lvl === 1 ? 10 : (lvl === 2 ? 3 : (lvl === 3 ? 2 : 1)));
+  const verifiedCount = bucket?.verifiedMembers ?? lvlSummary?.verifiedMembers ?? 0;
+
+  if (titleEl) titleEl.textContent = `Level ${lvl} Members`;
+  if (verifiedBadgeEl) verifiedBadgeEl.textContent = `${verifiedCount} Verified`;
+  if (activeRateEl) activeRateEl.textContent = `Level ${lvl} · ${rateVal}%`;
+
+  document.querySelectorAll("#friendsLevelTabs .friends-level-tab").forEach((btn) => {
+    btn.classList.toggle("is-active", Number(btn.getAttribute("data-level")) === lvl);
+  });
+  document.querySelectorAll("#friendsCommissionChartGrid .friends-level-card").forEach((card) => {
+    card.classList.toggle("is-selected", Number(card.getAttribute("data-level")) === lvl);
+  });
+
+  if (!listEl) return;
+
+  if (!bucket && friendsDashboardState.loadingMembers) {
+    listEl.innerHTML = `<div class="friends-empty-box">Loading Level ${lvl} members...</div>`;
+    if (loadMoreBtn) loadMoreBtn.style.display = "none";
+    return;
+  }
+
+  if (bucket && bucket.errorMessage) {
+    listEl.innerHTML = `<div class="friends-empty-box">${escapeHtml(bucket.errorMessage)}</div>`;
+    if (loadMoreBtn) loadMoreBtn.style.display = "none";
+    return;
+  }
+
+  const members = bucket?.members || [];
+  if (members.length === 0) {
+    listEl.innerHTML = `<div class="friends-empty-box">No Level ${lvl} referrals yet. Share your link to grow this tier.</div>`;
+  } else {
+    listEl.innerHTML = members.map((m) => {
+      const displayName = m.displayName || "Zenivora User";
+      const initial = escapeHtml(displayName.trim().charAt(0).toUpperCase() || "Z");
+      const usernamePart = m.username ? `@${escapeHtml(m.username)} · ` : "";
+      const joinedStr = escapeHtml(formatFriendsDate(m.joinedAt));
+      const isVerified = Boolean(m.verified);
+      return `
+        <div class="friends-member-row">
+          <div class="friends-member-left">
+            <div class="friends-avatar-badge" aria-hidden="true">${initial}</div>
+            <div class="friends-member-info">
+              <div class="friends-member-name">${escapeHtml(displayName)}</div>
+              <div class="friends-member-sub">${usernamePart}Joined ${joinedStr}</div>
+            </div>
+          </div>
+          <div class="friends-member-status ${isVerified ? "is-verified" : "is-unverified"}">
+            ${isVerified ? "Verified" : "Unverified"}
+          </div>
+        </div>
+      `;
+    }).join("");
+  }
+
+  if (loadMoreBtn) {
+    loadMoreBtn.style.display = bucket && bucket.hasMore ? "block" : "none";
+    loadMoreBtn.disabled = friendsDashboardState.loadingMembers;
+    loadMoreBtn.textContent = friendsDashboardState.loadingMembers ? "Loading..." : "Load More Members";
+  }
+}
+
+function renderFriendsLeaderboard(data) {
+  const rankBadgeEl = document.getElementById("friendsYourRankBadge");
+  const rankSubEl = document.getElementById("friendsYourRankSub");
+  const rankCountEl = document.getElementById("friendsYourRankCount");
+  const listEl = document.getElementById("friendsLeaderboardList");
+
+  const yr = data?.yourRank || { unranked: true, verifiedDirectReferrals: 0, totalRankedUsers: 0 };
+  if (rankBadgeEl) {
+    rankBadgeEl.textContent = yr.unranked || !yr.rank ? "—" : `#${yr.rank}`;
+  }
+  if (rankSubEl) {
+    if (yr.unranked || !yr.rank) {
+      rankSubEl.textContent = "Invite 1 verified friend to enter the rankings";
+    } else if (yr.inTop20) {
+      rankSubEl.textContent = `Top 20 Leaderboard · Out of ${yr.totalRankedUsers} referrers`;
+    } else {
+      rankSubEl.textContent = `Outside Top 20 · Rank #${yr.rank} of ${yr.totalRankedUsers}`;
+    }
+  }
+  if (rankCountEl) {
+    const c = Number(yr.verifiedDirectReferrals || 0);
+    rankCountEl.textContent = `${c} verified`;
+  }
+
+  if (!listEl) return;
+  const rows = Array.isArray(data?.leaderboard) ? data.leaderboard : [];
+  if (rows.length === 0) {
+    listEl.innerHTML = `<div class="friends-empty-box">No verified referrers on the leaderboard yet.</div>`;
+    return;
+  }
+
+  listEl.innerHTML = rows.map((entry) => {
+    const rankNum = Number(entry.rank) || 0;
+    const rankClass = rankNum >= 1 && rankNum <= 3 ? `is-rank-${rankNum}` : "";
+    const selfClass = entry.isCurrentUser ? "is-self" : "";
+    const subUsername = entry.username ? `@${escapeHtml(entry.username)}` : "Verified Referrer";
+    return `
+      <div class="friends-lb-row ${rankClass} ${selfClass}">
+        <div class="friends-member-left">
+          <div class="friends-lb-rank">${rankNum}</div>
+          <div class="friends-member-info">
+            <div class="friends-member-name">${escapeHtml(entry.displayName || "Zenivora User")}${entry.isCurrentUser ? " (You)" : ""}</div>
+            <div class="friends-member-sub">${subUsername}</div>
+          </div>
+        </div>
+        <div class="friends-lb-score">${Number(entry.verifiedDirectReferrals || 0)} Verified</div>
+      </div>
+    `;
+  }).join("");
+}
+
+async function fetchFriendsMembersPage(levelNum, pageNum = 1, append = false) {
+  const userId = getActiveTelegramUserId();
+  if (!userId || userId === "anonymous") return;
+
+  friendsDashboardState.loadingMembers = true;
+  renderFriendsMembersList(levelNum);
+
+  try {
+    const url = `${API_BASE}/api/referrals/members?userId=${encodeURIComponent(userId)}&level=${encodeURIComponent(levelNum)}&page=${encodeURIComponent(pageNum)}&limit=10`;
+    const res = await fetch(url, {
+      cache: "no-store",
+      headers: buildReferralRequestHeaders()
+    });
+    const data = await res.json().catch(() => null);
+    if (res.ok && data && data.ok) {
+      const prev = friendsDashboardState.membersByLevel[levelNum];
+      const merged = append && prev && !prev.errorMessage ? [...prev.members, ...(data.members || [])] : (data.members || []);
+      friendsDashboardState.membersByLevel[levelNum] = {
+        level: data.level,
+        rate: data.rate,
+        totalMembers: data.totalMembers,
+        verifiedMembers: data.verifiedMembers,
+        page: data.page,
+        totalPages: data.totalPages,
+        hasMore: Boolean(data.hasMore),
+        errorMessage: null,
+        members: merged
+      };
+    } else if (!append) {
+      const errMsg = res.status === 401
+        ? `Open Zenivora inside Telegram to view your Level ${levelNum} referral members.`
+        : (data?.message || `Unable to load Level ${levelNum} members.`);
+      friendsDashboardState.membersByLevel[levelNum] = {
+        level: levelNum,
+        rate: null,
+        totalMembers: 0,
+        verifiedMembers: 0,
+        page: 1,
+        totalPages: 1,
+        hasMore: false,
+        errorMessage: errMsg,
+        members: []
+      };
+    }
+  } catch (e) {
+    if (!append) {
+      friendsDashboardState.membersByLevel[levelNum] = {
+        level: levelNum,
+        rate: null,
+        totalMembers: 0,
+        verifiedMembers: 0,
+        page: 1,
+        totalPages: 1,
+        hasMore: false,
+        errorMessage: `Network error loading Level ${levelNum} members.`,
+        members: []
+      };
+    }
+  } finally {
+    friendsDashboardState.loadingMembers = false;
+    renderFriendsMembersList(levelNum);
+  }
+}
+
+function selectFriendsLevelTab(levelNum) {
+  const lvl = Math.min(5, Math.max(1, parseInt(levelNum, 10) || 1));
+  friendsDashboardState.activeLevel = lvl;
+  renderFriendsMembersList(lvl);
+  if (!friendsDashboardState.membersByLevel[lvl]) {
+    fetchFriendsMembersPage(lvl, 1, false);
+  }
+}
+
+function loadMoreFriendsMembers() {
+  const lvl = friendsDashboardState.activeLevel || 1;
+  const bucket = friendsDashboardState.membersByLevel[lvl];
+  if (!bucket || !bucket.hasMore || friendsDashboardState.loadingMembers) return;
+  fetchFriendsMembersPage(lvl, (bucket.page || 1) + 1, true);
+}
+
+async function loadMoreCommissionHistory() {
+  const userId = getActiveTelegramUserId();
+  if (!userId || userId === "anonymous" || !friendsDashboardState.historyHasMore || friendsDashboardState.loadingHistory) return;
+
+  friendsDashboardState.loadingHistory = true;
+  renderFriendsCommissionHistory();
+
+  try {
+    const nextPage = (friendsDashboardState.historyPage || 1) + 1;
+    const url = `${API_BASE}/api/referrals/dashboard?userId=${encodeURIComponent(userId)}&historyPage=${encodeURIComponent(nextPage)}&historyLimit=10`;
+    const res = await fetch(url, {
+      cache: "no-store",
+      headers: buildReferralRequestHeaders()
+    });
+    const data = await res.json().catch(() => null);
+    if (res.ok && data && data.ok && data.commissionHistory) {
+      friendsDashboardState.historyPage = data.commissionHistory.page || nextPage;
+      friendsDashboardState.historyHasMore = Boolean(data.commissionHistory.hasMore);
+      friendsDashboardState.historyItems = [
+        ...friendsDashboardState.historyItems,
+        ...(data.commissionHistory.items || [])
+      ];
+    }
+  } catch (e) {
+  } finally {
+    friendsDashboardState.loadingHistory = false;
+    renderFriendsCommissionHistory();
+  }
+}
+
+async function loadFriendsDashboard(forceRefreshMembers = true) {
+  const userId = getActiveTelegramUserId();
+  if (!userId || userId === "anonymous") return;
+
+  const refEl = document.getElementById("refLink");
+  if (refEl) refEl.textContent = "https://t.me/ZenivoraBot?start=" + userId;
+
+  const headers = buildReferralRequestHeaders();
+  const dashUrl = `${API_BASE}/api/referrals/dashboard?userId=${encodeURIComponent(userId)}&historyPage=1&historyLimit=10`;
+  const lbUrl = `${API_BASE}/api/referrals/leaderboard?userId=${encodeURIComponent(userId)}`;
+
+  try {
+    const [dashRes, lbRes] = await Promise.all([
+      fetch(dashUrl, { cache: "no-store", headers }),
+      fetch(lbUrl, { cache: "no-store", headers })
+    ]);
+
+    const dashData = await dashRes.json().catch(() => null);
+    if (dashRes.ok && dashData && dashData.ok) {
+      friendsDashboardState.dashboard = dashData;
+      friendsDashboardState.historyItems = dashData.commissionHistory?.items || [];
+      friendsDashboardState.historyPage = dashData.commissionHistory?.page || 1;
+      friendsDashboardState.historyHasMore = Boolean(dashData.commissionHistory?.hasMore);
+      renderFriendsSummaryAndChart(dashData);
+      renderFriendsCommissionHistory();
+    } else if (dashRes.status === 401) {
+      const cfgRates = (typeof publicAppConfig !== "undefined" && publicAppConfig.referralRates)
+        ? publicAppConfig.referralRates
+        : { level1: 10, level2: 3, level3: 2, level4: 1, level5: 1 };
+      const previewLevels = [1, 2, 3, 4, 5].map(lvl => ({
+        level: lvl,
+        name: `Level ${lvl}`,
+        rate: Number(cfgRates[`level${lvl}`] ?? 0),
+        totalMembers: 0,
+        verifiedMembers: 0,
+        totalCommission: 0
+      }));
+      renderFriendsSummaryAndChart({
+        ok: true,
+        referralLink: "https://t.me/ZenivoraBot?start=" + userId,
+        referralRates: cfgRates,
+        summary: { totalReferrals: 0, totalVerifiedReferrals: 0, verifiedDirectReferrals: 0, totalCommissionEarned: 0 },
+        levels: previewLevels
+      });
+      const histEl = document.getElementById("friendsCommissionHistoryList");
+      if (histEl) histEl.innerHTML = `<div class="friends-empty-box">Open Zenivora inside Telegram to view your live referral commission history.</div>`;
+    } else {
+      const msg = escapeHtml(dashData?.message || "Unable to load referral dashboard.");
+      const chartGrid = document.getElementById("friendsCommissionChartGrid");
+      const breakdownEl = document.getElementById("friendsCommissionBreakdown");
+      if (chartGrid) chartGrid.innerHTML = `<div class="friends-empty-box" style="grid-column: 1 / -1;">${msg}</div>`;
+      if (breakdownEl) breakdownEl.innerHTML = `<div class="friends-empty-box">${msg}</div>`;
+    }
+
+    const lbData = await lbRes.json().catch(() => null);
+    if (lbRes.ok && lbData && lbData.ok) {
+      friendsDashboardState.leaderboard = lbData;
+      renderFriendsLeaderboard(lbData);
+    } else {
+      const lbMsg = lbRes.status === 401
+        ? "Open Zenivora inside Telegram to view the Top 20 leaderboard and your rank."
+        : (lbData?.message || "Unable to load leaderboard.");
+      const lbListEl = document.getElementById("friendsLeaderboardList");
+      if (lbListEl) lbListEl.innerHTML = `<div class="friends-empty-box">${escapeHtml(lbMsg)}</div>`;
+      const rankSubEl = document.getElementById("friendsYourRankSub");
+      if (rankSubEl && lbRes.status === 401) rankSubEl.textContent = "Telegram session required";
+    }
+  } catch (e) {
+    const chartGrid = document.getElementById("friendsCommissionChartGrid");
+    const lbListEl = document.getElementById("friendsLeaderboardList");
+    const breakdownEl = document.getElementById("friendsCommissionBreakdown");
+    if (chartGrid) chartGrid.innerHTML = `<div class="friends-empty-box" style="grid-column: 1 / -1;">Network error loading commission chart.</div>`;
+    if (lbListEl) lbListEl.innerHTML = `<div class="friends-empty-box">Network error loading leaderboard.</div>`;
+    if (breakdownEl) breakdownEl.innerHTML = `<div class="friends-empty-box">Network error loading commission details.</div>`;
+  }
+
+  if (forceRefreshMembers || !friendsDashboardState.membersByLevel[friendsDashboardState.activeLevel]) {
+    fetchFriendsMembersPage(friendsDashboardState.activeLevel || 1, 1, false);
+  } else {
+    renderFriendsMembersList(friendsDashboardState.activeLevel || 1);
+  }
+}
 </script>
   <script>
 document.addEventListener("DOMContentLoaded", function () {
     applyZenivoraTheme(getZenivoraTheme(), false);
     const savedLanguage = localStorage.getItem("zenivoraLanguage") || "en";
     selectLanguage(savedLanguage);
+    if (typeof currentNavTab !== "undefined" && currentNavTab === "friends") {
+      loadFriendsDashboard(true);
+    }
 });
   </script>
 </body>

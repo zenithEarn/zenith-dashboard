@@ -461,6 +461,13 @@ function verifyAndCreditReferral(referrerState, referredState, options = {}) {
     return { ok: false, credited: false, error: 'CIRCULAR_REFERRAL', message: 'Circular referrals are not allowed.' };
   }
 
+  const lookupFn = typeof options.lookupUser === 'function'
+    ? options.lookupUser
+    : (options.usersMap instanceof Map ? (id) => options.usersMap.get(cleanGiftUserId(id)) : null);
+  if (lookupFn && hasCircularReferralAncestor(referrerId, referredId, lookupFn)) {
+    return { ok: false, credited: false, error: 'CIRCULAR_REFERRAL', message: 'Circular referral chains are not allowed.' };
+  }
+
   const hasPriorActivity =
     (Array.isArray(referredState.deposits) && referredState.deposits.length > 0) ||
     (Array.isArray(referredState.withdrawals) && referredState.withdrawals.length > 0) ||
@@ -3531,9 +3538,566 @@ async function syncUserProfileFromRequest(request, state, env, bodyInitData) {
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, X-Admin-Secret, X-Telegram-Init-Data',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, X-Admin-Secret, X-Telegram-Init-Data, X-Zenivora-User-Id',
   'Content-Type': 'application/json'
 };
+
+// =====================================================
+// 5-LEVEL REFERRAL TREE, LEADERBOARD & PRIVACY HELPERS
+// =====================================================
+const MAX_REFERRAL_LEVELS = 5;
+const LEADERBOARD_LIMIT = 20;
+
+function cleanReferralUserId(userId) {
+  return String(userId || '').trim().replace(/^tg_/, '').replace(/_tg$/, '');
+}
+
+function isValidNumericUserId(userId) {
+  return /^\d+$/.test(cleanReferralUserId(userId));
+}
+
+function normalizeReferralRates(rawRates = {}) {
+  const rates = rawRates && typeof rawRates === 'object' ? rawRates : {};
+  const out = {};
+  for (let lvl = 1; lvl <= MAX_REFERRAL_LEVELS; lvl++) {
+    const key = `level${lvl}`;
+    const num = Number(rates[key]);
+    out[key] = Number.isFinite(num) && num >= 0 && num <= 100
+      ? Math.round(num * 100) / 100
+      : DEFAULT_REFERRAL_RATES[key];
+  }
+  return out;
+}
+
+function sanitizePublicDisplayName(user = {}) {
+  const first = typeof user.firstName === 'string' ? user.firstName.trim() : '';
+  const username = typeof user.username === 'string' ? user.username.trim().replace(/^@/, '') : '';
+  if (first) return first.slice(0, 64);
+  if (username) return username.slice(0, 64);
+  return 'Zenivora User';
+}
+
+function sanitizePublicUsername(user = {}) {
+  const username = typeof user.username === 'string' ? user.username.trim().replace(/^@/, '') : '';
+  if (!username) return null;
+  if (/^\d+$/.test(username)) return null;
+  return username.slice(0, 48);
+}
+
+function hasCircularReferralAncestor(referrerId, referredId, lookupUserFn, maxDepth = 25) {
+  const cleanReferrer = cleanReferralUserId(referrerId);
+  const cleanReferred = cleanReferralUserId(referredId);
+  if (!cleanReferrer || !cleanReferred) return false;
+  if (cleanReferrer === cleanReferred) return true;
+  if (typeof lookupUserFn !== 'function') return false;
+
+  const visited = new Set([cleanReferrer]);
+  let cursor = cleanReferrer;
+  for (let step = 0; step < maxDepth; step++) {
+    const node = lookupUserFn(cursor);
+    const parentId = cleanReferralUserId(node?.referralData?.referredBy);
+    if (!parentId || !isValidNumericUserId(parentId)) break;
+    if (parentId === cleanReferred) return true;
+    if (visited.has(parentId)) break;
+    visited.add(parentId);
+    cursor = parentId;
+  }
+  return false;
+}
+
+async function hasCircularReferralAncestorKV(referrerId, referredId, kv, maxDepth = 25) {
+  const cleanReferrer = cleanReferralUserId(referrerId);
+  const cleanReferred = cleanReferralUserId(referredId);
+  if (!cleanReferrer || !cleanReferred) return false;
+  if (cleanReferrer === cleanReferred) return true;
+  if (!kv) return false;
+
+  const visited = new Set([cleanReferrer]);
+  let cursor = cleanReferrer;
+  for (let step = 0; step < maxDepth; step++) {
+    try {
+      const raw = await kv.get(getCanonicalUserKey(cursor));
+      if (!raw) break;
+      const node = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      const parentId = cleanReferralUserId(node?.referralData?.referredBy);
+      if (!parentId || !isValidNumericUserId(parentId)) break;
+      if (parentId === cleanReferred) return true;
+      if (visited.has(parentId)) break;
+      visited.add(parentId);
+      cursor = parentId;
+    } catch (e) {
+      break;
+    }
+  }
+  return false;
+}
+
+function isReferralVerified(parentId, childUser, entryMeta = null) {
+  const cleanParent = cleanReferralUserId(parentId);
+  const cleanChild = cleanReferralUserId(childUser?.userId || entryMeta?.userId);
+  if (!isValidNumericUserId(cleanParent) || !isValidNumericUserId(cleanChild)) return false;
+  if (cleanParent === cleanChild) return false;
+
+  if (childUser && childUser.status === 'suspended') return false;
+  if (entryMeta && typeof entryMeta === 'object') {
+    if (entryMeta.verified === false || entryMeta.rejected === true || entryMeta.fake === true) {
+      return false;
+    }
+    if (typeof entryMeta.status === 'string' && /^(unverified|rejected|fake|suspended)$/i.test(entryMeta.status.trim())) {
+      return false;
+    }
+  }
+
+  if (childUser) {
+    if (childUser.referralData?.verified === false || childUser.referralData?.fake === true) return false;
+    if (typeof childUser.referralData?.status === 'string' && /^(unverified|rejected|fake|suspended)$/i.test(childUser.referralData.status.trim())) {
+      return false;
+    }
+    const childParent = cleanReferralUserId(childUser.referralData?.referredBy);
+    if (childParent && childParent !== cleanParent) return false;
+    return Boolean(childParent === cleanParent);
+  }
+
+  if (entryMeta && typeof entryMeta === 'object') {
+    return Boolean(
+      Number(entryMeta.verifiedAt) > 0 ||
+      entryMeta.packAwarded === true ||
+      entryMeta.verified === true
+    );
+  }
+
+  return false;
+}
+
+function buildReferralGraph(allUsers = []) {
+  const usersById = new Map();
+  const childrenByParent = new Map();
+  const rawList = Array.isArray(allUsers) ? allUsers : [];
+  for (const user of rawList) {
+    if (!user || typeof user !== 'object') continue;
+    const uid = cleanReferralUserId(user.userId);
+    if (!isValidNumericUserId(uid)) continue;
+    usersById.set(uid, user);
+  }
+
+  const ensureParentBucket = (pid) => {
+    if (!childrenByParent.has(pid)) childrenByParent.set(pid, new Map());
+    return childrenByParent.get(pid);
+  };
+
+  for (const [uid, user] of usersById.entries()) {
+    const parentId = cleanReferralUserId(user?.referralData?.referredBy);
+    if (!isValidNumericUserId(parentId) || parentId === uid) continue;
+    const parentUser = usersById.get(parentId);
+    const parentEntries = Array.isArray(parentUser?.referralData?.referrals) ? parentUser.referralData.referrals : [];
+    const matchingEntry = parentEntries.find((entry) => {
+      const eid = typeof entry === 'string' || typeof entry === 'number'
+        ? cleanReferralUserId(entry)
+        : cleanReferralUserId(entry?.userId);
+      return eid === uid;
+    });
+    const entryObj = matchingEntry && typeof matchingEntry === 'object' ? matchingEntry : null;
+    const joinedAt = Number(entryObj?.verifiedAt) || Number(user?.referralData?.verifiedAt) || Number(user?.createdAt) || 0;
+    const verified = isReferralVerified(parentId, user, entryObj);
+    ensureParentBucket(parentId).set(uid, { childId: uid, childUser: user, entryMeta: entryObj, joinedAt, verified });
+  }
+
+  for (const [parentId, parentUser] of usersById.entries()) {
+    const entries = Array.isArray(parentUser?.referralData?.referrals) ? parentUser.referralData.referrals : [];
+    if (entries.length === 0) continue;
+    const bucket = ensureParentBucket(parentId);
+    for (const rawEntry of entries) {
+      if (!rawEntry) continue;
+      const entryObj = typeof rawEntry === 'object' ? rawEntry : { userId: String(rawEntry) };
+      const childId = cleanReferralUserId(entryObj.userId);
+      if (!isValidNumericUserId(childId) || childId === parentId) continue;
+      if (bucket.has(childId)) continue;
+
+      const childUser = usersById.get(childId) || null;
+      if (childUser) {
+        const canonicalParent = cleanReferralUserId(childUser?.referralData?.referredBy);
+        if (canonicalParent && canonicalParent !== parentId) continue;
+      }
+
+      const joinedAt = Number(entryObj.verifiedAt) || Number(childUser?.referralData?.verifiedAt) || Number(childUser?.createdAt) || 0;
+      const verified = isReferralVerified(parentId, childUser, entryObj);
+      bucket.set(childId, { childId, childUser, entryMeta: entryObj, joinedAt, verified });
+    }
+  }
+
+  return { usersById, childrenByParent };
+}
+
+function buildReferralTreeForUser(currentUserId, graphOrUsers, maxLevels = MAX_REFERRAL_LEVELS) {
+  const cleanRoot = cleanReferralUserId(currentUserId);
+  const graph = graphOrUsers && graphOrUsers.usersById && graphOrUsers.childrenByParent
+    ? graphOrUsers
+    : buildReferralGraph(graphOrUsers);
+
+  const levels = {};
+  for (let lvl = 1; lvl <= maxLevels; lvl++) levels[lvl] = [];
+
+  if (!isValidNumericUserId(cleanRoot)) {
+    return { userId: cleanRoot, levels, totalReferrals: 0, totalVerifiedReferrals: 0, directReferrals: 0, verifiedDirectReferrals: 0 };
+  }
+
+  const visited = new Set([cleanRoot]);
+  let frontier = [cleanRoot];
+
+  for (let lvl = 1; lvl <= maxLevels; lvl++) {
+    const nextFrontier = [];
+    for (const parentId of frontier) {
+      const bucket = graph.childrenByParent.get(parentId);
+      if (!bucket) continue;
+      for (const edge of bucket.values()) {
+        if (visited.has(edge.childId)) continue;
+        visited.add(edge.childId);
+
+        const displayName = sanitizePublicDisplayName({
+          firstName: edge.childUser?.firstName || edge.entryMeta?.firstName,
+          username: edge.childUser?.username || edge.entryMeta?.username
+        });
+        const username = sanitizePublicUsername({
+          username: edge.childUser?.username || edge.entryMeta?.username
+        });
+
+        levels[lvl].push({
+          _internalId: edge.childId,
+          level: lvl,
+          displayName,
+          username,
+          joinedAt: edge.joinedAt || null,
+          verified: Boolean(edge.verified),
+          statusLabel: edge.verified ? 'Verified' : 'Unverified'
+        });
+
+        if (!edge.childUser || edge.childUser.status !== 'suspended') {
+          nextFrontier.push(edge.childId);
+        }
+      }
+    }
+    levels[lvl].sort((a, b) => (b.joinedAt || 0) - (a.joinedAt || 0) || a.displayName.localeCompare(b.displayName));
+    frontier = nextFrontier;
+    if (frontier.length === 0) break;
+  }
+
+  let totalReferrals = 0;
+  let totalVerifiedReferrals = 0;
+  for (let lvl = 1; lvl <= maxLevels; lvl++) {
+    totalReferrals += levels[lvl].length;
+    totalVerifiedReferrals += levels[lvl].filter(m => m.verified).length;
+  }
+
+  return {
+    userId: cleanRoot,
+    levels,
+    totalReferrals,
+    totalVerifiedReferrals,
+    directReferrals: levels[1].length,
+    verifiedDirectReferrals: levels[1].filter(m => m.verified).length
+  };
+}
+
+function sanitizeMemberRecord(member) {
+  return {
+    displayName: member.displayName || 'Zenivora User',
+    username: member.username || null,
+    joinedAt: member.joinedAt || null,
+    verified: Boolean(member.verified),
+    statusLabel: member.verified ? 'Verified' : 'Unverified'
+  };
+}
+
+function extractReferralCommissionLedger(state, config = {}) {
+  const rates = normalizeReferralRates(config?.referralRates);
+  const rawHistory = Array.isArray(state?.rewardHistory) ? state.rewardHistory : [];
+
+  const levelTotals = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+  const seenKeys = new Set();
+  const transactions = [];
+
+  for (let i = 0; i < rawHistory.length; i++) {
+    const item = rawHistory[i];
+    if (!item || typeof item !== 'object') continue;
+    if (item.type !== 'referral_commission' && item.type !== 'referral') continue;
+
+    const amount = roundBalanceUsd(item.amount ?? item.commission ?? 0);
+    if (!(amount > 0)) continue;
+
+    const rawLevel = parseInt(item.level ?? item.referralLevel ?? 1, 10);
+    const level = Number.isInteger(rawLevel) && rawLevel >= 1 && rawLevel <= MAX_REFERRAL_LEVELS ? rawLevel : 1;
+
+    const dedupKey = item.id
+      ? `id:${String(item.id)}`
+      : (item.sourceTxId ? `src:${String(item.sourceTxId)}:L${level}` : `idx:${i}`);
+    if (seenKeys.has(dedupKey)) continue;
+    seenKeys.add(dedupKey);
+
+    const createdAt = Number(item.claimedAt || item.createdAt || item.timestamp) || null;
+    levelTotals[level] = roundBalanceUsd(levelTotals[level] + amount);
+    transactions.push({
+      id: item.id ? String(item.id) : `REF-COM-${i + 1}`,
+      level,
+      rate: Number.isFinite(Number(item.rate)) ? Number(item.rate) : rates[`level${level}`],
+      amount,
+      createdAt,
+      label: `Level ${level} Referral Commission`
+    });
+  }
+
+  transactions.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  const historyTotal = roundBalanceUsd(Object.values(levelTotals).reduce((sum, v) => sum + v, 0));
+  const storedEarnings = roundBalanceUsd(Number(state?.referralEarnings) || 0);
+  const totalCommissionEarned = roundBalanceUsd(Math.max(historyTotal, storedEarnings));
+
+  return { rates, levelTotals, historyTotal, totalCommissionEarned, transactions };
+}
+
+function buildTopReferrersLeaderboard(allUsers, currentUserId, options = {}) {
+  const limit = Math.min(LEADERBOARD_LIMIT, Math.max(1, parseInt(options.limit, 10) || LEADERBOARD_LIMIT));
+  const cleanCallerId = cleanReferralUserId(currentUserId);
+  const graph = options.graph || buildReferralGraph(allUsers);
+
+  const rankedCandidates = [];
+  for (const [uid, user] of graph.usersById.entries()) {
+    if (!user || user.status === 'suspended') continue;
+    const bucket = graph.childrenByParent.get(uid);
+    let verifiedDirectCount = 0;
+    if (bucket) {
+      for (const edge of bucket.values()) {
+        if (edge.childId !== uid && edge.verified) verifiedDirectCount += 1;
+      }
+    }
+    if (verifiedDirectCount <= 0) continue;
+
+    rankedCandidates.push({
+      _userId: uid,
+      displayName: sanitizePublicDisplayName(user),
+      username: sanitizePublicUsername(user),
+      verifiedDirectReferrals: verifiedDirectCount,
+      createdAt: Number(user.createdAt) || 0
+    });
+  }
+
+  rankedCandidates.sort((a, b) => {
+    if (b.verifiedDirectReferrals !== a.verifiedDirectReferrals) {
+      return b.verifiedDirectReferrals - a.verifiedDirectReferrals;
+    }
+    if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
+    return a._userId.localeCompare(b._userId);
+  });
+
+  const totalRankedUsers = rankedCandidates.length;
+  const leaderboard = rankedCandidates.slice(0, limit).map((entry, index) => ({
+    rank: index + 1,
+    displayName: entry.displayName,
+    username: entry.username,
+    verifiedDirectReferrals: entry.verifiedDirectReferrals,
+    isCurrentUser: Boolean(cleanCallerId && entry._userId === cleanCallerId)
+  }));
+
+  const callerIndex = cleanCallerId ? rankedCandidates.findIndex(entry => entry._userId === cleanCallerId) : -1;
+  const callerUser = cleanCallerId ? graph.usersById.get(cleanCallerId) : null;
+
+  const yourRank = callerIndex >= 0
+    ? {
+        rank: callerIndex + 1,
+        totalRankedUsers,
+        verifiedDirectReferrals: rankedCandidates[callerIndex].verifiedDirectReferrals,
+        inTop20: callerIndex < limit,
+        unranked: false,
+        displayName: sanitizePublicDisplayName(callerUser || {}),
+        username: sanitizePublicUsername(callerUser || {})
+      }
+    : {
+        rank: null,
+        totalRankedUsers,
+        verifiedDirectReferrals: 0,
+        inTop20: false,
+        unranked: true,
+        displayName: sanitizePublicDisplayName(callerUser || {}),
+        username: sanitizePublicUsername(callerUser || {})
+      };
+
+  return { leaderboard, yourRank, totalRankedUsers };
+}
+
+function buildReferralDashboardPayload(state, allUsers, config = {}, options = {}) {
+  const now = Number.isFinite(Number(options.now)) ? Number(options.now) : Date.now();
+  const cleanUid = cleanReferralUserId(state?.userId);
+  const graph = options.graph || buildReferralGraph(allUsers);
+  const tree = buildReferralTreeForUser(cleanUid, graph, MAX_REFERRAL_LEVELS);
+  const ledger = extractReferralCommissionLedger(state, config);
+  const balances = calculateUserBalances(state);
+
+  const levels = [];
+  for (let lvl = 1; lvl <= MAX_REFERRAL_LEVELS; lvl++) {
+    const members = tree.levels[lvl] || [];
+    levels.push({
+      level: lvl,
+      name: `Level ${lvl}`,
+      rate: ledger.rates[`level${lvl}`],
+      totalMembers: members.length,
+      verifiedMembers: members.filter(m => m.verified).length,
+      totalCommission: ledger.levelTotals[lvl] || 0
+    });
+  }
+
+  const historyPage = Math.max(1, parseInt(options.historyPage, 10) || 1);
+  const historyLimit = Math.min(50, Math.max(1, parseInt(options.historyLimit, 10) || 10));
+  const totalTx = ledger.transactions.length;
+  const totalHistoryPages = Math.max(1, Math.ceil(totalTx / historyLimit));
+  const safePage = Math.min(historyPage, totalHistoryPages);
+
+  return {
+    ok: true,
+    success: true,
+    referralCode: cleanUid,
+    referralLink: `https://t.me/ZenivoraBot?start=${cleanUid}`,
+    referralRates: ledger.rates,
+    summary: {
+      totalReferrals: tree.totalReferrals,
+      totalVerifiedReferrals: tree.totalVerifiedReferrals,
+      directReferrals: tree.directReferrals,
+      verifiedDirectReferrals: tree.verifiedDirectReferrals,
+      totalCommissionEarned: ledger.totalCommissionEarned,
+      availableReferralCommissionSupported: false,
+      availableReferralCommission: null,
+      withdrawableBalance: balances.withdrawableBalance
+    },
+    levels,
+    commissionHistory: {
+      items: ledger.transactions.slice((safePage - 1) * historyLimit, safePage * historyLimit),
+      page: safePage,
+      limit: historyLimit,
+      total: totalTx,
+      totalPages: totalHistoryPages,
+      hasMore: safePage < totalHistoryPages
+    },
+    serverTime: now
+  };
+}
+
+function buildReferralMembersPagePayload(currentUserId, allUsers, options = {}) {
+  const cleanUid = cleanReferralUserId(currentUserId);
+  const levelNum = parseInt(options.level, 10);
+  if (!Number.isInteger(levelNum) || levelNum < 1 || levelNum > MAX_REFERRAL_LEVELS) {
+    return {
+      ok: false,
+      statusCode: 400,
+      error: 'INVALID_REFERRAL_LEVEL',
+      message: 'Level must be an integer between 1 and 5.'
+    };
+  }
+
+  const page = Math.max(1, parseInt(options.page, 10) || 1);
+  const limit = Math.min(50, Math.max(1, parseInt(options.limit, 10) || 10));
+  const graph = options.graph || buildReferralGraph(allUsers);
+  const tree = buildReferralTreeForUser(cleanUid, graph, MAX_REFERRAL_LEVELS);
+  const rates = normalizeReferralRates(options.config?.referralRates);
+
+  const levelMembers = tree.levels[levelNum] || [];
+  const total = levelMembers.length;
+  const verifiedMembers = levelMembers.filter(m => m.verified).length;
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const safePage = Math.min(page, totalPages);
+
+  return {
+    ok: true,
+    success: true,
+    level: levelNum,
+    name: `Level ${levelNum}`,
+    rate: rates[`level${levelNum}`],
+    totalMembers: total,
+    verifiedMembers,
+    page: safePage,
+    limit,
+    total,
+    totalPages,
+    hasMore: safePage < totalPages,
+    members: levelMembers.slice((safePage - 1) * limit, safePage * limit).map(sanitizeMemberRecord)
+  };
+}
+
+function parseInitDataUserIdUnsafe(initDataRaw) {
+  const raw = String(initDataRaw || '').trim();
+  if (!raw) return null;
+  try {
+    const params = new URLSearchParams(raw);
+    const userRaw = params.get('user');
+    if (!userRaw) return null;
+    const parsed = JSON.parse(userRaw);
+    const uid = cleanReferralUserId(parsed?.id);
+    return isValidNumericUserId(uid) ? uid : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function authorizeReferralCaller({
+  queryUserId = null,
+  targetUserId = null,
+  headerUserId = null,
+  initDataRaw = '',
+  tgCheck = null,
+  botConfigured = false
+} = {}) {
+  const cleanQuery = cleanReferralUserId(queryUserId);
+  const cleanTarget = cleanReferralUserId(targetUserId);
+  const cleanHeader = cleanReferralUserId(headerUserId);
+
+  if (botConfigured) {
+    if (!tgCheck || !tgCheck.ok || !isValidNumericUserId(tgCheck.userId)) {
+      return { ok: false, statusCode: 401, error: 'TELEGRAM_VERIFICATION_REQUIRED', message: 'Valid Telegram session verification is required.' };
+    }
+    const authUid = cleanReferralUserId(tgCheck.userId);
+    if ((cleanTarget && cleanTarget !== authUid) || (cleanQuery && cleanQuery !== authUid) || (cleanHeader && cleanHeader !== authUid)) {
+      return { ok: false, statusCode: 403, error: 'FORBIDDEN_CROSS_USER_ACCESS', message: 'You can only access your own referral network.' };
+    }
+    return { ok: true, userId: authUid, verifiedTelegram: true };
+  }
+
+  const initUser = parseInitDataUserIdUnsafe(initDataRaw);
+  if (initUser && cleanHeader && initUser !== cleanHeader) {
+    return { ok: false, statusCode: 403, error: 'FORBIDDEN_CROSS_USER_ACCESS', message: 'You can only access your own referral network.' };
+  }
+
+  const callerIdentity = initUser || (isValidNumericUserId(cleanHeader) ? cleanHeader : null);
+  const requestedId = cleanQuery || callerIdentity || '';
+
+  if (callerIdentity && cleanQuery && callerIdentity !== cleanQuery) {
+    return { ok: false, statusCode: 403, error: 'FORBIDDEN_CROSS_USER_ACCESS', message: 'You can only access your own referral network.' };
+  }
+
+  const effectiveOwner = callerIdentity || requestedId;
+  if (cleanTarget && effectiveOwner && cleanTarget !== effectiveOwner) {
+    return { ok: false, statusCode: 403, error: 'FORBIDDEN_CROSS_USER_ACCESS', message: 'You can only access your own referral network.' };
+  }
+
+  if (!isValidNumericUserId(requestedId)) {
+    return { ok: false, statusCode: 400, error: 'INVALID_USER_ID', message: 'Valid Telegram user ID is required.' };
+  }
+
+  return { ok: true, userId: requestedId, verifiedTelegram: false };
+}
+
+async function authenticateReferralRequest(request, env, url) {
+  const botToken = String(env?.TELEGRAM_BOT_TOKEN || env?.BOT_TOKEN || '').trim();
+  const initDataHeader =
+    request.headers.get('X-Telegram-Init-Data') ||
+    request.headers.get('x-telegram-init-data') ||
+    url.searchParams.get('initData') ||
+    '';
+  const tgCheck = botToken ? await verifyTelegramInitData(initDataHeader, botToken) : null;
+  return authorizeReferralCaller({
+    queryUserId: url.searchParams.get('userId'),
+    targetUserId: url.searchParams.get('targetUserId') || url.searchParams.get('target') || url.searchParams.get('memberUserId'),
+    headerUserId: request.headers.get('X-Zenivora-User-Id') || request.headers.get('x-zenivora-user-id'),
+    initDataRaw: initDataHeader,
+    tgCheck,
+    botConfigured: Boolean(botToken)
+  });
+}
 
 function jsonResponse(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -4442,6 +5006,16 @@ export default {
           if (tgUser?.username && !referredState.username) referredState.username = tgUser.username;
           if (tgUser?.firstName && !referredState.firstName) referredState.firstName = tgUser.firstName;
 
+          if (await hasCircularReferralAncestorKV(cleanReferrerId, cleanReferredId, kv)) {
+            return jsonResponse({
+              ok: false,
+              success: false,
+              credited: false,
+              error: 'CIRCULAR_REFERRAL',
+              message: 'Circular referral chains are not allowed.'
+            }, 400);
+          }
+
           const result = verifyAndCreditReferral(referrerState, referredState, { now: Date.now() });
           if (!result.ok) {
             const status = result.error === 'DUPLICATE_REFERRAL' || result.error === 'ALREADY_REFERRED' ? 409 : 400;
@@ -4471,6 +5045,93 @@ export default {
         } finally {
           referralRegisterLocks.delete(cleanReferredId);
         }
+      }
+
+      // 2c-5b. GET /api/referrals/dashboard
+      if (pathname === '/api/referrals/dashboard' && request.method === 'GET') {
+        const auth = await authenticateReferralRequest(request, env, url);
+        if (!auth.ok) {
+          return jsonResponse({
+            ok: false,
+            success: false,
+            error: auth.error,
+            message: auth.message
+          }, auth.statusCode || 401);
+        }
+
+        const [state, cfg, allUsers] = await Promise.all([
+          getUserState(auth.userId, env, true),
+          getAppConfig(env),
+          listAllUsersFromKV(env)
+        ]);
+        await syncUserProfileFromRequest(request, state, env);
+        const graph = buildReferralGraph(allUsers);
+        const payload = buildReferralDashboardPayload(state, allUsers, cfg, {
+          now: Date.now(),
+          graph,
+          historyPage: url.searchParams.get('historyPage'),
+          historyLimit: url.searchParams.get('historyLimit')
+        });
+        return jsonResponse(payload, 200);
+      }
+
+      // 2c-5c. GET /api/referrals/members
+      if (pathname === '/api/referrals/members' && request.method === 'GET') {
+        const auth = await authenticateReferralRequest(request, env, url);
+        if (!auth.ok) {
+          return jsonResponse({
+            ok: false,
+            success: false,
+            error: auth.error,
+            message: auth.message
+          }, auth.statusCode || 401);
+        }
+
+        const [, cfg, allUsers] = await Promise.all([
+          getUserState(auth.userId, env, true),
+          getAppConfig(env),
+          listAllUsersFromKV(env)
+        ]);
+        const graph = buildReferralGraph(allUsers);
+        const payload = buildReferralMembersPagePayload(auth.userId, allUsers, {
+          level: url.searchParams.get('level') ?? 1,
+          page: url.searchParams.get('page') ?? 1,
+          limit: url.searchParams.get('limit') ?? 10,
+          graph,
+          config: cfg
+        });
+        if (!payload.ok) {
+          return jsonResponse({ ...payload, success: false }, payload.statusCode || 400);
+        }
+        return jsonResponse(payload, 200);
+      }
+
+      // 2c-5d. GET /api/referrals/leaderboard
+      if (pathname === '/api/referrals/leaderboard' && request.method === 'GET') {
+        const auth = await authenticateReferralRequest(request, env, url);
+        if (!auth.ok) {
+          return jsonResponse({
+            ok: false,
+            success: false,
+            error: auth.error,
+            message: auth.message
+          }, auth.statusCode || 401);
+        }
+
+        const [, allUsers] = await Promise.all([
+          getUserState(auth.userId, env, true),
+          listAllUsersFromKV(env)
+        ]);
+        const graph = buildReferralGraph(allUsers);
+        const result = buildTopReferrersLeaderboard(allUsers, auth.userId, { graph });
+        return jsonResponse({
+          ok: true,
+          success: true,
+          leaderboard: result.leaderboard,
+          yourRank: result.yourRank,
+          totalRankedUsers: result.totalRankedUsers,
+          serverTime: Date.now()
+        }, 200);
       }
 
       // 2c-6. POST /api/telegram/webhook & /webhook (bot /start <referrerId> attribution)
@@ -4514,15 +5175,19 @@ export default {
                 const kv = getKV(env);
                 const refRaw = kv ? await kv.get(getCanonicalUserKey(referrerId)) : null;
                 if (refRaw) {
-                  const referrerState = await getUserState(referrerId, env, false);
-                  const res = verifyAndCreditReferral(referrerState, referredState, { now: Date.now() });
-                  if (res.ok) {
-                    await Promise.all([
-                      saveUserState(referrerId, referrerState, env),
-                      saveUserState(referredId, referredState, env)
-                    ]);
+                  if (await hasCircularReferralAncestorKV(referrerId, referredId, kv)) {
+                    referralResult = { ok: false, credited: false, error: 'CIRCULAR_REFERRAL', message: 'Circular referral chains are not allowed.' };
+                  } else {
+                    const referrerState = await getUserState(referrerId, env, false);
+                    const res = verifyAndCreditReferral(referrerState, referredState, { now: Date.now() });
+                    if (res.ok) {
+                      await Promise.all([
+                        saveUserState(referrerId, referrerState, env),
+                        saveUserState(referredId, referredState, env)
+                      ]);
+                    }
+                    referralResult = res;
                   }
-                  referralResult = res;
                 } else {
                   referralResult = { ok: false, credited: false, error: 'REFERRER_NOT_FOUND' };
                 }
