@@ -3543,10 +3543,9 @@ const corsHeaders = {
 };
 
 // =====================================================
-// 5-LEVEL REFERRAL TREE, LEADERBOARD & PRIVACY HELPERS
+// 5-LEVEL REFERRAL TREE & PRIVACY HELPERS
 // =====================================================
 const MAX_REFERRAL_LEVELS = 5;
-const LEADERBOARD_LIMIT = 20;
 
 function cleanReferralUserId(userId) {
   return String(userId || '').trim().replace(/^tg_/, '').replace(/_tg$/, '');
@@ -3851,75 +3850,6 @@ function extractReferralCommissionLedger(state, config = {}) {
   const totalCommissionEarned = roundBalanceUsd(Math.max(historyTotal, storedEarnings));
 
   return { rates, levelTotals, historyTotal, totalCommissionEarned, transactions };
-}
-
-function buildTopReferrersLeaderboard(allUsers, currentUserId, options = {}) {
-  const limit = Math.min(LEADERBOARD_LIMIT, Math.max(1, parseInt(options.limit, 10) || LEADERBOARD_LIMIT));
-  const cleanCallerId = cleanReferralUserId(currentUserId);
-  const graph = options.graph || buildReferralGraph(allUsers);
-
-  const rankedCandidates = [];
-  for (const [uid, user] of graph.usersById.entries()) {
-    if (!user || user.status === 'suspended') continue;
-    const bucket = graph.childrenByParent.get(uid);
-    let verifiedDirectCount = 0;
-    if (bucket) {
-      for (const edge of bucket.values()) {
-        if (edge.childId !== uid && edge.verified) verifiedDirectCount += 1;
-      }
-    }
-    if (verifiedDirectCount <= 0) continue;
-
-    rankedCandidates.push({
-      _userId: uid,
-      displayName: sanitizePublicDisplayName(user),
-      username: sanitizePublicUsername(user),
-      verifiedDirectReferrals: verifiedDirectCount,
-      createdAt: Number(user.createdAt) || 0
-    });
-  }
-
-  rankedCandidates.sort((a, b) => {
-    if (b.verifiedDirectReferrals !== a.verifiedDirectReferrals) {
-      return b.verifiedDirectReferrals - a.verifiedDirectReferrals;
-    }
-    if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
-    return a._userId.localeCompare(b._userId);
-  });
-
-  const totalRankedUsers = rankedCandidates.length;
-  const leaderboard = rankedCandidates.slice(0, limit).map((entry, index) => ({
-    rank: index + 1,
-    displayName: entry.displayName,
-    username: entry.username,
-    verifiedDirectReferrals: entry.verifiedDirectReferrals,
-    isCurrentUser: Boolean(cleanCallerId && entry._userId === cleanCallerId)
-  }));
-
-  const callerIndex = cleanCallerId ? rankedCandidates.findIndex(entry => entry._userId === cleanCallerId) : -1;
-  const callerUser = cleanCallerId ? graph.usersById.get(cleanCallerId) : null;
-
-  const yourRank = callerIndex >= 0
-    ? {
-        rank: callerIndex + 1,
-        totalRankedUsers,
-        verifiedDirectReferrals: rankedCandidates[callerIndex].verifiedDirectReferrals,
-        inTop20: callerIndex < limit,
-        unranked: false,
-        displayName: sanitizePublicDisplayName(callerUser || {}),
-        username: sanitizePublicUsername(callerUser || {})
-      }
-    : {
-        rank: null,
-        totalRankedUsers,
-        verifiedDirectReferrals: 0,
-        inTop20: false,
-        unranked: true,
-        displayName: sanitizePublicDisplayName(callerUser || {}),
-        username: sanitizePublicUsername(callerUser || {})
-      };
-
-  return { leaderboard, yourRank, totalRankedUsers };
 }
 
 function buildReferralDashboardPayload(state, allUsers, config = {}, options = {}) {
@@ -5104,34 +5034,6 @@ export default {
           return jsonResponse({ ...payload, success: false }, payload.statusCode || 400);
         }
         return jsonResponse(payload, 200);
-      }
-
-      // 2c-5d. GET /api/referrals/leaderboard
-      if (pathname === '/api/referrals/leaderboard' && request.method === 'GET') {
-        const auth = await authenticateReferralRequest(request, env, url);
-        if (!auth.ok) {
-          return jsonResponse({
-            ok: false,
-            success: false,
-            error: auth.error,
-            message: auth.message
-          }, auth.statusCode || 401);
-        }
-
-        const [, allUsers] = await Promise.all([
-          getUserState(auth.userId, env, true),
-          listAllUsersFromKV(env)
-        ]);
-        const graph = buildReferralGraph(allUsers);
-        const result = buildTopReferrersLeaderboard(allUsers, auth.userId, { graph });
-        return jsonResponse({
-          ok: true,
-          success: true,
-          leaderboard: result.leaderboard,
-          yourRank: result.yourRank,
-          totalRankedUsers: result.totalRankedUsers,
-          serverTime: Date.now()
-        }, 200);
       }
 
       // 2c-6. POST /api/telegram/webhook & /webhook (bot /start <referrerId> attribution)

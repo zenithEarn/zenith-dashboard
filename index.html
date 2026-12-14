@@ -5784,120 +5784,6 @@ html[data-theme="day"] .profile-theme-toggle-btn .theme-icon-moon {
   border-radius: 12px;
 }
 
-/* Top 20 Referrers Leaderboard */
-.friends-your-rank-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 12px 13px;
-  border-radius: 14px;
-  background: linear-gradient(135deg, rgba(14, 48, 104, 0.88), rgba(8, 28, 68, 0.92));
-  border: 1px solid rgba(34, 211, 238, 0.44);
-  margin-bottom: 12px;
-}
-
-.friends-your-rank-badge {
-  font-size: 18px;
-  font-weight: 900;
-  color: #22d3ee;
-  font-variant-numeric: tabular-nums;
-}
-
-.friends-your-rank-info {
-  min-width: 0;
-  flex: 1;
-}
-
-.friends-your-rank-title {
-  font-size: 12px;
-  font-weight: 800;
-  color: var(--text-primary);
-}
-
-.friends-your-rank-sub {
-  font-size: 11px;
-  color: var(--text-secondary);
-  margin-top: 2px;
-}
-
-.friends-your-rank-count {
-  text-align: right;
-  font-size: 13px;
-  font-weight: 800;
-  color: #e0f2fe;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.friends-lb-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: 13px;
-  background: rgba(8, 22, 56, 0.6);
-  border: 1px solid rgba(56, 189, 248, 0.14);
-}
-
-.friends-lb-row.is-rank-1 {
-  background: linear-gradient(135deg, rgba(245, 158, 11, 0.18), rgba(14, 34, 78, 0.88));
-  border-color: rgba(251, 191, 36, 0.52);
-}
-
-.friends-lb-row.is-rank-2 {
-  background: linear-gradient(135deg, rgba(148, 163, 184, 0.16), rgba(14, 34, 78, 0.86));
-  border-color: rgba(203, 213, 225, 0.46);
-}
-
-.friends-lb-row.is-rank-3 {
-  background: linear-gradient(135deg, rgba(217, 119, 6, 0.17), rgba(14, 34, 78, 0.86));
-  border-color: rgba(251, 146, 60, 0.46);
-}
-
-.friends-lb-row.is-self {
-  box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.65);
-}
-
-.friends-lb-rank {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 12px;
-  font-weight: 900;
-  color: var(--text-secondary);
-  background: rgba(56, 189, 248, 0.1);
-  flex-shrink: 0;
-  font-variant-numeric: tabular-nums;
-}
-
-.friends-lb-row.is-rank-1 .friends-lb-rank {
-  background: linear-gradient(135deg, #fde047, #f59e0b);
-  color: #422006;
-}
-
-.friends-lb-row.is-rank-2 .friends-lb-rank {
-  background: linear-gradient(135deg, #f1f5f9, #94a3b8);
-  color: #0f172a;
-}
-
-.friends-lb-row.is-rank-3 .friends-lb-rank {
-  background: linear-gradient(135deg, #fdba74, #d97706);
-  color: #431407;
-}
-
-.friends-lb-score {
-  font-size: 13px;
-  font-weight: 800;
-  color: #38bdf8;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
 /* Commission Breakdown & History */
 .friends-breakdown-list {
   display: flex;
@@ -6650,7 +6536,6 @@ html[data-theme="day"] .friends-level-tab.is-active {
 
 html[data-theme="day"] .friends-members-meta-bar,
 html[data-theme="day"] .friends-member-row,
-html[data-theme="day"] .friends-lb-row,
 html[data-theme="day"] .friends-breakdown-row,
 html[data-theme="day"] .friends-tx-row,
 html[data-theme="day"] .friends-empty-box {
@@ -6673,35 +6558,6 @@ html[data-theme="day"] .friends-tx-amount {
 
 html[data-theme="day"] .friends-member-status.is-unverified {
   color: #b45309;
-}
-
-html[data-theme="day"] .friends-your-rank-card {
-  background: linear-gradient(135deg, #dbeafe 0%, #eff8ff 100%);
-  border-color: rgba(37, 138, 255, 0.55);
-}
-
-html[data-theme="day"] .friends-your-rank-badge,
-html[data-theme="day"] .friends-lb-score {
-  color: #0062e6;
-}
-
-html[data-theme="day"] .friends-your-rank-count {
-  color: #0c1e3e;
-}
-
-html[data-theme="day"] .friends-lb-row.is-rank-1 {
-  background: linear-gradient(135deg, #fef9c3 0%, #fffbeb 100%);
-  border-color: rgba(245, 158, 11, 0.55);
-}
-
-html[data-theme="day"] .friends-lb-row.is-rank-2 {
-  background: linear-gradient(135deg, #f1f5f9 0%, #f8fafc 100%);
-  border-color: rgba(148, 163, 184, 0.55);
-}
-
-html[data-theme="day"] .friends-lb-row.is-rank-3 {
-  background: linear-gradient(135deg, #ffedd5 0%, #fff7ed 100%);
-  border-color: rgba(234, 88, 12, 0.45);
 }
 
 html[data-theme="day"] .friends-load-more-btn {
@@ -8893,28 +8749,7 @@ html[data-theme="day"] .gift-recent-outcome.is-win {
     </button>
   </div>
 
-  <!-- 5. TOP 20 REFERRERS LEADERBOARD -->
-  <div class="friends-section-card">
-    <div class="friends-section-head">
-      <h2 class="friends-section-title">Top 20 Referrers</h2>
-      <span class="friends-section-sub">Verified Direct Invites</span>
-    </div>
-
-    <div class="friends-your-rank-card" id="friendsYourRankCard">
-      <div class="friends-your-rank-badge" id="friendsYourRankBadge">--</div>
-      <div class="friends-your-rank-info">
-        <div class="friends-your-rank-title">Your Rank</div>
-        <div class="friends-your-rank-sub" id="friendsYourRankSub">Loading rank...</div>
-      </div>
-      <div class="friends-your-rank-count" id="friendsYourRankCount">0 verified</div>
-    </div>
-
-    <div class="friends-list-stack" id="friendsLeaderboardList">
-      <div class="friends-empty-box">Loading leaderboard...</div>
-    </div>
-  </div>
-
-  <!-- 6. LEVEL-WISE COMMISSION DETAILS & HISTORY -->
+  <!-- 5. LEVEL-WISE COMMISSION DETAILS & HISTORY -->
   <div class="friends-section-card">
     <div class="friends-section-head">
       <h2 class="friends-section-title">Commission Details &amp; History</h2>
@@ -17069,7 +16904,6 @@ const friendsDashboardState = {
   dashboard: null,
   activeLevel: 1,
   membersByLevel: {},
-  leaderboard: null,
   historyItems: [],
   historyPage: 1,
   historyHasMore: false,
@@ -17299,57 +17133,6 @@ function renderFriendsMembersList(levelNum) {
   }
 }
 
-function renderFriendsLeaderboard(data) {
-  const rankBadgeEl = document.getElementById("friendsYourRankBadge");
-  const rankSubEl = document.getElementById("friendsYourRankSub");
-  const rankCountEl = document.getElementById("friendsYourRankCount");
-  const listEl = document.getElementById("friendsLeaderboardList");
-
-  const yr = data?.yourRank || { unranked: true, verifiedDirectReferrals: 0, totalRankedUsers: 0 };
-  if (rankBadgeEl) {
-    rankBadgeEl.textContent = yr.unranked || !yr.rank ? "—" : `#${yr.rank}`;
-  }
-  if (rankSubEl) {
-    if (yr.unranked || !yr.rank) {
-      rankSubEl.textContent = "Invite 1 verified friend to enter the rankings";
-    } else if (yr.inTop20) {
-      rankSubEl.textContent = `Top 20 Leaderboard · Out of ${yr.totalRankedUsers} referrers`;
-    } else {
-      rankSubEl.textContent = `Outside Top 20 · Rank #${yr.rank} of ${yr.totalRankedUsers}`;
-    }
-  }
-  if (rankCountEl) {
-    const c = Number(yr.verifiedDirectReferrals || 0);
-    rankCountEl.textContent = `${c} verified`;
-  }
-
-  if (!listEl) return;
-  const rows = Array.isArray(data?.leaderboard) ? data.leaderboard : [];
-  if (rows.length === 0) {
-    listEl.innerHTML = `<div class="friends-empty-box">No verified referrers on the leaderboard yet.</div>`;
-    return;
-  }
-
-  listEl.innerHTML = rows.map((entry) => {
-    const rankNum = Number(entry.rank) || 0;
-    const rankClass = rankNum >= 1 && rankNum <= 3 ? `is-rank-${rankNum}` : "";
-    const selfClass = entry.isCurrentUser ? "is-self" : "";
-    const subUsername = entry.username ? `@${escapeHtml(entry.username)}` : "Verified Referrer";
-    return `
-      <div class="friends-lb-row ${rankClass} ${selfClass}">
-        <div class="friends-member-left">
-          <div class="friends-lb-rank">${rankNum}</div>
-          <div class="friends-member-info">
-            <div class="friends-member-name">${escapeHtml(entry.displayName || "Zenivora User")}${entry.isCurrentUser ? " (You)" : ""}</div>
-            <div class="friends-member-sub">${subUsername}</div>
-          </div>
-        </div>
-        <div class="friends-lb-score">${Number(entry.verifiedDirectReferrals || 0)} Verified</div>
-      </div>
-    `;
-  }).join("");
-}
-
 async function fetchFriendsMembersPage(levelNum, pageNum = 1, append = false) {
   const userId = getActiveTelegramUserId();
   if (!userId || userId === "anonymous") return;
@@ -17469,13 +17252,9 @@ async function loadFriendsDashboard(forceRefreshMembers = true) {
 
   const headers = buildReferralRequestHeaders();
   const dashUrl = `${API_BASE}/api/referrals/dashboard?userId=${encodeURIComponent(userId)}&historyPage=1&historyLimit=10`;
-  const lbUrl = `${API_BASE}/api/referrals/leaderboard?userId=${encodeURIComponent(userId)}`;
 
   try {
-    const [dashRes, lbRes] = await Promise.all([
-      fetch(dashUrl, { cache: "no-store", headers }),
-      fetch(lbUrl, { cache: "no-store", headers })
-    ]);
+    const dashRes = await fetch(dashUrl, { cache: "no-store", headers });
 
     const dashData = await dashRes.json().catch(() => null);
     if (dashRes.ok && dashData && dashData.ok) {
@@ -17513,26 +17292,10 @@ async function loadFriendsDashboard(forceRefreshMembers = true) {
       if (chartGrid) chartGrid.innerHTML = `<div class="friends-empty-box" style="grid-column: 1 / -1;">${msg}</div>`;
       if (breakdownEl) breakdownEl.innerHTML = `<div class="friends-empty-box">${msg}</div>`;
     }
-
-    const lbData = await lbRes.json().catch(() => null);
-    if (lbRes.ok && lbData && lbData.ok) {
-      friendsDashboardState.leaderboard = lbData;
-      renderFriendsLeaderboard(lbData);
-    } else {
-      const lbMsg = lbRes.status === 401
-        ? "Open Zenivora inside Telegram to view the Top 20 leaderboard and your rank."
-        : (lbData?.message || "Unable to load leaderboard.");
-      const lbListEl = document.getElementById("friendsLeaderboardList");
-      if (lbListEl) lbListEl.innerHTML = `<div class="friends-empty-box">${escapeHtml(lbMsg)}</div>`;
-      const rankSubEl = document.getElementById("friendsYourRankSub");
-      if (rankSubEl && lbRes.status === 401) rankSubEl.textContent = "Telegram session required";
-    }
   } catch (e) {
     const chartGrid = document.getElementById("friendsCommissionChartGrid");
-    const lbListEl = document.getElementById("friendsLeaderboardList");
     const breakdownEl = document.getElementById("friendsCommissionBreakdown");
     if (chartGrid) chartGrid.innerHTML = `<div class="friends-empty-box" style="grid-column: 1 / -1;">Network error loading commission chart.</div>`;
-    if (lbListEl) lbListEl.innerHTML = `<div class="friends-empty-box">Network error loading leaderboard.</div>`;
     if (breakdownEl) breakdownEl.innerHTML = `<div class="friends-empty-box">Network error loading commission details.</div>`;
   }
 

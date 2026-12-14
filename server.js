@@ -38,7 +38,6 @@ import {
   buildReferralGraph,
   buildReferralDashboardPayload,
   buildReferralMembersPagePayload,
-  buildTopReferrersLeaderboard,
   authorizeReferralCaller
 } from './lib/referrals.js';
 
@@ -3248,40 +3247,6 @@ app.get('/api/referrals/members', (req, res) => {
       success: false,
       error: 'REFERRAL_MEMBERS_ERROR',
       message: 'Failed to load referral members.'
-    });
-  }
-});
-
-app.get('/api/referrals/leaderboard', (req, res) => {
-  const auth = authenticateReferralRequest(req);
-  if (!auth.ok) {
-    return res.status(auth.statusCode || 401).json({
-      ok: false,
-      success: false,
-      error: auth.error,
-      message: auth.message
-    });
-  }
-
-  try {
-    getUserState(auth.userId);
-    const allUsers = listAllUsersFromDisk();
-    const graph = buildReferralGraph(allUsers);
-    const result = buildTopReferrersLeaderboard(allUsers, auth.userId, { graph });
-    return res.json({
-      ok: true,
-      success: true,
-      leaderboard: result.leaderboard,
-      yourRank: result.yourRank,
-      totalRankedUsers: result.totalRankedUsers,
-      serverTime: Date.now()
-    });
-  } catch (err) {
-    return res.status(500).json({
-      ok: false,
-      success: false,
-      error: 'REFERRAL_LEADERBOARD_ERROR',
-      message: 'Failed to load referral leaderboard.'
     });
   }
 });
