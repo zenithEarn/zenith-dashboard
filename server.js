@@ -668,11 +668,14 @@ function verifyTelegramInitData(initDataRaw, botToken) {
     }
 
     const startParamRaw = params.get('start_param');
+    const rawPhoto = typeof user.photo_url === 'string' ? user.photo_url.trim() : '';
+    const photoUrl = /^https:\/\/[^\s"'<>]+$/.test(rawPhoto) && rawPhoto.length <= 512 ? rawPhoto : null;
     return {
       ok: true,
       userId: uid,
       username: user.username ? String(user.username).replace(/^@/, '') : null,
       firstName: user.first_name ? String(user.first_name) : null,
+      photoUrl,
       startParam: startParamRaw ? String(startParamRaw).trim() : null
     };
   } catch (err) {
@@ -2000,6 +2003,7 @@ function hydrateUserState(rawState, cleanId) {
     userId: cleanId,
     username: state.username ? String(state.username).replace(/^@/, '') : null,
     firstName: state.firstName ? String(state.firstName) : null,
+    photoUrl: (typeof state.photoUrl === 'string' && /^https:\/\/[^\s"'<>]+$/.test(state.photoUrl.trim())) ? state.photoUrl.trim().slice(0, 512) : null,
     status: state.status === 'suspended' ? 'suspended' : 'active',
     miningDisabled: Boolean(state.miningDisabled),
     balance: balances.withdrawableBalance,
@@ -2250,6 +2254,10 @@ function syncUserProfileFromHeaders(req, state) {
   }
   if (tg.firstName && tg.firstName !== state.firstName) {
     state.firstName = tg.firstName;
+    changed = true;
+  }
+  if (tg.photoUrl && tg.photoUrl !== state.photoUrl) {
+    state.photoUrl = tg.photoUrl;
     changed = true;
   }
   if (changed) saveUserState(state.userId, state);

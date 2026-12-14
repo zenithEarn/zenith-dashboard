@@ -3024,11 +3024,14 @@ async function verifyTelegramInitData(initDataRaw, botToken) {
     }
 
     const startParamRaw = params.get('start_param');
+    const rawPhoto = typeof user.photo_url === 'string' ? user.photo_url.trim() : '';
+    const photoUrl = /^https:\/\/[^\s"'<>]+$/.test(rawPhoto) && rawPhoto.length <= 512 ? rawPhoto : null;
     return {
       ok: true,
       userId: uid,
       username: user.username ? String(user.username).replace(/^@/, '') : null,
       firstName: user.first_name ? String(user.first_name) : null,
+      photoUrl,
       startParam: startParamRaw ? String(startParamRaw).trim() : null
     };
   } catch (err) {
@@ -3344,6 +3347,7 @@ function hydrateUserState(rawState, cleanId) {
     userId: cleanId,
     username: data.username ? String(data.username).replace(/^@/, '') : null,
     firstName: data.firstName ? String(data.firstName) : null,
+    photoUrl: (typeof data.photoUrl === 'string' && /^https:\/\/[^\s"'<>]+$/.test(data.photoUrl.trim())) ? data.photoUrl.trim().slice(0, 512) : null,
     status: data.status === 'suspended' ? 'suspended' : 'active',
     miningDisabled: Boolean(data.miningDisabled),
     balance: balances.withdrawableBalance,
@@ -3529,6 +3533,10 @@ async function syncUserProfileFromRequest(request, state, env, bodyInitData) {
     state.firstName = tg.firstName;
     changed = true;
   }
+  if (tg.photoUrl && tg.photoUrl !== state.photoUrl) {
+    state.photoUrl = tg.photoUrl;
+    changed = true;
+  }
   if (changed) {
     await saveUserState(state.userId, state, env);
   }
@@ -3581,6 +3589,15 @@ function sanitizePublicUsername(user = {}) {
   if (!username) return null;
   if (/^\d+$/.test(username)) return null;
   return username.slice(0, 48);
+}
+
+function sanitizePublicPhotoUrl(user = {}) {
+  const raw = typeof user.photoUrl === 'string'
+    ? user.photoUrl.trim()
+    : (typeof user.photo_url === 'string' ? user.photo_url.trim() : '');
+  if (!raw || raw.length > 512) return null;
+  if (!/^https:\/\/[a-zA-Z0-9.-]+(?:\/[^\s"'<>]*)?$/.test(raw)) return null;
+  return raw;
 }
 
 function hasCircularReferralAncestor(referrerId, referredId, lookupUserFn, maxDepth = 25) {
@@ -3759,12 +3776,16 @@ function buildReferralTreeForUser(currentUserId, graphOrUsers, maxLevels = MAX_R
         const username = sanitizePublicUsername({
           username: edge.childUser?.username || edge.entryMeta?.username
         });
+        const photoUrl = sanitizePublicPhotoUrl({
+          photoUrl: edge.childUser?.photoUrl || edge.childUser?.photo_url || edge.entryMeta?.photoUrl
+        });
 
         levels[lvl].push({
           _internalId: edge.childId,
           level: lvl,
           displayName,
           username,
+          photoUrl,
           joinedAt: edge.joinedAt || null,
           verified: Boolean(edge.verified),
           statusLabel: edge.verified ? 'Verified' : 'Unverified'
@@ -3801,6 +3822,7 @@ function sanitizeMemberRecord(member) {
   return {
     displayName: member.displayName || 'Zenivora User',
     username: member.username || null,
+    photoUrl: sanitizePublicPhotoUrl(member),
     joinedAt: member.joinedAt || null,
     verified: Boolean(member.verified),
     statusLabel: member.verified ? 'Verified' : 'Unverified'

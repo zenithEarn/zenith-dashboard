@@ -5288,516 +5288,104 @@ html[data-theme="day"] .profile-theme-toggle-btn .theme-icon-moon {
   color: #f5c451;
 }
 
-.friends-hero-card {
-  text-align: left;
-  padding: 18px 16px;
+/* =========================================================
+   FRIENDS PAGE — EXACT REFERENCE DESIGN (SCOPED TO FRIENDS)
+   ========================================================= */
+body.is-friends-view {
+  background:
+    radial-gradient(ellipse 115% 42% at 50% -4%, rgba(125, 211, 252, 0.42) 0%, transparent 62%),
+    radial-gradient(ellipse 85% 45% at 88% 12%, rgba(56, 189, 248, 0.34) 0%, transparent 60%),
+    linear-gradient(180deg, #0066e6 0%, #0984f5 24%, #3dbbff 60%, #8be0ff 100%) !important;
+  background-attachment: fixed !important;
 }
 
-.friends-section-card {
-  background: var(--card-bg, rgba(10, 25, 62, 0.78));
-  border: 1px solid rgba(56, 189, 248, 0.24);
-  border-radius: 18px;
-  padding: 16px;
-  margin-bottom: 14px;
-  box-shadow: 0 8px 26px rgba(2, 8, 24, 0.34), inset 0 1px 0 rgba(186, 230, 253, 0.08);
-  backdrop-filter: blur(12px);
+body.is-friends-view .bg-waves {
+  opacity: 0 !important;
 }
 
-.friends-summary-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  margin-bottom: 14px;
+body.is-friends-view #friendsModal.container {
+  max-width: 460px;
+  padding: 8px 10px 22px;
 }
 
-.friends-stat-card {
-  position: relative;
-  overflow: hidden;
-  background: linear-gradient(155deg, rgba(14, 37, 86, 0.92), rgba(7, 20, 52, 0.95));
-  border: 1px solid rgba(56, 189, 248, 0.28);
-  border-radius: 16px;
-  padding: 14px;
-  box-shadow: 0 6px 20px rgba(2, 10, 32, 0.35), 0 0 18px rgba(34, 211, 238, 0.08);
-}
-
-.friends-stat-card.is-featured {
-  grid-column: 1 / -1;
+/* Top Header Bar (Scoped to Friends View) */
+.friends-topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
+  padding: 2px 2px 10px;
+}
+
+.friends-topbar-left {
+  display: flex;
+  align-items: center;
   gap: 12px;
-  background: linear-gradient(135deg, rgba(10, 44, 96, 0.94), rgba(8, 28, 68, 0.96));
-  border-color: rgba(34, 211, 238, 0.42);
-  box-shadow: 0 8px 24px rgba(2, 132, 199, 0.2), inset 0 1px 0 rgba(125, 211, 252, 0.16);
-}
-
-.friends-stat-top {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-
-.friends-stat-card.is-featured .friends-stat-top {
-  margin-bottom: 4px;
-}
-
-.friends-stat-icon {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(56, 189, 248, 0.14);
-  border: 1px solid rgba(56, 189, 248, 0.34);
-  color: #38bdf8;
-  flex-shrink: 0;
-}
-
-.friends-stat-icon.is-emerald {
-  background: rgba(16, 185, 129, 0.14);
-  border-color: rgba(16, 185, 129, 0.36);
-  color: #34d399;
-}
-
-.friends-stat-icon.is-cyan {
-  background: rgba(34, 211, 238, 0.16);
-  border-color: rgba(34, 211, 238, 0.44);
-  color: #22d3ee;
-}
-
-.friends-stat-label {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  color: var(--text-secondary);
-}
-
-.friends-stat-val {
-  font-size: 22px;
-  font-weight: 800;
-  line-height: 1.15;
-  color: var(--text-primary);
-  font-variant-numeric: tabular-nums;
-}
-
-.friends-stat-card.is-featured .friends-stat-val {
-  font-size: 23px;
-  color: #67e8f9;
-  text-align: right;
-  white-space: nowrap;
-}
-
-.friends-stat-sub {
-  font-size: 11px;
-  color: var(--text-secondary);
-  margin-top: 3px;
-}
-
-.friends-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 12px;
-}
-
-.friends-card-title-wrap {
-  display: flex;
-  align-items: center;
-  gap: 10px;
   min-width: 0;
 }
 
-.friends-hero-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 12px;
-  background: rgba(56, 189, 248, 0.14);
-  border: 1px solid rgba(56, 189, 248, 0.4);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin: 0;
-  color: #22d3ee;
-  box-shadow: 0 0 14px rgba(34, 211, 238, 0.18);
-  flex-shrink: 0;
-}
-
-.friends-hero-title {
-  font-size: 16px;
-  font-weight: 800;
-  margin: 0 0 2px;
-  color: var(--text-primary);
-}
-
-.friends-hero-desc {
-  color: var(--text-secondary);
-  font-size: 12px;
-  line-height: 1.4;
-  margin: 0;
-}
-
-.friends-link-box {
-  background: rgba(6, 17, 42, 0.88);
-  border: 1px dashed rgba(56, 189, 248, 0.45);
-  border-radius: 12px;
-  padding: 11px 12px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-top: 12px;
-}
-
-.friends-link-text {
-  color: #38bdf8;
-  font-size: 12px;
-  font-weight: 600;
-  word-break: break-all;
-  text-align: left;
-  line-height: 1.35;
-}
-
-.friends-link-actions {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  margin-top: 12px;
-}
-
-.friends-copy-btn,
-.friends-share-btn {
-  min-height: 46px;
-  border-radius: 12px;
-  font-weight: 800;
-  font-size: 13px;
+.friends-back-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: transparent;
+  color: #ffffff;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  padding: 10px 12px;
-  cursor: pointer;
-  transition: transform 0.14s ease, box-shadow 0.14s ease;
-}
-
-.friends-copy-btn {
-  background: rgba(15, 38, 84, 0.9);
-  color: #e0f2fe;
-  border: 1px solid rgba(56, 189, 248, 0.46);
-  box-shadow: 0 3px 12px rgba(2, 132, 199, 0.14);
-}
-
-.friends-share-btn {
-  width: 100%;
-  margin-top: 0;
-  background: linear-gradient(135deg, #22d3ee, #0284c7);
-  color: #041229;
-  border: 1px solid rgba(186, 230, 253, 0.45);
-  box-shadow: 0 4px 16px rgba(34, 211, 238, 0.3);
-}
-
-.friends-copy-btn:active,
-.friends-share-btn:active {
-  transform: scale(0.98);
-}
-
-.friends-section-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-
-.friends-section-title {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 800;
-  color: var(--text-primary);
-}
-
-.friends-section-sub {
-  font-size: 11px;
-  color: var(--text-secondary);
-  font-weight: 600;
-}
-
-/* 5-Level Commission Chart */
-.friends-levels-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 9px;
-}
-
-.friends-level-card {
-  position: relative;
-  text-align: left;
-  background: rgba(7, 20, 52, 0.78);
-  border: 1px solid rgba(56, 189, 248, 0.22);
-  border-radius: 14px;
-  padding: 12px;
-  cursor: pointer;
-  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
-  color: var(--text-primary);
-}
-
-.friends-level-card.is-lvl-5 {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.friends-level-card.is-selected {
-  border-color: var(--lvl-accent, #38bdf8);
-  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.25), 0 8px 20px rgba(2, 12, 36, 0.45);
-}
-
-.friends-level-card[data-level="1"] { --lvl-accent: #38bdf8; }
-.friends-level-card[data-level="2"] { --lvl-accent: #818cf8; }
-.friends-level-card[data-level="3"] { --lvl-accent: #34d399; }
-.friends-level-card[data-level="4"] { --lvl-accent: #fbbf24; }
-.friends-level-card[data-level="5"] { --lvl-accent: #fb7185; }
-
-.friends-level-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-
-.friends-level-card.is-lvl-5 .friends-level-top {
-  margin-bottom: 0;
-}
-
-.friends-level-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 800;
-  color: var(--text-primary);
-}
-
-.friends-level-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 999px;
-  background: var(--lvl-accent, #38bdf8);
-  box-shadow: 0 0 8px var(--lvl-accent, #38bdf8);
+  padding: 0;
   flex-shrink: 0;
 }
 
-.friends-level-rate {
-  font-size: 14px;
+.friends-back-btn:active {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.friends-brand-title {
+  margin: 0;
+  font-size: 21px;
   font-weight: 800;
-  color: var(--lvl-accent, #38bdf8);
-  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.35px;
+  line-height: 1.1;
+  color: #ffffff;
+  text-shadow: 0 2px 8px rgba(0, 42, 118, 0.28);
 }
 
-.friends-level-meta {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 11px;
-  color: var(--text-secondary);
-}
-
-.friends-level-card.is-lvl-5 .friends-level-meta {
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 2px;
-}
-
-.friends-level-earned {
-  font-size: 13px;
-  font-weight: 800;
-  color: var(--text-primary);
-  font-variant-numeric: tabular-nums;
-}
-
-/* Interactive Level-Wise Tabs & Members List */
-.friends-level-tabs {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 6px;
-  margin-bottom: 12px;
-}
-
-.friends-level-tab {
-  min-height: 44px;
+.friends-notif-btn {
+  width: 38px;
+  height: 38px;
   border-radius: 11px;
-  background: rgba(7, 20, 52, 0.72);
-  border: 1px solid rgba(56, 189, 248, 0.22);
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 700;
-  padding: 6px 4px;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 1px;
-  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
-}
-
-.friends-level-tab.is-active {
-  background: linear-gradient(135deg, rgba(34, 211, 238, 0.2), rgba(2, 132, 199, 0.26));
-  border-color: rgba(56, 189, 248, 0.72);
-  color: #e0f2fe;
-}
-
-.friends-level-tab-count {
-  font-size: 10px;
-  opacity: 0.85;
-  font-variant-numeric: tabular-nums;
-}
-
-.friends-members-meta-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 9px 12px;
-  border-radius: 11px;
-  background: rgba(6, 17, 42, 0.68);
-  border: 1px solid rgba(56, 189, 248, 0.18);
-  margin-bottom: 10px;
-  font-size: 12px;
-}
-
-.friends-members-meta-bar strong {
-  color: var(--text-primary);
-}
-
-.friends-members-verified-count {
-  font-weight: 800;
-  color: #34d399;
-  font-variant-numeric: tabular-nums;
-}
-
-.friends-list-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.friends-member-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 11px 12px;
-  border-radius: 13px;
-  background: rgba(8, 22, 56, 0.65);
-  border: 1px solid rgba(56, 189, 248, 0.16);
-}
-
-.friends-member-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  flex: 1;
-}
-
-.friends-avatar-badge {
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  background: linear-gradient(135deg, rgba(56, 189, 248, 0.26), rgba(2, 132, 199, 0.38));
-  border: 1px solid rgba(56, 189, 248, 0.45);
-  color: #e0f2fe;
-  font-size: 14px;
-  font-weight: 800;
-  display: flex;
+  background: #ffffff;
+  color: #166ef0;
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  box-shadow: 0 5px 14px rgba(0, 56, 150, 0.24);
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  padding: 0;
 }
 
-.friends-member-info {
-  min-width: 0;
-  flex: 1;
-}
-
-.friends-member-name {
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.friends-member-sub {
-  font-size: 11px;
-  color: var(--text-secondary);
-  margin-top: 2px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.friends-member-status {
-  font-size: 11px;
-  font-weight: 800;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.friends-member-status.is-verified {
-  color: #34d399;
-}
-
-.friends-member-status.is-unverified {
-  color: #fbbf24;
-}
-
-.friends-load-more-btn {
-  width: 100%;
-  min-height: 44px;
-  margin-top: 10px;
-  border-radius: 12px;
-  background: rgba(14, 38, 84, 0.85);
-  border: 1px solid rgba(56, 189, 248, 0.34);
-  color: #7dd3fc;
-  font-size: 12px;
-  font-weight: 800;
-  cursor: pointer;
-}
-
-.friends-empty-box {
-  text-align: center;
-  padding: 20px 12px;
-  font-size: 12px;
-  color: var(--text-secondary);
-  background: rgba(6, 17, 42, 0.46);
-  border: 1px dashed rgba(56, 189, 248, 0.22);
-  border-radius: 12px;
+.friends-notif-btn svg {
+  width: 20px;
+  height: 20px;
 }
 
 /* Promotional Referral Banner */
 .friends-promo-banner {
   position: relative;
   overflow: hidden;
-  border-radius: 18px;
-  padding: 14px 13px;
-  margin-bottom: 14px;
-  background: linear-gradient(128deg, #041338 0%, #082966 44%, #0d4ba6 78%, #07225c 100%);
-  border: 1px solid rgba(56, 189, 248, 0.46);
+  border-radius: 16px;
+  padding: 10px 10px;
+  margin-bottom: 10px;
+  background:
+    radial-gradient(ellipse 68% 95% at 18% 52%, rgba(29, 134, 255, 0.56) 0%, transparent 66%),
+    linear-gradient(122deg, #031542 0%, #09358e 46%, #0c48b8 76%, #052166 100%);
+  border: 1.5px solid rgba(147, 224, 255, 0.8);
   box-shadow:
-    0 12px 30px rgba(2, 10, 34, 0.5),
-    0 0 24px rgba(34, 211, 238, 0.16),
-    inset 0 1px 0 rgba(186, 230, 253, 0.3);
-  backdrop-filter: blur(14px);
+    0 10px 24px rgba(0, 52, 140, 0.34),
+    0 0 18px rgba(56, 189, 248, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.34);
 }
 
 .friends-promo-glow-cyan,
@@ -5812,24 +5400,24 @@ html[data-theme="day"] .profile-theme-toggle-btn .theme-icon-moon {
   width: 170px;
   height: 170px;
   left: -26px;
-  top: -36px;
-  background: radial-gradient(circle, rgba(34, 211, 238, 0.36) 0%, rgba(56, 189, 248, 0.1) 46%, transparent 72%);
+  top: -34px;
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.42) 0%, rgba(14, 165, 233, 0.12) 48%, transparent 74%);
   animation: friendsPromoAuraPulse 4.6s ease-in-out infinite;
 }
 
 .friends-promo-glow-gold {
-  width: 160px;
-  height: 160px;
-  right: -28px;
-  bottom: -48px;
-  background: radial-gradient(circle, rgba(251, 191, 36, 0.28) 0%, rgba(245, 158, 11, 0.08) 48%, transparent 74%);
+  width: 150px;
+  height: 150px;
+  right: -24px;
+  bottom: -44px;
+  background: radial-gradient(circle, rgba(251, 191, 36, 0.25) 0%, rgba(245, 158, 11, 0.08) 48%, transparent 74%);
   animation: friendsPromoAuraPulse 5.2s ease-in-out infinite reverse;
 }
 
 .friends-promo-shimmer {
   position: absolute;
   inset: 0;
-  background: linear-gradient(110deg, transparent 22%, rgba(186, 230, 253, 0.11) 46%, rgba(253, 224, 71, 0.08) 54%, transparent 76%);
+  background: linear-gradient(110deg, transparent 22%, rgba(186, 230, 253, 0.12) 46%, rgba(253, 224, 71, 0.08) 54%, transparent 76%);
   transform: translateX(-115%);
   pointer-events: none;
   animation: friendsPromoSweep 6.4s ease-in-out infinite;
@@ -5841,11 +5429,11 @@ html[data-theme="day"] .profile-theme-toggle-btn .theme-icon-moon {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 6px;
 }
 
 .friends-promo-art {
-  width: clamp(114px, 35vw, 152px);
+  width: clamp(134px, 41vw, 174px);
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -5857,11 +5445,11 @@ html[data-theme="day"] .profile-theme-toggle-btn .theme-icon-moon {
   height: auto;
   display: block;
   overflow: visible;
-  filter: drop-shadow(0 6px 14px rgba(2, 12, 36, 0.45));
+  filter: drop-shadow(0 6px 14px rgba(2, 12, 36, 0.48));
 }
 
 .friends-promo-ring-pulse {
-  transform-origin: 42px 54px;
+  transform-origin: 38px 50px;
   animation: friendsPromoRingPulse 3.4s ease-in-out infinite;
 }
 
@@ -5870,49 +5458,694 @@ html[data-theme="day"] .profile-theme-toggle-btn .theme-icon-moon {
   flex: 1;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
   justify-content: center;
-  gap: 4px;
+  text-align: center;
+  gap: 3px;
 }
 
 .friends-promo-heading {
   margin: 0;
-  font-size: clamp(16px, 4.4vw, 20px);
+  font-size: clamp(15px, 4.35vw, 19.5px);
   font-weight: 900;
-  line-height: 1.15;
-  letter-spacing: -0.01em;
+  font-style: italic;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
   color: #ffffff;
-  text-shadow: 0 2px 10px rgba(4, 16, 48, 0.6);
+  text-shadow: 0 2px 10px rgba(3, 14, 42, 0.65);
+  white-space: nowrap;
 }
 
 .friends-promo-heading span {
-  color: #38bdf8;
-  text-shadow: 0 0 14px rgba(56, 189, 248, 0.55);
+  color: #22d3ee;
+  text-shadow: 0 0 12px rgba(34, 211, 238, 0.65);
 }
 
 .friends-promo-sub {
   margin: 0;
-  font-size: clamp(12px, 3.3vw, 14px);
+  font-size: clamp(11px, 3.15vw, 13.5px);
   font-weight: 800;
-  line-height: 1.25;
+  font-style: italic;
+  line-height: 1.2;
   color: #fde047;
-  text-shadow: 0 0 12px rgba(250, 204, 21, 0.34);
+  text-shadow: 0 0 10px rgba(250, 204, 21, 0.36);
+  white-space: nowrap;
 }
 
 .friends-promo-tagline {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  margin-top: 4px;
-  padding: 5px 10px;
-  border-radius: 10px;
-  background: rgba(4, 18, 52, 0.58);
-  border: 1px solid rgba(103, 232, 249, 0.4);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 0 14px rgba(34, 211, 238, 0.16);
-  font-size: clamp(10.5px, 2.8vw, 12px);
+  justify-content: center;
+  gap: 5px;
+  margin-top: 3px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(4, 18, 54, 0.72);
+  border: 1px solid rgba(147, 224, 255, 0.56);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 0 12px rgba(34, 211, 238, 0.18);
+  font-size: clamp(9.5px, 2.55vw, 11px);
   font-weight: 700;
-  color: #e0f2fe;
-  line-height: 1.25;
+  color: #f0f9ff;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+/* 4-Column Vivid Summary Cards */
+.friends-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.friends-stat-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: 13px;
+  padding: 8px 4px 7px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 76px;
+  border: 1.3px solid rgba(255, 255, 255, 0.72);
+  box-shadow: 0 6px 16px rgba(0, 62, 148, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.friends-stat-card.is-blue {
+  background: linear-gradient(180deg, #2cb8ff 0%, #0066eb 68%, #0284c7 100%);
+  border-color: rgba(186, 230, 253, 0.9);
+}
+
+.friends-stat-card.is-emerald {
+  background: linear-gradient(180deg, #20e3ad 0%, #059678 68%, #0d9488 100%);
+  border-color: rgba(167, 243, 208, 0.9);
+}
+
+.friends-stat-card.is-purple {
+  background: linear-gradient(180deg, #b56dff 0%, #6d28d9 68%, #7e22ce 100%);
+  border-color: rgba(233, 213, 255, 0.88);
+}
+
+.friends-stat-card.is-amber {
+  background: linear-gradient(180deg, #fbbf24 0%, #d97706 68%, #ea580c 100%);
+  border-color: rgba(254, 240, 138, 0.92);
+}
+
+.friends-stat-icon-wrap {
+  width: 24px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  margin-bottom: 2px;
+  flex-shrink: 0;
+}
+
+.friends-stat-icon-wrap svg {
+  width: 21px;
+  height: 21px;
+  display: block;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.18));
+}
+
+.friends-stat-label {
+  font-size: clamp(8px, 2.25vw, 9.8px);
+  font-weight: 600;
+  line-height: 1.15;
+  color: rgba(255, 255, 255, 0.96);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.friends-stat-val {
+  margin-top: 2px;
+  font-size: clamp(15px, 4.35vw, 20px);
+  font-weight: 800;
+  line-height: 1.1;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+  white-space: nowrap;
+}
+
+/* White Frosted Glass Section Cards */
+.friends-section-card {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(240, 248, 255, 0.94) 100%);
+  border: 1.4px solid rgba(191, 219, 254, 0.95);
+  border-radius: 16px;
+  padding: 11px 10px;
+  margin-bottom: 10px;
+  box-shadow: 0 8px 22px rgba(0, 68, 160, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  backdrop-filter: blur(12px);
+}
+
+/* Referral Link Card */
+.friends-link-card {
+  padding: 10px 10px;
+}
+
+.friends-link-layout {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.friends-link-orb {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 30% 25%, #46c8ff 0%, #0066eb 100%);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: 1.5px solid rgba(186, 230, 253, 0.9);
+  box-shadow: 0 4px 12px rgba(0, 102, 235, 0.34), 0 0 0 3px rgba(56, 189, 248, 0.16);
+}
+
+.friends-link-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.friends-link-heading {
+  margin: 0 0 5px;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.15;
+  color: #0b2249;
+}
+
+.friends-link-action-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.friends-link-box {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  border-radius: 8px;
+  background: #f8fbff;
+  border: 1.2px solid #93c5fd;
+  padding: 0 7px;
+  display: flex;
+  align-items: center;
+}
+
+.friends-link-text {
+  display: block;
+  width: 100%;
+  color: #0284c7;
+  font-size: clamp(9.5px, 2.45vw, 11px);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.2;
+}
+
+.friends-link-btns {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.friends-copy-btn,
+.friends-share-btn {
+  height: 30px;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #2db7ff 0%, #0066eb 100%);
+  color: #ffffff;
+  border: 1px solid rgba(147, 213, 255, 0.85);
+  box-shadow: 0 3px 10px rgba(0, 102, 235, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.36);
+  font-weight: 700;
+  font-size: 10.5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 8px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.friends-copy-btn:active,
+.friends-share-btn:active {
+  transform: scale(0.97);
+}
+
+@media (max-width: 350px) {
+  .friends-link-action-row {
+    flex-wrap: wrap;
+  }
+  .friends-link-box {
+    flex-basis: 100%;
+  }
+  .friends-link-btns {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* 5-Level Referral Commission Card */
+.friends-commission-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 9px;
+  padding: 0 2px;
+}
+
+.friends-commission-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.friends-commission-crown {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  display: block;
+}
+
+.friends-section-title {
+  margin: 0;
+  font-size: clamp(13.5px, 3.8vw, 15.5px);
+  font-weight: 800;
+  color: #0b2249;
+  letter-spacing: -0.015em;
+}
+
+.friends-info-btn {
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  background: transparent;
+  border: 1.5px solid #2b4c7e;
+  color: #0f294d;
+  font-size: 11.5px;
+  font-weight: 800;
+  font-family: Georgia, "Times New Roman", serif;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.friends-levels-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.friends-level-card {
+  position: relative;
+  border-radius: 11px;
+  padding: 0 2px 7px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  cursor: pointer;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+  overflow: hidden;
+  border: 1.3px solid var(--lvl-border, #93c5fd);
+  background: var(--lvl-bg, linear-gradient(180deg, #eff6ff 0%, #dbeafe 100%));
+  box-shadow: 0 3px 10px rgba(15, 41, 77, 0.06);
+}
+
+.friends-level-card[data-level="1"] {
+  --lvl-pill: linear-gradient(180deg, #3b82f6 0%, #1d4ed8 100%);
+  --lvl-border: #93c5fd;
+  --lvl-bg: linear-gradient(180deg, #f0f7ff 0%, #d8eafe 100%);
+}
+.friends-level-card[data-level="2"] {
+  --lvl-pill: linear-gradient(180deg, #22c55e 0%, #059669 100%);
+  --lvl-border: #6ee7b7;
+  --lvl-bg: linear-gradient(180deg, #effdf5 0%, #d1fae5 100%);
+}
+.friends-level-card[data-level="3"] {
+  --lvl-pill: linear-gradient(180deg, #a855f7 0%, #7e22ce 100%);
+  --lvl-border: #d8b4fe;
+  --lvl-bg: linear-gradient(180deg, #faf5ff 0%, #ede9fe 100%);
+}
+.friends-level-card[data-level="4"] {
+  --lvl-pill: linear-gradient(180deg, #f59e0b 0%, #d97706 100%);
+  --lvl-border: #fcd34d;
+  --lvl-bg: linear-gradient(180deg, #fffbeb 0%, #fef0c7 100%);
+}
+.friends-level-card[data-level="5"] {
+  --lvl-pill: linear-gradient(180deg, #22d3ee 0%, #0891b2 100%);
+  --lvl-border: #67e8f9;
+  --lvl-bg: linear-gradient(180deg, #ecfeff 0%, #cffafe 100%);
+}
+
+.friends-level-card.is-selected {
+  box-shadow: 0 0 0 2px rgba(2, 132, 199, 0.35), 0 6px 14px rgba(0, 98, 230, 0.16);
+  transform: translateY(-1px);
+}
+
+.friends-level-pill {
+  width: 100%;
+  padding: 3.5px 2px;
+  border-radius: 9px;
+  background: var(--lvl-pill);
+  color: #ffffff;
+  font-size: clamp(9px, 2.45vw, 10.8px);
+  font-weight: 700;
+  line-height: 1.1;
+  margin-bottom: 5px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32);
+}
+
+.friends-level-rate {
+  font-size: clamp(14px, 4vw, 17px);
+  font-weight: 800;
+  color: #0b2249;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 5px;
+}
+
+.friends-level-members {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: clamp(10px, 2.65vw, 11.5px);
+  font-weight: 800;
+  color: #0b2249;
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 5px;
+}
+
+.friends-level-earned-wrap {
+  width: 92%;
+  border-top: 1px solid rgba(15, 41, 77, 0.08);
+  padding-top: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2.5px;
+  font-size: clamp(9.5px, 2.5vw, 11px);
+  font-weight: 800;
+  color: #0b2249;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Level-Wise Member List Card */
+.friends-members-card {
+  padding: 10px 9px 8px;
+}
+
+.friends-level-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  margin-bottom: 8px;
+  padding-bottom: 1px;
+}
+
+.friends-level-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.friends-level-tab {
+  flex: 1 0 auto;
+  min-height: 30px;
+  border-radius: 10px;
+  background: #f8fbff;
+  border: 1.1px solid #bfdbfe;
+  color: #0f294d;
+  font-size: clamp(9.5px, 2.55vw, 11px);
+  font-weight: 700;
+  padding: 4px 6px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.friends-level-tab .friends-tab-icon {
+  display: none;
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+.friends-level-tab.is-active {
+  background: linear-gradient(180deg, #27b4ff 0%, #0066eb 100%);
+  border-color: #0284c7;
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(0, 102, 235, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.36);
+}
+
+.friends-level-tab.is-active .friends-tab-icon {
+  display: block;
+}
+
+.friends-list-stack {
+  display: flex;
+  flex-direction: column;
+}
+
+.friends-member-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 3px;
+  border-bottom: 1px solid rgba(191, 219, 254, 0.55);
+}
+
+.friends-member-row:last-child {
+  border-bottom: none;
+}
+
+.friends-member-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: 1;
+}
+
+.friends-avatar-badge {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #38bdf8, #0066eb);
+  border: 1.4px solid #bae6fd;
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
+  box-shadow: 0 2px 8px rgba(0, 98, 230, 0.18);
+}
+
+.friends-avatar-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.friends-member-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.friends-member-name {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #0b2249;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.friends-member-sub {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: #5b78a0;
+  margin-top: 1px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.friends-member-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.friends-member-date-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #3b5882;
+  white-space: nowrap;
+}
+
+.friends-member-verified-icon {
+  width: 17px;
+  height: 17px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.friends-member-unverified-pill {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #b45309;
+  border: 1px solid #fcd34d;
+}
+
+.friends-load-more-btn {
+  width: 100%;
+  min-height: 36px;
+  margin-top: 8px;
+  border-radius: 10px;
+  background: #eff8ff;
+  border: 1.2px solid #93c5fd;
+  color: #0066eb;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.friends-empty-box {
+  text-align: center;
+  padding: 18px 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #4b6a94;
+  background: #f4faff;
+  border: 1px dashed rgba(56, 189, 248, 0.42);
+  border-radius: 11px;
+}
+
+/* Scoped Bottom Navigation Appearance on Friends Page Only */
+body.is-friends-view .bottom-nav {
+  background: rgba(255, 255, 255, 0.96) !important;
+  border: 1.4px solid rgba(147, 213, 255, 0.88) !important;
+  box-shadow: 0 10px 28px rgba(0, 72, 168, 0.22), 0 0 18px rgba(56, 189, 248, 0.26) !important;
+  height: 62px !important;
+  padding: 4px 6px !important;
+}
+
+body.is-friends-view #nav-task:not(.active),
+body.is-friends-view #nav-gift:not(.active),
+body.is-friends-view #nav-profile:not(.active) {
+  color: #0e2852 !important;
+  font-weight: 700 !important;
+  font-size: 10.5px !important;
+  gap: 3px;
+}
+
+body.is-friends-view #nav-task:not(.active) .nav-svg,
+body.is-friends-view #nav-gift:not(.active) .nav-svg,
+body.is-friends-view #nav-profile:not(.active) .nav-svg {
+  stroke: #1e3a5f !important;
+  width: 19px;
+  height: 19px;
+}
+
+body.is-friends-view #nav-friends.active {
+  width: auto !important;
+  height: 50px !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  color: #0265e8 !important;
+  font-weight: 800 !important;
+  font-size: 10.5px !important;
+  gap: 3px;
+}
+
+body.is-friends-view #nav-friends.active .nav-svg {
+  width: 54px !important;
+  height: 29px !important;
+  padding: 5px 15px !important;
+  border-radius: 15px !important;
+  box-sizing: border-box !important;
+  background: linear-gradient(180deg, #35c3ff 0%, #0066eb 100%) !important;
+  box-shadow: 0 4px 12px rgba(2, 102, 235, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.65) !important;
+  border: 1px solid rgba(186, 230, 253, 0.9) !important;
+  stroke: #ffffff !important;
+  transform: none !important;
+}
+
+body.is-friends-view #nav-friends.active .nav-indicator {
+  display: none !important;
+}
+
+body.is-friends-view #nav-farm {
+  width: 58px !important;
+  height: 58px !important;
+  border-radius: 50% !important;
+  margin-top: -10px !important;
+  background: radial-gradient(circle at 35% 22%, #5ce1ff 0%, #0ea5e9 52%, #0062e6 100%) !important;
+  color: #ffffff !important;
+  border: 2px solid rgba(255, 255, 255, 0.92) !important;
+  box-shadow: 0 6px 20px rgba(0, 98, 230, 0.44), 0 0 14px rgba(56, 189, 248, 0.5) !important;
+  font-weight: 800 !important;
+  font-size: 10.5px !important;
+}
+
+body.is-friends-view #nav-farm .nav-svg {
+  stroke: #ffffff !important;
+  width: 19px !important;
+  height: 19px !important;
+}
+
+body.is-friends-view #nav-farm .nav-indicator {
+  display: block !important;
+  opacity: 1 !important;
+  background: #ffffff !important;
+  width: 4px;
+  height: 4px;
+  margin-top: 1px;
 }
 
 @keyframes friendsPromoAuraPulse {
@@ -5950,9 +6183,6 @@ html[data-theme="day"] .profile-theme-toggle-btn .theme-icon-moon {
   .friends-promo-inner {
     flex-direction: column;
     text-align: center;
-  }
-  .friends-promo-copy {
-    align-items: center;
   }
 }
 
@@ -6418,7 +6648,6 @@ html[data-theme="day"] .withdraw-balance-label,
 html[data-theme="day"] .withdraw-history-id,
 html[data-theme="day"] .withdraw-summary-row.is-net,
 html[data-theme="day"] .withdraw-history-link,
-html[data-theme="day"] .friends-link-text,
 html[data-theme="day"] .admin-kpi-sub,
 html[data-theme="day"] .admin-bscscan-link,
 html[data-theme="day"] .admin-link-id,
@@ -6448,8 +6677,7 @@ html[data-theme="day"] .task-action-btn,
 html[data-theme="day"] .profile-btn-blue,
 html[data-theme="day"] .wallet-btn-save,
 html[data-theme="day"] .deposit-submit-btn,
-html[data-theme="day"] .calc-submit-btn,
-html[data-theme="day"] .friends-share-btn {
+html[data-theme="day"] .calc-submit-btn {
   background: linear-gradient(135deg, #2ca3ff 0%, #0062e6 100%);
   color: #ffffff;
   border: 1px solid rgba(147, 213, 255, 0.78);
@@ -6482,8 +6710,7 @@ html[data-theme="day"] .ref-copy-btn,
 html[data-theme="day"] .task-btn-join,
 html[data-theme="day"] .deposit-link-btn,
 html[data-theme="day"] .wallet-btn-cancel,
-html[data-theme="day"] .view-btn,
-html[data-theme="day"] .friends-copy-btn {
+html[data-theme="day"] .view-btn {
   background: #ffffff;
   color: #0c1e3e;
   border: 1.4px solid rgba(37, 138, 255, 0.55);
@@ -6581,7 +6808,6 @@ html[data-theme="day"] .wallet-paste-btn,
 html[data-theme="day"] .deposit-paste-btn,
 html[data-theme="day"] .language-option,
 html[data-theme="day"] .profile-uid-pill,
-html[data-theme="day"] .friends-link-box,
 html[data-theme="day"] .admin-target-pill,
 html[data-theme="day"] .admin-subpanel-box,
 html[data-theme="day"] .zenivora-maint-admin-btn {
@@ -6594,109 +6820,6 @@ html[data-theme="day"] .deposit-copy-btn,
 html[data-theme="day"] .wallet-paste-btn,
 html[data-theme="day"] .deposit-paste-btn,
 html[data-theme="day"] .zenivora-maint-admin-btn {
-  color: #0062e6;
-}
-
-/* Friends 5-Level Dashboard Day Theme Overrides */
-html[data-theme="day"] .friends-section-card {
-  background: rgba(255, 255, 255, 0.92);
-  border-color: rgba(56, 189, 248, 0.48);
-  box-shadow: 0 8px 24px rgba(14, 165, 233, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.8);
-}
-
-html[data-theme="day"] .friends-stat-card {
-  background: linear-gradient(160deg, #ffffff 0%, #eaf6ff 100%);
-  border-color: rgba(56, 189, 248, 0.5);
-  box-shadow: 0 6px 18px rgba(14, 165, 233, 0.12);
-}
-
-html[data-theme="day"] .friends-stat-card.is-featured {
-  background: linear-gradient(135deg, #e0f2fe 0%, #f0f9ff 100%);
-  border-color: rgba(14, 165, 233, 0.55);
-}
-
-html[data-theme="day"] .friends-stat-card.is-featured .friends-stat-val {
-  color: #0062e6;
-}
-
-html[data-theme="day"] .friends-stat-icon {
-  background: rgba(14, 165, 233, 0.12);
-  border-color: rgba(14, 165, 233, 0.35);
-  color: #0284c7;
-}
-
-html[data-theme="day"] .friends-stat-icon.is-emerald {
-  background: rgba(16, 185, 129, 0.12);
-  border-color: rgba(16, 185, 129, 0.35);
-  color: #059669;
-}
-
-html[data-theme="day"] .friends-stat-icon.is-cyan {
-  background: rgba(2, 132, 199, 0.14);
-  border-color: rgba(2, 132, 199, 0.42);
-  color: #0062e6;
-}
-
-html[data-theme="day"] .friends-level-card {
-  background: linear-gradient(180deg, #ffffff 0%, #f0f9ff 100%);
-  border-color: rgba(56, 189, 248, 0.42);
-}
-
-html[data-theme="day"] .friends-level-card.is-selected {
-  box-shadow: 0 0 0 1px rgba(0, 98, 230, 0.25), 0 6px 16px rgba(14, 165, 233, 0.18);
-}
-
-html[data-theme="day"] .friends-level-card[data-level="1"] { --lvl-accent: #0284c7; }
-html[data-theme="day"] .friends-level-card[data-level="2"] { --lvl-accent: #6366f1; }
-html[data-theme="day"] .friends-level-card[data-level="3"] { --lvl-accent: #059669; }
-html[data-theme="day"] .friends-level-card[data-level="4"] { --lvl-accent: #d97706; }
-html[data-theme="day"] .friends-level-card[data-level="5"] { --lvl-accent: #e11d48; }
-
-html[data-theme="day"] .friends-level-tab {
-  background: #f0f8ff;
-  border-color: rgba(56, 189, 248, 0.4);
-  color: #3b5882;
-}
-
-html[data-theme="day"] .friends-level-tab.is-active {
-  background: linear-gradient(135deg, #2ca3ff 0%, #0062e6 100%);
-  border-color: rgba(0, 98, 230, 0.72);
-  color: #ffffff;
-}
-
-html[data-theme="day"] .friends-promo-banner {
-  border-color: rgba(14, 165, 233, 0.65);
-  box-shadow:
-    0 12px 28px rgba(14, 116, 204, 0.24),
-    0 0 22px rgba(56, 189, 248, 0.2),
-    inset 0 1px 0 rgba(255, 255, 255, 0.32);
-}
-
-html[data-theme="day"] .friends-members-meta-bar,
-html[data-theme="day"] .friends-member-row,
-html[data-theme="day"] .friends-empty-box {
-  background: #f4faff;
-  border-color: rgba(56, 189, 248, 0.34);
-}
-
-html[data-theme="day"] .friends-avatar-badge {
-  background: linear-gradient(135deg, #2ca3ff, #0062e6);
-  border-color: rgba(147, 213, 255, 0.8);
-  color: #ffffff;
-}
-
-html[data-theme="day"] .friends-member-status.is-verified,
-html[data-theme="day"] .friends-members-verified-count {
-  color: #059669;
-}
-
-html[data-theme="day"] .friends-member-status.is-unverified {
-  color: #b45309;
-}
-
-html[data-theme="day"] .friends-load-more-btn {
-  background: #ffffff;
-  border-color: rgba(37, 138, 255, 0.48);
   color: #0062e6;
 }
 
@@ -8732,22 +8855,25 @@ html[data-theme="day"] .gift-recent-outcome.is-win {
 
 <!-- FRIENDS PAGE -->
 <div id="friendsModal" class="container page-view" style="display:none;">
-  <div class="page-view-header">
-    <div class="page-view-header-icon is-sky">
-      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M16 21v-2a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 19v2"></path>
-        <circle cx="10" cy="7.5" r="3.5"></circle>
-        <path d="M17.5 11a2.8 2.8 0 0 1 0 5.5"></path>
-        <path d="M21 21v-1.5a3 3 0 0 0-2.2-2.9"></path>
+  <!-- TOP HEADER -->
+  <div class="friends-topbar">
+    <div class="friends-topbar-left">
+      <button type="button" class="friends-back-btn" onclick="switchTab('farm', true)" aria-label="Back to Farm">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M19 12H5"></path>
+          <polyline points="12 19 5 12 12 5"></polyline>
+        </svg>
+      </button>
+      <h1 class="friends-brand-title">Zenivora</h1>
+    </div>
+    <button type="button" class="friends-notif-btn" title="Notifications" aria-label="Notifications" onclick="openNotifications()">
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M12 2.5a6.2 6.2 0 0 0-6.2 6.2v3.8L4.2 15.1A1.1 1.1 0 0 0 5.1 16.8h13.8a1.1 1.1 0 0 0 .9-1.7l-1.6-2.6V8.7A6.2 6.2 0 0 0 12 2.5zm0 19a2.8 2.8 0 0 0 2.65-1.9h-5.3A2.8 2.8 0 0 0 12 21.5z"/>
       </svg>
-    </div>
-    <div>
-      <h1 class="page-view-title">Referral &amp; Friends</h1>
-      <p class="page-view-sub">5-Level Referral Network · Earn <span id="friendsL1RateSub">10%</span> on Level 1</p>
-    </div>
+    </button>
   </div>
 
-  <!-- 0. PROMOTIONAL REFERRAL BANNER -->
+  <!-- 1. PROMOTIONAL REFERRAL BANNER -->
   <div class="friends-promo-banner" aria-label="Refer Your Friends promotional banner">
     <div class="friends-promo-glow-cyan" aria-hidden="true"></div>
     <div class="friends-promo-glow-gold" aria-hidden="true"></div>
@@ -8755,38 +8881,38 @@ html[data-theme="day"] .gift-recent-outcome.is-win {
 
     <div class="friends-promo-inner">
       <div class="friends-promo-art" aria-hidden="true">
-        <svg class="friends-promo-svg" viewBox="0 0 184 114" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <svg class="friends-promo-svg" viewBox="0 0 182 108" fill="none" xmlns="http://www.w3.org/2000/svg">
           <defs>
             <radialGradient id="zpZHalo" cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.72"/>
-              <stop offset="58%" stop-color="#0284c7" stop-opacity="0.28"/>
+              <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.82"/>
+              <stop offset="56%" stop-color="#0284c7" stop-opacity="0.32"/>
               <stop offset="100%" stop-color="#0284c7" stop-opacity="0"/>
             </radialGradient>
-            <linearGradient id="zpZCoinGrad" x1="18" y1="24" x2="66" y2="84" gradientUnits="userSpaceOnUse">
+            <linearGradient id="zpZCoinGrad" x1="16" y1="22" x2="64" y2="80" gradientUnits="userSpaceOnUse">
               <stop offset="0%" stop-color="#38bdf8"/>
               <stop offset="52%" stop-color="#0284c7"/>
               <stop offset="100%" stop-color="#06286b"/>
             </linearGradient>
-            <linearGradient id="zpZRimGold" x1="16" y1="24" x2="68" y2="82" gradientUnits="userSpaceOnUse">
+            <linearGradient id="zpZRimGold" x1="14" y1="22" x2="66" y2="80" gradientUnits="userSpaceOnUse">
               <stop offset="0%" stop-color="#fde047"/>
-              <stop offset="48%" stop-color="#7dd3fc"/>
+              <stop offset="48%" stop-color="#bae6fd"/>
               <stop offset="100%" stop-color="#f59e0b"/>
             </linearGradient>
-            <linearGradient id="zpPersonMain" x1="126" y1="36" x2="126" y2="92" gradientUnits="userSpaceOnUse">
+            <linearGradient id="zpPersonMain" x1="124" y1="34" x2="124" y2="90" gradientUnits="userSpaceOnUse">
               <stop offset="0%" stop-color="#bae6fd"/>
               <stop offset="45%" stop-color="#38bdf8"/>
               <stop offset="100%" stop-color="#0369a1"/>
             </linearGradient>
             <linearGradient id="zpPersonSide" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="#7dd3fc" stop-opacity="0.9"/>
+              <stop offset="0%" stop-color="#7dd3fc" stop-opacity="0.92"/>
               <stop offset="100%" stop-color="#0c4a8a" stop-opacity="0.78"/>
             </linearGradient>
-            <linearGradient id="zpCrownGold" x1="115" y1="13" x2="137" y2="28" gradientUnits="userSpaceOnUse">
+            <linearGradient id="zpCrownGold" x1="113" y1="12" x2="135" y2="27" gradientUnits="userSpaceOnUse">
               <stop offset="0%" stop-color="#fef08a"/>
               <stop offset="55%" stop-color="#fbbf24"/>
               <stop offset="100%" stop-color="#d97706"/>
             </linearGradient>
-            <linearGradient id="zpArrowGold" x1="56" y1="95" x2="174" y2="75" gradientUnits="userSpaceOnUse">
+            <linearGradient id="zpArrowGold" x1="54" y1="92" x2="172" y2="72" gradientUnits="userSpaceOnUse">
               <stop offset="0%" stop-color="#38bdf8"/>
               <stop offset="45%" stop-color="#fde047"/>
               <stop offset="100%" stop-color="#fbbf24"/>
@@ -8794,52 +8920,49 @@ html[data-theme="day"] .gift-recent-outcome.is-win {
           </defs>
 
           <!-- Radiant Halo Behind Circular Zenivora Emblem -->
-          <circle class="friends-promo-ring-pulse" cx="42" cy="54" r="40" fill="url(#zpZHalo)"/>
-          <circle cx="42" cy="54" r="32" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="1.2" stroke-dasharray="4 3"/>
+          <circle class="friends-promo-ring-pulse" cx="38" cy="50" r="38" fill="url(#zpZHalo)"/>
+          <circle cx="38" cy="50" r="30.5" stroke="#7dd3fc" stroke-opacity="0.52" stroke-width="1.2"/>
 
           <!-- Circular Zenivora Z Emblem -->
-          <circle cx="42" cy="54" r="27" fill="url(#zpZCoinGrad)" stroke="url(#zpZRimGold)" stroke-width="2.5"/>
-          <circle cx="42" cy="54" r="22" stroke="#bae6fd" stroke-opacity="0.45" stroke-width="1"/>
-          <path d="M31 43H53L39 60H53.5L50.5 65H29.5L43.5 48H28.5L31 43Z" fill="#ffffff"/>
-          <path d="M31 43H53L51 46.2H29.2L31 43Z" fill="#bae6fd"/>
+          <circle cx="38" cy="50" r="26" fill="url(#zpZCoinGrad)" stroke="url(#zpZRimGold)" stroke-width="2.6"/>
+          <circle cx="38" cy="50" r="21" stroke="#bae6fd" stroke-opacity="0.5" stroke-width="1"/>
+          <path d="M27.5 39H48.5L35 56H49L46 61H26L39.5 44H25L27.5 39Z" fill="#ffffff"/>
+          <path d="M27.5 39H48.5L46.5 42.2H25.7L27.5 39Z" fill="#bae6fd"/>
 
           <!-- Small Glowing Accent Coins -->
-          <circle cx="20" cy="87" r="9.5" fill="#f59e0b" stroke="#fef08a" stroke-width="1.6"/>
-          <circle cx="20" cy="87" r="6" stroke="#fde68a" stroke-opacity="0.65" stroke-width="0.9"/>
-          <path d="M17.5 87H22.5M20 84.5V89.5" stroke="#fffbeb" stroke-width="1.4" stroke-linecap="round"/>
+          <circle cx="17" cy="82" r="9.5" fill="#f59e0b" stroke="#fef08a" stroke-width="1.6"/>
+          <circle cx="17" cy="82" r="6" stroke="#fde68a" stroke-opacity="0.7" stroke-width="0.9"/>
+          <path d="M14.5 82H19.5M17 79.5V84.5" stroke="#fffbeb" stroke-width="1.4" stroke-linecap="round"/>
 
-          <circle cx="66" cy="91" r="8" fill="#fbbf24" stroke="#fef08a" stroke-width="1.4"/>
-          <path d="M64 91H68M66 89V93" stroke="#fffbeb" stroke-width="1.3" stroke-linecap="round"/>
+          <circle cx="63" cy="86" r="8" fill="#fbbf24" stroke="#fef08a" stroke-width="1.4"/>
+          <path d="M61 86H65M63 84V88" stroke="#fffbeb" stroke-width="1.3" stroke-linecap="round"/>
 
-          <!-- Friends Group Illustration (5-Member Network Silhouettes + Leader Crown) -->
-          <!-- Far Left & Far Right Back Members -->
+          <!-- 5-Member Network Group Silhouettes + Golden Crown -->
           <g opacity="0.72">
-            <circle cx="88" cy="52" r="7" fill="url(#zpPersonSide)"/>
-            <path d="M77 77C77 68 82 63 88 63C94 63 99 68 99 77V83H77V77Z" fill="url(#zpPersonSide)"/>
-            <circle cx="164" cy="52" r="7" fill="url(#zpPersonSide)"/>
-            <path d="M153 77C153 68 158 63 164 63C170 63 175 68 175 77V83H153V77Z" fill="url(#zpPersonSide)"/>
+            <circle cx="86" cy="50" r="7" fill="url(#zpPersonSide)"/>
+            <path d="M75 75C75 66 80 61 86 61C92 61 97 66 97 75V81H75V75Z" fill="url(#zpPersonSide)"/>
+            <circle cx="162" cy="50" r="7" fill="url(#zpPersonSide)"/>
+            <path d="M151 75C151 66 156 61 162 61C168 61 173 66 173 75V81H151V75Z" fill="url(#zpPersonSide)"/>
           </g>
 
-          <!-- Mid Left & Mid Right Members -->
-          <g opacity="0.9">
-            <circle cx="104" cy="48" r="8.5" fill="url(#zpPersonSide)" stroke="#bae6fd" stroke-opacity="0.45" stroke-width="0.8"/>
-            <path d="M90 80C90 69 96 62 104 62C112 62 118 69 118 80V86H90V80Z" fill="url(#zpPersonSide)" stroke="#bae6fd" stroke-opacity="0.38" stroke-width="0.8"/>
-            <circle cx="148" cy="48" r="8.5" fill="url(#zpPersonSide)" stroke="#bae6fd" stroke-opacity="0.45" stroke-width="0.8"/>
-            <path d="M134 80C134 69 140 62 148 62C156 62 162 69 162 80V86H134V80Z" fill="url(#zpPersonSide)" stroke="#bae6fd" stroke-opacity="0.38" stroke-width="0.8"/>
+          <g opacity="0.92">
+            <circle cx="102" cy="46" r="8.5" fill="url(#zpPersonSide)" stroke="#bae6fd" stroke-opacity="0.48" stroke-width="0.8"/>
+            <path d="M88 78C88 67 94 60 102 60C110 60 116 67 116 78V84H88V78Z" fill="url(#zpPersonSide)" stroke="#bae6fd" stroke-opacity="0.4" stroke-width="0.8"/>
+            <circle cx="146" cy="46" r="8.5" fill="url(#zpPersonSide)" stroke="#bae6fd" stroke-opacity="0.48" stroke-width="0.8"/>
+            <path d="M132 78C132 67 138 60 146 60C154 60 160 67 160 78V84H132V78Z" fill="url(#zpPersonSide)" stroke="#bae6fd" stroke-opacity="0.4" stroke-width="0.8"/>
           </g>
 
-          <!-- Center Lead Member + Golden Crown -->
-          <path d="M116 25L114 16L121 20L126 13L131 20L138 16L136 25H116Z" fill="url(#zpCrownGold)" stroke="#fef9c3" stroke-width="0.9" stroke-linejoin="round"/>
-          <circle cx="126" cy="41" r="10.5" fill="url(#zpPersonMain)" stroke="#e0f2fe" stroke-width="1.3"/>
-          <path d="M108 86C108 71 116 62 126 62C136 62 144 71 144 86V90H108V86Z" fill="url(#zpPersonMain)" stroke="#e0f2fe" stroke-width="1.3"/>
+          <path d="M114 23L112 14L119 18L124 11L129 18L136 14L134 23H114Z" fill="url(#zpCrownGold)" stroke="#fef9c3" stroke-width="0.9" stroke-linejoin="round"/>
+          <circle cx="124" cy="39" r="10.5" fill="url(#zpPersonMain)" stroke="#e0f2fe" stroke-width="1.3"/>
+          <path d="M106 84C106 69 114 60 124 60C134 60 142 69 142 84V88H106V84Z" fill="url(#zpPersonMain)" stroke="#e0f2fe" stroke-width="1.3"/>
 
           <!-- Upward Golden Growth Curve -->
-          <path d="M58 97C94 98 134 94 168 78" stroke="url(#zpArrowGold)" stroke-width="3.2" stroke-linecap="round"/>
-          <path d="M161 74.5L171.5 76.5L165.5 85.5" stroke="#fde047" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M55 93C91 94 132 90 166 74" stroke="url(#zpArrowGold)" stroke-width="3.2" stroke-linecap="round"/>
+          <path d="M159 70.5L169.5 72.5L163.5 81.5" stroke="#fde047" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
 
           <!-- Crisp Star Sparkles -->
-          <path d="M84 22L85.4 25.6L89 27L85.4 28.4L84 32L82.6 28.4L79 27L82.6 25.6L84 22Z" fill="#7dd3fc"/>
-          <path d="M168 26L169.2 28.8L172 30L169.2 31.2L168 34L166.8 31.2L164 30L166.8 28.8L168 26Z" fill="#fde047"/>
+          <path d="M82 20L83.4 23.6L87 25L83.4 26.4L82 30L80.6 26.4L77 25L80.6 23.6L82 20Z" fill="#7dd3fc"/>
+          <path d="M164 23L165.2 25.8L168 27L165.2 28.2L164 31L162.8 28.2L160 27L162.8 25.8L164 23Z" fill="#fde047"/>
         </svg>
       </div>
 
@@ -8847,138 +8970,143 @@ html[data-theme="day"] .gift-recent-outcome.is-win {
         <h2 class="friends-promo-heading">Refer Your <span>Friends</span></h2>
         <p class="friends-promo-sub">Earn 5-Level Commission</p>
         <div class="friends-promo-tagline">
-          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="#fde047" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"></path>
-            <path d="M12 15l-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"></path>
-            <path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"></path>
-            <path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"></path>
-          </svg>
-          <span>Grow Together, Earn Together!</span>
+          <span>Grow Together, Earn Together</span>
+          <span aria-hidden="true">🚀</span>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- 1. TOP SUMMARY CARDS -->
+  <!-- 2. FOUR SUMMARY CARDS (SINGLE ROW) -->
   <div class="friends-summary-grid">
-    <div class="friends-stat-card">
-      <div class="friends-stat-top">
-        <span class="friends-stat-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
-            <circle cx="9" cy="7" r="4"></circle>
-            <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
-            <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
-          </svg>
-        </span>
-        <span class="friends-stat-label">Total Referrals</span>
+    <div class="friends-stat-card is-blue">
+      <div class="friends-stat-icon-wrap" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="currentColor">
+          <path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/>
+        </svg>
       </div>
+      <div class="friends-stat-label">Total Referrals</div>
       <div class="friends-stat-val" id="friendsStatTotalReferrals">0</div>
-      <div class="friends-stat-sub">5-Level Network</div>
     </div>
 
-    <div class="friends-stat-card">
-      <div class="friends-stat-top">
-        <span class="friends-stat-icon is-emerald" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
-            <polyline points="22 4 12 14.01 9 11.01"></polyline>
-          </svg>
-        </span>
-        <span class="friends-stat-label">Verified Referrals</span>
+    <div class="friends-stat-card is-emerald">
+      <div class="friends-stat-icon-wrap" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="currentColor">
+          <path d="M23 12l-2.44-2.79.34-3.69-3.61-.82-1.89-3.2L12 2.96 8.6 1.5 6.71 4.69 3.1 5.5l.34 3.7L1 12l2.44 2.79-.34 3.7 3.61.82L8.6 22.5l3.4-1.47 3.4 1.46 1.89-3.19 3.61-.82-.34-3.69L23 12zm-12.91 4.72l-3.8-3.81 1.48-1.48 2.32 2.33 5.85-5.87 1.48 1.48-7.33 7.35z"/>
+        </svg>
       </div>
+      <div class="friends-stat-label">Verified Referrals</div>
       <div class="friends-stat-val" id="friendsStatVerifiedReferrals">0</div>
-      <div class="friends-stat-sub" id="friendsStatDirectVerifiedSub">0 direct verified</div>
     </div>
 
-    <div class="friends-stat-card is-featured">
-      <div>
-        <div class="friends-stat-top">
-          <span class="friends-stat-icon is-cyan" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="9"></circle>
-              <path d="M14.8 9a2.5 2.5 0 0 0-2.3-1.5h-1a2 2 0 0 0 0 4h1a2 2 0 0 1 0 4h-1a2.5 2.5 0 0 1-2.3-1.5"></path>
-              <path d="M12 6v12"></path>
-            </svg>
-          </span>
-          <span class="friends-stat-label">Total Commission Earned</span>
-        </div>
-        <div class="friends-stat-sub">Credited directly to your USDT balance</div>
+    <div class="friends-stat-card is-purple">
+      <div class="friends-stat-icon-wrap" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none">
+          <ellipse cx="12" cy="7" rx="7" ry="2.6" fill="#fde047" stroke="#f59e0b" stroke-width="1"/>
+          <path d="M5 7v3.2c0 1.44 3.13 2.6 7 2.6s7-1.16 7-2.6V7" fill="#f59e0b"/>
+          <path d="M5 10.6v3.2c0 1.44 3.13 2.6 7 2.6s7-1.16 7-2.6v-3.2" fill="#fbbf24"/>
+          <path d="M5 14.2v3.2c0 1.44 3.13 2.6 7 2.6s7-1.16 7-2.6v-3.2" fill="#d97706"/>
+          <ellipse cx="12" cy="7" rx="7" ry="2.6" fill="#fef08a"/>
+        </svg>
       </div>
-      <div class="friends-stat-val" id="friendsStatTotalCommission">$0.00 USDT</div>
+      <div class="friends-stat-label">Total Commission</div>
+      <div class="friends-stat-val" id="friendsStatTotalCommission">$0.00</div>
+    </div>
+
+    <div class="friends-stat-card is-amber">
+      <div class="friends-stat-icon-wrap" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="currentColor">
+          <path d="M20 6H5a2 2 0 0 1 0-4h13a1 1 0 0 1 1 1v1H5a1 1 0 0 0 0 2h15a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a3 3 0 0 1 3-3h13v2H5a1 1 0 0 0-1 1v1h16zM17 13a1.5 1.5 0 1 0 0 3h3v-3h-3z"/>
+        </svg>
+      </div>
+      <div class="friends-stat-label">Available Commission</div>
+      <div class="friends-stat-val" id="friendsStatAvailableCommission">$0.00</div>
     </div>
   </div>
 
-  <!-- 2. PERSONAL REFERRAL LINK CARD -->
-  <div class="friends-section-card friends-hero-card">
-    <div class="friends-card-head">
-      <div class="friends-card-title-wrap">
-        <div class="friends-hero-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
-            <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
-          </svg>
-        </div>
-        <div>
-          <h2 class="friends-hero-title">Personal Referral Link</h2>
-          <p class="friends-hero-desc">
-            Earn <span id="friendsL1RateBody">10%</span> Level 1 + 4 deeper tiers &amp; 1 Mystery Pack per verified friend.
-          </p>
+  <!-- 3. YOUR REFERRAL LINK CARD -->
+  <div class="friends-section-card friends-link-card">
+    <div class="friends-link-layout">
+      <div class="friends-link-orb" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+          <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+        </svg>
+      </div>
+
+      <div class="friends-link-body">
+        <h2 class="friends-link-heading">Your Referral Link</h2>
+        <div class="friends-link-action-row">
+          <div class="friends-link-box">
+            <span id="refLink" class="friends-link-text">https://t.me/ZenivoraBot?start=</span>
+          </div>
+          <div class="friends-link-btns">
+            <button type="button" onclick="copyRefLink()" class="friends-copy-btn">
+              <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+              </svg>
+              Copy Link
+            </button>
+            <button type="button" onclick="shareOnTelegram()" class="friends-share-btn">
+              <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true">
+                <path d="M21.9 3.2L2.6 10.7c-.9.36-.88 1.64.03 1.97l4.9 1.77 1.88 5.98c.26.82 1.32.98 1.8.27l2.7-3.95 4.95 3.63c.72.53 1.74.14 1.94-.74L23.1 4.4c.19-.85-.66-1.56-1.2-1.2zM9.2 14.3l8.8-6.4-7 7.7-.3 3.2-1.5-4.5z"/>
+              </svg>
+              Invite Friends
+            </button>
+          </div>
         </div>
       </div>
     </div>
-
-    <div class="friends-link-box">
-      <span id="refLink" class="friends-link-text">https://t.me/ZenivoraBot?start=363361802</span>
-    </div>
-
-    <div class="friends-link-actions">
-      <button type="button" onclick="copyRefLink()" class="friends-copy-btn">
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-        </svg>
-        Copy Referral Link
-      </button>
-      <button type="button" onclick="shareOnTelegram()" class="friends-share-btn">
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <line x1="22" y1="2" x2="11" y2="13"></line>
-          <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
-        </svg>
-        Invite Friends
-      </button>
-    </div>
   </div>
 
-  <!-- 3. 5-LEVEL REFERRAL COMMISSION CHART -->
+  <!-- 4. 5-LEVEL REFERRAL COMMISSION CARDS -->
   <div class="friends-section-card">
-    <div class="friends-section-head">
-      <h2 class="friends-section-title">5-Level Commission Chart</h2>
-      <span class="friends-section-sub">Tap a level to inspect</span>
+    <div class="friends-commission-head">
+      <div class="friends-commission-title-wrap">
+        <svg class="friends-commission-crown" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M3 18h18v2.2H3V18zm0-2L2 6.5l5.4 4.1L12 4l4.6 6.6L22 6.5 21 16H3z" fill="url(#friendsCrownIconGrad)"/>
+          <defs>
+            <linearGradient id="friendsCrownIconGrad" x1="2" y1="4" x2="22" y2="20" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#fde047"/>
+              <stop offset="55%" stop-color="#f59e0b"/>
+              <stop offset="100%" stop-color="#d97706"/>
+            </linearGradient>
+          </defs>
+        </svg>
+        <h2 class="friends-section-title">5-Level Referral Commission</h2>
+      </div>
+      <button type="button" class="friends-info-btn" onclick="showFriendsCommissionInfo()" aria-label="Commission details">i</button>
     </div>
+
     <div class="friends-levels-grid" id="friendsCommissionChartGrid">
       <div class="friends-empty-box" style="grid-column: 1 / -1;">Loading 5-level commission chart...</div>
     </div>
   </div>
 
-  <!-- 4. LEVEL-WISE REFERRAL MEMBER LISTS -->
-  <div class="friends-section-card">
-    <div class="friends-section-head">
-      <h2 class="friends-section-title">Referral Network Members</h2>
-      <span class="friends-section-sub" id="friendsMembersActiveRate">Level 1 · 10%</span>
-    </div>
-
+  <!-- 5. LEVEL-WISE REFERRAL MEMBER LIST -->
+  <div class="friends-section-card friends-members-card">
     <div class="friends-level-tabs" id="friendsLevelTabs" role="tablist" aria-label="Referral Levels">
-      <button type="button" class="friends-level-tab is-active" data-level="1" onclick="selectFriendsLevelTab(1)">L1<span class="friends-level-tab-count" id="friendsTabCount1">0</span></button>
-      <button type="button" class="friends-level-tab" data-level="2" onclick="selectFriendsLevelTab(2)">L2<span class="friends-level-tab-count" id="friendsTabCount2">0</span></button>
-      <button type="button" class="friends-level-tab" data-level="3" onclick="selectFriendsLevelTab(3)">L3<span class="friends-level-tab-count" id="friendsTabCount3">0</span></button>
-      <button type="button" class="friends-level-tab" data-level="4" onclick="selectFriendsLevelTab(4)">L4<span class="friends-level-tab-count" id="friendsTabCount4">0</span></button>
-      <button type="button" class="friends-level-tab" data-level="5" onclick="selectFriendsLevelTab(5)">L5<span class="friends-level-tab-count" id="friendsTabCount5">0</span></button>
-    </div>
-
-    <div class="friends-members-meta-bar">
-      <strong id="friendsMembersPanelTitle">Level 1 Members</strong>
-      <span class="friends-members-verified-count" id="friendsMembersVerifiedBadge">0 Verified</span>
+      <button type="button" class="friends-level-tab is-active" data-level="1" onclick="selectFriendsLevelTab(1)">
+        <svg class="friends-tab-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
+        <span>Level 1 (<span id="friendsTabCount1">0</span>)</span>
+      </button>
+      <button type="button" class="friends-level-tab" data-level="2" onclick="selectFriendsLevelTab(2)">
+        <svg class="friends-tab-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
+        <span>Level 2 (<span id="friendsTabCount2">0</span>)</span>
+      </button>
+      <button type="button" class="friends-level-tab" data-level="3" onclick="selectFriendsLevelTab(3)">
+        <svg class="friends-tab-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
+        <span>Level 3 (<span id="friendsTabCount3">0</span>)</span>
+      </button>
+      <button type="button" class="friends-level-tab" data-level="4" onclick="selectFriendsLevelTab(4)">
+        <svg class="friends-tab-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
+        <span>Level 4 (<span id="friendsTabCount4">0</span>)</span>
+      </button>
+      <button type="button" class="friends-level-tab" data-level="5" onclick="selectFriendsLevelTab(5)">
+        <svg class="friends-tab-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
+        <span>Level 5 (<span id="friendsTabCount5">0</span>)</span>
+      </button>
     </div>
 
     <div class="friends-list-stack" id="friendsMembersList">
@@ -8989,7 +9117,6 @@ html[data-theme="day"] .gift-recent-outcome.is-win {
       Load More Members
     </button>
   </div>
-
 </div>
 
 <!-- ZENIVORA GIFT PAGE -->
@@ -13322,6 +13449,9 @@ function switchTab(tab, pushToHistory = true) {
   }
 
   currentNavTab = tab;
+  if (document.body) {
+    document.body.classList.toggle("is-friends-view", tab === "friends");
+  }
 
   // 1. Hide/show appropriate page view
   const farmPage = document.getElementById("mainApp");
@@ -17135,64 +17265,82 @@ function buildReferralRequestHeaders() {
 
 function formatFriendsDate(ts) {
   const num = Number(ts) || 0;
-  if (!num) return "Joined recently";
+  if (!num) return "Recent";
   try {
-    return new Date(num).toLocaleDateString(undefined, {
+    return new Date(num).toLocaleDateString("en-US", {
       year: "numeric",
       month: "short",
       day: "numeric"
     });
   } catch (e) {
-    return "Joined recently";
+    return "Recent";
+  }
+}
+
+function showFriendsCommissionInfo() {
+  const rates = friendsDashboardState.dashboard?.referralRates || { level1: 10, level2: 3, level3: 2, level4: 1, level5: 1 };
+  const msg = `Earn ${rates.level1}% (L1), ${rates.level2}% (L2), ${rates.level3}% (L3), ${rates.level4}% (L4) & ${rates.level5}% (L5) automatically from verified referrals.`;
+  if (typeof showZenivoraToast === "function") {
+    showZenivoraToast(msg, "info");
   }
 }
 
 function renderFriendsSummaryAndChart(data) {
   if (!data || !data.ok) return;
   const summary = data.summary || {};
-  const rates = data.referralRates || { level1: 10, level2: 3, level3: 2, level4: 1, level5: 1 };
   const levels = Array.isArray(data.levels) ? data.levels : [];
 
   const totalRefEl = document.getElementById("friendsStatTotalReferrals");
   const verifiedRefEl = document.getElementById("friendsStatVerifiedReferrals");
-  const directSubEl = document.getElementById("friendsStatDirectVerifiedSub");
   const totalCommEl = document.getElementById("friendsStatTotalCommission");
+  const availCommEl = document.getElementById("friendsStatAvailableCommission");
   const refLinkEl = document.getElementById("refLink");
-  const l1SubEl = document.getElementById("friendsL1RateSub");
-  const l1BodyEl = document.getElementById("friendsL1RateBody");
+
+  const availVal = (
+    summary.availableReferralCommissionSupported &&
+    summary.availableReferralCommission !== null &&
+    summary.availableReferralCommission !== undefined
+  )
+    ? summary.availableReferralCommission
+    : (summary.withdrawableBalance ?? 0);
 
   if (totalRefEl) totalRefEl.textContent = String(summary.totalReferrals || 0);
   if (verifiedRefEl) verifiedRefEl.textContent = String(summary.totalVerifiedReferrals || 0);
-  if (directSubEl) directSubEl.textContent = `${summary.verifiedDirectReferrals || 0} direct verified`;
-  if (totalCommEl) totalCommEl.textContent = "$" + formatClientUsdValue(summary.totalCommissionEarned || 0) + " USDT";
+  if (totalCommEl) totalCommEl.textContent = "$" + formatClientUsdValue(summary.totalCommissionEarned || 0);
+  if (availCommEl) availCommEl.textContent = "$" + formatClientUsdValue(availVal);
 
   if (refLinkEl && data.referralLink) {
     refLinkEl.textContent = data.referralLink;
   }
-  if (l1SubEl && typeof rates.level1 === "number") l1SubEl.textContent = rates.level1 + "%";
-  if (l1BodyEl && typeof rates.level1 === "number") l1BodyEl.textContent = rates.level1 + "%";
 
   const chartGrid = document.getElementById("friendsCommissionChartGrid");
   if (chartGrid) {
     chartGrid.innerHTML = levels.map((lvl) => {
-      const isSelected = Number(lvl.level) === Number(friendsDashboardState.activeLevel);
-      const isLvl5 = Number(lvl.level) === 5;
+      const lvlNum = Number(lvl.level);
+      const isSelected = lvlNum === Number(friendsDashboardState.activeLevel);
       return `
         <button type="button"
-          class="friends-level-card ${isLvl5 ? "is-lvl-5" : ""} ${isSelected ? "is-selected" : ""}"
-          data-level="${Number(lvl.level)}"
-          onclick="selectFriendsLevelTab(${Number(lvl.level)})">
-          <div class="friends-level-top">
-            <span class="friends-level-badge">
-              <span class="friends-level-dot" aria-hidden="true"></span>
-              Level ${Number(lvl.level)}
-            </span>
-            <span class="friends-level-rate">${Number(lvl.rate)}%</span>
-          </div>
-          <div class="friends-level-meta">
-            <span>${Number(lvl.verifiedMembers || 0)} Verified</span>
-            <span class="friends-level-earned">$${formatClientUsdValue(lvl.totalCommission || 0)}</span>
-          </div>
+          class="friends-level-card ${isSelected ? "is-selected" : ""}"
+          data-level="${lvlNum}"
+          onclick="selectFriendsLevelTab(${lvlNum})">
+          <span class="friends-level-pill">Level ${lvlNum}</span>
+          <span class="friends-level-rate">${Number(lvl.rate)}%</span>
+          <span class="friends-level-members">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="#0284c7" aria-hidden="true">
+              <path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/>
+            </svg>
+            <span>${Number(lvl.verifiedMembers || 0)}</span>
+          </span>
+          <span class="friends-level-earned-wrap">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" aria-hidden="true">
+              <ellipse cx="12" cy="6.5" rx="7" ry="2.4" fill="#fde047" stroke="#d97706" stroke-width="0.9"/>
+              <path d="M5 6.5v3c0 1.3 3.1 2.4 7 2.4s7-1.1 7-2.4v-3" fill="#f59e0b"/>
+              <path d="M5 10v3c0 1.3 3.1 2.4 7 2.4s7-1.1 7-2.4v-3" fill="#fbbf24"/>
+              <path d="M5 13.5v3c0 1.3 3.1 2.4 7 2.4s7-1.1 7-2.4v-3" fill="#d97706"/>
+              <ellipse cx="12" cy="6.5" rx="7" ry="2.4" fill="#fef08a"/>
+            </svg>
+            <span>$${formatClientUsdValue(lvl.totalCommission || 0)}</span>
+          </span>
         </button>
       `;
     }).join("");
@@ -17208,19 +17356,8 @@ function renderFriendsSummaryAndChart(data) {
 function renderFriendsMembersList(levelNum) {
   const lvl = Number(levelNum) || 1;
   const bucket = friendsDashboardState.membersByLevel[lvl];
-  const titleEl = document.getElementById("friendsMembersPanelTitle");
-  const verifiedBadgeEl = document.getElementById("friendsMembersVerifiedBadge");
-  const activeRateEl = document.getElementById("friendsMembersActiveRate");
   const listEl = document.getElementById("friendsMembersList");
   const loadMoreBtn = document.getElementById("friendsMembersLoadMoreBtn");
-
-  const lvlSummary = friendsDashboardState.dashboard?.levels?.find(l => Number(l.level) === lvl);
-  const rateVal = bucket?.rate ?? lvlSummary?.rate ?? (lvl === 1 ? 10 : (lvl === 2 ? 3 : (lvl === 3 ? 2 : 1)));
-  const verifiedCount = bucket?.verifiedMembers ?? lvlSummary?.verifiedMembers ?? 0;
-
-  if (titleEl) titleEl.textContent = `Level ${lvl} Members`;
-  if (verifiedBadgeEl) verifiedBadgeEl.textContent = `${verifiedCount} Verified`;
-  if (activeRateEl) activeRateEl.textContent = `Level ${lvl} · ${rateVal}%`;
 
   document.querySelectorAll("#friendsLevelTabs .friends-level-tab").forEach((btn) => {
     btn.classList.toggle("is-active", Number(btn.getAttribute("data-level")) === lvl);
@@ -17250,20 +17387,37 @@ function renderFriendsMembersList(levelNum) {
     listEl.innerHTML = members.map((m) => {
       const displayName = m.displayName || "Zenivora User";
       const initial = escapeHtml(displayName.trim().charAt(0).toUpperCase() || "Z");
-      const usernamePart = m.username ? `@${escapeHtml(m.username)} · ` : "";
+      const usernameStr = m.username ? `@${escapeHtml(m.username)}` : "";
       const joinedStr = escapeHtml(formatFriendsDate(m.joinedAt));
       const isVerified = Boolean(m.verified);
+      const hasPhoto = typeof m.photoUrl === "string" && /^https:\/\/[^\s"'<>]+$/.test(m.photoUrl);
+      const avatarImg = hasPhoto
+        ? `<img class="friends-avatar-img" src="${escapeHtml(m.photoUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">`
+        : "";
+      const statusBadge = isVerified
+        ? `<span class="friends-member-verified-icon" title="Verified" aria-label="Verified"><svg viewBox="0 0 24 24" width="16" height="16" fill="none"><circle cx="12" cy="12" r="10" fill="#1d85f5"/><path d="M8 12.4l2.7 2.7 5.5-5.7" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`
+        : `<span class="friends-member-unverified-pill" title="Unverified">Pending</span>`;
+
       return `
         <div class="friends-member-row">
           <div class="friends-member-left">
-            <div class="friends-avatar-badge" aria-hidden="true">${initial}</div>
+            <div class="friends-avatar-badge" aria-hidden="true">${initial}${avatarImg}</div>
             <div class="friends-member-info">
               <div class="friends-member-name">${escapeHtml(displayName)}</div>
-              <div class="friends-member-sub">${usernamePart}Joined ${joinedStr}</div>
+              ${usernameStr ? `<div class="friends-member-sub">${usernameStr}</div>` : ""}
             </div>
           </div>
-          <div class="friends-member-status ${isVerified ? "is-verified" : "is-unverified"}">
-            ${isVerified ? "Verified" : "Unverified"}
+          <div class="friends-member-right">
+            <span class="friends-member-date-wrap">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="#6483ab" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                <line x1="16" y1="2" x2="16" y2="6"></line>
+                <line x1="8" y1="2" x2="8" y2="6"></line>
+                <line x1="3" y1="10" x2="21" y2="10"></line>
+              </svg>
+              <span>${joinedStr}</span>
+            </span>
+            ${statusBadge}
           </div>
         </div>
       `;
@@ -17390,7 +17544,15 @@ async function loadFriendsDashboard(forceRefreshMembers = true) {
         ok: true,
         referralLink: "https://t.me/ZenivoraBot?start=" + userId,
         referralRates: cfgRates,
-        summary: { totalReferrals: 0, totalVerifiedReferrals: 0, verifiedDirectReferrals: 0, totalCommissionEarned: 0 },
+        summary: {
+          totalReferrals: 0,
+          totalVerifiedReferrals: 0,
+          verifiedDirectReferrals: 0,
+          totalCommissionEarned: 0,
+          availableReferralCommissionSupported: false,
+          availableReferralCommission: null,
+          withdrawableBalance: typeof currentBalanceVal !== "undefined" ? currentBalanceVal : 0
+        },
         levels: previewLevels
       });
     } else {
@@ -17415,6 +17577,9 @@ document.addEventListener("DOMContentLoaded", function () {
     applyZenivoraTheme(getZenivoraTheme(), false);
     const savedLanguage = localStorage.getItem("zenivoraLanguage") || "en";
     selectLanguage(savedLanguage);
+    if (document.body && typeof currentNavTab !== "undefined") {
+      document.body.classList.toggle("is-friends-view", currentNavTab === "friends");
+    }
     if (typeof currentNavTab !== "undefined" && currentNavTab === "friends") {
       loadFriendsDashboard(true);
     }
