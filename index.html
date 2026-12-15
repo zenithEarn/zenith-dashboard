@@ -8198,6 +8198,320 @@ html[data-theme="day"] .gift-recent-outcome.is-win {
     transition: none;
   }
 }
+/* MANDATORY REFERRAL VERIFICATION CARD */
+.ref-verify-card {
+  background: linear-gradient(155deg, rgba(11, 29, 68, 0.94) 0%, rgba(6, 17, 42, 0.97) 100%);
+  border: 1.4px solid rgba(56, 189, 248, 0.52);
+  border-radius: 18px;
+  padding: 13px 14px;
+  margin-bottom: 12px;
+  box-shadow: var(--blue-neon-glow);
+}
+
+.ref-verify-card.is-verified {
+  border-color: rgba(16, 185, 129, 0.62);
+}
+
+.ref-verify-card.is-reverify {
+  border-color: rgba(245, 158, 11, 0.62);
+}
+
+.ref-verify-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.ref-verify-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ref-verify-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #38bdf8 0%, #0284c7 100%);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(2, 132, 199, 0.34);
+}
+
+.ref-verify-card.is-verified .ref-verify-icon {
+  background: linear-gradient(135deg, #34d399 0%, #059669 100%);
+  box-shadow: 0 4px 12px rgba(5, 150, 105, 0.34);
+}
+
+.ref-verify-card.is-reverify .ref-verify-icon {
+  background: linear-gradient(135deg, #fbbf24 0%, #d97706 100%);
+  box-shadow: 0 4px 12px rgba(217, 119, 6, 0.34);
+}
+
+.ref-verify-title {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #f8fbff;
+  line-height: 1.25;
+}
+
+.ref-verify-badge {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 3px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  letter-spacing: 0.2px;
+}
+
+.ref-verify-badge.is-pending {
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+}
+
+.ref-verify-badge.is-reverify {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fcd34d;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+}
+
+.ref-verify-badge.is-verified {
+  background: rgba(16, 185, 129, 0.18);
+  color: #6ee7b7;
+  border: 1px solid rgba(16, 185, 129, 0.48);
+}
+
+.ref-verify-sub {
+  margin: 0 0 10px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.ref-verify-tasks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ref-verify-task-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 12px;
+  background: rgba(7, 20, 50, 0.78);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+}
+
+.ref-verify-task-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.ref-verify-task-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: #f8fbff;
+  line-height: 1.25;
+}
+
+.ref-verify-task-handle {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #7dd3fc;
+  margin-top: 2px;
+}
+
+.ref-verify-task-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ref-verify-status-pill {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 3px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.ref-verify-status-pill.is-not-joined {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.42);
+}
+
+.ref-verify-status-pill.is-joined,
+.ref-verify-status-pill.is-verified {
+  background: rgba(16, 185, 129, 0.16);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.44);
+}
+
+.ref-verify-join-btn {
+  border: 1px solid rgba(125, 211, 252, 0.55);
+  background: linear-gradient(135deg, #2ca3ff 0%, #0062e6 100%);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 6px 10px;
+  border-radius: 9px;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 3px 10px rgba(0, 98, 230, 0.28);
+}
+
+.ref-verify-join-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ref-verify-cta {
+  width: 100%;
+  margin-top: 10px;
+  min-height: 40px;
+  border-radius: 12px;
+  border: 1px solid rgba(147, 213, 255, 0.65);
+  background: linear-gradient(135deg, #2ca3ff 0%, #0062e6 100%);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  box-shadow: 0 8px 18px rgba(0, 98, 230, 0.34);
+}
+
+.ref-verify-cta:disabled {
+  opacity: 0.68;
+  cursor: not-allowed;
+}
+
+.ref-verify-msg {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.ref-verify-msg.is-info {
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.38);
+  color: #bae6fd;
+}
+
+.ref-verify-msg.is-error {
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+}
+
+.ref-verify-msg.is-success {
+  background: rgba(16, 185, 129, 0.18);
+  border: 1px solid rgba(52, 211, 153, 0.5);
+  color: #a7f3d0;
+}
+
+html[data-theme="day"] .ref-verify-card {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.96) 0%, rgba(235, 247, 255, 0.94) 100%);
+  border-color: rgba(56, 189, 248, 0.58);
+  box-shadow: var(--blue-neon-glow);
+}
+
+html[data-theme="day"] .ref-verify-card.is-verified {
+  border-color: rgba(16, 185, 129, 0.58);
+}
+
+html[data-theme="day"] .ref-verify-card.is-reverify {
+  border-color: rgba(245, 158, 11, 0.58);
+}
+
+html[data-theme="day"] .ref-verify-title {
+  color: #0c1e3e;
+}
+
+html[data-theme="day"] .ref-verify-sub {
+  color: #3b5882;
+}
+
+html[data-theme="day"] .ref-verify-badge.is-pending {
+  background: #e0f2fe;
+  color: #0369a1;
+  border-color: rgba(14, 165, 233, 0.42);
+}
+
+html[data-theme="day"] .ref-verify-badge.is-reverify {
+  background: #fef3c7;
+  color: #b45309;
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+html[data-theme="day"] .ref-verify-badge.is-verified {
+  background: #d1fae5;
+  color: #047857;
+  border-color: rgba(16, 185, 129, 0.42);
+}
+
+html[data-theme="day"] .ref-verify-task-row {
+  background: #f4faff;
+  border-color: rgba(56, 189, 248, 0.36);
+}
+
+html[data-theme="day"] .ref-verify-task-name {
+  color: #0c1e3e;
+}
+
+html[data-theme="day"] .ref-verify-task-handle {
+  color: #0284c7;
+}
+
+html[data-theme="day"] .ref-verify-status-pill.is-not-joined {
+  background: #fef3c7;
+  color: #b45309;
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+html[data-theme="day"] .ref-verify-status-pill.is-joined,
+html[data-theme="day"] .ref-verify-status-pill.is-verified {
+  background: #d1fae5;
+  color: #047857;
+  border-color: rgba(16, 185, 129, 0.45);
+}
+
+html[data-theme="day"] .ref-verify-msg.is-info {
+  background: #e0f2fe;
+  border-color: rgba(14, 165, 233, 0.38);
+  color: #0c4a6e;
+}
+
+html[data-theme="day"] .ref-verify-msg.is-error {
+  background: #fef2f2;
+  border-color: rgba(239, 68, 68, 0.38);
+  color: #b91c1c;
+}
+
+html[data-theme="day"] .ref-verify-msg.is-success {
+  background: #ecfdf5;
+  border-color: rgba(16, 185, 129, 0.42);
+  color: #047857;
+}
 </style>
 </head>
 
@@ -8419,6 +8733,9 @@ html[data-theme="day"] .gift-recent-outcome.is-win {
       <div id="zenivoraAnnouncementBody" class="zenivora-announcement-text"></div>
     </div>
   </div>
+
+  <!-- MANDATORY REFERRAL VERIFICATION (SHOWN FOR REFERRED USERS UNTIL VERIFIED) -->
+  <div id="farmReferralVerifySlot" style="display:none;"></div>
 
   <!-- BALANCE CARD -->
   <div class="balance-card">
@@ -8804,6 +9121,8 @@ html[data-theme="day"] .gift-recent-outcome.is-win {
     </div>
   </div>
 
+  <div id="taskReferralVerifySlot" style="display:none;"></div>
+
     <div id="taskListContainer">
     <!-- TASK 1 -->
     <div class="task-card" id="card-task_channel">
@@ -8976,6 +9295,8 @@ html[data-theme="day"] .gift-recent-outcome.is-win {
       </div>
     </div>
   </div>
+
+  <div id="friendsReferralVerifySlot" style="display:none;"></div>
 
   <!-- 2. FOUR SUMMARY CARDS (SINGLE ROW) -->
   <div class="friends-summary-grid">
@@ -13102,6 +13423,9 @@ async function fetchTaskStatuses() {
         if (data.giftPacks && typeof applyGiftPackStatusUI === "function") {
           applyGiftPackStatusUI(data.giftPacks, userId);
         }
+        if (data.referralVerification && typeof applyReferralVerificationUI === "function") {
+          applyReferralVerificationUI(data.referralVerification);
+        }
       } else {
         freeMiningStatusLoaded = true;
         updateTimer();
@@ -13192,6 +13516,9 @@ async function startTaskVerification(taskId) {
         msgEl.className = "task-msg-box success";
         msgEl.textContent = "Task verified successfully.";
       }
+      if (data.referralVerification && typeof applyReferralVerificationUI === "function") {
+        applyReferralVerificationUI(data.referralVerification);
+      }
     } else {
       taskClientState[taskId].verified = false;
       renderTaskUI(taskId);
@@ -13202,6 +13529,9 @@ async function startTaskVerification(taskId) {
         } else {
           msgEl.textContent = data.message || data.error || "Please complete the task first.";
         }
+      }
+      if (data.referralVerification && typeof applyReferralVerificationUI === "function") {
+        applyReferralVerificationUI(data.referralVerification);
       }
     }
   } catch (err) {
@@ -13496,9 +13826,13 @@ function switchTab(tab, pushToHistory = true) {
     if (typeof fetchFreeMiningStatus === "function") {
       fetchFreeMiningStatus();
     }
+    if (typeof fetchReferralVerificationStatus === "function") {
+      fetchReferralVerificationStatus();
+    }
   } else if (tab === "task") {
     if (typeof fetchTaskStatuses === "function") fetchTaskStatuses();
   } else if (tab === "friends") {
+    if (typeof fetchReferralVerificationStatus === "function") fetchReferralVerificationStatus();
     if (typeof loadFriendsDashboard === "function") loadFriendsDashboard(false);
   } else if (tab === "gift") {
     if (typeof fetchGiftPackStatus === "function") fetchGiftPackStatus();
@@ -13754,6 +14088,7 @@ async function registerPendingReferral() {
     const initData = typeof getTelegramInitData === "function" ? getTelegramInitData() : "";
     const headers = { "Content-Type": "application/json" };
     if (initData) headers["X-Telegram-Init-Data"] = initData;
+    headers["X-Zenivora-User-Id"] = userId;
 
     const res = await fetch(`${API_BASE}/api/referrals/register`, {
       method: "POST",
@@ -13763,6 +14098,9 @@ async function registerPendingReferral() {
     const data = await res.json().catch(() => null);
     if (res.ok || (data && ["ALREADY_REFERRED", "DUPLICATE_REFERRAL", "EXISTING_ACCOUNT"].includes(data.error))) {
       localStorage.setItem(cacheKey, referrerId);
+    }
+    if (data && data.referralVerification && typeof applyReferralVerificationUI === "function") {
+      applyReferralVerificationUI(data.referralVerification);
     }
   } catch (e) {}
 }
@@ -17569,6 +17907,234 @@ async function loadFriendsDashboard(forceRefreshMembers = true) {
     fetchFriendsMembersPage(friendsDashboardState.activeLevel || 1, 1, false);
   } else {
     renderFriendsMembersList(friendsDashboardState.activeLevel || 1);
+  }
+}
+
+// =======================================================
+// MANDATORY REFERRAL TELEGRAM MEMBERSHIP VERIFICATION UI
+// =======================================================
+let referralVerificationState = null;
+let referralVerifyInFlight = false;
+let referralVerificationJustCompleted = false;
+let referralVerificationFeedback = null;
+let referralVerifySuccessHideTimer = null;
+
+function openMandatoryReferralLink(kind) {
+  const rv = referralVerificationState;
+  const item = kind === "group" ? rv?.group : rv?.channel;
+  const url = item?.url;
+  if (typeof url === "string" && /^https:\/\/t\.me\//i.test(url)) {
+    openTelegramTask(url);
+  } else if (typeof showZenivoraToast === "function") {
+    showZenivoraToast("Official Telegram link is not configured yet.", "error");
+  }
+}
+
+function buildReferralVerificationCardHtml(rv) {
+  const isVerified = Boolean(rv.verified && !rv.reverificationRequired);
+  const isReverify = Boolean(rv.reverificationRequired);
+  const cardStateClass = isVerified ? "is-verified" : (isReverify ? "is-reverify" : "");
+  const badgeClass = isVerified ? "is-verified" : (isReverify ? "is-reverify" : "is-pending");
+  const badgeText = isVerified ? "Verified" : (isReverify ? "Re-verify" : "Pending");
+  const headerTitle = isVerified
+    ? "Referral Verified"
+    : (isReverify ? "Re-verify Telegram Membership" : "Complete Referral Verification");
+  const subtitle = isVerified
+    ? "Congratulations! Your referral is now verified."
+    : (isReverify
+        ? "Rejoin both official Telegram communities below and tap Verify Membership to restore referral commissions."
+        : "Join both official Zenivora Telegram communities below, then tap Verify Membership to validate your referral.");
+
+  const renderTaskRow = (kind, fallbackTitle, btnLabel) => {
+    const t = kind === "group" ? (rv.group || {}) : (rv.channel || {});
+    const title = escapeHtml(t.title || fallbackTitle);
+    const handle = escapeHtml(t.chatTarget || (t.configured === false ? "Not configured" : ""));
+    const statusKey = t.status === "verified" ? "is-verified" : (t.status === "joined" ? "is-joined" : "is-not-joined");
+    const statusLabel = escapeHtml(t.statusLabel || (t.verified ? "Verified" : (t.joined ? "Joined" : "Not Joined")));
+    const canJoin = Boolean(t.url && /^https:\/\/t\.me\//i.test(t.url));
+    return `
+      <div class="ref-verify-task-row">
+        <div class="ref-verify-task-info">
+          <div class="ref-verify-task-name">${title}</div>
+          ${handle ? `<div class="ref-verify-task-handle">${handle}</div>` : ""}
+        </div>
+        <div class="ref-verify-task-actions">
+          <span class="ref-verify-status-pill ${statusKey}">${statusLabel}</span>
+          <button type="button" class="ref-verify-join-btn" ${canJoin ? "" : "disabled"} onclick="openMandatoryReferralLink('${kind}')">${btnLabel}</button>
+        </div>
+      </div>
+    `;
+  };
+
+  let feedbackHtml = "";
+  if (referralVerificationFeedback && referralVerificationFeedback.text) {
+    const fbType = referralVerificationFeedback.type === "success"
+      ? "is-success"
+      : (referralVerificationFeedback.type === "error" ? "is-error" : "is-info");
+    feedbackHtml = `<div class="ref-verify-msg ${fbType}">${escapeHtml(referralVerificationFeedback.text)}</div>`;
+  } else if (rv.destinationsConfigured === false) {
+    const missingText = Array.isArray(rv.missingDestinations) && rv.missingDestinations.length
+      ? `Missing official Telegram destination configuration: ${rv.missingDestinations.join(", ")}.`
+      : "Official Telegram Channel or Group destination is not configured.";
+    feedbackHtml = `<div class="ref-verify-msg is-error">${escapeHtml(missingText)}</div>`;
+  }
+
+  const ctaLabel = referralVerifyInFlight
+    ? "Verifying Membership..."
+    : (isVerified ? "Membership Verified" : "Verify Membership");
+
+  return `
+    <div class="ref-verify-card ${cardStateClass}">
+      <div class="ref-verify-header">
+        <div class="ref-verify-title-wrap">
+          <span class="ref-verify-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              ${isVerified
+                ? '<path d="M20 6L9 17l-5-5"/>'
+                : '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>'}
+            </svg>
+          </span>
+          <div class="ref-verify-title">${headerTitle}</div>
+        </div>
+        <span class="ref-verify-badge ${badgeClass}">${badgeText}</span>
+      </div>
+      <p class="ref-verify-sub">${escapeHtml(subtitle)}</p>
+      <div class="ref-verify-tasks">
+        ${renderTaskRow("channel", "Join Official Telegram Channel", "Join Channel")}
+        ${renderTaskRow("group", "Join Official Telegram Group", "Join Group")}
+      </div>
+      ${isVerified ? "" : `
+        <button type="button" class="ref-verify-cta" ${referralVerifyInFlight || rv.destinationsConfigured === false ? "disabled" : ""} onclick="verifyReferralMembership()">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+            <polyline points="22 4 12 14.01 9 11.01"></polyline>
+          </svg>
+          <span>${ctaLabel}</span>
+        </button>
+      `}
+      ${feedbackHtml}
+    </div>
+  `;
+}
+
+function applyReferralVerificationUI(rv, feedbackOpts = null) {
+  if (rv && typeof rv === "object") {
+    referralVerificationState = rv;
+  }
+  if (feedbackOpts && typeof feedbackOpts === "object") {
+    referralVerificationFeedback = feedbackOpts;
+  }
+
+  const slotIds = ["farmReferralVerifySlot", "taskReferralVerifySlot", "friendsReferralVerifySlot"];
+  const activeRv = referralVerificationState;
+  const shouldShow = Boolean(
+    activeRv &&
+    activeRv.hasReferrer &&
+    (!activeRv.verified || activeRv.reverificationRequired || referralVerificationJustCompleted)
+  );
+
+  if (!shouldShow) {
+    slotIds.forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.style.display = "none";
+        el.innerHTML = "";
+      }
+    });
+    return;
+  }
+
+  const html = buildReferralVerificationCardHtml(activeRv);
+  slotIds.forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.innerHTML = html;
+      el.style.display = "block";
+    }
+  });
+}
+
+async function fetchReferralVerificationStatus() {
+  const userId = getActiveTelegramUserId();
+  if (!userId || userId === "anonymous") return;
+  try {
+    const res = await fetch(`${API_BASE}/api/referrals/verification-status?userId=${encodeURIComponent(userId)}`, {
+      cache: "no-store",
+      headers: buildReferralRequestHeaders()
+    });
+    const data = await res.json().catch(() => null);
+    if (res.ok && data && data.ok && data.referralVerification) {
+      if (data.referralVerification.verified && !data.referralVerification.reverificationRequired && !referralVerificationJustCompleted) {
+        referralVerificationFeedback = null;
+      }
+      applyReferralVerificationUI(data.referralVerification);
+    }
+  } catch (e) {}
+}
+
+async function verifyReferralMembership() {
+  if (referralVerifyInFlight) return;
+  const userId = getActiveTelegramUserId();
+  if (!userId || userId === "anonymous") return;
+
+  referralVerifyInFlight = true;
+  applyReferralVerificationUI(referralVerificationState, {
+    type: "info",
+    text: "Checking your Telegram Channel and Group membership..."
+  });
+
+  try {
+    const initData = typeof getTelegramInitData === "function" ? getTelegramInitData() : "";
+    const headers = {
+      ...buildReferralRequestHeaders(),
+      "Content-Type": "application/json"
+    };
+    const res = await fetch(`${API_BASE}/api/referrals/verify-membership`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ userId, initData })
+    });
+    const data = await res.json().catch(() => null);
+
+    if (res.ok && data && data.ok && data.verified) {
+      referralVerificationJustCompleted = true;
+      if (referralVerifySuccessHideTimer) clearTimeout(referralVerifySuccessHideTimer);
+      applyReferralVerificationUI(data.referralVerification || referralVerificationState, {
+        type: "success",
+        text: data.message || "Congratulations! Your referral is now verified."
+      });
+      if (typeof showZenivoraToast === "function") {
+        showZenivoraToast(data.message || "Congratulations! Your referral is now verified.", "success");
+      }
+      referralVerifySuccessHideTimer = setTimeout(() => {
+        referralVerificationJustCompleted = false;
+        referralVerificationFeedback = null;
+        applyReferralVerificationUI(referralVerificationState);
+      }, 9000);
+      if (typeof fetchTaskStatuses === "function") fetchTaskStatuses();
+      if (typeof fetchGiftPackStatus === "function") fetchGiftPackStatus();
+      if (typeof loadFriendsDashboard === "function") loadFriendsDashboard(true);
+    } else {
+      let errText = data?.message || "Please join both the official Telegram Channel and Group, then tap Verify Membership again.";
+      if (Array.isArray(data?.incompleteTasks) && data.incompleteTasks.length > 0 && !data?.message) {
+        errText = `Please join ${data.incompleteTasks.join(" and ")} first, then tap Verify Membership.`;
+      }
+      applyReferralVerificationUI(data?.referralVerification || referralVerificationState, {
+        type: "error",
+        text: errText
+      });
+      if (typeof showZenivoraToast === "function") {
+        showZenivoraToast(errText, "error");
+      }
+    }
+  } catch (err) {
+    applyReferralVerificationUI(referralVerificationState, {
+      type: "error",
+      text: "Network error while checking Telegram membership. Please try again."
+    });
+  } finally {
+    referralVerifyInFlight = false;
+    applyReferralVerificationUI(referralVerificationState);
   }
 }
 </script>

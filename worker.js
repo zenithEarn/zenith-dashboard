@@ -433,6 +433,104 @@ function getGiftPackStatus(state, nowMs = Date.now()) {
   };
 }
 
+function recordPendingReferralAttribution(referrerState, referredState, options = {}) {
+  const now = Number.isFinite(Number(options.now)) ? Number(options.now) : Date.now();
+  if (!referrerState || !referredState) {
+    return { ok: false, pending: false, verified: false, credited: false, error: 'USER_NOT_FOUND', message: 'Valid referrer and referred accounts are required.' };
+  }
+
+  ensureGiftPackFields(referrerState);
+  ensureGiftPackFields(referredState);
+
+  const referrerId = cleanGiftUserId(referrerState.userId);
+  const referredId = cleanGiftUserId(referredState.userId);
+
+  if (!/^\d+$/.test(referrerId) || !/^\d+$/.test(referredId)) {
+    return { ok: false, pending: false, verified: false, credited: false, error: 'INVALID_REFERRAL_USER', message: 'Valid numeric Telegram user IDs are required.' };
+  }
+  if (referrerId === referredId) {
+    return { ok: false, pending: false, verified: false, credited: false, error: 'SELF_REFERRAL', message: 'Self-referrals are not eligible.' };
+  }
+  if (referrerState.status === 'suspended' || referredState.status === 'suspended') {
+    return { ok: false, pending: false, verified: false, credited: false, error: 'SUSPENDED_ACCOUNT', message: 'Suspended accounts cannot participate in referrals.' };
+  }
+
+  const existingParent = cleanGiftUserId(referredState.referralData.referredBy);
+  if (existingParent && existingParent !== referrerId) {
+    return { ok: false, pending: false, verified: false, credited: false, error: 'ALREADY_REFERRED', message: 'This user was already attributed to a referrer.' };
+  }
+  if (existingParent === referrerId) {
+    const alreadyVerified = Boolean(
+      referredState.referralData.verified === true ||
+      (Number(referredState.referralData.verifiedAt) > 0 && referredState.referralData.status !== 'pending')
+    );
+    return {
+      ok: true,
+      pending: !alreadyVerified,
+      alreadyPending: !alreadyVerified,
+      alreadyVerified,
+      verified: alreadyVerified,
+      credited: false,
+      packsAwarded: 0,
+      referrerId,
+      referredId,
+      mandatoryTasks: referredState.referralData.mandatoryTasks || null,
+      message: alreadyVerified
+        ? 'Your referral is already verified.'
+        : 'Pending referral recorded. Join the official Telegram Channel and Group and tap Verify Membership.'
+    };
+  }
+
+  if (referrerState.referralData.referredBy && cleanGiftUserId(referrerState.referralData.referredBy) === referredId) {
+    return { ok: false, pending: false, verified: false, credited: false, error: 'CIRCULAR_REFERRAL', message: 'Circular referrals are not allowed.' };
+  }
+
+  const lookupFn = typeof options.lookupUser === 'function'
+    ? options.lookupUser
+    : (options.usersMap instanceof Map ? (id) => options.usersMap.get(cleanGiftUserId(id)) : null);
+  if (lookupFn && hasCircularReferralAncestor(referrerId, referredId, lookupFn)) {
+    return { ok: false, pending: false, verified: false, credited: false, error: 'CIRCULAR_REFERRAL', message: 'Circular referral chains are not allowed.' };
+  }
+
+  const hasPriorActivity =
+    (Array.isArray(referredState.deposits) && referredState.deposits.length > 0) ||
+    (Array.isArray(referredState.withdrawals) && referredState.withdrawals.length > 0) ||
+    (Array.isArray(referredState.claimedTasks) && referredState.claimedTasks.length > 0) ||
+    (Array.isArray(referredState.rewardHistory) && referredState.rewardHistory.length > 0);
+
+  if (hasPriorActivity && !options.allowExistingUser) {
+    return { ok: false, pending: false, verified: false, credited: false, error: 'EXISTING_ACCOUNT', message: 'Only newly joined unique users qualify as referrals.' };
+  }
+
+  referredState.referralData = {
+    ...(referredState.referralData || {}),
+    referredBy: referrerId,
+    referredAt: now,
+    verified: false,
+    verifiedAt: null,
+    status: 'pending',
+    commissionEligible: false,
+    mandatoryTasks: {
+      channel: { status: 'not_joined', joined: false, verified: false, checkedAt: null },
+      group: { status: 'not_joined', joined: false, verified: false, checkedAt: null }
+    },
+    referrals: Array.isArray(referredState.referralData?.referrals) ? referredState.referralData.referrals : []
+  };
+
+  return {
+    ok: true,
+    pending: true,
+    verified: false,
+    credited: false,
+    packsAwarded: 0,
+    referrerId,
+    referredId,
+    referredAt: now,
+    mandatoryTasks: referredState.referralData.mandatoryTasks,
+    message: 'Pending referral recorded. Join the official Telegram Channel and Group and tap Verify Membership.'
+  };
+}
+
 function verifyAndCreditReferral(referrerState, referredState, options = {}) {
   const now = Number.isFinite(Number(options.now)) ? Number(options.now) : Date.now();
   if (!referrerState || !referredState) {
@@ -454,8 +552,17 @@ function verifyAndCreditReferral(referrerState, referredState, options = {}) {
   if (referrerState.status === 'suspended' || referredState.status === 'suspended') {
     return { ok: false, credited: false, error: 'SUSPENDED_ACCOUNT', message: 'Suspended accounts cannot verify referrals.' };
   }
-  if (referredState.referralData.referredBy) {
-    return { ok: false, credited: false, error: 'ALREADY_REFERRED', message: 'This user was already attributed to a referrer.' };
+
+  const existingParent = cleanGiftUserId(referredState.referralData.referredBy);
+  if (existingParent) {
+    const canCompleteSamePending =
+      options.completingPendingVerification === true &&
+      existingParent === referrerId &&
+      referredState.referralData.verified !== true &&
+      !(Number(referredState.referralData.verifiedAt) > 0);
+    if (!canCompleteSamePending) {
+      return { ok: false, credited: false, error: 'ALREADY_REFERRED', message: 'This user was already attributed to a referrer.' };
+    }
   }
   if (referrerState.referralData.referredBy && cleanGiftUserId(referrerState.referralData.referredBy) === referredId) {
     return { ok: false, credited: false, error: 'CIRCULAR_REFERRAL', message: 'Circular referrals are not allowed.' };
@@ -468,14 +575,16 @@ function verifyAndCreditReferral(referrerState, referredState, options = {}) {
     return { ok: false, credited: false, error: 'CIRCULAR_REFERRAL', message: 'Circular referral chains are not allowed.' };
   }
 
-  const hasPriorActivity =
-    (Array.isArray(referredState.deposits) && referredState.deposits.length > 0) ||
-    (Array.isArray(referredState.withdrawals) && referredState.withdrawals.length > 0) ||
-    (Array.isArray(referredState.claimedTasks) && referredState.claimedTasks.length > 0) ||
-    (Array.isArray(referredState.rewardHistory) && referredState.rewardHistory.length > 0);
+  if (options.completingPendingVerification !== true && !options.allowExistingUser) {
+    const hasPriorActivity =
+      (Array.isArray(referredState.deposits) && referredState.deposits.length > 0) ||
+      (Array.isArray(referredState.withdrawals) && referredState.withdrawals.length > 0) ||
+      (Array.isArray(referredState.claimedTasks) && referredState.claimedTasks.length > 0) ||
+      (Array.isArray(referredState.rewardHistory) && referredState.rewardHistory.length > 0);
 
-  if (hasPriorActivity && !options.allowExistingUser) {
-    return { ok: false, credited: false, error: 'EXISTING_ACCOUNT', message: 'Only newly joined unique users qualify as verified referrals.' };
+    if (hasPriorActivity) {
+      return { ok: false, credited: false, error: 'EXISTING_ACCOUNT', message: 'Only newly joined unique users qualify as verified referrals.' };
+    }
   }
 
   const existingInReferrals = referrerState.referralData.referrals.some(entry => {
@@ -491,12 +600,18 @@ function verifyAndCreditReferral(referrerState, referredState, options = {}) {
   }
 
   referredState.referralData.referredBy = referrerId;
+  if (!referredState.referralData.referredAt) referredState.referralData.referredAt = now;
+  referredState.referralData.verified = true;
+  referredState.referralData.status = 'verified';
   referredState.referralData.verifiedAt = now;
+  referredState.referralData.commissionEligible = true;
+  referredState.referralData.membershipRevokedAt = null;
 
   referrerState.referralData.referrals.unshift({
     userId: referredId,
     username: referredState.username || null,
     firstName: referredState.firstName || null,
+    verified: true,
     verifiedAt: now,
     packAwarded: true
   });
@@ -516,6 +631,233 @@ function verifyAndCreditReferral(referrerState, referredState, options = {}) {
     referredId,
     packsAwarded: 1,
     availablePacks: referrerState.giftPacksAvailable
+  };
+}
+
+function verifyMandatoryReferralMembership(referrerState, referredState, membershipResult = {}, options = {}) {
+  const now = Number.isFinite(Number(options.now)) ? Number(options.now) : Date.now();
+  if (!referredState || typeof referredState !== 'object') {
+    return { ok: false, statusCode: 404, verified: false, error: 'USER_NOT_FOUND', message: 'User account not found.' };
+  }
+
+  ensureGiftPackFields(referredState);
+  if (referrerState) ensureGiftPackFields(referrerState);
+
+  const referredId = cleanGiftUserId(referredState.userId);
+  const existingParent = cleanGiftUserId(referredState.referralData?.referredBy);
+  const channelRes = membershipResult?.channel || {};
+  const groupRes = membershipResult?.group || {};
+
+  if (channelRes.ok === false || groupRes.ok === false) {
+    const failedRes = channelRes.ok === false ? channelRes : groupRes;
+    const isConfigOrPerm = failedRes.error === 'CONFIG_ERROR' || failedRes.error === 'BOT_PERMISSION_ERROR';
+    return {
+      ok: false,
+      statusCode: isConfigOrPerm ? 503 : 502,
+      verified: false,
+      error: failedRes.error || 'TELEGRAM_ERROR',
+      message: failedRes.message || 'Unable to verify Telegram membership at this time.',
+      details: failedRes.details || null
+    };
+  }
+
+  const channelJoined = channelRes.joined === true;
+  const groupJoined = groupRes.joined === true;
+  const bothJoined = channelJoined && groupJoined;
+
+  const wasPreviouslyVerified = Boolean(
+    existingParent && (
+      referredState.referralData.verified === true ||
+      Number(referredState.referralData.verifiedAt) > 0
+    )
+  );
+
+  if (!existingParent) {
+    referredState.referralData.mandatoryTasks = {
+      channel: {
+        status: channelJoined ? 'joined' : 'not_joined',
+        joined: channelJoined,
+        verified: channelJoined,
+        telegramStatus: channelRes.telegramStatus || null,
+        checkedAt: now
+      },
+      group: {
+        status: groupJoined ? 'joined' : 'not_joined',
+        joined: groupJoined,
+        verified: groupJoined,
+        telegramStatus: groupRes.telegramStatus || null,
+        checkedAt: now
+      }
+    };
+    if (referredState.tasks && typeof referredState.tasks === 'object') {
+      if (channelJoined) referredState.tasks.task_channel = { ...(referredState.tasks.task_channel || {}), verified: true };
+      if (groupJoined) referredState.tasks.task_group = { ...(referredState.tasks.task_group || {}), verified: true };
+    }
+    return {
+      ok: bothJoined,
+      statusCode: bothJoined ? 200 : 403,
+      hasReferrer: false,
+      verified: false,
+      credited: false,
+      packsAwarded: 0,
+      incompleteTasks: [...(channelJoined ? [] : ['channel']), ...(groupJoined ? [] : ['group'])],
+      mandatoryTasks: referredState.referralData.mandatoryTasks,
+      message: bothJoined
+        ? 'Telegram Channel and Group membership verified.'
+        : (!channelJoined && !groupJoined
+            ? 'Please join both the official Zenivora Telegram Channel and Telegram Group.'
+            : (!channelJoined
+                ? 'Telegram Group joined, but you have not joined the official Zenivora Telegram Channel yet.'
+                : 'Telegram Channel joined, but you have not joined the official Zenivora Telegram Group yet.'))
+    };
+  }
+
+  if (!bothJoined) {
+    const incompleteTasks = [];
+    if (!channelJoined) incompleteTasks.push('channel');
+    if (!groupJoined) incompleteTasks.push('group');
+
+    referredState.referralData.mandatoryTasks = {
+      channel: {
+        status: channelJoined ? 'joined' : 'not_joined',
+        joined: channelJoined,
+        verified: false,
+        telegramStatus: channelRes.telegramStatus || null,
+        checkedAt: now
+      },
+      group: {
+        status: groupJoined ? 'joined' : 'not_joined',
+        joined: groupJoined,
+        verified: false,
+        telegramStatus: groupRes.telegramStatus || null,
+        checkedAt: now
+      }
+    };
+
+    if (wasPreviouslyVerified) {
+      referredState.referralData.status = 'reverification_required';
+      referredState.referralData.commissionEligible = false;
+      referredState.referralData.membershipRevokedAt = referredState.referralData.membershipRevokedAt || now;
+    } else {
+      referredState.referralData.verified = false;
+      referredState.referralData.verifiedAt = null;
+      referredState.referralData.status = 'pending';
+      referredState.referralData.commissionEligible = false;
+    }
+
+    let message;
+    if (!channelJoined && !groupJoined) {
+      message = 'Please join both the official Zenivora Telegram Channel and Telegram Group, then tap Verify Membership.';
+    } else if (!channelJoined) {
+      message = 'Telegram Group joined, but Telegram Channel is not joined yet. Please join the official channel and verify again.';
+    } else {
+      message = 'Telegram Channel joined, but Telegram Group is not joined yet. Please join the official group and verify again.';
+    }
+
+    return {
+      ok: false,
+      statusCode: 403,
+      hasReferrer: true,
+      verified: false,
+      reverificationRequired: wasPreviouslyVerified,
+      credited: false,
+      packsAwarded: 0,
+      referrerId: existingParent,
+      referredId,
+      incompleteTasks,
+      mandatoryTasks: referredState.referralData.mandatoryTasks,
+      message,
+      error: 'MEMBERSHIP_INCOMPLETE'
+    };
+  }
+
+  referredState.referralData.mandatoryTasks = {
+    channel: {
+      status: 'verified',
+      joined: true,
+      verified: true,
+      telegramStatus: channelRes.telegramStatus || 'member',
+      checkedAt: now
+    },
+    group: {
+      status: 'verified',
+      joined: true,
+      verified: true,
+      telegramStatus: groupRes.telegramStatus || 'member',
+      checkedAt: now
+    }
+  };
+  if (!referredState.tasks || typeof referredState.tasks !== 'object') referredState.tasks = {};
+  referredState.tasks.task_channel = { ...(referredState.tasks.task_channel || {}), verified: true, claimed: Boolean(referredState.tasks.task_channel?.claimed) };
+  referredState.tasks.task_group = { ...(referredState.tasks.task_group || {}), verified: true, claimed: Boolean(referredState.tasks.task_group?.claimed) };
+
+  if (wasPreviouslyVerified) {
+    referredState.referralData.verified = true;
+    referredState.referralData.status = 'verified';
+    referredState.referralData.commissionEligible = true;
+    referredState.referralData.membershipRevokedAt = null;
+    if (!referredState.referralData.verifiedAt) referredState.referralData.verifiedAt = now;
+
+    return {
+      ok: true,
+      statusCode: 200,
+      hasReferrer: true,
+      verified: true,
+      newlyVerified: false,
+      alreadyVerified: true,
+      credited: false,
+      packsAwarded: 0,
+      referrerId: existingParent,
+      referredId,
+      incompleteTasks: [],
+      mandatoryTasks: referredState.referralData.mandatoryTasks,
+      message: 'Congratulations! Your referral is now verified.'
+    };
+  }
+
+  if (!referrerState || cleanGiftUserId(referrerState.userId) !== existingParent) {
+    return { ok: false, statusCode: 404, verified: false, error: 'REFERRER_NOT_FOUND', message: 'Referrer account not found.' };
+  }
+
+  const creditOutcome = verifyAndCreditReferral(referrerState, referredState, {
+    now,
+    completingPendingVerification: true,
+    lookupUser: options.lookupUser
+  });
+
+  if (!creditOutcome.ok && creditOutcome.error !== 'DUPLICATE_REFERRAL') {
+    return {
+      ok: false,
+      statusCode: 400,
+      verified: false,
+      credited: false,
+      error: creditOutcome.error,
+      message: creditOutcome.message
+    };
+  }
+
+  if (creditOutcome.error === 'DUPLICATE_REFERRAL') {
+    referredState.referralData.verified = true;
+    referredState.referralData.status = 'verified';
+    referredState.referralData.verifiedAt = referredState.referralData.verifiedAt || now;
+    referredState.referralData.commissionEligible = true;
+    referredState.referralData.membershipRevokedAt = null;
+  }
+
+  return {
+    ok: true,
+    statusCode: 200,
+    hasReferrer: true,
+    verified: true,
+    newlyVerified: Boolean(creditOutcome.ok && creditOutcome.credited),
+    alreadyVerified: creditOutcome.error === 'DUPLICATE_REFERRAL',
+    credited: Boolean(creditOutcome.ok && creditOutcome.credited),
+    packsAwarded: creditOutcome.ok ? (creditOutcome.packsAwarded || 0) : 0,
+    referrerId: existingParent,
+    referredId,
+    incompleteTasks: [],
+    mandatoryTasks: referredState.referralData.mandatoryTasks,
+    message: 'Congratulations! Your referral is now verified.'
   };
 }
 
@@ -3648,6 +3990,160 @@ async function hasCircularReferralAncestorKV(referrerId, referredId, kv, maxDept
   return false;
 }
 
+function extractTelegramChatTargetFromUrl(url) {
+  const raw = String(url || '').trim();
+  const match = raw.match(/(?:https?:\/\/)?(?:www\.)?t\.me\/([A-Za-z0-9_]+)\/?$/i);
+  if (match && match[1]) {
+    const handle = match[1];
+    if (['joinchat', 's', 'share'].includes(handle.toLowerCase())) return '';
+    return `@${handle}`;
+  }
+  return '';
+}
+
+function isValidTelegramChatTarget(target) {
+  const raw = String(target || '').trim();
+  if (!raw) return false;
+  if (/^-?\d+$/.test(raw)) return true;
+  if (/^@[A-Za-z][A-Za-z0-9_]{3,63}$/.test(raw)) return true;
+  return false;
+}
+
+function resolveMandatoryReferralDestinations(tasksConfig = []) {
+  const list = Array.isArray(tasksConfig) ? tasksConfig : [];
+  const enabledTasks = list.filter(t => t && typeof t === 'object' && t.enabled !== false);
+
+  const channelTask =
+    enabledTasks.find(t => t.id === 'task_channel') ||
+    enabledTasks.find(t => t.verificationType === 'telegram_channel') ||
+    null;
+
+  const groupTask =
+    enabledTasks.find(t => t.id === 'task_group') ||
+    enabledTasks.find(t => t.verificationType === 'telegram_group') ||
+    null;
+
+  const formatDest = (task, kind) => {
+    if (!task) return null;
+    const rawTarget = String(task.chatTarget || extractTelegramChatTargetFromUrl(task.url) || '').trim();
+    const target = rawTarget && !rawTarget.startsWith('@') && !/^-?\d+$/.test(rawTarget)
+      ? `@${rawTarget.replace(/^@+/, '')}`
+      : rawTarget;
+    if (!isValidTelegramChatTarget(target)) return null;
+    const url = String(task.url || '').trim() || (target.startsWith('@') ? `https://t.me/${target.slice(1)}` : '');
+    return {
+      kind,
+      configured: true,
+      taskId: String(task.id || (kind === 'channel' ? 'task_channel' : 'task_group')),
+      title: String(task.title || (kind === 'channel' ? 'Official Telegram Channel' : 'Official Telegram Group')),
+      url,
+      chatTarget: target
+    };
+  };
+
+  const channel = formatDest(channelTask, 'channel');
+  const group = formatDest(groupTask, 'group');
+  const missing = [];
+  if (!channel) missing.push('channel');
+  if (!group) missing.push('group');
+
+  if (missing.length > 0) {
+    const labelList = missing.map(m => (m === 'channel' ? 'Telegram Channel' : 'Telegram Group')).join(' and ');
+    return {
+      ok: false,
+      error: 'MISSING_MANDATORY_DESTINATION',
+      missing,
+      channel,
+      group,
+      message: `Mandatory referral destination configuration is missing or disabled: ${labelList}.`
+    };
+  }
+
+  return {
+    ok: true,
+    error: null,
+    missing: [],
+    channel,
+    group,
+    message: 'Mandatory Telegram destinations configured.'
+  };
+}
+
+function evaluateTelegramChatMemberResponse(apiJson, httpOk = true, httpStatus = 200) {
+  const redact = (txt) => String(txt || 'Unknown Telegram API error').replace(/bot\d+:[a-zA-Z0-9_-]+/gi, 'bot[REDACTED]');
+
+  if (apiJson && apiJson.ok && apiJson.result && typeof apiJson.result === 'object') {
+    const rawStatus = String(apiJson.result.status || '').toLowerCase();
+    const joined =
+      rawStatus === 'creator' ||
+      rawStatus === 'administrator' ||
+      rawStatus === 'member' ||
+      (rawStatus === 'restricted' && apiJson.result.is_member === true);
+
+    if (joined) {
+      return { ok: true, joined: true, status: 'SUCCESS', telegramStatus: rawStatus };
+    }
+
+    return {
+      ok: true,
+      joined: false,
+      status: 'NOT_JOINED',
+      telegramStatus: rawStatus === 'restricted' ? 'restricted_left' : (rawStatus || 'left'),
+      error: 'NOT_JOINED'
+    };
+  }
+
+  if (apiJson && typeof apiJson === 'object' && apiJson.ok === false) {
+    const safeDesc = redact(apiJson.description || 'Unknown Telegram API error');
+    const lower = safeDesc.toLowerCase();
+    if (
+      lower.includes('user not found') ||
+      lower.includes('participant') ||
+      lower.includes('not a member') ||
+      lower.includes('user_not_participant')
+    ) {
+      return { ok: true, joined: false, status: 'NOT_JOINED', telegramStatus: 'not_found', error: 'NOT_JOINED' };
+    }
+
+    if (
+      lower.includes('chat not found') ||
+      lower.includes('member list is inaccessible') ||
+      lower.includes('need administrator rights') ||
+      lower.includes('administrator') ||
+      lower.includes('bot was kicked') ||
+      lower.includes('not enough rights') ||
+      lower.includes('forbidden')
+    ) {
+      return {
+        ok: false,
+        joined: false,
+        status: 'BOT_PERMISSION_ERROR',
+        error: 'BOT_PERMISSION_ERROR',
+        message: 'Bot lacks permission to verify membership in the Telegram destination. Add the bot as Administrator.',
+        details: safeDesc
+      };
+    }
+
+    return {
+      ok: false,
+      joined: false,
+      status: 'TELEGRAM_ERROR',
+      error: 'TELEGRAM_ERROR',
+      message: 'Telegram membership verification failed.',
+      details: safeDesc
+    };
+  }
+
+  return {
+    ok: false,
+    joined: false,
+    status: 'TELEGRAM_ERROR',
+    error: 'TELEGRAM_ERROR',
+    message: 'Telegram verification failed: Invalid response from Telegram.',
+    details: httpOk ? 'Invalid JSON payload' : `HTTP ${httpStatus}`
+  };
+}
+
 function isReferralVerified(parentId, childUser, entryMeta = null) {
   const cleanParent = cleanReferralUserId(parentId);
   const cleanChild = cleanReferralUserId(childUser?.userId || entryMeta?.userId);
@@ -3659,19 +4155,37 @@ function isReferralVerified(parentId, childUser, entryMeta = null) {
     if (entryMeta.verified === false || entryMeta.rejected === true || entryMeta.fake === true) {
       return false;
     }
-    if (typeof entryMeta.status === 'string' && /^(unverified|rejected|fake|suspended)$/i.test(entryMeta.status.trim())) {
+    if (typeof entryMeta.status === 'string' && /^(unverified|pending|rejected|fake|suspended)$/i.test(entryMeta.status.trim())) {
       return false;
     }
   }
 
   if (childUser) {
-    if (childUser.referralData?.verified === false || childUser.referralData?.fake === true) return false;
-    if (typeof childUser.referralData?.status === 'string' && /^(unverified|rejected|fake|suspended)$/i.test(childUser.referralData.status.trim())) {
+    const rd = childUser.referralData && typeof childUser.referralData === 'object' ? childUser.referralData : {};
+    if (rd.verified === false || rd.fake === true) return false;
+    if (typeof rd.status === 'string' && /^(unverified|pending|rejected|fake|suspended)$/i.test(rd.status.trim())) {
       return false;
     }
-    const childParent = cleanReferralUserId(childUser.referralData?.referredBy);
-    if (childParent && childParent !== cleanParent) return false;
-    return Boolean(childParent === cleanParent);
+    const childParent = cleanReferralUserId(rd.referredBy);
+    if (!childParent || childParent !== cleanParent) return false;
+
+    if (rd.mandatoryTasks && typeof rd.mandatoryTasks === 'object') {
+      const chVerified = rd.mandatoryTasks.channel?.verified === true;
+      const grVerified = rd.mandatoryTasks.group?.verified === true;
+      if (!chVerified || !grVerified) {
+        return false;
+      }
+    }
+
+    return Boolean(
+      rd.verified === true ||
+      Number(rd.verifiedAt) > 0 ||
+      (entryMeta && typeof entryMeta === 'object' && (
+        Number(entryMeta.verifiedAt) > 0 ||
+        entryMeta.packAwarded === true ||
+        entryMeta.verified === true
+      ))
+    );
   }
 
   if (entryMeta && typeof entryMeta === 'object') {
@@ -3683,6 +4197,79 @@ function isReferralVerified(parentId, childUser, entryMeta = null) {
   }
 
   return false;
+}
+
+function isReferralCommissionEligible(parentId, childUser, entryMeta = null) {
+  if (!isReferralVerified(parentId, childUser, entryMeta)) return false;
+  if (!childUser) return true;
+
+  const rd = childUser.referralData && typeof childUser.referralData === 'object' ? childUser.referralData : {};
+  if (rd.commissionEligible === false) return false;
+  if (Number(rd.membershipRevokedAt) > 0) return false;
+  if (typeof rd.status === 'string' && rd.status.trim().toLowerCase() === 'reverification_required') {
+    return false;
+  }
+  if (rd.mandatoryTasks && typeof rd.mandatoryTasks === 'object') {
+    if (rd.mandatoryTasks.channel?.joined === false || rd.mandatoryTasks.group?.joined === false) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function getReferralVerificationStatusPayload(state, tasksConfig = [], options = {}) {
+  const rd = state?.referralData && typeof state.referralData === 'object' ? state.referralData : {};
+  const hasReferrer = isValidNumericUserId(rd.referredBy);
+  const destinations = resolveMandatoryReferralDestinations(tasksConfig);
+  const botConfigured = Boolean(options.botConfigured);
+  const mt = rd.mandatoryTasks && typeof rd.mandatoryTasks === 'object' ? rd.mandatoryTasks : {};
+
+  const revRequired = Boolean(
+    hasReferrer &&
+    (rd.status === 'reverification_required' || (rd.commissionEligible === false && Number(rd.membershipRevokedAt) > 0))
+  );
+  const isVerified = Boolean(
+    hasReferrer &&
+    !revRequired &&
+    isReferralVerified(rd.referredBy, state)
+  );
+  const isPending = Boolean(hasReferrer && !isVerified && !revRequired);
+
+  const normalizeTask = (kind, dest) => {
+    const saved = mt[kind] && typeof mt[kind] === 'object' ? mt[kind] : {};
+    const verified = isVerified || Boolean(saved.verified === true);
+    const joined = verified || Boolean(saved.joined === true);
+    const status = verified ? 'verified' : (joined ? 'joined' : 'not_joined');
+    return {
+      configured: Boolean(dest?.configured),
+      taskId: dest?.taskId || (kind === 'channel' ? 'task_channel' : 'task_group'),
+      title: dest?.title || (kind === 'channel' ? 'Join Official Telegram Channel' : 'Join Official Telegram Group'),
+      url: dest?.url || null,
+      chatTarget: dest?.chatTarget || null,
+      status,
+      statusLabel: verified ? 'Verified' : (joined ? 'Joined' : 'Not Joined'),
+      joined,
+      verified,
+      checkedAt: Number(saved.checkedAt) || null
+    };
+  };
+
+  return {
+    hasReferrer,
+    pending: isPending,
+    verified: isVerified,
+    reverificationRequired: revRequired,
+    commissionEligible: hasReferrer ? isReferralCommissionEligible(rd.referredBy, state) : false,
+    status: !hasReferrer ? 'none' : (isVerified ? 'verified' : (revRequired ? 'reverification_required' : 'pending')),
+    referredAt: Number(rd.referredAt) || null,
+    verifiedAt: Number(rd.verifiedAt) || null,
+    membershipRevokedAt: Number(rd.membershipRevokedAt) || null,
+    destinationsConfigured: destinations.ok,
+    missingDestinations: destinations.missing,
+    botConfigured,
+    channel: normalizeTask('channel', destinations.channel),
+    group: normalizeTask('group', destinations.group)
+  };
 }
 
 function buildReferralGraph(allUsers = []) {
@@ -3769,6 +4356,8 @@ function buildReferralTreeForUser(currentUserId, graphOrUsers, maxLevels = MAX_R
         if (visited.has(edge.childId)) continue;
         visited.add(edge.childId);
 
+        if (!edge.verified) continue;
+
         const displayName = sanitizePublicDisplayName({
           firstName: edge.childUser?.firstName || edge.entryMeta?.firstName,
           username: edge.childUser?.username || edge.entryMeta?.username
@@ -3787,8 +4376,8 @@ function buildReferralTreeForUser(currentUserId, graphOrUsers, maxLevels = MAX_R
           username,
           photoUrl,
           joinedAt: edge.joinedAt || null,
-          verified: Boolean(edge.verified),
-          statusLabel: edge.verified ? 'Verified' : 'Unverified'
+          verified: true,
+          statusLabel: 'Verified'
         });
 
         if (!edge.childUser || edge.childUser.status !== 'suspended') {
@@ -3801,21 +4390,142 @@ function buildReferralTreeForUser(currentUserId, graphOrUsers, maxLevels = MAX_R
     if (frontier.length === 0) break;
   }
 
-  let totalReferrals = 0;
   let totalVerifiedReferrals = 0;
   for (let lvl = 1; lvl <= maxLevels; lvl++) {
-    totalReferrals += levels[lvl].length;
-    totalVerifiedReferrals += levels[lvl].filter(m => m.verified).length;
+    totalVerifiedReferrals += levels[lvl].length;
   }
+  const verifiedDirectReferrals = levels[1].length;
 
   return {
     userId: cleanRoot,
     levels,
-    totalReferrals,
+    totalReferrals: totalVerifiedReferrals,
     totalVerifiedReferrals,
-    directReferrals: levels[1].length,
-    verifiedDirectReferrals: levels[1].filter(m => m.verified).length
+    directReferrals: verifiedDirectReferrals,
+    verifiedDirectReferrals
   };
+}
+
+function creditReferralCommissionsForTransaction(sourceUserId, baseAmount, sourceTxId, usersByIdOrFn, config = {}, options = {}) {
+  const cleanSourceId = cleanReferralUserId(sourceUserId);
+  const cleanTxId = String(sourceTxId || '').trim();
+  const base = Number(baseAmount);
+  const now = Number.isFinite(Number(options.now)) ? Number(options.now) : Date.now();
+
+  if (!isValidNumericUserId(cleanSourceId) || !cleanTxId || !Number.isFinite(base) || base <= 0) {
+    return { ok: false, credits: [], totalCredited: 0, error: 'INVALID_COMMISSION_INPUT' };
+  }
+
+  const getUser = typeof usersByIdOrFn === 'function'
+    ? usersByIdOrFn
+    : (id) => (usersByIdOrFn instanceof Map ? usersByIdOrFn.get(cleanReferralUserId(id)) : null);
+
+  const sourceUser = getUser(cleanSourceId);
+  if (!sourceUser) return { ok: false, credits: [], totalCredited: 0, error: 'SOURCE_USER_NOT_FOUND' };
+  if (sourceUser.status === 'suspended') return { ok: false, credits: [], totalCredited: 0, error: 'SOURCE_USER_SUSPENDED' };
+
+  const rates = normalizeReferralRates(config?.referralRates);
+  const visited = new Set([cleanSourceId]);
+  const credits = [];
+  let currentChild = sourceUser;
+  let totalCredited = 0;
+
+  for (let lvl = 1; lvl <= MAX_REFERRAL_LEVELS; lvl++) {
+    const parentId = cleanReferralUserId(currentChild?.referralData?.referredBy);
+    if (!isValidNumericUserId(parentId) || visited.has(parentId)) break;
+    visited.add(parentId);
+
+    const recipient = getUser(parentId);
+    if (!recipient) break;
+
+    const childId = cleanReferralUserId(currentChild.userId);
+    const parentEntries = Array.isArray(recipient?.referralData?.referrals) ? recipient.referralData.referrals : [];
+    const matchingEntry = parentEntries.find((entry) => {
+      const eid = typeof entry === 'string' || typeof entry === 'number'
+        ? cleanReferralUserId(entry)
+        : cleanReferralUserId(entry?.userId);
+      return eid === childId;
+    });
+    const entryMeta = matchingEntry && typeof matchingEntry === 'object' ? matchingEntry : null;
+    if (!isReferralCommissionEligible(parentId, currentChild, entryMeta)) break;
+
+    if (recipient.status !== 'suspended') {
+      const ratePct = Number(rates[`level${lvl}`]) || 0;
+      const commission = roundBalanceUsd((base * ratePct) / 100);
+      const commissionId = `REFCOM:${cleanTxId}:L${lvl}:${parentId}`;
+
+      if (commission > 0) {
+        if (!Array.isArray(recipient.rewardHistory)) recipient.rewardHistory = [];
+        const alreadyCredited = recipient.rewardHistory.some(
+          item => item && (item.id === commissionId || (item.type === 'referral_commission' && item.sourceTxId === cleanTxId && Number(item.level) === lvl))
+        );
+
+        if (!alreadyCredited) {
+          recipient.balance = roundBalanceUsd((Number(recipient.balance) || 0) + commission);
+          recipient.totalEarned = roundBalanceUsd((Number(recipient.totalEarned) || 0) + commission);
+          recipient.referralEarnings = roundBalanceUsd((Number(recipient.referralEarnings) || 0) + commission);
+          recipient.rewardHistory.push({
+            id: commissionId,
+            type: 'referral_commission',
+            level: lvl,
+            rate: ratePct,
+            sourceTxId: cleanTxId,
+            amount: commission,
+            claimedAt: now
+          });
+          totalCredited = roundBalanceUsd(totalCredited + commission);
+          credits.push({ recipientId: parentId, level: lvl, rate: ratePct, amount: commission, commissionId, duplicated: false });
+        } else {
+          credits.push({ recipientId: parentId, level: lvl, rate: ratePct, amount: 0, commissionId, duplicated: true });
+        }
+      }
+    }
+
+    currentChild = recipient;
+  }
+
+  return { ok: true, sourceTxId: cleanTxId, credits, totalCredited };
+}
+
+async function distributeReferralCommissionsForUserEventKV(sourceUserId, baseAmount, sourceTxId, env, cfg = null, now = Date.now()) {
+  const cleanSourceId = cleanUserIdStr(sourceUserId);
+  if (!/^\d+$/.test(cleanSourceId) || !(Number(baseAmount) > 0) || !sourceTxId) {
+    return { ok: false, credits: [], totalCredited: 0 };
+  }
+  const kv = getKV(env);
+  if (!kv) return { ok: false, credits: [], totalCredited: 0 };
+
+  const usersMap = new Map();
+  let cursorId = cleanSourceId;
+  for (let hop = 0; hop < 7; hop++) {
+    if (!cursorId || !/^\d+$/.test(cursorId) || usersMap.has(cursorId)) break;
+    const raw = await kv.get(getCanonicalUserKey(cursorId));
+    if (!raw) break;
+    const node = await getUserState(cursorId, env, false);
+    usersMap.set(cursorId, node);
+    const parentId = cleanUserIdStr(node?.referralData?.referredBy);
+    if (!parentId || !/^\d+$/.test(parentId)) break;
+    cursorId = parentId;
+  }
+
+  const activeCfg = cfg || await getAppConfig(env);
+  const outcome = creditReferralCommissionsForTransaction(
+    cleanSourceId,
+    baseAmount,
+    sourceTxId,
+    usersMap,
+    activeCfg,
+    { now }
+  );
+
+  if (outcome.ok && Array.isArray(outcome.credits)) {
+    for (const credit of outcome.credits) {
+      if (!credit.duplicated && credit.amount > 0 && usersMap.has(credit.recipientId)) {
+        await saveUserState(credit.recipientId, usersMap.get(credit.recipientId), env);
+      }
+    }
+  }
+  return outcome;
 }
 
 function sanitizeMemberRecord(member) {
@@ -4033,16 +4743,17 @@ function authorizeReferralCaller({
   return { ok: true, userId: requestedId, verifiedTelegram: false };
 }
 
-async function authenticateReferralRequest(request, env, url) {
-  const botToken = String(env?.TELEGRAM_BOT_TOKEN || env?.BOT_TOKEN || '').trim();
+async function authenticateReferralRequest(request, env, url, body = null) {
+  const botToken = resolveTelegramBotToken(env);
   const initDataHeader =
     request.headers.get('X-Telegram-Init-Data') ||
     request.headers.get('x-telegram-init-data') ||
     url.searchParams.get('initData') ||
+    body?.initData ||
     '';
   const tgCheck = botToken ? await verifyTelegramInitData(initDataHeader, botToken) : null;
   return authorizeReferralCaller({
-    queryUserId: url.searchParams.get('userId'),
+    queryUserId: url.searchParams.get('userId') || body?.userId,
     targetUserId: url.searchParams.get('targetUserId') || url.searchParams.get('target') || url.searchParams.get('memberUserId'),
     headerUserId: request.headers.get('X-Zenivora-User-Id') || request.headers.get('x-zenivora-user-id'),
     initDataRaw: initDataHeader,
@@ -4068,8 +4779,11 @@ function authFailResponse(auth) {
 }
 
 async function verifyTelegramMembershipWithBot(channelUsername, userId, botToken) {
-  if (!botToken) {
+  const cleanToken = String(botToken || '').trim().replace(/^["']+|["']+$/g, '').trim();
+  if (!cleanToken) {
     return {
+      ok: false,
+      joined: false,
       status: 'CONFIG_ERROR',
       error: 'CONFIG_ERROR',
       message: 'Worker secret TELEGRAM_BOT_TOKEN is not configured.'
@@ -4079,29 +4793,44 @@ async function verifyTelegramMembershipWithBot(channelUsername, userId, botToken
   const cleanUserId = cleanUserIdStr(userId);
   if (!cleanUserId || !/^\d+$/.test(cleanUserId)) {
     return {
+      ok: false,
+      joined: false,
       status: 'INVALID_USER',
       error: 'INVALID_USER',
       message: 'Valid Telegram numeric user ID is required for verification.'
     };
   }
 
-  const targetChat = channelUsername.startsWith('@') || channelUsername.startsWith('-')
-    ? channelUsername
-    : `@${channelUsername}`;
+  const rawChat = String(channelUsername || '').trim();
+  if (!rawChat) {
+    return {
+      ok: false,
+      joined: false,
+      status: 'CONFIG_ERROR',
+      error: 'MISSING_MANDATORY_DESTINATION',
+      message: 'Telegram destination chat target is not configured.'
+    };
+  }
+
+  const targetChat = rawChat.startsWith('@') || /^-?\d+$/.test(rawChat)
+    ? rawChat
+    : `@${rawChat.replace(/^@+/, '')}`;
 
   try {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 8000);
 
-    const url = `https://api.telegram.org/bot${botToken}/getChatMember?chat_id=${encodeURIComponent(targetChat)}&user_id=${encodeURIComponent(cleanUserId)}`;
+    const url = `https://api.telegram.org/bot${cleanToken}/getChatMember?chat_id=${encodeURIComponent(targetChat)}&user_id=${encodeURIComponent(cleanUserId)}`;
     const response = await fetch(url, { signal: controller.signal });
     clearTimeout(timeout);
 
-    let data;
+    let data = null;
     try {
       data = await response.json();
     } catch (parseError) {
       return {
+        ok: false,
+        joined: false,
         status: 'TELEGRAM_ERROR',
         error: 'TELEGRAM_ERROR',
         message: 'Telegram verification failed: Invalid response from Telegram',
@@ -4109,41 +4838,19 @@ async function verifyTelegramMembershipWithBot(channelUsername, userId, botToken
       };
     }
 
-    if (data.ok && data.result) {
-      const memberStatus = data.result.status;
-      const validStatuses = ['creator', 'administrator', 'member', 'restricted'];
-      if (validStatuses.includes(memberStatus)) {
-        return { status: 'SUCCESS', joined: true };
-      } else {
-        return {
-          status: 'NOT_JOINED',
-          joined: false,
-          error: 'NOT_JOINED',
-          message: 'Please join the Telegram channel first.'
-        };
-      }
-    } else {
-      const description = (data.description || '').toLowerCase();
-      if (description.includes('user not found') || description.includes('participant') || description.includes('not a member')) {
-        return {
-          status: 'NOT_JOINED',
-          joined: false,
-          error: 'NOT_JOINED',
-          message: 'Please join the Telegram channel first.'
-        };
-      }
-
-      const safeDesc = (data.description || 'Unknown Telegram API error').replace(/bot\d+:[a-zA-Z0-9_-]+/gi, 'bot[REDACTED]');
+    const evalRes = evaluateTelegramChatMemberResponse(data, response.ok, response.status);
+    if (evalRes.status === 'NOT_JOINED' && !evalRes.message) {
       return {
-        status: 'TELEGRAM_ERROR',
-        error: 'TELEGRAM_ERROR',
-        message: 'Telegram verification failed',
-        details: safeDesc
+        ...evalRes,
+        message: 'Please join the Telegram destination first.'
       };
     }
+    return evalRes;
   } catch (err) {
     if (err.name === 'AbortError') {
       return {
+        ok: false,
+        joined: false,
         status: 'TELEGRAM_ERROR',
         error: 'TIMEOUT',
         message: 'Telegram API request timed out. Please try again.',
@@ -4151,12 +4858,50 @@ async function verifyTelegramMembershipWithBot(channelUsername, userId, botToken
       };
     }
     return {
+      ok: false,
+      joined: false,
       status: 'TELEGRAM_ERROR',
       error: 'NETWORK_ERROR',
       message: 'Failed to connect to Telegram API. Please try again.',
-      details: err.message || 'Network error'
+      details: redactTelegramSecrets(err.message || 'Network error')
     };
   }
+}
+
+async function verifyBothMandatoryTelegramMembershipsKV(tasksConfig, userId, env) {
+  const destinations = resolveMandatoryReferralDestinations(tasksConfig);
+  if (!destinations.ok) {
+    return {
+      ok: false,
+      statusCode: 503,
+      error: destinations.error || 'MISSING_MANDATORY_DESTINATION',
+      message: destinations.message,
+      destinations
+    };
+  }
+
+  const botToken = resolveTelegramBotToken(env);
+  if (!botToken) {
+    return {
+      ok: false,
+      statusCode: 503,
+      error: 'CONFIG_ERROR',
+      message: 'Worker secret TELEGRAM_BOT_TOKEN is not configured.',
+      destinations
+    };
+  }
+
+  const [channelRes, groupRes] = await Promise.all([
+    verifyTelegramMembershipWithBot(destinations.channel.chatTarget, userId, botToken),
+    verifyTelegramMembershipWithBot(destinations.group.chatTarget, userId, botToken)
+  ]);
+
+  return {
+    ok: true,
+    destinations,
+    channel: channelRes,
+    group: groupRes
+  };
 }
 
 async function buildPublicAppConfigPayload(env) {
@@ -4265,6 +5010,14 @@ export default {
         const miningSync = await syncDepositMiningForUser(state, env, appConfig, now, { accrueOnly: true });
         const freeMining = getFreeMiningTiming(state, now);
         const balances = calculateUserBalances(state);
+        const [allUsersForTasks, tasksConfigList] = await Promise.all([
+          listAllUsersFromKV(env),
+          getTasksConfig(env)
+        ]);
+        const refTreeForUser = buildReferralTreeForUser(state.userId, allUsersForTasks);
+        const referralVerification = getReferralVerificationStatusPayload(state, tasksConfigList, {
+          botConfigured: Boolean(resolveTelegramBotToken(env))
+        });
         return jsonResponse({
           success: true,
           ok: true,
@@ -4284,7 +5037,7 @@ export default {
           totalEarned: state.totalEarned,
           miningEarnings: state.miningEarnings || 0.00,
           referralEarnings: state.referralEarnings || 0.00,
-          totalReferrals: state.totalReferrals,
+          totalReferrals: refTreeForUser.totalVerifiedReferrals,
           miningPower: state.miningPower,
           depositMining: miningSync.depositMining,
           miningSummary: miningSync.miningSummary,
@@ -4293,6 +5046,7 @@ export default {
           claimedTasks: state.claimedTasks || [],
           redeemedGiftCodes: state.redeemedGiftCodes || [],
           giftPacks: getGiftPackStatus(state, now),
+          referralVerification,
           appConfig,
           ...freeMining
         }, 200);
@@ -4546,6 +5300,7 @@ export default {
             state.lastFreeMiningClaimAt = now;
             state.nextFreeMiningClaimAt = now + FREE_MINING_COOLDOWN_MS;
             await saveUserState(cleanId, state, env);
+            await distributeReferralCommissionsForUserEventKV(cleanId, totalClaimed, `MINING-${cleanId}-${now}`, env, cfg, now);
 
             const timing = getFreeMiningTiming(state, now, cfg);
             const balances = calculateUserBalances(state);
@@ -4865,11 +5620,11 @@ export default {
         }
       }
 
-      // 2c-5. POST /api/referrals/register
+      // 2c-5. POST /api/referrals/register (records PENDING referral only — verified & credited only after Channel + Group join)
       if (pathname === '/api/referrals/register' && request.method === 'POST') {
         const body = await request.json().catch(() => ({}));
         const initDataHeader = request.headers.get('X-Telegram-Init-Data') || request.headers.get('x-telegram-init-data') || body.initData || '';
-        const botToken = String(env?.TELEGRAM_BOT_TOKEN || env?.BOT_TOKEN || '').trim();
+        const botToken = resolveTelegramBotToken(env);
 
         let cleanReferredId = cleanUserIdStr(body.userId);
         let cleanReferrerId = cleanUserIdStr(String(body.referrerId || '').replace(/^ref_/i, ''));
@@ -4880,6 +5635,8 @@ export default {
           if (!tg.ok) {
             return jsonResponse({
               ok: false,
+              pending: false,
+              verified: false,
               credited: false,
               error: 'TELEGRAM_VERIFICATION_REQUIRED',
               message: 'Valid Telegram session verification is required for referral attribution.'
@@ -4889,6 +5646,8 @@ export default {
           if (cleanReferredId && cleanReferredId !== tg.userId) {
             return jsonResponse({
               ok: false,
+              pending: false,
+              verified: false,
               credited: false,
               error: 'USER_MISMATCH',
               message: 'Telegram identity mismatch.'
@@ -4901,6 +5660,8 @@ export default {
               if (cleanReferrerId && cleanReferrerId !== signedRef) {
                 return jsonResponse({
                   ok: false,
+                  pending: false,
+                  verified: false,
                   credited: false,
                   error: 'REFERRAL_PARAM_MISMATCH',
                   message: 'Referral parameter mismatch.'
@@ -4914,6 +5675,8 @@ export default {
         if (!/^\d+$/.test(cleanReferredId) || !/^\d+$/.test(cleanReferrerId)) {
           return jsonResponse({
             ok: false,
+            pending: false,
+            verified: false,
             credited: false,
             error: 'INVALID_REFERRAL_USER',
             message: 'Valid numeric Telegram user IDs are required.'
@@ -4922,6 +5685,8 @@ export default {
         if (cleanReferredId === cleanReferrerId) {
           return jsonResponse({
             ok: false,
+            pending: false,
+            verified: false,
             credited: false,
             error: 'SELF_REFERRAL',
             message: 'Self-referrals are not eligible for Gift Packs.'
@@ -4934,6 +5699,8 @@ export default {
         if (!referrerExists) {
           return jsonResponse({
             ok: false,
+            pending: false,
+            verified: false,
             credited: false,
             error: 'REFERRER_NOT_FOUND',
             message: 'Referrer account not found.'
@@ -4943,17 +5710,20 @@ export default {
         if (referralRegisterLocks.has(cleanReferredId)) {
           return jsonResponse({
             ok: false,
+            pending: false,
+            verified: false,
             credited: false,
             error: 'REFERRAL_IN_PROGRESS',
-            message: 'Referral verification already in progress.'
+            message: 'Referral attribution already in progress.'
           }, 429);
         }
 
         referralRegisterLocks.add(cleanReferredId);
         try {
-          const [referrerState, referredState] = await Promise.all([
+          const [referrerState, referredState, tasksConfig] = await Promise.all([
             getUserState(cleanReferrerId, env, false),
-            getUserState(cleanReferredId, env, true)
+            getUserState(cleanReferredId, env, true),
+            getTasksConfig(env)
           ]);
           if (tgUser?.username && !referredState.username) referredState.username = tgUser.username;
           if (tgUser?.firstName && !referredState.firstName) referredState.firstName = tgUser.firstName;
@@ -4962,40 +5732,160 @@ export default {
             return jsonResponse({
               ok: false,
               success: false,
+              pending: false,
+              verified: false,
               credited: false,
               error: 'CIRCULAR_REFERRAL',
               message: 'Circular referral chains are not allowed.'
             }, 400);
           }
 
-          const result = verifyAndCreditReferral(referrerState, referredState, { now: Date.now() });
+          const result = recordPendingReferralAttribution(referrerState, referredState, { now: Date.now() });
           if (!result.ok) {
-            const status = result.error === 'DUPLICATE_REFERRAL' || result.error === 'ALREADY_REFERRED' ? 409 : 400;
+            const status = result.error === 'ALREADY_REFERRED' ? 409 : 400;
             return jsonResponse({
               ok: false,
               success: false,
+              pending: false,
+              verified: false,
               credited: false,
               error: result.error,
               message: result.message
             }, status);
           }
 
-          await Promise.all([
-            saveUserState(cleanReferrerId, referrerState, env),
-            saveUserState(cleanReferredId, referredState, env)
-          ]);
+          await saveUserState(cleanReferredId, referredState, env);
 
           return jsonResponse({
             ok: true,
             success: true,
-            credited: true,
-            message: 'Referral verified and 1 Gift Pack awarded.',
-            packsAwarded: result.packsAwarded,
+            pending: Boolean(result.pending),
+            verified: Boolean(result.verified),
+            credited: false,
+            message: result.message || 'Pending referral recorded.',
+            packsAwarded: 0,
             referrerId: result.referrerId,
-            referredId: result.referredId
+            referredId: result.referredId,
+            referralVerification: getReferralVerificationStatusPayload(referredState, tasksConfig, {
+              botConfigured: Boolean(botToken)
+            })
           }, 200);
         } finally {
           referralRegisterLocks.delete(cleanReferredId);
+        }
+      }
+
+      // 2c-5a. GET /api/referrals/verification-status
+      if (pathname === '/api/referrals/verification-status' && request.method === 'GET') {
+        const auth = await authenticateReferralRequest(request, env, url);
+        if (!auth.ok) {
+          return jsonResponse({ ok: false, success: false, error: auth.error, message: auth.message }, auth.statusCode || 401);
+        }
+
+        const [state, tasksConfig] = await Promise.all([
+          getUserState(auth.userId, env, true),
+          getTasksConfig(env)
+        ]);
+        await syncUserProfileFromRequest(request, state, env);
+        const referralVerification = getReferralVerificationStatusPayload(state, tasksConfig, {
+          botConfigured: Boolean(resolveTelegramBotToken(env))
+        });
+        return jsonResponse({
+          ok: true,
+          success: true,
+          userId: state.userId,
+          referralVerification,
+          serverTime: Date.now()
+        }, 200);
+      }
+
+      // 2c-5a2. POST /api/referrals/verify-membership
+      if (pathname === '/api/referrals/verify-membership' && request.method === 'POST') {
+        const cfg = await getAppConfig(env);
+        if (cfg.maintenanceMode) {
+          return jsonResponse({ ok: false, success: false, verified: false, error: 'MAINTENANCE_MODE', message: cfg.maintenanceMessage }, 503);
+        }
+
+        const body = await request.json().catch(() => ({}));
+        const auth = await authenticateReferralRequest(request, env, url, body);
+        if (!auth.ok) {
+          return jsonResponse({ ok: false, success: false, verified: false, error: auth.error, message: auth.message }, auth.statusCode || 401);
+        }
+
+        const cleanId = cleanUserIdStr(auth.userId);
+        if (referralRegisterLocks.has(cleanId)) {
+          return jsonResponse({ ok: false, success: false, verified: false, error: 'VERIFICATION_IN_PROGRESS', message: 'Membership verification already in progress. Please wait.' }, 429);
+        }
+
+        referralRegisterLocks.add(cleanId);
+        try {
+          const now = Date.now();
+          const [referredState, tasksConfig] = await Promise.all([
+            getUserState(cleanId, env, true),
+            getTasksConfig(env)
+          ]);
+          await syncUserProfileFromRequest(request, referredState, env, body.initData);
+
+          if (referredState.status === 'suspended') {
+            return jsonResponse({ ok: false, success: false, verified: false, error: 'USER_SUSPENDED', message: 'Your account is suspended.' }, 403);
+          }
+
+          const membershipApiCheck = await verifyBothMandatoryTelegramMembershipsKV(tasksConfig, cleanId, env);
+          if (!membershipApiCheck.ok) {
+            return jsonResponse({
+              ok: false,
+              success: false,
+              verified: false,
+              error: membershipApiCheck.error,
+              message: membershipApiCheck.message,
+              referralVerification: getReferralVerificationStatusPayload(referredState, tasksConfig, {
+                botConfigured: Boolean(resolveTelegramBotToken(env))
+              })
+            }, membershipApiCheck.statusCode || 503);
+          }
+
+          const kv = getKV(env);
+          const referrerId = cleanUserIdStr(referredState.referralData?.referredBy);
+          const referrerRaw = (referrerId && kv) ? await kv.get(getCanonicalUserKey(referrerId)) : null;
+          const referrerState = referrerRaw ? await getUserState(referrerId, env, false) : null;
+
+          if (referrerId && referrerState && await hasCircularReferralAncestorKV(referrerId, cleanId, kv)) {
+            return jsonResponse({ ok: false, success: false, verified: false, error: 'CIRCULAR_REFERRAL', message: 'Circular referral chains are not allowed.' }, 400);
+          }
+
+          const outcome = verifyMandatoryReferralMembership(
+            referrerState,
+            referredState,
+            {
+              channel: membershipApiCheck.channel,
+              group: membershipApiCheck.group
+            },
+            { now }
+          );
+
+          await saveUserState(cleanId, referredState, env);
+
+          if (referrerState && (outcome.newlyVerified || (outcome.ok && outcome.verified))) {
+            const updatedUsers = await listAllUsersFromKV(env);
+            const updatedTree = buildReferralTreeForUser(referrerId, updatedUsers);
+            referrerState.totalReferrals = updatedTree.totalVerifiedReferrals;
+            await saveUserState(referrerId, referrerState, env);
+          }
+
+          const referralVerification = getReferralVerificationStatusPayload(referredState, tasksConfig, {
+            botConfigured: Boolean(resolveTelegramBotToken(env))
+          });
+
+          return jsonResponse({
+            ...outcome,
+            success: outcome.ok,
+            tasks: referredState.tasks,
+            giftPacks: getGiftPackStatus(referredState, now),
+            referralVerification,
+            serverTime: now
+          }, outcome.statusCode || 200);
+        } finally {
+          referralRegisterLocks.delete(cleanId);
         }
       }
 
@@ -5058,7 +5948,7 @@ export default {
         return jsonResponse(payload, 200);
       }
 
-      // 2c-6. POST /api/telegram/webhook & /webhook (bot /start <referrerId> attribution)
+      // 2c-6. POST /api/telegram/webhook & /webhook (bot /start <referrerId> pending attribution)
       if ((pathname === '/api/telegram/webhook' || pathname === '/webhook') && request.method === 'POST') {
         const configuredWebhookSecret = String(env?.TELEGRAM_WEBHOOK_SECRET || '').trim();
         if (configuredWebhookSecret) {
@@ -5100,34 +5990,33 @@ export default {
                 const refRaw = kv ? await kv.get(getCanonicalUserKey(referrerId)) : null;
                 if (refRaw) {
                   if (await hasCircularReferralAncestorKV(referrerId, referredId, kv)) {
-                    referralResult = { ok: false, credited: false, error: 'CIRCULAR_REFERRAL', message: 'Circular referral chains are not allowed.' };
+                    referralResult = { ok: false, pending: false, verified: false, credited: false, error: 'CIRCULAR_REFERRAL', message: 'Circular referral chains are not allowed.' };
                   } else {
                     const referrerState = await getUserState(referrerId, env, false);
-                    const res = verifyAndCreditReferral(referrerState, referredState, { now: Date.now() });
+                    const res = recordPendingReferralAttribution(referrerState, referredState, { now: Date.now() });
                     if (res.ok) {
-                      await Promise.all([
-                        saveUserState(referrerId, referrerState, env),
-                        saveUserState(referredId, referredState, env)
-                      ]);
+                      await saveUserState(referredId, referredState, env);
                     }
                     referralResult = res;
                   }
                 } else {
-                  referralResult = { ok: false, credited: false, error: 'REFERRER_NOT_FOUND' };
+                  referralResult = { ok: false, pending: false, verified: false, credited: false, error: 'REFERRER_NOT_FOUND' };
                 }
               } finally {
                 referralRegisterLocks.delete(referredId);
               }
             }
 
-            const botToken = String(env?.TELEGRAM_BOT_TOKEN || env?.BOT_TOKEN || '').trim();
+            const botToken = resolveTelegramBotToken(env);
             const chatId = msg.chat?.id;
             const miniAppUrl = String(env?.WEBAPP_URL || env?.APP_URL || '').trim();
             if (botToken && chatId) {
               try {
                 const payload = {
                   chat_id: chatId,
-                  text: 'Welcome to Zenivora Mining! Tap below to open the Mini App and start earning daily USDT.'
+                  text: referralResult?.pending
+                    ? 'Welcome to Zenivora Mining! Open the Mini App, join our official Telegram Channel & Group, and tap Verify Membership to activate your referral and start earning daily USDT.'
+                    : 'Welcome to Zenivora Mining! Tap below to open the Mini App and start earning daily USDT.'
                 };
                 if (miniAppUrl) {
                   payload.reply_markup = {
@@ -5538,6 +6427,7 @@ export default {
             });
             await saveUserState(cleanId, freshState, env);
             await saveDepositRecord(deposit, env);
+            await distributeReferralCommissionsForUserEventKV(cleanId, verifiedAmt, `DEP-${depositId}`, env, cfg, now);
 
             await appendAuditLog({
               adminId: 'system:bsc_auto_verify',
@@ -5684,20 +6574,59 @@ export default {
         }
 
         const channel = taskDef.chatTarget || extractChatTargetFromUrl(taskDef.url);
-        const botToken = env?.TELEGRAM_BOT_TOKEN || env?.BOT_TOKEN;
+        const botToken = resolveTelegramBotToken(env);
         const result = await verifyTelegramMembershipWithBot(channel, userId, botToken);
+        const tasksConfigList = await getTasksConfig(env);
+        const mandatoryKind = (targetKey === 'task_channel' || taskDef.verificationType === 'telegram_channel')
+          ? 'channel'
+          : ((targetKey === 'task_group' || taskDef.verificationType === 'telegram_group') ? 'group' : null);
 
         if (result.status === 'SUCCESS' && result.joined) {
           state.tasks[targetKey].verified = true;
+          if (mandatoryKind) {
+            if (!state.referralData || typeof state.referralData !== 'object') state.referralData = { referredBy: null, referrals: [] };
+            if (!state.referralData.mandatoryTasks || typeof state.referralData.mandatoryTasks !== 'object') state.referralData.mandatoryTasks = {};
+            state.referralData.mandatoryTasks[mandatoryKind] = {
+              ...(state.referralData.mandatoryTasks[mandatoryKind] || {}),
+              status: 'joined',
+              joined: true,
+              verified: Boolean(state.referralData.verified),
+              telegramStatus: result.telegramStatus || 'member',
+              checkedAt: Date.now()
+            };
+          }
           await saveUserState(userId, state, env);
-          return jsonResponse({ success: true, joined: true, ok: true, verified: true, claimed: Boolean(state.tasks[targetKey].claimed) }, 200);
+          return jsonResponse({
+            success: true,
+            joined: true,
+            ok: true,
+            verified: true,
+            claimed: Boolean(state.tasks[targetKey].claimed),
+            referralVerification: getReferralVerificationStatusPayload(state, tasksConfigList, {
+              botConfigured: Boolean(botToken)
+            })
+          }, 200);
         }
 
         if (result.status === 'NOT_JOINED') {
-          return jsonResponse({ success: false, joined: false, error: 'NOT_JOINED', message: result.message || 'Please join the Telegram channel first.' }, 403);
+          state.tasks[targetKey].verified = false;
+          if (mandatoryKind) {
+            if (!state.referralData || typeof state.referralData !== 'object') state.referralData = { referredBy: null, referrals: [] };
+            if (!state.referralData.mandatoryTasks || typeof state.referralData.mandatoryTasks !== 'object') state.referralData.mandatoryTasks = {};
+            state.referralData.mandatoryTasks[mandatoryKind] = {
+              ...(state.referralData.mandatoryTasks[mandatoryKind] || {}),
+              status: 'not_joined',
+              joined: false,
+              verified: false,
+              telegramStatus: result.telegramStatus || 'left',
+              checkedAt: Date.now()
+            };
+            await saveUserState(userId, state, env);
+          }
+          return jsonResponse({ success: false, joined: false, error: 'NOT_JOINED', message: result.message || 'Please join the Telegram destination first.' }, 403);
         }
-        if (result.status === 'CONFIG_ERROR') {
-          return jsonResponse({ success: false, joined: false, status: 'CONFIG_ERROR', error: 'CONFIG_ERROR', message: result.message }, 503);
+        if (result.status === 'CONFIG_ERROR' || result.status === 'BOT_PERMISSION_ERROR') {
+          return jsonResponse({ success: false, joined: false, status: result.status, error: result.error || result.status, message: result.message }, 503);
         }
         if (result.status === 'INVALID_USER') {
           return jsonResponse({ success: false, joined: false, status: 'INVALID_USER', error: 'INVALID_USER', message: result.message }, 400);
@@ -6286,6 +7215,7 @@ export default {
           await kv.put(creditGuardKey, JSON.stringify({ depositId: cleanDepositId, userId: record.userId, amount: chainCheck.verifiedAmount, creditedAt: now }));
           await saveUserState(record.userId, state, env);
           await saveDepositRecord(finalDepositRecord, env);
+          await distributeReferralCommissionsForUserEventKV(record.userId, chainCheck.verifiedAmount, `DEP-${cleanDepositId}`, env, cfg, now);
 
           await appendAuditLog({
             adminId: auth.adminId,

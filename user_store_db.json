@@ -204,6 +204,7 @@
     "userId": "888999777",
     "username": null,
     "firstName": null,
+    "photoUrl": null,
     "status": "active",
     "miningDisabled": false,
     "balance": 0.42,
@@ -226,8 +227,8 @@
       "hourlyReward": 0.003125,
       "monthlyReward": 2.25,
       "activatedAt": 1796985301762,
-      "lastAccruedAt": 1797239359690,
-      "pendingAccrued": 0.153082,
+      "lastAccruedAt": 1797350530250,
+      "pendingAccrued": 0.249584,
       "totalEarned": 0.14,
       "activatedDepositIds": [
         "DEP-STARTER-UI-1"
@@ -559,39 +560,24 @@
   },
   "999888777": {
     "userId": "999888777",
-    "username": "bal_test_user",
-    "firstName": "BalanceTest",
+    "username": null,
+    "firstName": null,
+    "photoUrl": null,
     "status": "active",
     "miningDisabled": false,
-    "balance": 3.36,
-    "withdrawableBalance": 3.36,
+    "balance": 0,
+    "withdrawableBalance": 0,
     "lockedBalance": 0,
-    "totalBalance": 3.36,
+    "totalBalance": 0,
     "reservedBalance": 0,
-    "totalEarned": 0.36,
+    "totalEarned": 0,
     "miningEarnings": 0,
     "referralEarnings": 0,
     "totalReferrals": 0,
-    "miningPower": 30,
-    "depositMining": {
-      "active": true,
-      "tierId": "starter",
-      "tierName": "Starter",
-      "dailyRate": 2.5,
-      "activePrincipal": 3,
-      "dailyReward": 0.075,
-      "hourlyReward": 0.003125,
-      "monthlyReward": 2.25,
-      "activatedAt": 1796985343369,
-      "lastAccruedAt": 1797239359690,
-      "pendingAccrued": 0.220492,
-      "totalEarned": 0,
-      "activatedDepositIds": [
-        "DEP-TEST-UNLOCKED-1"
-      ]
-    },
+    "miningPower": 0,
+    "depositMining": null,
     "wallet": null,
-    "createdAt": 1796982973248,
+    "createdAt": 1797350650248,
     "nextFreeMiningClaimAt": null,
     "lastFreeMiningClaimAt": null,
     "claimedTasks": [],
@@ -599,39 +585,7 @@
     "balanceAdjustments": [],
     "redeemedGiftCodes": [],
     "withdrawals": [],
-    "deposits": [
-      {
-        "id": "DEP-TEST-UNLOCKED-1",
-        "userId": "999888777",
-        "amount": 3,
-        "txid": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-        "depositAddress": "0x3cCe1f7643f8FbB427c2439e712FA95550178Cf1",
-        "network": "BNB Smart Chain (BEP20)",
-        "token": "USDT",
-        "status": "Completed",
-        "createdAt": 1796547334144,
-        "updatedAt": 1796982973248,
-        "approvedAt": 1796547334144,
-        "unlockAt": 1796982929144,
-        "unlockedAt": 1796982973248,
-        "credited": true,
-        "unlocked": true,
-        "confirmations": null,
-        "blockNumber": null,
-        "verifiedAmount": 3,
-        "fromAddress": null,
-        "tokenContract": "0x55d398326f99059ff775485246999027b3197955",
-        "tokenDecimals": null,
-        "verificationMethod": null,
-        "autoVerifyAttempted": false,
-        "autoVerifyError": null,
-        "autoVerifyReason": null,
-        "adminNote": null,
-        "miningActivated": true,
-        "miningActivatedAt": 1797074058299,
-        "withdrawnPrincipal": 0
-      }
-    ],
+    "deposits": [],
     "referralData": {
       "referredBy": null,
       "referrals": []
@@ -646,20 +600,14 @@
       "claimedOpeningIds": [],
       "pendingReward": null,
       "welcomePackGranted": true,
-      "welcomePackGrantedAt": 1797080368551,
+      "welcomePackGrantedAt": 1797350650248,
       "welcomePackGrantId": "WELCOME_999888777",
       "dailyOpenDate": null,
       "dailyOpenCount": 0,
       "lastOpenedAt": null,
       "recentHistory": []
     },
-    "miningPackageMigrationV1": {
-      "migratedAt": 1797168175576,
-      "previousTierId": "starter",
-      "nextTierId": "starter",
-      "activePrincipal": 3,
-      "hadLegacyMultiTier": false
-    },
+    "miningPackageMigrationV1": null,
     "tasks": {
       "task_channel": {
         "verified": false,
@@ -1082,7 +1030,6 @@
     "363361802",
     "999000111",
     "888000222",
-    "999888777",
     "888999777",
     "888999778",
     "7788991122"
@@ -1271,156 +1218,13 @@
       }
     }
   },
-  "zenivora:user:999888777": {
-    "userId": "999888777",
-    "username": "bal_test_user",
-    "firstName": "BalanceTest",
-    "status": "active",
-    "miningDisabled": false,
-    "balance": 3.36,
-    "withdrawableBalance": 3.36,
-    "lockedBalance": 0,
-    "totalBalance": 3.36,
-    "reservedBalance": 0,
-    "totalEarned": 0.36,
-    "miningEarnings": 0,
-    "referralEarnings": 0,
-    "totalReferrals": 0,
-    "miningPower": 30,
-    "depositMining": {
-      "active": true,
-      "tierId": "starter",
-      "tierName": "Starter",
-      "dailyRate": 2.5,
-      "activePrincipal": 3,
-      "dailyReward": 0.075,
-      "hourlyReward": 0.003125,
-      "monthlyReward": 2.25,
-      "activatedAt": 1796985343369,
-      "lastAccruedAt": 1797239359690,
-      "pendingAccrued": 0.220492,
-      "totalEarned": 0,
-      "activatedDepositIds": [
-        "DEP-TEST-UNLOCKED-1"
-      ]
-    },
-    "wallet": null,
-    "createdAt": 1796982973248,
-    "nextFreeMiningClaimAt": null,
-    "lastFreeMiningClaimAt": null,
-    "claimedTasks": [],
-    "rewardHistory": [],
-    "balanceAdjustments": [],
-    "redeemedGiftCodes": [],
-    "withdrawals": [],
-    "deposits": [
-      {
-        "id": "DEP-TEST-UNLOCKED-1",
-        "userId": "999888777",
-        "amount": 3,
-        "txid": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-        "depositAddress": "0x3cCe1f7643f8FbB427c2439e712FA95550178Cf1",
-        "network": "BNB Smart Chain (BEP20)",
-        "token": "USDT",
-        "status": "Completed",
-        "createdAt": 1796547334144,
-        "updatedAt": 1796982973248,
-        "approvedAt": 1796547334144,
-        "unlockAt": 1796982929144,
-        "unlockedAt": 1796982973248,
-        "credited": true,
-        "unlocked": true,
-        "confirmations": null,
-        "blockNumber": null,
-        "verifiedAmount": 3,
-        "fromAddress": null,
-        "tokenContract": "0x55d398326f99059ff775485246999027b3197955",
-        "tokenDecimals": null,
-        "verificationMethod": null,
-        "autoVerifyAttempted": false,
-        "autoVerifyError": null,
-        "autoVerifyReason": null,
-        "adminNote": null,
-        "miningActivated": true,
-        "miningActivatedAt": 1797074058299,
-        "withdrawnPrincipal": 0
-      }
-    ],
-    "referralData": {
-      "referredBy": null,
-      "referrals": []
-    },
-    "giftPacksAvailable": 1,
-    "welcomePackGranted": true,
-    "giftPackStats": {
-      "totalAwarded": 1,
-      "totalOpened": 0,
-      "totalWonUsd": 0,
-      "awardedReferralIds": [],
-      "claimedOpeningIds": [],
-      "pendingReward": null,
-      "welcomePackGranted": true,
-      "welcomePackGrantedAt": 1797080368551,
-      "welcomePackGrantId": "WELCOME_999888777",
-      "dailyOpenDate": null,
-      "dailyOpenCount": 0,
-      "lastOpenedAt": null,
-      "recentHistory": []
-    },
-    "miningPackageMigrationV1": {
-      "migratedAt": 1797168175576,
-      "previousTierId": "starter",
-      "nextTierId": "starter",
-      "activePrincipal": 3,
-      "hadLegacyMultiTier": false
-    },
-    "tasks": {
-      "task_channel": {
-        "verified": false,
-        "claimed": false
-      },
-      "task_group": {
-        "verified": false,
-        "claimed": false
-      }
-    }
-  },
   "zenivora:deposit:unlocked:DEP-TEST-UNLOCKED-1": {
     "depositId": "DEP-TEST-UNLOCKED-1",
     "userId": "999888777",
     "amount": 3,
     "unlockedAt": 1796982973248
   },
-  "zenivora:deposits:index": [
-    {
-      "id": "DEP-TEST-UNLOCKED-1",
-      "userId": "999888777",
-      "amount": 3,
-      "txid": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-      "depositAddress": "0x3cCe1f7643f8FbB427c2439e712FA95550178Cf1",
-      "network": "BNB Smart Chain (BEP20)",
-      "token": "USDT",
-      "status": "Completed",
-      "createdAt": 1796547334144,
-      "updatedAt": 1796982973248,
-      "approvedAt": 1796547334144,
-      "unlockAt": 1796982929144,
-      "unlockedAt": 1796982973248,
-      "credited": true,
-      "unlocked": true,
-      "confirmations": null,
-      "blockNumber": null,
-      "verifiedAmount": 3,
-      "fromAddress": null,
-      "tokenContract": "0x55d398326f99059ff775485246999027b3197955",
-      "tokenDecimals": null,
-      "verificationMethod": null,
-      "autoVerifyAttempted": false,
-      "autoVerifyError": null,
-      "autoVerifyReason": null,
-      "adminNote": null
-    }
-  ],
+  "zenivora:deposits:index": [],
   "zenivora:deposit:DEP-TEST-UNLOCKED-1": {
     "id": "DEP-TEST-UNLOCKED-1",
     "userId": "999888777",
@@ -1454,6 +1258,7 @@
     "userId": "888999777",
     "username": null,
     "firstName": null,
+    "photoUrl": null,
     "status": "active",
     "miningDisabled": false,
     "balance": 0.42,
@@ -1476,8 +1281,8 @@
       "hourlyReward": 0.003125,
       "monthlyReward": 2.25,
       "activatedAt": 1796985301762,
-      "lastAccruedAt": 1797239359690,
-      "pendingAccrued": 0.153082,
+      "lastAccruedAt": 1797350530250,
+      "pendingAccrued": 0.249584,
       "totalEarned": 0.14,
       "activatedDepositIds": [
         "DEP-STARTER-UI-1"
@@ -1769,6 +1574,67 @@
         "activatedDepositIds": [
           "DEP-STARTER-UI"
         ]
+      }
+    }
+  },
+  "zenivora:user:999888777": {
+    "userId": "999888777",
+    "username": null,
+    "firstName": null,
+    "photoUrl": null,
+    "status": "active",
+    "miningDisabled": false,
+    "balance": 0,
+    "withdrawableBalance": 0,
+    "lockedBalance": 0,
+    "totalBalance": 0,
+    "reservedBalance": 0,
+    "totalEarned": 0,
+    "miningEarnings": 0,
+    "referralEarnings": 0,
+    "totalReferrals": 0,
+    "miningPower": 0,
+    "depositMining": null,
+    "wallet": null,
+    "createdAt": 1797350650248,
+    "nextFreeMiningClaimAt": null,
+    "lastFreeMiningClaimAt": null,
+    "claimedTasks": [],
+    "rewardHistory": [],
+    "balanceAdjustments": [],
+    "redeemedGiftCodes": [],
+    "withdrawals": [],
+    "deposits": [],
+    "referralData": {
+      "referredBy": null,
+      "referrals": []
+    },
+    "giftPacksAvailable": 1,
+    "welcomePackGranted": true,
+    "giftPackStats": {
+      "totalAwarded": 1,
+      "totalOpened": 0,
+      "totalWonUsd": 0,
+      "awardedReferralIds": [],
+      "claimedOpeningIds": [],
+      "pendingReward": null,
+      "welcomePackGranted": true,
+      "welcomePackGrantedAt": 1797350650248,
+      "welcomePackGrantId": "WELCOME_999888777",
+      "dailyOpenDate": null,
+      "dailyOpenCount": 0,
+      "lastOpenedAt": null,
+      "recentHistory": []
+    },
+    "miningPackageMigrationV1": null,
+    "tasks": {
+      "task_channel": {
+        "verified": false,
+        "claimed": false
+      },
+      "task_group": {
+        "verified": false,
+        "claimed": false
       }
     }
   }
