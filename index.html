@@ -5510,88 +5510,96 @@ body.is-friends-view #friendsModal.container {
   white-space: nowrap;
 }
 
-/* 4-Column Vivid Summary Cards */
+/* 3-Column Equal Vivid Summary Cards */
 .friends-summary-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
-  margin-bottom: 10px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+  margin: 0 auto 10px;
+  align-items: stretch;
 }
 
 .friends-stat-card {
   position: relative;
   overflow: hidden;
-  border-radius: 13px;
-  padding: 8px 4px 7px;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  border-radius: 15px;
+  padding: 10px 6px 9px;
   text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: space-between;
-  min-height: 76px;
-  border: 1.3px solid rgba(255, 255, 255, 0.72);
-  box-shadow: 0 6px 16px rgba(0, 62, 148, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  justify-content: center;
+  gap: 2px;
+  min-height: 84px;
+  border: 1.5px solid rgba(255, 255, 255, 0.84);
+  box-shadow: 0 7px 18px rgba(0, 62, 148, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.5);
 }
 
 .friends-stat-card.is-blue {
-  background: linear-gradient(180deg, #2cb8ff 0%, #0066eb 68%, #0284c7 100%);
-  border-color: rgba(186, 230, 253, 0.9);
+  background: linear-gradient(180deg, #32c0ff 0%, #0d7cf7 58%, #0058db 100%);
+  border-color: rgba(206, 240, 255, 0.94);
+  box-shadow: 0 7px 18px rgba(0, 88, 219, 0.28), 0 0 12px rgba(56, 189, 248, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.55);
 }
 
 .friends-stat-card.is-emerald {
-  background: linear-gradient(180deg, #20e3ad 0%, #059678 68%, #0d9488 100%);
-  border-color: rgba(167, 243, 208, 0.9);
+  background: linear-gradient(180deg, #27ecb3 0%, #08b087 58%, #04876c 100%);
+  border-color: rgba(196, 252, 233, 0.94);
+  box-shadow: 0 7px 18px rgba(4, 135, 108, 0.28), 0 0 12px rgba(32, 227, 173, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.55);
 }
 
 .friends-stat-card.is-purple {
-  background: linear-gradient(180deg, #b56dff 0%, #6d28d9 68%, #7e22ce 100%);
-  border-color: rgba(233, 213, 255, 0.88);
-}
-
-.friends-stat-card.is-amber {
-  background: linear-gradient(180deg, #fbbf24 0%, #d97706 68%, #ea580c 100%);
-  border-color: rgba(254, 240, 138, 0.92);
+  background: linear-gradient(180deg, #ca7dff 0%, #9333ea 58%, #6b21a8 100%);
+  border-color: rgba(240, 222, 255, 0.94);
+  box-shadow: 0 7px 18px rgba(107, 33, 168, 0.28), 0 0 12px rgba(192, 132, 252, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.55);
 }
 
 .friends-stat-icon-wrap {
-  width: 24px;
-  height: 22px;
+  width: 28px;
+  height: 24px;
   display: flex;
   align-items: center;
   justify-content: center;
   color: #ffffff;
-  margin-bottom: 2px;
+  margin-bottom: 3px;
   flex-shrink: 0;
 }
 
 .friends-stat-icon-wrap svg {
-  width: 21px;
-  height: 21px;
+  width: 24px;
+  height: 22px;
   display: block;
   filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.18));
 }
 
 .friends-stat-label {
-  font-size: clamp(8px, 2.25vw, 9.8px);
+  font-size: clamp(9.5px, 2.75vw, 11.5px);
   font-weight: 600;
-  line-height: 1.15;
-  color: rgba(255, 255, 255, 0.96);
+  line-height: 1.18;
+  color: rgba(255, 255, 255, 0.97);
   letter-spacing: -0.01em;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 100%;
+  text-align: center;
 }
 
 .friends-stat-val {
   margin-top: 2px;
-  font-size: clamp(15px, 4.35vw, 20px);
+  font-size: clamp(17px, 5vw, 23px);
   font-weight: 800;
-  line-height: 1.1;
+  line-height: 1.08;
   color: #ffffff;
   font-variant-numeric: tabular-nums;
   text-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
 }
 
 /* White Frosted Glass Section Cards */
@@ -5689,12 +5697,12 @@ body.is-friends-view #friendsModal.container {
   border: 1px solid rgba(147, 213, 255, 0.85);
   box-shadow: 0 3px 10px rgba(0, 102, 235, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.36);
   font-weight: 700;
-  font-size: 10.5px;
+  font-size: clamp(9.5px, 2.5vw, 10.5px);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 4px;
-  padding: 0 8px;
+  padding: 0 7px;
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -5816,7 +5824,7 @@ body.is-friends-view #friendsModal.container {
 }
 
 .friends-level-card.is-selected {
-  box-shadow: 0 0 0 2px rgba(2, 132, 199, 0.35), 0 6px 14px rgba(0, 98, 230, 0.16);
+  box-shadow: 0 0 0 1.5px rgba(2, 132, 199, 0.28), 0 4px 12px rgba(0, 98, 230, 0.14);
   transform: translateY(-1px);
 }
 
@@ -5862,11 +5870,17 @@ body.is-friends-view #friendsModal.container {
   align-items: center;
   justify-content: center;
   gap: 2.5px;
-  font-size: clamp(9.5px, 2.5vw, 11px);
+  font-size: clamp(9px, 2.35vw, 11px);
   font-weight: 800;
   color: #0b2249;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  overflow: hidden;
+}
+
+.friends-level-earned-wrap span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Level-Wise Member List Card */
@@ -5896,14 +5910,14 @@ body.is-friends-view #friendsModal.container {
   background: #f8fbff;
   border: 1.1px solid #bfdbfe;
   color: #0f294d;
-  font-size: clamp(9.5px, 2.55vw, 11px);
+  font-size: clamp(8.8px, 2.4vw, 11px);
   font-weight: 700;
-  padding: 4px 6px;
+  padding: 4px 5px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 3px;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
   transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
@@ -9298,7 +9312,7 @@ html[data-theme="day"] .ref-verify-msg.is-success {
 
   <div id="friendsReferralVerifySlot" style="display:none;"></div>
 
-  <!-- 2. FOUR SUMMARY CARDS (SINGLE ROW) -->
+  <!-- 2. THREE SUMMARY CARDS (SINGLE ROW, EQUAL WIDTH) -->
   <div class="friends-summary-grid">
     <div class="friends-stat-card is-blue">
       <div class="friends-stat-icon-wrap" aria-hidden="true">
@@ -9332,16 +9346,6 @@ html[data-theme="day"] .ref-verify-msg.is-success {
       </div>
       <div class="friends-stat-label">Total Commission</div>
       <div class="friends-stat-val" id="friendsStatTotalCommission">$0.00</div>
-    </div>
-
-    <div class="friends-stat-card is-amber">
-      <div class="friends-stat-icon-wrap" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="currentColor">
-          <path d="M20 6H5a2 2 0 0 1 0-4h13a1 1 0 0 1 1 1v1H5a1 1 0 0 0 0 2h15a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a3 3 0 0 1 3-3h13v2H5a1 1 0 0 0-1 1v1h16zM17 13a1.5 1.5 0 1 0 0 3h3v-3h-3z"/>
-        </svg>
-      </div>
-      <div class="friends-stat-label">Available Commission</div>
-      <div class="friends-stat-val" id="friendsStatAvailableCommission">$0.00</div>
     </div>
   </div>
 
@@ -17631,21 +17635,11 @@ function renderFriendsSummaryAndChart(data) {
   const totalRefEl = document.getElementById("friendsStatTotalReferrals");
   const verifiedRefEl = document.getElementById("friendsStatVerifiedReferrals");
   const totalCommEl = document.getElementById("friendsStatTotalCommission");
-  const availCommEl = document.getElementById("friendsStatAvailableCommission");
   const refLinkEl = document.getElementById("refLink");
-
-  const availVal = (
-    summary.availableReferralCommissionSupported &&
-    summary.availableReferralCommission !== null &&
-    summary.availableReferralCommission !== undefined
-  )
-    ? summary.availableReferralCommission
-    : (summary.withdrawableBalance ?? 0);
 
   if (totalRefEl) totalRefEl.textContent = String(summary.totalReferrals || 0);
   if (verifiedRefEl) verifiedRefEl.textContent = String(summary.totalVerifiedReferrals || 0);
   if (totalCommEl) totalCommEl.textContent = "$" + formatClientUsdValue(summary.totalCommissionEarned || 0);
-  if (availCommEl) availCommEl.textContent = "$" + formatClientUsdValue(availVal);
 
   if (refLinkEl && data.referralLink) {
     refLinkEl.textContent = data.referralLink;
