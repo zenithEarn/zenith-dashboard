@@ -34,7 +34,8 @@ import {
   verifyAndCreditReferral,
   verifyMandatoryReferralMembership,
   openUserGiftPack,
-  claimUserGiftPackReward
+  claimUserGiftPackReward,
+  adminResolveFlaggedReferral
 } from './lib/gifts.js';
 import {
   cleanReferralUserId,
@@ -46,8 +47,26 @@ import {
   buildReferralDashboardPayload,
   buildReferralMembersPagePayload,
   creditReferralCommissionsForTransaction,
-  authorizeReferralCaller
+  authorizeReferralCaller,
+  hasCircularReferralAncestor
 } from './lib/referrals.js';
+import {
+  SECURITY_STATE_KEY,
+  DEFAULT_ANTI_FRAUD_CONFIG,
+  isValidInitDataTimestamp,
+  extractTrustedClientIp,
+  normalizeClientDeviceId,
+  computeHmacHexNode,
+  computeSha256HexNode,
+  normalizeSecurityStore,
+  checkAndRecordIpRateLimit,
+  linkAccountToSecurityBuckets,
+  incrementFailedCaptchaCounters,
+  appendSecurityAuditEvent,
+  verifyTurnstileServerSide,
+  assessReferralRisk,
+  buildAdminAntiFraudSummary
+} from './lib/security.js';
 
 // Load .env file automatically in Node.js 22 if present
 try {
@@ -70,7 +89,7 @@ app.use((req, res, next) => {
   res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
   res.header(
     'Access-Control-Allow-Headers',
-    'Content-Type, Authorization, X-Requested-With, X-Admin-Secret, X-Telegram-Init-Data, X-Zenivora-User-Id'
+    'Content-Type, Authorization, X-Requested-With, X-Admin-Secret, X-Telegram-Init-Data, X-Zenivora-User-Id, X-Zenivora-Device-Id'
   );
   if (req.method === 'OPTIONS') {
     return res.sendStatus(204);
@@ -645,10 +664,10 @@ function verifyTelegramInitData(initDataRaw, botToken) {
       return { ok: false, reason: 'INVALID_HASH_FORMAT' };
     }
 
-    const authDate = parseInt(params.get('auth_date') || '0', 10);
     const nowSec = Math.floor(Date.now() / 1000);
-    if (!Number.isFinite(authDate) || authDate <= 0 || (nowSec - authDate) > 86400) {
-      return { ok: false, reason: 'EXPIRED_INIT_DATA' };
+    const tsCheck = isValidInitDataTimestamp(params.get('auth_date'), nowSec);
+    if (!tsCheck.ok) {
+      return { ok: false, reason: tsCheck.reason };
     }
 
     const pairs = [];
@@ -2073,6 +2092,7 @@ function hydrateUserState(rawState, cleanId) {
     welcomePackGranted: giftPackNormalized.welcomePackGranted,
     giftPackStats: giftPackNormalized.giftPackStats,
     miningPackageMigrationV1: (state.miningPackageMigrationV1 && typeof state.miningPackageMigrationV1 === 'object') ? { ...state.miningPackageMigrationV1 } : null,
+    security: (state.security && typeof state.security === 'object') ? { ...state.security } : {},
     tasks
   };
 }
@@ -2403,10 +2423,203 @@ function processAllMatureDeposits(now = Date.now()) {
   return unlockedCount;
 }
 
+const DEFAULT_PUBLIC_TURNSTILE_SITE_KEY = '0x4AAAAAAGxS__8eFD3_1xEE';
+
+function resolveTurnstileConfig() {
+  const envSiteKey = String(process.env.TURNSTILE_SITE_KEY || '').trim();
+  const siteKey = envSiteKey || DEFAULT_PUBLIC_TURNSTILE_SITE_KEY;
+  const secretKey = String(process.env.TURNSTILE_SECRET_KEY || '').trim();
+  return {
+    siteKey: siteKey || null,
+    secretKey: secretKey || null,
+    enabled: Boolean(siteKey && secretKey),
+    configuredSecret: Boolean(secretKey),
+    mode: 'managed'
+  };
+}
+
+function loadSecurityState(nowMs = Date.now()) {
+  const disk = loadDiskStore();
+  return normalizeSecurityStore(disk[SECURITY_STATE_KEY] || {}, nowMs);
+}
+
+function saveSecurityState(secStore, nowMs = Date.now()) {
+  const disk = loadDiskStore();
+  const normalized = normalizeSecurityStore(secStore, nowMs);
+  disk[SECURITY_STATE_KEY] = normalized;
+  writeDiskStore(disk);
+  return normalized;
+}
+
+function extractRequestSecurityContext(req, body = {}, secStore = null) {
+  const rawIp = extractTrustedClientIp(req.headers, req.socket?.remoteAddress || '');
+  const deviceId = normalizeClientDeviceId(req.headers['x-zenivora-device-id'] || body?.deviceId);
+  const salt = secStore?.salt || process.env.ADMIN_SECRET || resolveTelegramBotToken() || 'zenivora-local-salt';
+  const ipHash = rawIp && rawIp !== 'unknown' ? computeHmacHexNode(rawIp, salt) : 'unknown';
+  const deviceHash = deviceId ? computeHmacHexNode(deviceId, salt) : null;
+  return { rawIp, ipHash, deviceIdPresent: Boolean(deviceId), deviceHash };
+}
+
+function applyRiskAssessmentToUserState(userState, risk, secCtx = {}, nowMs = Date.now()) {
+  if (!userState || typeof userState !== 'object') return;
+  if (!userState.security || typeof userState.security !== 'object') userState.security = {};
+  userState.security.riskLevel = risk.riskLevel;
+  userState.security.riskScore = risk.riskScore;
+  userState.security.riskSignals = risk.signals;
+  userState.security.riskReasons = risk.reasons;
+  userState.security.riskUpdatedAt = nowMs;
+  userState.security.requiresAdditionalCaptcha = Boolean(risk.requiresAdditionalCaptcha);
+  userState.security.blockedByRisk = Boolean(risk.blockedByRisk);
+  if (secCtx.ipHash && secCtx.ipHash !== 'unknown') userState.security.ipHash = secCtx.ipHash;
+  if (secCtx.deviceHash) userState.security.deviceHash = secCtx.deviceHash;
+}
+
+function tryAutoVerifyPendingReferral(referredState, {
+  secStore = null,
+  secCtx = {},
+  botConfigured = false,
+  tgVerified = false,
+  freshInteractiveChallenge = false,
+  now = Date.now()
+} = {}) {
+  const cleanId = cleanUserIdStr(referredState?.userId);
+  const referrerId = cleanUserIdStr(referredState?.referralData?.referredBy);
+  if (!referrerId || !/^\d+$/.test(referrerId)) {
+    return { autoVerified: false, reason: 'NO_REFERRER' };
+  }
+  if (referredState.referralData?.verified === true && referredState.referralData?.status !== 'reverification_required') {
+    return { autoVerified: false, alreadyVerified: true, reason: 'ALREADY_VERIFIED' };
+  }
+  if (referredState.referralData?.riskOverriddenByAdmin === true) {
+    return { autoVerified: false, reason: 'ADMIN_ALREADY_HANDLED' };
+  }
+
+  const mt = referredState.referralData?.mandatoryTasks || {};
+  const chJoined = Boolean(mt.channel?.joined === true || referredState.tasks?.task_channel?.verified === true);
+  const grJoined = Boolean(mt.group?.joined === true || referredState.tasks?.task_group?.verified === true);
+  if (!chJoined || !grJoined) {
+    return { autoVerified: false, reason: 'MANDATORY_TASKS_INCOMPLETE' };
+  }
+
+  const tsCfg = resolveTurnstileConfig();
+  const store = secStore || loadSecurityState(now);
+  const captchaVerified = Boolean(referredState.security?.captchaVerified === true);
+
+  if (tsCfg.enabled && !captchaVerified) {
+    referredState.referralData.status = 'pending';
+    referredState.referralData.verified = false;
+    referredState.referralData.commissionEligible = false;
+    saveUserState(cleanId, referredState);
+    return {
+      autoVerified: false,
+      requiresCaptcha: true,
+      reason: 'CAPTCHA_REQUIRED',
+      message: 'Telegram tasks joined! Complete the Cloudflare security check to verify your referral.'
+    };
+  }
+
+  const referrerExists = userExistsInDisk(referrerId);
+  const referrerState = referrerExists ? getUserState(referrerId) : null;
+  const diskSnapshot = loadDiskStore();
+  const lookupFn = (id) => diskSnapshot[getCanonicalUserKey(id)] || diskSnapshot[id] || null;
+  const circular = hasCircularReferralAncestor(referrerId, cleanId, lookupFn);
+
+  const risk = assessReferralRisk({
+    store,
+    userState: referredState,
+    ipHash: secCtx.ipHash || referredState.security?.ipHash || null,
+    deviceHash: secCtx.deviceHash || referredState.security?.deviceHash || null,
+    botConfigured,
+    tgVerified,
+    turnstileConfigured: tsCfg.enabled,
+    captchaVerified,
+    freshInteractiveChallenge,
+    circularReferral: circular,
+    nowMs: now
+  });
+
+  applyRiskAssessmentToUserState(referredState, risk, secCtx, now);
+
+  if (risk.blockedByRisk) {
+    referredState.referralData.verified = false;
+    referredState.referralData.status = 'flagged_high_risk';
+    referredState.referralData.commissionEligible = false;
+    referredState.referralData.blockedByRisk = true;
+    appendSecurityAuditEvent(store, {
+      type: 'referral_flagged_high_risk',
+      userId: cleanId,
+      riskLevel: 'HIGH',
+      ipHash: secCtx.ipHash,
+      deviceHash: secCtx.deviceHash,
+      reason: risk.reasons.join('; ')
+    }, now);
+    saveSecurityState(store, now);
+    saveUserState(cleanId, referredState);
+    return {
+      autoVerified: false,
+      blockedByRisk: true,
+      risk,
+      reason: 'RISK_BLOCKED',
+      message: 'Your referral is under security review by an administrator.'
+    };
+  }
+
+  if (risk.requiresAdditionalCaptcha) {
+    referredState.referralData.verified = false;
+    referredState.referralData.status = 'pending';
+    referredState.referralData.commissionEligible = false;
+    referredState.security.captchaVerified = false; // require fresh interactive Turnstile pass
+    appendSecurityAuditEvent(store, {
+      type: 'referral_medium_challenge',
+      userId: cleanId,
+      riskLevel: 'MEDIUM',
+      ipHash: secCtx.ipHash,
+      deviceHash: secCtx.deviceHash,
+      reason: risk.reasons.join('; ')
+    }, now);
+    saveSecurityState(store, now);
+    saveUserState(cleanId, referredState);
+    return {
+      autoVerified: false,
+      requiresAdditionalCaptcha: true,
+      risk,
+      reason: 'CAPTCHA_ADDITIONAL_REQUIRED',
+      message: 'Please complete an additional security check to finalize referral verification.'
+    };
+  }
+
+  const outcome = verifyMandatoryReferralMembership(
+    referrerState,
+    referredState,
+    {
+      channel: { ok: true, joined: true, telegramStatus: mt.channel?.telegramStatus || 'member' },
+      group: { ok: true, joined: true, telegramStatus: mt.group?.telegramStatus || 'member' }
+    },
+    { now, lookupUser: lookupFn }
+  );
+
+  referredState.referralData.blockedByRisk = false;
+  saveUserState(cleanId, referredState);
+  if (referrerState && (outcome.newlyVerified || (outcome.ok && outcome.verified))) {
+    const updatedUsers = listAllUsersFromDisk();
+    const updatedTree = buildReferralTreeForUser(referrerId, updatedUsers);
+    referrerState.totalReferrals = updatedTree.totalVerifiedReferrals;
+    saveUserState(referrerId, referrerState);
+  }
+  if (secStore) saveSecurityState(store, now);
+
+  return {
+    autoVerified: Boolean(outcome.ok && outcome.verified),
+    outcome,
+    risk
+  };
+}
+
 function buildPublicAppConfigPayload() {
   const cfg = getAppConfig();
   const tasks = getTasksConfig().filter(t => t.enabled);
   const announcement = getActiveAnnouncement(cfg);
+  const ts = resolveTurnstileConfig();
   return {
     ok: true,
     success: true,
@@ -2424,6 +2637,12 @@ function buildPublicAppConfigPayload() {
     referralRates: cfg.referralRates,
     announcement,
     tasks,
+    turnstile: {
+      enabled: ts.enabled,
+      siteKey: ts.siteKey,
+      configuredSecret: ts.configuredSecret,
+      mode: ts.mode
+    },
     serverTime: Date.now()
   };
 }
@@ -2455,7 +2674,8 @@ app.get('/api/tasks/status', (req, res) => {
     const refTreeForUser = buildReferralTreeForUser(state.userId, allUsersForTasks);
     const tasksConfigList = getTasksConfig();
     const referralVerification = getReferralVerificationStatusPayload(state, tasksConfigList, {
-      botConfigured: Boolean(resolveTelegramBotToken())
+      botConfigured: Boolean(resolveTelegramBotToken()),
+      turnstileEnabled: resolveTurnstileConfig().enabled
     });
     res.json({
       ok: true,
@@ -3182,15 +3402,33 @@ function handlePendingReferralAttribution(rawReferredId, rawReferrerId, options 
     statusCode: 200,
     ...result,
     referralVerification: getReferralVerificationStatusPayload(referredState, getTasksConfig(), {
-      botConfigured: Boolean(resolveTelegramBotToken())
+      botConfigured: Boolean(resolveTelegramBotToken()),
+      turnstileEnabled: resolveTurnstileConfig().enabled
     })
   };
 }
 
-app.post('/api/referrals/register', (req, res) => {
-  const { userId, referrerId, initData } = req.body || {};
+app.post('/api/referrals/register', async (req, res) => {
+  const { userId, referrerId, initData, turnstileToken } = req.body || {};
   const initDataHeader = req.headers['x-telegram-init-data'] || initData || '';
   const botToken = resolveTelegramBotToken();
+  const now = Date.now();
+
+  const secStore = loadSecurityState(now);
+  const secCtx = extractRequestSecurityContext(req, req.body || {}, secStore);
+  const rateLimit = checkAndRecordIpRateLimit(secStore, secCtx.ipHash, now);
+  if (!rateLimit.allowed) {
+    saveSecurityState(secStore, now);
+    return res.status(429).json({
+      ok: false,
+      pending: false,
+      verified: false,
+      credited: false,
+      error: 'RATE_LIMITED',
+      retryAfterSec: rateLimit.retryAfterSec,
+      message: 'Too many requests from this network. Please wait a moment and try again.'
+    });
+  }
 
   let cleanReferredId = cleanUserIdStr(userId);
   let cleanReferrerId = cleanUserIdStr(String(referrerId || '').replace(/^ref_/i, ''));
@@ -3199,6 +3437,7 @@ app.post('/api/referrals/register', (req, res) => {
   if (botToken) {
     const tg = verifyTelegramInitData(initDataHeader, botToken);
     if (!tg.ok) {
+      saveSecurityState(secStore, now);
       return res.status(401).json({
         ok: false,
         pending: false,
@@ -3210,6 +3449,7 @@ app.post('/api/referrals/register', (req, res) => {
     }
     tgUser = tg;
     if (cleanReferredId && cleanReferredId !== tg.userId) {
+      saveSecurityState(secStore, now);
       return res.status(403).json({
         ok: false,
         pending: false,
@@ -3224,6 +3464,7 @@ app.post('/api/referrals/register', (req, res) => {
       const signedRef = cleanUserIdStr(String(tg.startParam).replace(/^ref_/i, ''));
       if (/^\d+$/.test(signedRef)) {
         if (cleanReferrerId && cleanReferrerId !== signedRef) {
+          saveSecurityState(secStore, now);
           return res.status(403).json({
             ok: false,
             pending: false,
@@ -3239,6 +3480,7 @@ app.post('/api/referrals/register', (req, res) => {
   }
 
   if (!/^\d+$/.test(cleanReferredId) || !/^\d+$/.test(cleanReferrerId)) {
+    saveSecurityState(secStore, now);
     return res.status(400).json({
       ok: false,
       pending: false,
@@ -3262,10 +3504,85 @@ app.post('/api/referrals/register', (req, res) => {
 
   referralRegisterLocks.add(cleanReferredId);
   try {
+    linkAccountToSecurityBuckets(secStore, {
+      userId: cleanReferredId,
+      ipHash: secCtx.ipHash,
+      deviceHash: secCtx.deviceHash,
+      nowMs: now
+    });
+
     const outcome = handlePendingReferralAttribution(cleanReferredId, cleanReferrerId, {
       username: tgUser?.username || null,
-      firstName: tgUser?.firstName || null
+      firstName: tgUser?.firstName || null,
+      now
     });
+
+    const referredState = userExistsInDisk(cleanReferredId) ? getUserState(cleanReferredId) : null;
+    if (referredState) {
+      if (!referredState.security || typeof referredState.security !== 'object') referredState.security = {};
+      if (secCtx.ipHash && secCtx.ipHash !== 'unknown') referredState.security.ipHash = secCtx.ipHash;
+      if (secCtx.deviceHash) referredState.security.deviceHash = secCtx.deviceHash;
+
+      const tsCfg = resolveTurnstileConfig();
+      if (turnstileToken && tsCfg.configuredSecret) {
+        const capRes = await verifyTurnstileServerSide({
+          token: turnstileToken,
+          secretKey: tsCfg.secretKey,
+          remoteIp: secCtx.rawIp,
+          userId: cleanReferredId,
+          replayStore: secStore.usedTokens,
+          nowMs: now
+        });
+        if (capRes.ok) {
+          referredState.security.captchaVerified = true;
+          referredState.security.captchaVerifiedAt = now;
+        } else {
+          incrementFailedCaptchaCounters(secStore, {
+            userState: referredState,
+            ipHash: secCtx.ipHash,
+            deviceHash: secCtx.deviceHash,
+            nowMs: now
+          });
+        }
+      }
+
+      const risk = assessReferralRisk({
+        store: secStore,
+        userState: referredState,
+        ipHash: secCtx.ipHash,
+        deviceHash: secCtx.deviceHash,
+        botConfigured: Boolean(botToken),
+        tgVerified: Boolean(tgUser?.ok || !botToken),
+        turnstileConfigured: tsCfg.enabled,
+        captchaVerified: Boolean(referredState.security.captchaVerified),
+        selfReferral: outcome.error === 'SELF_REFERRAL',
+        circularReferral: outcome.error === 'CIRCULAR_REFERRAL',
+        nowMs: now
+      });
+      applyRiskAssessmentToUserState(referredState, risk, secCtx, now);
+      if (risk.blockedByRisk && referredState.referralData?.referredBy && referredState.referralData?.verified !== true) {
+        referredState.referralData.status = 'flagged_high_risk';
+        referredState.referralData.blockedByRisk = true;
+        appendSecurityAuditEvent(secStore, {
+          type: 'referral_register_high_risk',
+          userId: cleanReferredId,
+          riskLevel: 'HIGH',
+          ipHash: secCtx.ipHash,
+          deviceHash: secCtx.deviceHash,
+          reason: risk.reasons.join('; ')
+        }, now);
+      }
+      saveUserState(cleanReferredId, referredState);
+    }
+
+    saveSecurityState(secStore, now);
+    const rv = referredState
+      ? getReferralVerificationStatusPayload(referredState, getTasksConfig(), {
+          botConfigured: Boolean(botToken),
+          turnstileEnabled: resolveTurnstileConfig().enabled
+        })
+      : (outcome.referralVerification || null);
+
     return res.status(outcome.statusCode || 200).json({
       ok: outcome.ok,
       success: outcome.ok,
@@ -3277,11 +3594,179 @@ app.post('/api/referrals/register', (req, res) => {
       packsAwarded: 0,
       referrerId: outcome.referrerId || cleanReferrerId,
       referredId: outcome.referredId || cleanReferredId,
-      referralVerification: outcome.referralVerification || null
+      referralVerification: rv
     });
   } finally {
     referralRegisterLocks.delete(cleanReferredId);
   }
+});
+
+app.post('/api/referrals/captcha/verify', async (req, res) => {
+  const cfg = getAppConfig();
+  if (cfg.maintenanceMode) {
+    return res.status(503).json({
+      ok: false,
+      success: false,
+      error: 'MAINTENANCE_MODE',
+      message: cfg.maintenanceMessage
+    });
+  }
+
+  const auth = authenticateReferralRequest(req);
+  if (!auth.ok) {
+    return res.status(auth.statusCode || 401).json({
+      ok: false,
+      success: false,
+      error: auth.error,
+      message: auth.message
+    });
+  }
+
+  const cleanId = cleanUserIdStr(auth.userId);
+  const now = Date.now();
+  const secStore = loadSecurityState(now);
+  const secCtx = extractRequestSecurityContext(req, req.body || {}, secStore);
+  const rateLimit = checkAndRecordIpRateLimit(secStore, secCtx.ipHash, now);
+  if (!rateLimit.allowed) {
+    saveSecurityState(secStore, now);
+    return res.status(429).json({
+      ok: false,
+      success: false,
+      error: 'RATE_LIMITED',
+      retryAfterSec: rateLimit.retryAfterSec,
+      message: 'Too many security verification attempts. Please wait a moment.'
+    });
+  }
+
+  const tsCfg = resolveTurnstileConfig();
+  const state = getUserState(cleanId);
+  syncUserProfileFromHeaders(req, state);
+  if (!state.security || typeof state.security !== 'object') state.security = {};
+  linkAccountToSecurityBuckets(secStore, {
+    userId: cleanId,
+    ipHash: secCtx.ipHash,
+    deviceHash: secCtx.deviceHash,
+    nowMs: now
+  });
+
+  if (state.status === 'suspended') {
+    saveSecurityState(secStore, now);
+    return res.status(403).json({ ok: false, success: false, error: 'USER_SUSPENDED', message: 'Your account is suspended.' });
+  }
+
+  const token = req.body?.turnstileToken || req.body?.token || req.body?.['cf-turnstile-response'] || '';
+  const interactive = Boolean(req.body?.interactive);
+  const expectedHost = process.env.TURNSTILE_EXPECTED_HOSTNAME
+    ? process.env.TURNSTILE_EXPECTED_HOSTNAME.split(',').map(s => s.trim()).filter(Boolean)
+    : undefined;
+
+  const verifyRes = await verifyTurnstileServerSide({
+    token,
+    secretKey: tsCfg.secretKey,
+    remoteIp: secCtx.rawIp,
+    expectedHostname: expectedHost,
+    userId: cleanId,
+    replayStore: secStore.usedTokens,
+    nowMs: now
+  });
+
+  if (!verifyRes.ok) {
+    if (['CAPTCHA_FAILED', 'CAPTCHA_EXPIRED', 'CAPTCHA_TOKEN_REUSED', 'INVALID_CAPTCHA_TOKEN'].includes(verifyRes.error)) {
+      incrementFailedCaptchaCounters(secStore, {
+        userState: state,
+        ipHash: secCtx.ipHash,
+        deviceHash: secCtx.deviceHash,
+        nowMs: now
+      });
+      state.security.captchaVerified = false;
+      appendSecurityAuditEvent(secStore, {
+        type: 'captcha_failed',
+        userId: cleanId,
+        ipHash: secCtx.ipHash,
+        deviceHash: secCtx.deviceHash,
+        reason: verifyRes.error
+      }, now);
+      const risk = assessReferralRisk({
+        store: secStore,
+        userState: state,
+        ipHash: secCtx.ipHash,
+        deviceHash: secCtx.deviceHash,
+        botConfigured: Boolean(resolveTelegramBotToken()),
+        tgVerified: auth.verifiedTelegram,
+        turnstileConfigured: tsCfg.enabled,
+        captchaVerified: false,
+        nowMs: now
+      });
+      applyRiskAssessmentToUserState(state, risk, secCtx, now);
+      saveUserState(cleanId, state);
+    }
+    saveSecurityState(secStore, now);
+    return res.status(verifyRes.statusCode || 403).json({
+      ok: false,
+      success: false,
+      captchaVerified: false,
+      error: verifyRes.error,
+      message: verifyRes.message,
+      referralVerification: getReferralVerificationStatusPayload(state, getTasksConfig(), {
+        botConfigured: Boolean(resolveTelegramBotToken()),
+        turnstileEnabled: tsCfg.enabled
+      })
+    });
+  }
+
+  state.security.captchaVerified = true;
+  state.security.captchaVerifiedAt = now;
+  state.security.lastChallengeType = interactive ? 'interactive' : 'managed';
+  if (secCtx.ipHash && secCtx.ipHash !== 'unknown') state.security.ipHash = secCtx.ipHash;
+  if (secCtx.deviceHash) state.security.deviceHash = secCtx.deviceHash;
+
+  const risk = assessReferralRisk({
+    store: secStore,
+    userState: state,
+    ipHash: secCtx.ipHash,
+    deviceHash: secCtx.deviceHash,
+    botConfigured: Boolean(resolveTelegramBotToken()),
+    tgVerified: auth.verifiedTelegram,
+    turnstileConfigured: tsCfg.enabled,
+    captchaVerified: true,
+    freshInteractiveChallenge: interactive,
+    nowMs: now
+  });
+  applyRiskAssessmentToUserState(state, risk, secCtx, now);
+  saveUserState(cleanId, state);
+  saveSecurityState(secStore, now);
+
+  let autoResult = { autoVerified: false };
+  if (state.referralData?.referredBy && state.referralData?.verified !== true) {
+    autoResult = tryAutoVerifyPendingReferral(state, {
+      secStore,
+      secCtx,
+      botConfigured: Boolean(resolveTelegramBotToken()),
+      tgVerified: auth.verifiedTelegram,
+      freshInteractiveChallenge: interactive,
+      now
+    });
+  }
+
+  const freshState = getUserState(cleanId);
+  return res.json({
+    ok: true,
+    success: true,
+    captchaVerified: true,
+    referralAutoVerified: Boolean(autoResult.autoVerified),
+    blockedByRisk: Boolean(autoResult.blockedByRisk || freshState.security?.blockedByRisk),
+    requiresAdditionalCaptcha: Boolean(autoResult.requiresAdditionalCaptcha || freshState.security?.requiresAdditionalCaptcha),
+    riskLevel: freshState.security?.riskLevel || 'LOW',
+    packsAwarded: autoResult.outcome?.packsAwarded || 0,
+    message: autoResult.autoVerified
+      ? 'Security check passed and your referral is now verified!'
+      : (autoResult.message || 'Cloudflare security check verified.'),
+    referralVerification: getReferralVerificationStatusPayload(freshState, getTasksConfig(), {
+      botConfigured: Boolean(resolveTelegramBotToken()),
+      turnstileEnabled: tsCfg.enabled
+    }),
+    serverTime: now
+  });
 });
 
 function authenticateReferralRequest(req) {
@@ -3313,7 +3798,8 @@ app.get('/api/referrals/verification-status', (req, res) => {
     const state = getUserState(auth.userId);
     syncUserProfileFromHeaders(req, state);
     const referralVerification = getReferralVerificationStatusPayload(state, getTasksConfig(), {
-      botConfigured: Boolean(resolveTelegramBotToken())
+      botConfigured: Boolean(resolveTelegramBotToken()),
+      turnstileEnabled: resolveTurnstileConfig().enabled
     });
     return res.json({
       ok: true,
@@ -3369,11 +3855,34 @@ app.post('/api/referrals/verify-membership', async (req, res) => {
   referralRegisterLocks.add(cleanId);
   try {
     const now = Date.now();
+    const secStore = loadSecurityState(now);
+    const secCtx = extractRequestSecurityContext(req, req.body || {}, secStore);
+    const rateLimit = checkAndRecordIpRateLimit(secStore, secCtx.ipHash, now);
+    if (!rateLimit.allowed) {
+      saveSecurityState(secStore, now);
+      return res.status(429).json({
+        ok: false,
+        success: false,
+        verified: false,
+        error: 'RATE_LIMITED',
+        retryAfterSec: rateLimit.retryAfterSec,
+        message: 'Too many verification attempts. Please wait a moment.'
+      });
+    }
+
     const tasksConfig = getTasksConfig();
     const referredState = getUserState(cleanId);
     syncUserProfileFromHeaders(req, referredState);
+    if (!referredState.security || typeof referredState.security !== 'object') referredState.security = {};
+    linkAccountToSecurityBuckets(secStore, {
+      userId: cleanId,
+      ipHash: secCtx.ipHash,
+      deviceHash: secCtx.deviceHash,
+      nowMs: now
+    });
 
     if (referredState.status === 'suspended') {
+      saveSecurityState(secStore, now);
       return res.status(403).json({
         ok: false,
         success: false,
@@ -3383,8 +3892,45 @@ app.post('/api/referrals/verify-membership', async (req, res) => {
       });
     }
 
+    const tsCfg = resolveTurnstileConfig();
+    if (req.body?.turnstileToken && tsCfg.configuredSecret) {
+      const capRes = await verifyTurnstileServerSide({
+        token: req.body.turnstileToken,
+        secretKey: tsCfg.secretKey,
+        remoteIp: secCtx.rawIp,
+        userId: cleanId,
+        replayStore: secStore.usedTokens,
+        nowMs: now
+      });
+      if (capRes.ok) {
+        referredState.security.captchaVerified = true;
+        referredState.security.captchaVerifiedAt = now;
+      } else {
+        incrementFailedCaptchaCounters(secStore, {
+          userState: referredState,
+          ipHash: secCtx.ipHash,
+          deviceHash: secCtx.deviceHash,
+          nowMs: now
+        });
+        saveUserState(cleanId, referredState);
+        saveSecurityState(secStore, now);
+        return res.status(capRes.statusCode || 403).json({
+          ok: false,
+          success: false,
+          verified: false,
+          error: capRes.error,
+          message: capRes.message,
+          referralVerification: getReferralVerificationStatusPayload(referredState, tasksConfig, {
+            botConfigured: Boolean(resolveTelegramBotToken()),
+            turnstileEnabled: tsCfg.enabled
+          })
+        });
+      }
+    }
+
     const membershipApiCheck = await verifyBothMandatoryTelegramMemberships(tasksConfig, cleanId);
     if (!membershipApiCheck.ok) {
+      saveSecurityState(secStore, now);
       return res.status(membershipApiCheck.statusCode || 503).json({
         ok: false,
         success: false,
@@ -3392,9 +3938,88 @@ app.post('/api/referrals/verify-membership', async (req, res) => {
         error: membershipApiCheck.error,
         message: membershipApiCheck.message,
         referralVerification: getReferralVerificationStatusPayload(referredState, tasksConfig, {
-          botConfigured: Boolean(resolveTelegramBotToken())
+          botConfigured: Boolean(resolveTelegramBotToken()),
+          turnstileEnabled: tsCfg.enabled
         })
       });
+    }
+
+    // Record task join status regardless before risk/CAPTCHA gate
+    const bothJoined = Boolean(membershipApiCheck.channel?.joined && membershipApiCheck.group?.joined);
+    if (bothJoined && referredState.referralData?.referredBy && referredState.referralData?.riskOverriddenByAdmin !== true) {
+      if (tsCfg.enabled && !referredState.security.captchaVerified) {
+        if (!referredState.referralData.mandatoryTasks) referredState.referralData.mandatoryTasks = {};
+        referredState.referralData.mandatoryTasks.channel = { status: 'joined', joined: true, verified: false, telegramStatus: membershipApiCheck.channel.telegramStatus || 'member', checkedAt: now };
+        referredState.referralData.mandatoryTasks.group = { status: 'joined', joined: true, verified: false, telegramStatus: membershipApiCheck.group.telegramStatus || 'member', checkedAt: now };
+        saveUserState(cleanId, referredState);
+        saveSecurityState(secStore, now);
+        return res.status(403).json({
+          ok: false,
+          success: false,
+          verified: false,
+          error: 'CAPTCHA_REQUIRED',
+          message: 'Please complete the Cloudflare security check to verify your referral.',
+          referralVerification: getReferralVerificationStatusPayload(referredState, tasksConfig, {
+            botConfigured: Boolean(resolveTelegramBotToken()),
+            turnstileEnabled: tsCfg.enabled
+          })
+        });
+      }
+
+      const risk = assessReferralRisk({
+        store: secStore,
+        userState: referredState,
+        ipHash: secCtx.ipHash,
+        deviceHash: secCtx.deviceHash,
+        botConfigured: Boolean(resolveTelegramBotToken()),
+        tgVerified: auth.verifiedTelegram,
+        turnstileConfigured: tsCfg.enabled,
+        captchaVerified: Boolean(referredState.security.captchaVerified),
+        freshInteractiveChallenge: Boolean(req.body?.interactive),
+        nowMs: now
+      });
+      applyRiskAssessmentToUserState(referredState, risk, secCtx, now);
+
+      if (risk.blockedByRisk) {
+        referredState.referralData.verified = false;
+        referredState.referralData.status = 'flagged_high_risk';
+        referredState.referralData.commissionEligible = false;
+        referredState.referralData.blockedByRisk = true;
+        saveUserState(cleanId, referredState);
+        saveSecurityState(secStore, now);
+        return res.status(403).json({
+          ok: false,
+          success: false,
+          verified: false,
+          blockedByRisk: true,
+          error: 'RISK_BLOCKED',
+          message: 'Your referral is under security review by an administrator.',
+          referralVerification: getReferralVerificationStatusPayload(referredState, tasksConfig, {
+            botConfigured: Boolean(resolveTelegramBotToken()),
+            turnstileEnabled: tsCfg.enabled
+          })
+        });
+      }
+      if (risk.requiresAdditionalCaptcha) {
+        referredState.referralData.verified = false;
+        referredState.referralData.status = 'pending';
+        referredState.referralData.commissionEligible = false;
+        referredState.security.captchaVerified = false;
+        saveUserState(cleanId, referredState);
+        saveSecurityState(secStore, now);
+        return res.status(403).json({
+          ok: false,
+          success: false,
+          verified: false,
+          requiresAdditionalCaptcha: true,
+          error: 'CAPTCHA_ADDITIONAL_REQUIRED',
+          message: 'Please complete an additional Cloudflare Turnstile challenge to finalize verification.',
+          referralVerification: getReferralVerificationStatusPayload(referredState, tasksConfig, {
+            botConfigured: Boolean(resolveTelegramBotToken()),
+            turnstileEnabled: tsCfg.enabled
+          })
+        });
+      }
     }
 
     const referrerId = cleanUserIdStr(referredState.referralData?.referredBy);
@@ -3417,6 +4042,7 @@ app.post('/api/referrals/verify-membership', async (req, res) => {
     );
 
     saveUserState(cleanId, referredState);
+    saveSecurityState(secStore, now);
 
     if (referrerState && (outcome.newlyVerified || (outcome.ok && outcome.verified))) {
       const updatedUsers = listAllUsersFromDisk();
@@ -3426,7 +4052,8 @@ app.post('/api/referrals/verify-membership', async (req, res) => {
     }
 
     const referralVerification = getReferralVerificationStatusPayload(referredState, tasksConfig, {
-      botConfigured: Boolean(resolveTelegramBotToken())
+      botConfigured: Boolean(resolveTelegramBotToken()),
+      turnstileEnabled: tsCfg.enabled
     });
 
     return res.status(outcome.statusCode || 200).json({
@@ -4234,7 +4861,19 @@ app.post('/api/tasks/verify', async (req, res) => {
   }
 
   try {
-    const { taskId, task_id, userId } = req.body || {};
+    const auth = authenticateReferralRequest(req);
+    if (!auth.ok) {
+      return res.status(auth.statusCode || 401).json({
+        ok: false,
+        success: false,
+        verified: false,
+        error: auth.error,
+        message: auth.message
+      });
+    }
+
+    const { taskId, task_id } = req.body || {};
+    const verifiedUserId = auth.userId;
     const taskDef = resolveTaskDefinition(taskId || (task_id ? String(task_id) : 'task_channel'));
     if (!taskDef || !taskDef.enabled) {
       return res.status(400).json({
@@ -4246,8 +4885,36 @@ app.post('/api/tasks/verify', async (req, res) => {
       });
     }
 
-    const state = getUserState(userId);
+    const now = Date.now();
+    const secStore = loadSecurityState(now);
+    const secCtx = extractRequestSecurityContext(req, req.body || {}, secStore);
+    const rateLimit = checkAndRecordIpRateLimit(secStore, secCtx.ipHash, now);
+    if (!rateLimit.allowed) {
+      saveSecurityState(secStore, now);
+      return res.status(429).json({
+        ok: false,
+        success: false,
+        verified: false,
+        error: 'RATE_LIMITED',
+        retryAfterSec: rateLimit.retryAfterSec,
+        message: 'Too many verification requests. Please wait a moment.'
+      });
+    }
+
+    const state = getUserState(verifiedUserId);
+    syncUserProfileFromHeaders(req, state);
+    if (!state.security || typeof state.security !== 'object') state.security = {};
+    linkAccountToSecurityBuckets(secStore, {
+      userId: verifiedUserId,
+      ipHash: secCtx.ipHash,
+      deviceHash: secCtx.deviceHash,
+      nowMs: now
+    });
+    if (secCtx.ipHash && secCtx.ipHash !== 'unknown') state.security.ipHash = secCtx.ipHash;
+    if (secCtx.deviceHash) state.security.deviceHash = secCtx.deviceHash;
+
     if (state.status === 'suspended') {
+      saveSecurityState(secStore, now);
       return res.status(403).json({
         ok: false,
         success: false,
@@ -4262,19 +4929,52 @@ app.post('/api/tasks/verify', async (req, res) => {
       state.tasks[targetKey] = { verified: false, claimed: false };
     }
 
+    const botConfigured = Boolean(resolveTelegramBotToken());
+    const turnstileEnabled = resolveTurnstileConfig().enabled;
+    const mandatoryKind = (targetKey === 'task_channel' || taskDef.verificationType === 'telegram_channel')
+      ? 'channel'
+      : ((targetKey === 'task_group' || taskDef.verificationType === 'telegram_group') ? 'group' : null);
+
     if (state.tasks[targetKey].verified || state.tasks[targetKey].claimed) {
+      let autoResult = { autoVerified: false };
+      if (mandatoryKind && state.referralData?.referredBy && state.referralData?.verified !== true) {
+        if (!state.referralData.mandatoryTasks || typeof state.referralData.mandatoryTasks !== 'object') state.referralData.mandatoryTasks = {};
+        state.referralData.mandatoryTasks[mandatoryKind] = {
+          ...(state.referralData.mandatoryTasks[mandatoryKind] || {}),
+          status: 'joined',
+          joined: true,
+          verified: Boolean(state.referralData.verified),
+          checkedAt: state.referralData.mandatoryTasks[mandatoryKind]?.checkedAt || now
+        };
+        autoResult = tryAutoVerifyPendingReferral(state, {
+          secStore,
+          secCtx,
+          botConfigured,
+          tgVerified: auth.verifiedTelegram,
+          now
+        });
+      }
+      saveSecurityState(secStore, now);
+      const latestState = getUserState(verifiedUserId);
       return res.json({
         ok: true,
         success: true,
         verified: true,
         joined: true,
-        claimed: state.tasks[targetKey].claimed
+        claimed: latestState.tasks[targetKey]?.claimed || false,
+        referralAutoVerified: Boolean(autoResult.autoVerified),
+        packsAwarded: autoResult.outcome?.packsAwarded || 0,
+        referralVerification: getReferralVerificationStatusPayload(latestState, getTasksConfig(), {
+          botConfigured,
+          turnstileEnabled
+        })
       });
     }
 
     if (taskDef.verificationType === 'link_visit' || taskDef.verificationType === 'manual') {
       state.tasks[targetKey].verified = true;
-      saveUserState(userId, state);
+      saveUserState(verifiedUserId, state);
+      saveSecurityState(secStore, now);
       return res.json({
         ok: true,
         success: true,
@@ -4285,11 +4985,7 @@ app.post('/api/tasks/verify', async (req, res) => {
     }
 
     const channel = taskDef.chatTarget || extractChatTargetFromUrl(taskDef.url);
-    const result = await verifyTelegramMembership(channel, userId);
-
-    const mandatoryKind = (targetKey === 'task_channel' || taskDef.verificationType === 'telegram_channel')
-      ? 'channel'
-      : ((targetKey === 'task_group' || taskDef.verificationType === 'telegram_group') ? 'group' : null);
+    const result = await verifyTelegramMembership(channel, verifiedUserId);
 
     if (result.status === 'SUCCESS' && result.joined) {
       state.tasks[targetKey].verified = true;
@@ -4302,18 +4998,35 @@ app.post('/api/tasks/verify', async (req, res) => {
           joined: true,
           verified: Boolean(state.referralData.verified),
           telegramStatus: result.telegramStatus || 'member',
-          checkedAt: Date.now()
+          checkedAt: now
         };
       }
-      saveUserState(userId, state);
+      saveUserState(verifiedUserId, state);
+
+      let autoResult = { autoVerified: false };
+      if (mandatoryKind && state.referralData?.referredBy && state.referralData?.verified !== true) {
+        autoResult = tryAutoVerifyPendingReferral(state, {
+          secStore,
+          secCtx,
+          botConfigured,
+          tgVerified: auth.verifiedTelegram,
+          now
+        });
+      }
+      saveSecurityState(secStore, now);
+
+      const latestState = getUserState(verifiedUserId);
       return res.json({
         ok: true,
         success: true,
         verified: true,
         joined: true,
-        claimed: Boolean(state.tasks[targetKey].claimed),
-        referralVerification: getReferralVerificationStatusPayload(state, getTasksConfig(), {
-          botConfigured: Boolean(resolveTelegramBotToken())
+        claimed: Boolean(latestState.tasks[targetKey]?.claimed),
+        referralAutoVerified: Boolean(autoResult.autoVerified),
+        packsAwarded: autoResult.outcome?.packsAwarded || 0,
+        referralVerification: getReferralVerificationStatusPayload(latestState, getTasksConfig(), {
+          botConfigured,
+          turnstileEnabled
         })
       });
     }
@@ -4329,10 +5042,11 @@ app.post('/api/tasks/verify', async (req, res) => {
           joined: false,
           verified: false,
           telegramStatus: result.telegramStatus || 'left',
-          checkedAt: Date.now()
+          checkedAt: now
         };
-        saveUserState(userId, state);
+        saveUserState(verifiedUserId, state);
       }
+      saveSecurityState(secStore, now);
       return res.status(403).json({
         ok: false,
         success: false,
@@ -4343,6 +5057,7 @@ app.post('/api/tasks/verify', async (req, res) => {
       });
     }
 
+    saveSecurityState(secStore, now);
     if (result.status === 'CONFIG_ERROR') {
       return res.status(503).json({
         ok: false,
@@ -4400,7 +5115,19 @@ app.post('/api/tasks/claim', (req, res) => {
   }
 
   try {
-    const { taskId, task_id, userId } = req.body || {};
+    const auth = authenticateReferralRequest(req);
+    if (!auth.ok) {
+      return res.status(auth.statusCode || 401).json({
+        ok: false,
+        success: false,
+        claimed: false,
+        error: auth.error,
+        message: auth.message
+      });
+    }
+
+    const { taskId, task_id } = req.body || {};
+    const verifiedUserId = auth.userId;
     const taskDef = resolveTaskDefinition(taskId || (task_id ? String(task_id) : 'task_channel'));
     if (!taskDef || !taskDef.enabled) {
       return res.status(400).json({
@@ -4413,7 +5140,8 @@ app.post('/api/tasks/claim', (req, res) => {
     }
 
     const targetKey = taskDef.id;
-    const state = getUserState(userId);
+    const state = getUserState(verifiedUserId);
+    syncUserProfileFromHeaders(req, state);
     if (state.status === 'suspended') {
       return res.status(403).json({
         ok: false,
@@ -4473,7 +5201,7 @@ app.post('/api/tasks/claim', (req, res) => {
       claimedAt: Date.now()
     });
 
-    saveUserState(userId, state);
+    saveUserState(verifiedUserId, state);
     const balances = calculateUserBalances(state);
 
     res.json({
@@ -5847,6 +6575,90 @@ app.post('/api/admin/referral-settings', (req, res) => {
     res.json({ ok: true, success: true, referralRates: updated.referralRates });
   } catch (err) {
     res.status(500).json({ ok: false, success: false, error: 'SERVER_ERROR', message: 'Failed to update referral settings.' });
+  }
+});
+
+app.get('/api/admin/anti-fraud', (req, res) => {
+  const auth = verifyAdminRequest(req);
+  if (!auth.ok) return sendAuthFail(res, auth);
+
+  try {
+    const now = Date.now();
+    const users = listAllUsersFromDisk();
+    const secStore = loadSecurityState(now);
+    const summary = buildAdminAntiFraudSummary(users, secStore, now);
+    const ts = resolveTurnstileConfig();
+    res.json({
+      ok: true,
+      success: true,
+      turnstileEnabled: ts.enabled,
+      turnstileConfiguredSecret: ts.configuredSecret,
+      stats: summary.stats,
+      flaggedReferrals: summary.flaggedReferrals,
+      serverTime: now
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, success: false, error: 'SERVER_ERROR', message: 'Failed to load anti-fraud summary.' });
+  }
+});
+
+app.post('/api/admin/anti-fraud/decision', (req, res) => {
+  const auth = verifyAdminRequest(req);
+  if (!auth.ok) return sendAuthFail(res, auth);
+
+  try {
+    const { userId, decision, reason } = req.body || {};
+    const cleanUid = cleanUserIdStr(userId);
+    if (!/^\d+$/.test(cleanUid) || !userExistsInDisk(cleanUid)) {
+      return res.status(404).json({ ok: false, success: false, error: 'USER_NOT_FOUND', message: 'Referred user account not found.' });
+    }
+
+    const now = Date.now();
+    const referredState = getUserState(cleanUid);
+    const referrerId = cleanUserIdStr(referredState?.referralData?.referredBy);
+    const referrerState = (referrerId && userExistsInDisk(referrerId)) ? getUserState(referrerId) : null;
+    const diskSnapshot = loadDiskStore();
+
+    const outcome = adminResolveFlaggedReferral(referrerState, referredState, decision, {
+      now,
+      adminId: auth.adminId,
+      reason,
+      lookupUser: (id) => diskSnapshot[getCanonicalUserKey(id)] || diskSnapshot[id] || null
+    });
+
+    if (!outcome.ok) {
+      return res.status(outcome.statusCode || 400).json({
+        ok: false,
+        success: false,
+        error: outcome.error,
+        message: outcome.message
+      });
+    }
+
+    saveUserState(cleanUid, referredState);
+    if (referrerState && (outcome.newlyVerified || outcome.decision === 'approved')) {
+      const updatedUsers = listAllUsersFromDisk();
+      const updatedTree = buildReferralTreeForUser(referrerId, updatedUsers);
+      referrerState.totalReferrals = updatedTree.totalVerifiedReferrals;
+      saveUserState(referrerId, referrerState);
+    }
+
+    appendAuditLog({
+      adminId: auth.adminId,
+      authMethod: auth.authMethod,
+      action: outcome.decision === 'approved' ? 'ANTI_FRAUD_APPROVE' : 'ANTI_FRAUD_REJECT',
+      target: `user:${cleanUid}`,
+      newValue: { decision: outcome.decision, referrerId: outcome.referrerId, verified: outcome.verified, packsAwarded: outcome.packsAwarded },
+      reason: reason || outcome.message
+    });
+
+    res.json({
+      ok: true,
+      success: true,
+      ...outcome
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, success: false, error: 'SERVER_ERROR', message: 'Failed to process anti-fraud decision.' });
   }
 });
 

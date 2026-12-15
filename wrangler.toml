@@ -12,6 +12,8 @@ id = "805befebe75b4ea59e80257cab6af4da"
 # wrangler secret put TELEGRAM_BOT_TOKEN
 # wrangler secret put ADMIN_SECRET
 # wrangler secret put TELEGRAM_NOTIFICATION_CHAT_ID
+# wrangler secret put TURNSTILE_SITE_KEY
+# wrangler secret put TURNSTILE_SECRET_KEY
 
 [triggers]
 crons = ["*/5 * * * *"]

@@ -227,8 +227,8 @@
       "hourlyReward": 0.003125,
       "monthlyReward": 2.25,
       "activatedAt": 1796985301762,
-      "lastAccruedAt": 1797350530250,
-      "pendingAccrued": 0.249584,
+      "lastAccruedAt": 1797358088771,
+      "pendingAccrued": 0.256145,
       "totalEarned": 0.14,
       "activatedDepositIds": [
         "DEP-STARTER-UI-1"
@@ -355,6 +355,7 @@
       "activePrincipal": 3,
       "hadLegacyMultiTier": false
     },
+    "security": {},
     "tasks": {
       "task_channel": {
         "verified": false,
@@ -575,7 +576,21 @@
     "referralEarnings": 0,
     "totalReferrals": 0,
     "miningPower": 0,
-    "depositMining": null,
+    "depositMining": {
+      "active": false,
+      "tierId": null,
+      "tierName": null,
+      "dailyRate": 0,
+      "activePrincipal": 0,
+      "dailyReward": 0,
+      "hourlyReward": 0,
+      "monthlyReward": 0,
+      "activatedAt": null,
+      "lastAccruedAt": null,
+      "pendingAccrued": 0,
+      "totalEarned": 0,
+      "activatedDepositIds": []
+    },
     "wallet": null,
     "createdAt": 1797350650248,
     "nextFreeMiningClaimAt": null,
@@ -607,7 +622,14 @@
       "lastOpenedAt": null,
       "recentHistory": []
     },
-    "miningPackageMigrationV1": null,
+    "miningPackageMigrationV1": {
+      "migratedAt": 1797358088771,
+      "previousTierId": null,
+      "nextTierId": null,
+      "activePrincipal": 0,
+      "hadLegacyMultiTier": false
+    },
+    "security": {},
     "tasks": {
       "task_channel": {
         "verified": false,
@@ -1281,8 +1303,8 @@
       "hourlyReward": 0.003125,
       "monthlyReward": 2.25,
       "activatedAt": 1796985301762,
-      "lastAccruedAt": 1797350530250,
-      "pendingAccrued": 0.249584,
+      "lastAccruedAt": 1797358088771,
+      "pendingAccrued": 0.256145,
       "totalEarned": 0.14,
       "activatedDepositIds": [
         "DEP-STARTER-UI-1"
@@ -1409,6 +1431,7 @@
       "activePrincipal": 3,
       "hadLegacyMultiTier": false
     },
+    "security": {},
     "tasks": {
       "task_channel": {
         "verified": false,
@@ -1594,7 +1617,21 @@
     "referralEarnings": 0,
     "totalReferrals": 0,
     "miningPower": 0,
-    "depositMining": null,
+    "depositMining": {
+      "active": false,
+      "tierId": null,
+      "tierName": null,
+      "dailyRate": 0,
+      "activePrincipal": 0,
+      "dailyReward": 0,
+      "hourlyReward": 0,
+      "monthlyReward": 0,
+      "activatedAt": null,
+      "lastAccruedAt": null,
+      "pendingAccrued": 0,
+      "totalEarned": 0,
+      "activatedDepositIds": []
+    },
     "wallet": null,
     "createdAt": 1797350650248,
     "nextFreeMiningClaimAt": null,
@@ -1626,7 +1663,14 @@
       "lastOpenedAt": null,
       "recentHistory": []
     },
-    "miningPackageMigrationV1": null,
+    "miningPackageMigrationV1": {
+      "migratedAt": 1797358088771,
+      "previousTierId": null,
+      "nextTierId": null,
+      "activePrincipal": 0,
+      "hadLegacyMultiTier": false
+    },
+    "security": {},
     "tasks": {
       "task_channel": {
         "verified": false,
@@ -1637,5 +1681,22 @@
         "claimed": false
       }
     }
+  },
+  "zenivora:security:state": {
+    "salt": "b9fdf6e499c43427a84f64cfdc2fde60a1d6429815c0f4427999f3c5557c5a39",
+    "usedTokens": {},
+    "ipBuckets": {
+      "8d0846b52bc1c46f237dd99db9fbe5884d21e2f064d681c1c85780764f88c13b": {
+        "accountIds": [],
+        "timestamps": [
+          1797358540062
+        ],
+        "failedCaptcha": 0,
+        "suspiciousCount": 0,
+        "lastSeenAt": 1797358540062
+      }
+    },
+    "deviceBuckets": {},
+    "events": []
   }
 }

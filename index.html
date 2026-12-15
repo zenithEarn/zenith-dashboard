@@ -8526,6 +8526,87 @@ html[data-theme="day"] .ref-verify-msg.is-success {
   border-color: rgba(16, 185, 129, 0.42);
   color: #047857;
 }
+.ref-turnstile-wrap {
+  margin-top: 9px;
+  padding: 9px 10px;
+  border-radius: 12px;
+  background: rgba(7, 20, 50, 0.72);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ref-turnstile-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ref-turnstile-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #e2e8f0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ref-turnstile-mount {
+  min-height: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  overflow: hidden;
+}
+.ref-turnstile-mount.is-empty {
+  display: none;
+}
+html[data-theme="day"] .ref-turnstile-wrap {
+  background: #f4faff;
+  border-color: rgba(56, 189, 248, 0.36);
+}
+html[data-theme="day"] .ref-turnstile-label {
+  color: #0c1e3e;
+}
+.admin-fraud-summary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.admin-fraud-item {
+  padding: 10px;
+  border-radius: 12px;
+  background: rgba(7, 20, 50, 0.65);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  margin-bottom: 8px;
+}
+html[data-theme="day"] .admin-fraud-item {
+  background: #f8fbff;
+  border-color: rgba(14, 165, 233, 0.26);
+}
+.admin-fraud-item-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.admin-fraud-meta {
+  font-size: 11px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+.admin-fraud-reasons {
+  margin-top: 4px;
+  font-size: 11px;
+  color: #fca5a5;
+}
+html[data-theme="day"] .admin-fraud-reasons {
+  color: #b91c1c;
+}
 </style>
 </head>
 
@@ -12715,8 +12796,10 @@ var liveAppConfig = {
   ],
   referralRates: { level1: 10, level2: 3, level3: 2, level4: 1, level5: 1 },
   announcement: null,
-  tasks: []
+  tasks: [],
+  turnstile: { enabled: true, siteKey: "0x4AAAAAAGxS__8eFD3_1xEE", mode: "managed" }
 };
+const PUBLIC_TURNSTILE_SITE_KEY = "0x4AAAAAAGxS__8eFD3_1xEE";
 
 let TELEGRAM_TASKS = {
   task_channel: {
@@ -12852,7 +12935,31 @@ function renderTaskCardsFromConfig(tasksArray) {
 
 function applyPublicAppConfig(cfg) {
   if (!cfg || typeof cfg !== "object") return;
+  const prevTurnstile = (liveAppConfig && liveAppConfig.turnstile) || {
+    enabled: true,
+    siteKey: PUBLIC_TURNSTILE_SITE_KEY,
+    mode: "managed"
+  };
+  const prevKey = (typeof prevTurnstile.siteKey === "string" && prevTurnstile.siteKey.trim() && !/^(null|undefined)$/i.test(prevTurnstile.siteKey.trim()))
+    ? prevTurnstile.siteKey.trim()
+    : PUBLIC_TURNSTILE_SITE_KEY;
   liveAppConfig = { ...liveAppConfig, ...cfg };
+  if (cfg.turnstile && typeof cfg.turnstile === "object") {
+    const incomingKey = typeof cfg.turnstile.siteKey === "string" ? cfg.turnstile.siteKey.trim() : "";
+    const nextSiteKey = (incomingKey && !/^(null|undefined)$/i.test(incomingKey)) ? incomingKey : prevKey;
+    const secretExplicitlyMissing = cfg.turnstile.configuredSecret === false;
+    liveAppConfig.turnstile = {
+      enabled: secretExplicitlyMissing ? false : Boolean((cfg.turnstile.enabled || prevTurnstile.enabled) && nextSiteKey),
+      siteKey: nextSiteKey,
+      mode: cfg.turnstile.mode || prevTurnstile.mode || "managed"
+    };
+  } else {
+    liveAppConfig.turnstile = {
+      enabled: Boolean(prevTurnstile.enabled && prevKey),
+      siteKey: prevKey,
+      mode: prevTurnstile.mode || "managed"
+    };
+  }
 
   if (cfg.depositAddress && /^0x[a-fA-F0-9]{40}$/.test(String(cfg.depositAddress).trim())) {
     DEPOSIT_WALLET_ADDRESS = String(cfg.depositAddress).trim();
@@ -12922,6 +13029,11 @@ function applyPublicAppConfig(cfg) {
   // Dynamic Tasks
   if (Array.isArray(cfg.tasks)) {
     renderTaskCardsFromConfig(cfg.tasks);
+  }
+
+  // Turnstile config refresh
+  if (typeof applyReferralVerificationUI === "function" && typeof referralVerificationState !== "undefined" && referralVerificationState) {
+    applyReferralVerificationUI(referralVerificationState);
   }
 }
 
@@ -13338,9 +13450,11 @@ async function fetchTaskStatuses() {
 
   // 2. Authoritative server restore from Cloudflare KV / backend
   try {
-    const headers = {};
-    const initData = getTelegramInitData();
-    if (initData) headers["X-Telegram-Init-Data"] = initData;
+    const headers = typeof buildReferralRequestHeaders === "function" ? buildReferralRequestHeaders() : {};
+    if (!headers["X-Telegram-Init-Data"]) {
+      const initData = getTelegramInitData();
+      if (initData) headers["X-Telegram-Init-Data"] = initData;
+    }
 
     const res = await fetch(`${API_BASE}/api/tasks/status?userId=` + encodeURIComponent(userId), {
       headers,
@@ -13486,6 +13600,7 @@ async function startTaskVerification(taskId) {
       method: "POST",
       signal: abortCtrl.signal,
       headers: {
+        ...(typeof buildReferralRequestHeaders === "function" ? buildReferralRequestHeaders() : {}),
         "Content-Type": "application/json",
         "Authorization": "Bearer " + (
           localStorage.getItem("zenivoraAccountToken") ||
@@ -13520,7 +13635,9 @@ async function startTaskVerification(taskId) {
         msgEl.className = "task-msg-box success";
         msgEl.textContent = "Task verified successfully.";
       }
-      if (data.referralVerification && typeof applyReferralVerificationUI === "function") {
+      if (data.referralAutoVerified && typeof markReferralAutoVerifiedUI === "function") {
+        markReferralAutoVerifiedUI(data.referralVerification, data.message);
+      } else if (data.referralVerification && typeof applyReferralVerificationUI === "function") {
         applyReferralVerificationUI(data.referralVerification);
       }
     } else {
@@ -13583,6 +13700,7 @@ async function claimTaskReward(taskId) {
       method: "POST",
       signal: abortCtrl.signal,
       headers: {
+        ...(typeof buildReferralRequestHeaders === "function" ? buildReferralRequestHeaders() : {}),
         "Content-Type": "application/json",
         "Authorization": "Bearer " + (
           localStorage.getItem("zenivoraAccountToken") ||
@@ -13820,6 +13938,9 @@ function switchTab(tab, pushToHistory = true) {
   setActiveNav(tab);
 
   // 3. Tab-specific initializations
+  if (typeof applyReferralVerificationUI === "function" && typeof referralVerificationState !== "undefined" && referralVerificationState) {
+    applyReferralVerificationUI(referralVerificationState);
+  }
   if (tab === "farm") {
     if (typeof updateDisplayedBalance === "function") {
       updateDisplayedBalance(currentBalanceVal);
@@ -14090,7 +14211,8 @@ async function registerPendingReferral() {
     if (localStorage.getItem(cacheKey)) return;
 
     const initData = typeof getTelegramInitData === "function" ? getTelegramInitData() : "";
-    const headers = { "Content-Type": "application/json" };
+    const baseHeaders = typeof buildReferralRequestHeaders === "function" ? buildReferralRequestHeaders() : {};
+    const headers = { ...baseHeaders, "Content-Type": "application/json" };
     if (initData) headers["X-Telegram-Init-Data"] = initData;
     headers["X-Zenivora-User-Id"] = userId;
 
@@ -14351,9 +14473,11 @@ async function fetchGiftPackStatus() {
   } catch (e) {}
 
   try {
-    const headers = {};
-    const initData = typeof getTelegramInitData === "function" ? getTelegramInitData() : "";
-    if (initData) headers["X-Telegram-Init-Data"] = initData;
+    const headers = typeof buildReferralRequestHeaders === "function" ? buildReferralRequestHeaders() : {};
+    if (!headers["X-Telegram-Init-Data"]) {
+      const initData = typeof getTelegramInitData === "function" ? getTelegramInitData() : "";
+      if (initData) headers["X-Telegram-Init-Data"] = initData;
+    }
 
     const res = await fetch(`${API_BASE}/api/gifts/packs/status?userId=` + encodeURIComponent(userId), {
       headers,
@@ -16651,24 +16775,104 @@ function promptDeleteAdminTask(id, title) {
   });
 }
 
-// 7. REFERRAL SETTINGS
+// 7. REFERRAL SETTINGS & ANTI-FRAUD REVIEW
 async function loadAdminReferrals() {
   const body = document.getElementById("adminWorkspaceBody");
   if (!body) return;
-  body.innerHTML = `<div class="withdraw-empty-state">Loading referral settings &amp; leaderboard...</div>`;
+  body.innerHTML = `<div class="withdraw-empty-state">Loading referral settings &amp; anti-fraud analytics...</div>`;
   try {
-    const data = await adminApiFetch("/api/admin/referrals");
+    const [refRes, fraudRes] = await Promise.allSettled([
+      adminApiFetch("/api/admin/referrals"),
+      adminApiFetch("/api/admin/anti-fraud")
+    ]);
+    if (refRes.status !== "fulfilled") {
+      throw refRes.reason || new Error("Failed to load referral settings.");
+    }
+    const data = refRes.value;
+    const fraudData = fraudRes.status === "fulfilled" ? fraudRes.value : null;
     adminUiState.referralsData = data;
+    adminUiState.antiFraudData = fraudData;
     const r = data.referralRates || { level1: 10, level2: 3, level3: 2, level4: 1, level5: 1 };
     const st = data.stats || {};
     const refs = data.referrers || [];
+    const afStats = fraudData?.stats || {};
+    const flaggedList = Array.isArray(fraudData?.flaggedReferrals) ? fraudData.flaggedReferrals : [];
+    const tsBadge = fraudData
+      ? (fraudData.turnstileEnabled
+          ? `<span class="admin-badge is-green">Turnstile Active</span>`
+          : `<span class="admin-badge is-amber">Turnstile Keys Pending</span>`)
+      : `<span class="admin-badge is-gray">Anti-Fraud Unavailable</span>`;
 
     body.innerHTML = `
       <div class="admin-section-header">
         <div>
-          <h2 class="admin-section-title">Referral Settings &amp; Analytics</h2>
+          <h2 class="admin-section-title">Referral Settings &amp; Anti-Fraud</h2>
           <p class="admin-section-sub">Total Referrers: ${st.totalReferrers || 0} · Total Referrals: ${st.totalReferrals || 0} · Commission Paid: ${fmtUsd(st.totalReferralEarnings)}</p>
         </div>
+      </div>
+
+      <div class="admin-panel-card">
+        <div class="admin-panel-card-title">
+          <span>Anti-Fraud &amp; CAPTCHA Security</span>
+          ${tsBadge}
+        </div>
+        ${fraudData ? `
+          <div class="admin-kpi-grid">
+            <div class="admin-kpi-card">
+              <div class="admin-kpi-label">CAPTCHA Verified</div>
+              <div class="admin-kpi-val">${Number(afStats.captchaVerifiedAccounts || 0)}</div>
+            </div>
+            <div class="admin-kpi-card">
+              <div class="admin-kpi-label">Pending Suspicious</div>
+              <div class="admin-kpi-val">${Number(afStats.pendingSuspiciousReferrals || 0)}</div>
+            </div>
+            <div class="admin-kpi-card">
+              <div class="admin-kpi-label">High-Risk Accounts</div>
+              <div class="admin-kpi-val">${Number(afStats.highRiskAccounts || 0)}</div>
+            </div>
+            <div class="admin-kpi-card">
+              <div class="admin-kpi-label">Duplicate Devices</div>
+              <div class="admin-kpi-val">${Number(afStats.duplicateDeviceDetections || 0)}</div>
+            </div>
+            <div class="admin-kpi-card">
+              <div class="admin-kpi-label">Repeated IP Activity</div>
+              <div class="admin-kpi-val">${Number(afStats.repeatedIpActivity || 0)}</div>
+            </div>
+            <div class="admin-kpi-card">
+              <div class="admin-kpi-label">Failed CAPTCHAs</div>
+              <div class="admin-kpi-val">${Number(afStats.failedCaptchaAttempts || 0)}</div>
+            </div>
+          </div>
+          ${flaggedList.length ? flaggedList.map(item => {
+            const riskBadgeClass = item.riskLevel === "HIGH" ? "is-red" : (item.riskLevel === "MEDIUM" ? "is-amber" : "is-blue");
+            const canDecide = item.referredBy && item.referralStatus !== "verified" && item.referralStatus !== "rejected" && item.referralStatus !== "rejected_risk";
+            return `
+              <div class="admin-fraud-item">
+                <div class="admin-fraud-item-top">
+                  <div>
+                    <strong class="admin-link-id" onclick="openAdminUserFromAnywhere('${escapeHtml(item.userId)}')">User ${escapeHtml(item.userId)}</strong>
+                    ${item.username ? `@${escapeHtml(item.username)}` : ""}
+                    ${item.referredBy ? `<span class="admin-muted-text"> · Referrer ${escapeHtml(item.referredBy)}</span>` : ""}
+                  </div>
+                  <div style="display:flex;gap:6px;align-items:center;">
+                    <span class="admin-badge ${riskBadgeClass}">${escapeHtml(item.riskLevel)} (${Number(item.riskScore || 0)})</span>
+                    <span class="admin-badge ${item.captchaVerified ? "is-green" : "is-gray"}">${item.captchaVerified ? "CAPTCHA OK" : "No CAPTCHA"}</span>
+                  </div>
+                </div>
+                <div class="admin-fraud-meta">
+                  Status: ${escapeHtml(item.referralStatus)} · Device: ${escapeHtml(item.devicePreview || "none")} · Network: ${escapeHtml(item.ipPreview || "none")} · Failed CAPTCHAs: ${Number(item.failedCaptchaAttempts || 0)}
+                </div>
+                ${Array.isArray(item.reasons) && item.reasons.length ? `<div class="admin-fraud-reasons">${item.reasons.map(reason => escapeHtml(reason)).join(" · ")}</div>` : ""}
+                ${canDecide ? `
+                  <div class="admin-action-row" style="margin-top:8px;">
+                    <button type="button" class="admin-btn-sm admin-btn-green" onclick="submitAdminAntiFraudDecision('${escapeHtml(item.userId)}', 'approved')">Approve Referral</button>
+                    <button type="button" class="admin-btn-sm admin-btn-red" onclick="submitAdminAntiFraudDecision('${escapeHtml(item.userId)}', 'rejected')">Reject Referral</button>
+                  </div>
+                ` : ""}
+              </div>
+            `;
+          }).join("") : `<div class="admin-muted-text is-sm">No suspicious or high-risk referrals awaiting review.</div>`}
+        ` : `<div class="admin-muted-text is-sm">Unable to load anti-fraud summary right now.</div>`}
       </div>
 
       <div class="admin-panel-card">
@@ -16699,6 +16903,24 @@ async function loadAdminReferrals() {
     `;
   } catch (err) {
     body.innerHTML = `<div class="withdraw-empty-state">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+async function submitAdminAntiFraudDecision(userId, decision) {
+  try {
+    const label = decision === "approved" ? "approve and verify this flagged referral" : "reject this flagged referral without affecting past rewards";
+    const ok = typeof openAdminConfirm === "function"
+      ? await openAdminConfirm(`Are you sure you want to ${label}?`, { danger: decision === "rejected" })
+      : true;
+    if (!ok) return;
+    const res = await adminApiFetch("/api/admin/anti-fraud/decision", {
+      method: "POST",
+      body: { userId, decision }
+    });
+    showAdminFeedback("success", res.message || `Referral ${decision}.`);
+    await loadAdminReferrals();
+  } catch (err) {
+    showAdminFeedback("error", err.message);
   }
 }
 
@@ -17596,12 +17818,37 @@ const friendsDashboardState = {
   loadingMembers: false
 };
 
+function getOrCreateZenivoraDeviceId() {
+  const key = "zenivora_device_id";
+  try {
+    const existing = localStorage.getItem(key);
+    if (existing && /^[a-zA-Z0-9_-]{16,80}$/.test(existing)) {
+      return existing;
+    }
+    let nextId = "";
+    if (window.crypto && typeof window.crypto.randomUUID === "function") {
+      nextId = "zd_" + window.crypto.randomUUID().replace(/-/g, "");
+    } else if (window.crypto && typeof window.crypto.getRandomValues === "function") {
+      const bytes = new Uint8Array(16);
+      window.crypto.getRandomValues(bytes);
+      nextId = "zd_" + Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+    }
+    if (nextId) {
+      localStorage.setItem(key, nextId);
+      return nextId;
+    }
+  } catch (e) {}
+  return "";
+}
+
 function buildReferralRequestHeaders() {
   const uid = getActiveTelegramUserId();
   const initData = typeof getTelegramInitData === "function" ? getTelegramInitData() : "";
+  const deviceId = getOrCreateZenivoraDeviceId();
   const headers = {};
   if (initData) headers["X-Telegram-Init-Data"] = initData;
   if (uid && uid !== "anonymous") headers["X-Zenivora-User-Id"] = uid;
+  if (deviceId) headers["X-Zenivora-Device-Id"] = deviceId;
   return headers;
 }
 
@@ -17905,13 +18152,208 @@ async function loadFriendsDashboard(forceRefreshMembers = true) {
 }
 
 // =======================================================
-// MANDATORY REFERRAL TELEGRAM MEMBERSHIP VERIFICATION UI
+// MANDATORY REFERRAL VERIFICATION & CLOUDFLARE TURNSTILE UI
 // =======================================================
 let referralVerificationState = null;
 let referralVerifyInFlight = false;
 let referralVerificationJustCompleted = false;
 let referralVerificationFeedback = null;
 let referralVerifySuccessHideTimer = null;
+
+let turnstileScriptPromise = null;
+let turnstileWidgetId = null;
+let turnstileMountedSlotId = null;
+let turnstileMountedMode = null;
+let turnstileVerifyInFlight = false;
+
+function getActiveReferralSlotId() {
+  if (currentNavTab === "task") return "taskReferralVerifySlot";
+  if (currentNavTab === "friends") return "friendsReferralVerifySlot";
+  return "farmReferralVerifySlot";
+}
+
+function getTurnstilePublicConfig() {
+  const ts = liveAppConfig && liveAppConfig.turnstile ? liveAppConfig.turnstile : null;
+  const rawKey = ts && typeof ts.siteKey === "string" ? ts.siteKey.trim() : "";
+  const siteKey = (rawKey && !/^(null|undefined)$/i.test(rawKey)) ? rawKey : PUBLIC_TURNSTILE_SITE_KEY;
+  const enabled = Boolean(ts && ts.enabled && siteKey);
+  return { enabled, siteKey, mode: (ts && ts.mode) || "managed" };
+}
+
+function shouldRenderTurnstileChallenge(rv) {
+  const ts = getTurnstilePublicConfig();
+  if (!ts.enabled || !rv || !rv.hasReferrer || rv.blockedByRisk) return false;
+  if (rv.verified && !rv.reverificationRequired) return false;
+  return Boolean(!rv.captchaVerified || rv.requiresAdditionalCaptcha);
+}
+
+function loadTurnstileScript() {
+  if (window.turnstile && typeof window.turnstile.render === "function") {
+    return Promise.resolve(window.turnstile);
+  }
+  if (turnstileScriptPromise) return turnstileScriptPromise;
+  turnstileScriptPromise = new Promise((resolve, reject) => {
+    const existing = document.querySelector('script[src*="challenges.cloudflare.com/turnstile"]');
+    if (existing) {
+      existing.addEventListener("load", () => resolve(window.turnstile), { once: true });
+      existing.addEventListener("error", () => reject(new Error("Turnstile script failed to load")), { once: true });
+      return;
+    }
+    const script = document.createElement("script");
+    script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+    script.async = true;
+    script.defer = true;
+    script.onload = () => resolve(window.turnstile);
+    script.onerror = () => {
+      turnstileScriptPromise = null;
+      reject(new Error("Could not load Cloudflare security challenge."));
+    };
+    document.head.appendChild(script);
+  });
+  return turnstileScriptPromise;
+}
+
+function unmountTurnstileWidget() {
+  if (turnstileWidgetId !== null && window.turnstile && typeof window.turnstile.remove === "function") {
+    try {
+      window.turnstile.remove(turnstileWidgetId);
+    } catch (e) {}
+  }
+  turnstileWidgetId = null;
+  turnstileMountedSlotId = null;
+  turnstileMountedMode = null;
+}
+
+function markReferralAutoVerifiedUI(nextRv, message) {
+  referralVerificationJustCompleted = true;
+  if (referralVerifySuccessHideTimer) clearTimeout(referralVerifySuccessHideTimer);
+  const text = message || "Congratulations! Your referral is now automatically verified.";
+  applyReferralVerificationUI(nextRv || referralVerificationState, {
+    type: "success",
+    text
+  });
+  if (typeof showZenivoraToast === "function") {
+    showZenivoraToast(text, "success");
+  }
+  referralVerifySuccessHideTimer = setTimeout(() => {
+    referralVerificationJustCompleted = false;
+    referralVerificationFeedback = null;
+    applyReferralVerificationUI(referralVerificationState);
+  }, 9000);
+  if (typeof fetchTaskStatuses === "function") fetchTaskStatuses();
+  if (typeof fetchGiftPackStatus === "function") fetchGiftPackStatus();
+  if (typeof loadFriendsDashboard === "function") loadFriendsDashboard(true);
+}
+
+async function submitTurnstileTokenToBackend(token, interactiveChallenge) {
+  if (turnstileVerifyInFlight || !token) return;
+  const userId = getActiveTelegramUserId();
+  if (!userId || userId === "anonymous") return;
+
+  turnstileVerifyInFlight = true;
+  try {
+    const initData = typeof getTelegramInitData === "function" ? getTelegramInitData() : "";
+    const headers = {
+      ...buildReferralRequestHeaders(),
+      "Content-Type": "application/json"
+    };
+    const res = await fetch(`${API_BASE}/api/referrals/captcha/verify`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        userId,
+        initData,
+        turnstileToken: token,
+        interactive: Boolean(interactiveChallenge)
+      })
+    });
+    const data = await res.json().catch(() => null);
+
+    if (res.ok && data && data.ok && data.captchaVerified) {
+      if (data.referralAutoVerified) {
+        markReferralAutoVerifiedUI(data.referralVerification, data.message);
+      } else {
+        applyReferralVerificationUI(data.referralVerification || referralVerificationState, {
+          type: data.blockedByRisk ? "error" : "info",
+          text: data.message || "Security verification passed. Join both Telegram communities to complete verification automatically."
+        });
+      }
+    } else {
+      if (turnstileWidgetId !== null && window.turnstile && typeof window.turnstile.reset === "function") {
+        try { window.turnstile.reset(turnstileWidgetId); } catch (e) {}
+      }
+      applyReferralVerificationUI(data?.referralVerification || referralVerificationState, {
+        type: "error",
+        text: data?.message || "Security check could not be completed. Please try again."
+      });
+    }
+  } catch (err) {
+    if (turnstileWidgetId !== null && window.turnstile && typeof window.turnstile.reset === "function") {
+      try { window.turnstile.reset(turnstileWidgetId); } catch (e) {}
+    }
+    applyReferralVerificationUI(referralVerificationState, {
+      type: "error",
+      text: "Network error submitting security verification. Please retry."
+    });
+  } finally {
+    turnstileVerifyInFlight = false;
+  }
+}
+
+async function mountTurnstileInActiveSlot(slotId, rv) {
+  if (!shouldRenderTurnstileChallenge(rv)) {
+    unmountTurnstileWidget();
+    return;
+  }
+  const ts = getTurnstilePublicConfig();
+  const desiredMode = rv.requiresAdditionalCaptcha ? "always" : "interaction-only";
+  const mountEl = document.querySelector(`#${slotId} #zenivoraTurnstileWidget`);
+  if (!mountEl) return;
+
+  if (turnstileWidgetId !== null && turnstileMountedSlotId === slotId && turnstileMountedMode === desiredMode && mountEl.childElementCount > 0) {
+    return;
+  }
+
+  try {
+    const turnstileApi = await loadTurnstileScript();
+    if (!turnstileApi || typeof turnstileApi.render !== "function") return;
+    const latestMount = document.querySelector(`#${slotId} #zenivoraTurnstileWidget`);
+    if (!latestMount) return;
+
+    unmountTurnstileWidget();
+    latestMount.innerHTML = "";
+    latestMount.classList.remove("is-empty");
+    const theme = typeof getZenivoraTheme === "function" && getZenivoraTheme() === "day" ? "light" : "dark";
+    turnstileMountedSlotId = slotId;
+    turnstileMountedMode = desiredMode;
+    turnstileWidgetId = turnstileApi.render(latestMount, {
+      sitekey: ts.siteKey,
+      theme,
+      appearance: desiredMode,
+      execution: "render",
+      action: "referral_verify",
+      callback: (token) => {
+        submitTurnstileTokenToBackend(token, rv.requiresAdditionalCaptcha);
+      },
+      "expired-callback": () => {
+        if (turnstileWidgetId !== null && window.turnstile && typeof window.turnstile.reset === "function") {
+          try { window.turnstile.reset(turnstileWidgetId); } catch (e) {}
+        }
+      },
+      "error-callback": () => {
+        applyReferralVerificationUI(referralVerificationState, {
+          type: "error",
+          text: "Cloudflare security check encountered an issue. Please reload or retry."
+        });
+      }
+    });
+  } catch (err) {
+    applyReferralVerificationUI(referralVerificationState, {
+      type: "error",
+      text: "Unable to load Cloudflare security check. Please check your connection."
+    });
+  }
+}
 
 function openMandatoryReferralLink(kind) {
   const rv = referralVerificationState;
@@ -17927,17 +18369,22 @@ function openMandatoryReferralLink(kind) {
 function buildReferralVerificationCardHtml(rv) {
   const isVerified = Boolean(rv.verified && !rv.reverificationRequired);
   const isReverify = Boolean(rv.reverificationRequired);
-  const cardStateClass = isVerified ? "is-verified" : (isReverify ? "is-reverify" : "");
-  const badgeClass = isVerified ? "is-verified" : (isReverify ? "is-reverify" : "is-pending");
-  const badgeText = isVerified ? "Verified" : (isReverify ? "Re-verify" : "Pending");
+  const isBlocked = Boolean(rv.blockedByRisk && !isVerified);
+  const cardStateClass = isVerified ? "is-verified" : (isReverify || isBlocked ? "is-reverify" : "");
+  const badgeClass = isVerified ? "is-verified" : (isReverify || isBlocked ? "is-reverify" : "is-pending");
+  const badgeText = isVerified ? "Verified" : (isBlocked ? "Under Review" : (isReverify ? "Re-verify" : "Pending"));
   const headerTitle = isVerified
     ? "Referral Verified"
-    : (isReverify ? "Re-verify Telegram Membership" : "Complete Referral Verification");
+    : (isBlocked
+        ? "Security Review Pending"
+        : (isReverify ? "Re-verify Telegram Membership" : "Complete Referral Verification"));
   const subtitle = isVerified
     ? "Congratulations! Your referral is now verified."
-    : (isReverify
-        ? "Rejoin both official Telegram communities below and tap Verify Membership to restore referral commissions."
-        : "Join both official Zenivora Telegram communities below, then tap Verify Membership to validate your referral.");
+    : (isBlocked
+        ? "Your referral verification has been queued for manual security review."
+        : (isReverify
+            ? "Rejoin both official Telegram communities below to restore referral commissions."
+            : "Join and verify both official Zenivora Telegram tasks below. Once both pass along with security verification, your referral counts automatically."));
 
   const renderTaskRow = (kind, fallbackTitle, btnLabel) => {
     const t = kind === "group" ? (rv.group || {}) : (rv.channel || {});
@@ -17960,6 +18407,12 @@ function buildReferralVerificationCardHtml(rv) {
     `;
   };
 
+  const showTurnstileSection = !isVerified && !isBlocked && (rv.turnstileEnabled || getTurnstilePublicConfig().enabled || rv.requiresAdditionalCaptcha);
+  const secPillClass = rv.captchaVerified && !rv.requiresAdditionalCaptcha ? "is-verified" : "is-not-joined";
+  const secPillText = rv.captchaVerified && !rv.requiresAdditionalCaptcha
+    ? "Passed"
+    : (rv.requiresAdditionalCaptcha ? "Challenge Required" : "Checking");
+
   let feedbackHtml = "";
   if (referralVerificationFeedback && referralVerificationFeedback.text) {
     const fbType = referralVerificationFeedback.type === "success"
@@ -17973,9 +18426,10 @@ function buildReferralVerificationCardHtml(rv) {
     feedbackHtml = `<div class="ref-verify-msg is-error">${escapeHtml(missingText)}</div>`;
   }
 
+  const showManualFallbackCta = !isVerified && !isBlocked && (isReverify || (rv.channel?.joined && rv.group?.joined && !rv.requiresAdditionalCaptcha));
   const ctaLabel = referralVerifyInFlight
-    ? "Verifying Membership..."
-    : (isVerified ? "Membership Verified" : "Verify Membership");
+    ? "Checking Verification..."
+    : (isReverify ? "Re-verify Membership" : "Check Verification Status");
 
   return `
     <div class="ref-verify-card ${cardStateClass}">
@@ -17997,7 +18451,16 @@ function buildReferralVerificationCardHtml(rv) {
         ${renderTaskRow("channel", "Join Official Telegram Channel", "Join Channel")}
         ${renderTaskRow("group", "Join Official Telegram Group", "Join Group")}
       </div>
-      ${isVerified ? "" : `
+      ${showTurnstileSection ? `
+        <div class="ref-turnstile-wrap">
+          <div class="ref-turnstile-head">
+            <span class="ref-turnstile-label">Cloudflare Anti-Bot Check</span>
+            <span class="ref-verify-status-pill ${secPillClass}">${secPillText}</span>
+          </div>
+          <div id="zenivoraTurnstileWidget" class="ref-turnstile-mount ${shouldRenderTurnstileChallenge(rv) ? "" : "is-empty"}"></div>
+        </div>
+      ` : ""}
+      ${showManualFallbackCta ? `
         <button type="button" class="ref-verify-cta" ${referralVerifyInFlight || rv.destinationsConfigured === false ? "disabled" : ""} onclick="verifyReferralMembership()">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
@@ -18005,7 +18468,7 @@ function buildReferralVerificationCardHtml(rv) {
           </svg>
           <span>${ctaLabel}</span>
         </button>
-      `}
+      ` : ""}
       ${feedbackHtml}
     </div>
   `;
@@ -18020,6 +18483,7 @@ function applyReferralVerificationUI(rv, feedbackOpts = null) {
   }
 
   const slotIds = ["farmReferralVerifySlot", "taskReferralVerifySlot", "friendsReferralVerifySlot"];
+  const activeSlotId = getActiveReferralSlotId();
   const activeRv = referralVerificationState;
   const shouldShow = Boolean(
     activeRv &&
@@ -18028,6 +18492,7 @@ function applyReferralVerificationUI(rv, feedbackOpts = null) {
   );
 
   if (!shouldShow) {
+    unmountTurnstileWidget();
     slotIds.forEach((id) => {
       const el = document.getElementById(id);
       if (el) {
@@ -18041,11 +18506,34 @@ function applyReferralVerificationUI(rv, feedbackOpts = null) {
   const html = buildReferralVerificationCardHtml(activeRv);
   slotIds.forEach((id) => {
     const el = document.getElementById(id);
-    if (el) {
-      el.innerHTML = html;
-      el.style.display = "block";
+    if (!el) return;
+    if (id === activeSlotId) {
+      const hasLiveTurnstile = turnstileWidgetId !== null && turnstileMountedSlotId === activeSlotId && el.querySelector("#zenivoraTurnstileWidget");
+      if (hasLiveTurnstile && shouldRenderTurnstileChallenge(activeRv) && turnstileMountedMode === (activeRv.requiresAdditionalCaptcha ? "always" : "interaction-only")) {
+        // Keep active Turnstile iframe mounted when only status text updates; update surrounding elements safely by preserving mount
+        const prevMount = el.querySelector("#zenivoraTurnstileWidget");
+        el.innerHTML = html;
+        el.style.display = "block";
+        const newMount = el.querySelector("#zenivoraTurnstileWidget");
+        if (newMount && prevMount) {
+          newMount.replaceWith(prevMount);
+        }
+      } else {
+        unmountTurnstileWidget();
+        el.innerHTML = html;
+        el.style.display = "block";
+      }
+    } else {
+      el.style.display = "none";
+      el.innerHTML = "";
     }
   });
+
+  if (shouldRenderTurnstileChallenge(activeRv)) {
+    mountTurnstileInActiveSlot(activeSlotId, activeRv);
+  } else {
+    unmountTurnstileWidget();
+  }
 }
 
 async function fetchReferralVerificationStatus() {
@@ -18091,27 +18579,11 @@ async function verifyReferralMembership() {
     const data = await res.json().catch(() => null);
 
     if (res.ok && data && data.ok && data.verified) {
-      referralVerificationJustCompleted = true;
-      if (referralVerifySuccessHideTimer) clearTimeout(referralVerifySuccessHideTimer);
-      applyReferralVerificationUI(data.referralVerification || referralVerificationState, {
-        type: "success",
-        text: data.message || "Congratulations! Your referral is now verified."
-      });
-      if (typeof showZenivoraToast === "function") {
-        showZenivoraToast(data.message || "Congratulations! Your referral is now verified.", "success");
-      }
-      referralVerifySuccessHideTimer = setTimeout(() => {
-        referralVerificationJustCompleted = false;
-        referralVerificationFeedback = null;
-        applyReferralVerificationUI(referralVerificationState);
-      }, 9000);
-      if (typeof fetchTaskStatuses === "function") fetchTaskStatuses();
-      if (typeof fetchGiftPackStatus === "function") fetchGiftPackStatus();
-      if (typeof loadFriendsDashboard === "function") loadFriendsDashboard(true);
+      markReferralAutoVerifiedUI(data.referralVerification || referralVerificationState, data.message);
     } else {
-      let errText = data?.message || "Please join both the official Telegram Channel and Group, then tap Verify Membership again.";
+      let errText = data?.message || "Please complete both official Telegram tasks and Cloudflare security verification.";
       if (Array.isArray(data?.incompleteTasks) && data.incompleteTasks.length > 0 && !data?.message) {
-        errText = `Please join ${data.incompleteTasks.join(" and ")} first, then tap Verify Membership.`;
+        errText = `Please join ${data.incompleteTasks.join(" and ")} first.`;
       }
       applyReferralVerificationUI(data?.referralVerification || referralVerificationState, {
         type: "error",
