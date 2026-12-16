@@ -47,6 +47,7 @@ const TASKS_CONFIG_KEY = 'zenivora:tasks:config';
 const GIFTS_CONFIG_KEY = 'zenivora:gifts:config';
 const AUDIT_LOG_KEY = 'zenivora:audit:logs';
 const USER_INDEX_KEY = 'zenivora:users:index';
+const GIFT_ACTIVITY_KEY = 'zenivora:gifts:activity';
 
 function getKV(env) {
   if (env) {
@@ -1228,6 +1229,175 @@ function claimUserGiftPackReward(state, options = {}) {
     totalEarned: state.totalEarned,
     giftPacks: getGiftPackStatus(state, now)
   };
+}
+
+const LIVE_GIFT_ACTIVITY_LIMIT = 20;
+const GIFT_ACTIVITY_VERSION = 2;
+
+function isGenericOrPrivateActorName(value) {
+  const s = String(value || '').trim();
+  if (!s) return true;
+  if (/^\d+$/.test(s)) return true;
+  if (/^(anonymous|undefined|null|unknown|user|member|zenivora[\s_-]*(user|member))$/i.test(s)) return true;
+  return false;
+}
+
+function resolvePublicGiftActorName(user = {}) {
+  const rawUser = typeof (user?.username ?? user?.telegramUsername) === 'string'
+    ? (user?.username ?? user?.telegramUsername).trim().replace(/^@+/, '')
+    : '';
+  if (!isGenericOrPrivateActorName(rawUser)) {
+    return `@${rawUser}`.slice(0, 48);
+  }
+
+  const rawFirst = typeof (user?.firstName ?? user?.first_name) === 'string'
+    ? (user?.firstName ?? user?.first_name).trim()
+    : '';
+  const rawLast = typeof (user?.lastName ?? user?.last_name) === 'string'
+    ? (user?.lastName ?? user?.last_name).trim()
+    : '';
+  const rawDisplay = typeof (user?.displayName ?? user?.fullName ?? user?.name) === 'string'
+    ? (user?.displayName ?? user?.fullName ?? user?.name).trim()
+    : '';
+
+  const cleanFirst = !isGenericOrPrivateActorName(rawFirst) ? rawFirst : '';
+  const cleanLast = !isGenericOrPrivateActorName(rawLast) ? rawLast : '';
+  const cleanDisplay = !isGenericOrPrivateActorName(rawDisplay) ? rawDisplay : '';
+
+  if (cleanFirst) {
+    const combined = cleanLast ? `${cleanFirst} ${cleanLast}` : cleanFirst;
+    return combined.slice(0, 48);
+  }
+  if (cleanDisplay) {
+    return cleanDisplay.slice(0, 48);
+  }
+  return null;
+}
+
+function formatGiftActivityRewardText(outcome, amount = 0) {
+  const cleanAmount = roundUsd(amount);
+  if (outcome === 'reward' && cleanAmount > 0) {
+    return `$${cleanAmount.toFixed(2)} USDT`;
+  }
+  return '';
+}
+
+function extractUserCompletedGiftActivities(user = {}) {
+  if (!user || typeof user !== 'object') return [];
+  if (user.status === 'suspended') return [];
+
+  const displayName = resolvePublicGiftActorName(user);
+  if (!displayName) return [];
+
+  const pendingIds = new Set();
+  const pending = user?.giftPackStats?.pendingReward;
+  if (pending && typeof pending === 'object' && pending.claimed !== true && pending.openingId) {
+    pendingIds.add(String(pending.openingId).trim());
+  }
+
+  const deduped = new Map();
+  const considerEntry = (rawItem, source) => {
+    if (!rawItem || typeof rawItem !== 'object') return;
+    const id = String(rawItem.id || rawItem.openingId || '').trim();
+    if (id && pendingIds.has(id)) return;
+
+    const amount = roundUsd(rawItem.amount ?? rawItem.reward ?? 0);
+    if (rawItem.outcome !== 'reward' || amount <= 0) return;
+
+    const isClaimed = source === 'rewardHistory'
+      ? (rawItem.claimed !== false)
+      : (rawItem.claimed === true);
+    if (!isClaimed) return;
+
+    const openedAt = Number(rawItem.openedAt) || 0;
+    const claimedAt = Number(rawItem.claimedAt) || 0;
+    const timestamp = claimedAt || openedAt;
+    if (!Number.isFinite(timestamp) || timestamp <= 0) return;
+
+    const dedupKey = id || `legacy:${cleanGiftUserId(user.userId)}:${timestamp}:reward:${amount}`;
+    const candidate = {
+      _dedupKey: dedupKey,
+      displayName,
+      outcome: 'reward',
+      amount,
+      rewardText: formatGiftActivityRewardText('reward', amount),
+      timestamp
+    };
+
+    const existing = deduped.get(dedupKey);
+    if (!existing || candidate.timestamp > existing.timestamp) {
+      deduped.set(dedupKey, candidate);
+    }
+  };
+
+  const rewardHistory = Array.isArray(user.rewardHistory) ? user.rewardHistory : [];
+  for (const item of rewardHistory) {
+    if (item && item.type === 'gift_pack') {
+      considerEntry(item, 'rewardHistory');
+    }
+  }
+
+  const recentHistory = Array.isArray(user?.giftPackStats?.recentHistory) ? user.giftPackStats.recentHistory : [];
+  for (const item of recentHistory) {
+    considerEntry(item, 'recentHistory');
+  }
+
+  return Array.from(deduped.values());
+}
+
+function sanitizePublicGiftActivityItem(item) {
+  if (!item || typeof item !== 'object') return null;
+  const amount = roundUsd(item.amount ?? (typeof item.rewardText === 'string' ? parseFloat(item.rewardText.replace(/[^0-9.]/g, '')) : 0));
+  if (item.outcome !== 'reward' || amount <= 0) return null;
+  const timestamp = Number(item.timestamp) || 0;
+  if (timestamp <= 0) return null;
+
+  const displayName = typeof item.displayName === 'string' ? item.displayName.trim() : '';
+  if (isGenericOrPrivateActorName(displayName.replace(/^@+/, ''))) {
+    return null;
+  }
+
+  return {
+    displayName: displayName.slice(0, 48),
+    outcome: 'reward',
+    rewardText: formatGiftActivityRewardText('reward', amount),
+    timestamp
+  };
+}
+
+function mergeStoredGiftActivityFeed(existingEntries = [], incomingEntries = [], limit = LIVE_GIFT_ACTIVITY_LIMIT) {
+  const maxItems = Math.max(1, Math.min(50, Math.floor(Number(limit) || LIVE_GIFT_ACTIVITY_LIMIT)));
+  const merged = new Map();
+  const ingest = (entry) => {
+    if (!entry || typeof entry !== 'object') return;
+    const amount = roundUsd(entry.amount || 0);
+    if (entry.outcome !== 'reward' || amount <= 0) return;
+    const timestamp = Number(entry.timestamp) || 0;
+    if (timestamp <= 0) return;
+    const rawName = typeof entry.displayName === 'string' ? entry.displayName.trim() : '';
+    if (isGenericOrPrivateActorName(rawName.replace(/^@+/, ''))) return;
+    const dedupKey = String(entry._dedupKey || entry.id || entry.openingId || '').trim()
+      || `${rawName}:${timestamp}:reward:${amount}`;
+    const normalized = {
+      _dedupKey: dedupKey,
+      displayName: rawName.slice(0, 48),
+      outcome: 'reward',
+      amount,
+      rewardText: formatGiftActivityRewardText('reward', amount),
+      timestamp
+    };
+    const prev = merged.get(dedupKey);
+    if (!prev || normalized.timestamp >= prev.timestamp) {
+      merged.set(dedupKey, normalized);
+    }
+  };
+
+  if (Array.isArray(existingEntries)) existingEntries.forEach(ingest);
+  if (Array.isArray(incomingEntries)) incomingEntries.forEach(ingest);
+
+  return Array.from(merged.values())
+    .sort((a, b) => b.timestamp - a.timestamp)
+    .slice(0, maxItems);
 }
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
@@ -3478,6 +3648,7 @@ async function verifyTelegramInitData(initDataRaw, botToken) {
       userId: uid,
       username: user.username ? String(user.username).replace(/^@/, '') : null,
       firstName: user.first_name ? String(user.first_name) : null,
+      lastName: user.last_name ? String(user.last_name) : null,
       photoUrl,
       startParam: startParamRaw ? String(startParamRaw).trim() : null
     };
@@ -3794,6 +3965,7 @@ function hydrateUserState(rawState, cleanId) {
     userId: cleanId,
     username: data.username ? String(data.username).replace(/^@/, '') : null,
     firstName: data.firstName ? String(data.firstName) : null,
+    lastName: data.lastName ? String(data.lastName) : null,
     photoUrl: (typeof data.photoUrl === 'string' && /^https:\/\/[^\s"'<>]+$/.test(data.photoUrl.trim())) ? data.photoUrl.trim().slice(0, 512) : null,
     status: data.status === 'suspended' ? 'suspended' : 'active',
     miningDisabled: Boolean(data.miningDisabled),
@@ -3966,6 +4138,93 @@ async function listAllUsersFromKV(env) {
   return users.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 }
 
+async function getLiveGiftActivityFromKV(env, limit = LIVE_GIFT_ACTIVITY_LIMIT) {
+  const kv = getKV(env);
+  if (!kv) throw new Error('KV_NOT_BOUND');
+  const cappedLimit = Math.max(1, Math.min(30, Math.floor(Number(limit) || LIVE_GIFT_ACTIVITY_LIMIT)));
+
+  let cachedItems = null;
+  try {
+    const raw = await kv.get(GIFT_ACTIVITY_KEY);
+    if (raw) {
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (parsed && parsed.version === GIFT_ACTIVITY_VERSION && Array.isArray(parsed.items)) {
+        cachedItems = parsed.items;
+      }
+    }
+  } catch (e) {}
+
+  if (cachedItems === null) {
+    const users = await listAllUsersFromKV(env);
+    const extracted = users.flatMap(u => extractUserCompletedGiftActivities(u));
+    const seeded = mergeStoredGiftActivityFeed([], extracted, LIVE_GIFT_ACTIVITY_LIMIT);
+    cachedItems = seeded;
+    try {
+      await kv.put(GIFT_ACTIVITY_KEY, JSON.stringify({
+        version: GIFT_ACTIVITY_VERSION,
+        items: seeded,
+        seededAt: Date.now(),
+        updatedAt: Date.now()
+      }));
+    } catch (e) {}
+  }
+
+  return cachedItems
+    .slice(0, cappedLimit)
+    .map(sanitizePublicGiftActivityItem)
+    .filter(Boolean);
+}
+
+async function appendGiftActivityEventToKV(env, userState, entry) {
+  const kv = getKV(env);
+  if (!kv || !userState || userState.status === 'suspended') return [];
+
+  const amount = roundUsd(entry?.amount ?? entry?.reward ?? 0);
+  const actorName = resolvePublicGiftActorName(userState);
+  const timestamp = Number(entry?.timestamp) || Date.now();
+  const incomingList = (entry?.outcome === 'reward' && amount > 0 && actorName)
+    ? [{
+        _dedupKey: String(entry?.openingId || entry?.id || '').trim()
+          || `legacy:${cleanGiftUserId(userState.userId)}:${timestamp}:reward:${amount}`,
+        displayName: actorName,
+        outcome: 'reward',
+        amount,
+        timestamp
+      }]
+    : [];
+
+  let existingItems = null;
+  try {
+    const raw = await kv.get(GIFT_ACTIVITY_KEY);
+    if (raw) {
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (parsed && parsed.version === GIFT_ACTIVITY_VERSION && Array.isArray(parsed.items)) {
+        existingItems = parsed.items;
+      }
+    }
+  } catch (e) {}
+
+  if (existingItems === null) {
+    try {
+      const users = await listAllUsersFromKV(env);
+      existingItems = users.flatMap(u => extractUserCompletedGiftActivities(u));
+    } catch (e) {
+      existingItems = [];
+    }
+  }
+
+  const updated = mergeStoredGiftActivityFeed(existingItems, incomingList, LIVE_GIFT_ACTIVITY_LIMIT);
+  try {
+    await kv.put(GIFT_ACTIVITY_KEY, JSON.stringify({
+      version: GIFT_ACTIVITY_VERSION,
+      items: updated,
+      updatedAt: Date.now()
+    }));
+  } catch (e) {}
+
+  return updated.map(sanitizePublicGiftActivityItem).filter(Boolean);
+}
+
 async function syncUserProfileFromRequest(request, state, env, bodyInitData) {
   const initDataHeader = request.headers.get('X-Telegram-Init-Data') || request.headers.get('x-telegram-init-data') || bodyInitData;
   const botToken = String(env?.TELEGRAM_BOT_TOKEN || env?.BOT_TOKEN || '').trim();
@@ -3979,6 +4238,10 @@ async function syncUserProfileFromRequest(request, state, env, bodyInitData) {
   }
   if (tg.firstName && tg.firstName !== state.firstName) {
     state.firstName = tg.firstName;
+    changed = true;
+  }
+  if (tg.lastName && tg.lastName !== state.lastName) {
+    state.lastName = tg.lastName;
     changed = true;
   }
   if (tg.photoUrl && tg.photoUrl !== state.photoUrl) {
@@ -6365,6 +6628,12 @@ export default {
           }
 
           await saveUserState(cleanId, state, env);
+          const giftActivity = await appendGiftActivityEventToKV(env, state, {
+            openingId: result.openingId,
+            outcome: 'reward',
+            amount: result.reward,
+            timestamp: now
+          });
           return jsonResponse({
             ok: true,
             success: true,
@@ -6383,11 +6652,30 @@ export default {
             totalBalance: result.totalBalance,
             totalEarned: result.totalEarned,
             serverTime: now,
-            giftPacks: result.giftPacks
+            giftPacks: result.giftPacks,
+            giftActivity
           }, 200);
         } finally {
           activeGiftPackClaims.delete(cleanId);
         }
+      }
+
+      // 2c-4c. GET /api/gifts/activity (sanitized public display names + finalized outcomes only)
+      if (pathname === '/api/gifts/activity' && request.method === 'GET') {
+        const limit = Math.max(1, Math.min(30, parseInt(url.searchParams.get('limit') || '', 10) || LIVE_GIFT_ACTIVITY_LIMIT));
+        const activity = await getLiveGiftActivityFromKV(env, limit);
+        return new Response(JSON.stringify({
+          ok: true,
+          success: true,
+          activity,
+          serverTime: Date.now()
+        }), {
+          status: 200,
+          headers: {
+            ...corsHeaders,
+            'Cache-Control': 'no-store'
+          }
+        });
       }
 
       // 2c-5. POST /api/referrals/register (records PENDING referral only — verified & credited only after Channel + Group join + CAPTCHA + Risk check)

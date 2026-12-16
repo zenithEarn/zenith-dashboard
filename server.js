@@ -35,7 +35,9 @@ import {
   verifyMandatoryReferralMembership,
   openUserGiftPack,
   claimUserGiftPackReward,
-  adminResolveFlaggedReferral
+  adminResolveFlaggedReferral,
+  LIVE_GIFT_ACTIVITY_LIMIT,
+  buildLiveGiftActivity
 } from './lib/gifts.js';
 import {
   cleanReferralUserId,
@@ -702,6 +704,7 @@ function verifyTelegramInitData(initDataRaw, botToken) {
       userId: uid,
       username: user.username ? String(user.username).replace(/^@/, '') : null,
       firstName: user.first_name ? String(user.first_name) : null,
+      lastName: user.last_name ? String(user.last_name) : null,
       photoUrl,
       startParam: startParamRaw ? String(startParamRaw).trim() : null
     };
@@ -2063,6 +2066,7 @@ function hydrateUserState(rawState, cleanId) {
     userId: cleanId,
     username: state.username ? String(state.username).replace(/^@/, '') : null,
     firstName: state.firstName ? String(state.firstName) : null,
+    lastName: state.lastName ? String(state.lastName) : null,
     photoUrl: (typeof state.photoUrl === 'string' && /^https:\/\/[^\s"'<>]+$/.test(state.photoUrl.trim())) ? state.photoUrl.trim().slice(0, 512) : null,
     status: state.status === 'suspended' ? 'suspended' : 'active',
     miningDisabled: Boolean(state.miningDisabled),
@@ -2315,6 +2319,10 @@ function syncUserProfileFromHeaders(req, state) {
   }
   if (tg.firstName && tg.firstName !== state.firstName) {
     state.firstName = tg.firstName;
+    changed = true;
+  }
+  if (tg.lastName && tg.lastName !== state.lastName) {
+    state.lastName = tg.lastName;
     changed = true;
   }
   if (tg.photoUrl && tg.photoUrl !== state.photoUrl) {
@@ -3261,6 +3269,7 @@ app.post('/api/gifts/packs/claim', (req, res) => {
     }
 
     saveUserState(cleanId, state);
+    const giftActivity = buildLiveGiftActivity(listAllUsersFromDisk(), { limit: LIVE_GIFT_ACTIVITY_LIMIT });
     return res.json({
       ok: true,
       success: true,
@@ -3279,7 +3288,8 @@ app.post('/api/gifts/packs/claim', (req, res) => {
       totalBalance: result.totalBalance,
       totalEarned: result.totalEarned,
       serverTime: now,
-      giftPacks: result.giftPacks
+      giftPacks: result.giftPacks,
+      giftActivity
     });
   } catch (err) {
     console.error('[Gift Pack Claim Error]:', err);
@@ -3292,6 +3302,30 @@ app.post('/api/gifts/packs/claim', (req, res) => {
     });
   } finally {
     activeGiftPackClaims.delete(cleanId);
+  }
+});
+
+// Live Gift Activity Feed (sanitized public display names + finalized outcomes only)
+app.get('/api/gifts/activity', (req, res) => {
+  try {
+    const limit = Math.max(1, Math.min(30, parseInt(req.query.limit, 10) || LIVE_GIFT_ACTIVITY_LIMIT));
+    const users = listAllUsersFromDisk();
+    const activity = buildLiveGiftActivity(users, { limit });
+    res.set('Cache-Control', 'no-store');
+    return res.json({
+      ok: true,
+      success: true,
+      activity,
+      serverTime: Date.now()
+    });
+  } catch (err) {
+    return res.status(500).json({
+      ok: false,
+      success: false,
+      activity: [],
+      error: 'SERVER_ERROR',
+      message: 'Failed to load live gift activity.'
+    });
   }
 });
 
