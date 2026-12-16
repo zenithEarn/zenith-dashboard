@@ -2219,22 +2219,54 @@ button:active {
   transform: scale(0.96);
 }
 
-/* USER PROFILE CARD */
+/* USER PROFILE CARD (Custom Midnight Navy -> Electric Blue Glassmorphism) */
 .profile-user-card {
-  background: linear-gradient(155deg, rgba(11, 29, 68, 0.94) 0%, rgba(6, 17, 42, 0.96) 100%);
-  border: 1.4px solid rgba(56, 189, 248, 0.45);
+  background:
+    radial-gradient(ellipse 75% 85% at 94% 6%, rgba(56, 189, 248, 0.22) 0%, rgba(37, 99, 235, 0.14) 44%, transparent 74%),
+    radial-gradient(ellipse 65% 85% at 8% 96%, rgba(37, 99, 235, 0.22) 0%, rgba(15, 43, 102, 0.12) 48%, transparent 75%),
+    linear-gradient(135deg, #040d21 0%, #091d47 42%, #113a8c 78%, #1a54c7 100%);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1.25px solid rgba(96, 165, 250, 0.42);
   border-radius: 20px;
-  padding: 13px 14px;
+  padding: 14px;
   display: flex;
   align-items: center;
   gap: 12px;
-  box-shadow: var(--blue-neon-glow);
+  box-shadow:
+    0 14px 32px rgba(2, 8, 24, 0.58),
+    0 0 22px rgba(37, 99, 235, 0.22),
+    inset 0 1px 0 rgba(191, 219, 254, 0.24),
+    inset 0 -1px 0 rgba(56, 189, 248, 0.12);
   position: relative;
+  overflow: hidden;
   box-sizing: border-box;
+}
+
+.profile-user-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(118deg, rgba(255, 255, 255, 0.09) 0%, rgba(186, 230, 253, 0.04) 26%, transparent 52%);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.profile-user-card::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 14%;
+  right: 14%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent 0%, rgba(56, 189, 248, 0.72) 50%, transparent 100%);
+  pointer-events: none;
+  z-index: 1;
 }
 
 .profile-avatar-wrap {
   position: relative;
+  z-index: 2;
   flex-shrink: 0;
 }
 
@@ -2243,12 +2275,12 @@ button:active {
   height: 70px;
   border-radius: 50%;
   background: linear-gradient(135deg, #22d3ee 0%, #0284c7 50%, #1d4ed8 100%);
-  border: 2px solid rgba(245, 196, 81, 0.62);
+  border: 2px solid rgba(125, 211, 252, 0.68);
   display: flex;
   align-items: center;
   justify-content: center;
   color: #ffffff;
-  box-shadow: 0 4px 16px rgba(34, 211, 238, 0.28);
+  box-shadow: 0 6px 18px rgba(14, 165, 233, 0.28);
   position: relative;
   overflow: visible;
 }
@@ -2268,7 +2300,7 @@ button:active {
   height: 24px;
   border-radius: 50%;
   background: #0ea5e9;
-  border: 2.2px solid #07132c;
+  border: 2.2px solid #061331;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2277,6 +2309,8 @@ button:active {
 }
 
 .profile-user-info {
+  position: relative;
+  z-index: 2;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -2309,6 +2343,7 @@ button:active {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  text-shadow: 0 1px 4px rgba(2, 8, 24, 0.45);
 }
 
 .profile-verified-badge {
@@ -2321,9 +2356,10 @@ button:active {
   gap: 4px;
   padding: 3px 9px;
   border-radius: 10px;
-  background: rgba(14, 165, 233, 0.22);
-  border: 1px solid rgba(56, 189, 248, 0.45);
-  color: #7dd3fc;
+  background: rgba(8, 25, 64, 0.68);
+  border: 1px solid rgba(96, 165, 250, 0.44);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  color: #e0f2fe;
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.1px;
@@ -2345,7 +2381,7 @@ button:active {
 .profile-username {
   font-size: 13.5px;
   font-weight: 600;
-  color: #38bdf8;
+  color: #7dd3fc;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2359,22 +2395,23 @@ button:active {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  background: rgba(5, 14, 34, 0.85);
-  border: 1px solid rgba(56, 189, 248, 0.24);
+  background: rgba(3, 11, 30, 0.68);
+  border: 1px solid rgba(96, 165, 250, 0.36);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
   border-radius: 8px;
   padding: 3px 8px;
   font-size: 12px;
-  color: #9bb8db;
+  color: #f8fafc;
   font-weight: 600;
 }
 
 .profile-uid-label {
-  color: #6c8bb5;
+  color: #93c5fd;
   font-weight: 500;
 }
 
 .profile-uid-val {
-  color: #f8fbff;
+  color: #ffffff;
   font-weight: 700;
   font-family: var(--font-mono);
 }
@@ -2385,14 +2422,14 @@ button:active {
   padding: 0;
   margin: 0;
   cursor: pointer;
-  color: #38bdf8;
+  color: #60a5fa;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
 .profile-uid-copy-btn:hover {
-  color: #fde68a;
+  color: #bae6fd;
 }
 
 .profile-member-row {
@@ -2400,12 +2437,12 @@ button:active {
   align-items: center;
   gap: 5px;
   font-size: 11.5px;
-  color: var(--text-muted);
+  color: #cbd5e1;
   font-weight: 500;
   margin-top: 2px;
 }
 
-/* 3 ACCOUNT STATS (COMPACT, 1 ROW) */
+/* 3 ACCOUNT STATS (COMPACT, 1 ROW - colors synced with .friends-stat-card below) */
 .profile-stats-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -2424,51 +2461,42 @@ button:active {
   width: 100%;
   min-width: 0;
   padding: 10px 9px;
-  border-radius: 14px;
+  border-radius: 15px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   box-sizing: border-box;
-  min-height: 86px;
-  height: 86px;
+  min-height: 88px;
+  height: 88px;
+  position: relative;
   overflow: hidden;
 }
 
 @media (max-width: 350px) {
   .profile-stat-card {
     padding: 8px 6px;
-    min-height: 80px;
-    height: 80px;
+    min-height: 82px;
+    height: 82px;
   }
 }
 
-.stat-withdraw {
-  background: linear-gradient(155deg, rgba(6, 56, 46, 0.78) 0%, rgba(7, 25, 42, 0.92) 100%);
-  border: 1.2px solid rgba(52, 211, 153, 0.42);
-}
-
-.stat-earned {
-  background: linear-gradient(155deg, rgba(50, 26, 92, 0.78) 0%, rgba(12, 18, 48, 0.92) 100%);
-  border: 1.2px solid rgba(168, 85, 247, 0.42);
-}
-
-.stat-referrals {
-  background: linear-gradient(155deg, rgba(72, 20, 56, 0.78) 0%, rgba(15, 18, 44, 0.92) 100%);
-  border: 1.2px solid rgba(244, 114, 182, 0.42);
-}
-
 .stat-icon-wrap {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.28);
   display: flex;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: center;
   margin-bottom: 2px;
 }
 
 .stat-icon-wrap svg {
-  width: 20px;
-  height: 20px;
+  width: 14px;
+  height: 14px;
+  fill: #ffffff;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.18));
 }
 
 .stat-text-wrap {
@@ -2480,7 +2508,8 @@ button:active {
 .stat-label {
   font-size: 10px;
   font-weight: 600;
-  color: #cbd5e1;
+  color: rgba(255, 255, 255, 0.97);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
   line-height: 1.15;
   white-space: normal;
   word-break: normal;
@@ -2501,16 +2530,20 @@ button:active {
   line-height: 1.1;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+  color: #ffffff;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
 }
 
 .stat-unit {
   font-size: clamp(8.5px, 2.3vw, 10px);
   font-weight: 700;
+  color: rgba(255, 255, 255, 0.97);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
 }
 
-.val-green { color: #34d399; }
-.val-purple { color: #c084fc; }
-.val-pink { color: #f472b6; }
+.val-green { color: #ffffff; }
+.val-purple { color: #ffffff; }
+.val-pink { color: #ffffff; }
 
 /* WALLET CARD */
 .profile-card {
@@ -5537,21 +5570,24 @@ body.is-friends-view #friendsModal.container {
   box-shadow: 0 7px 18px rgba(0, 62, 148, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.5);
 }
 
-.friends-stat-card.is-blue {
+.friends-stat-card.is-blue,
+.profile-stat-card.stat-withdraw {
   background: linear-gradient(180deg, #32c0ff 0%, #0d7cf7 58%, #0058db 100%);
-  border-color: rgba(206, 240, 255, 0.94);
+  border: 1.5px solid rgba(206, 240, 255, 0.94);
   box-shadow: 0 7px 18px rgba(0, 88, 219, 0.28), 0 0 12px rgba(56, 189, 248, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.55);
 }
 
-.friends-stat-card.is-emerald {
+.friends-stat-card.is-emerald,
+.profile-stat-card.stat-earned {
   background: linear-gradient(180deg, #27ecb3 0%, #08b087 58%, #04876c 100%);
-  border-color: rgba(196, 252, 233, 0.94);
+  border: 1.5px solid rgba(196, 252, 233, 0.94);
   box-shadow: 0 7px 18px rgba(4, 135, 108, 0.28), 0 0 12px rgba(32, 227, 173, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.55);
 }
 
-.friends-stat-card.is-purple {
+.friends-stat-card.is-purple,
+.profile-stat-card.stat-referrals {
   background: linear-gradient(180deg, #ca7dff 0%, #9333ea 58%, #6b21a8 100%);
-  border-color: rgba(240, 222, 255, 0.94);
+  border: 1.5px solid rgba(240, 222, 255, 0.94);
   box-shadow: 0 7px 18px rgba(107, 33, 168, 0.28), 0 0 12px rgba(192, 132, 252, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.55);
 }
 
@@ -6458,8 +6494,6 @@ html[data-theme="day"] .task-title,
 html[data-theme="day"] .info-modal-body h3,
 html[data-theme="day"] .page-view-title,
 html[data-theme="day"] .profile-title,
-html[data-theme="day"] .profile-display-name,
-html[data-theme="day"] .profile-uid-val,
 html[data-theme="day"] .profile-card-title,
 html[data-theme="day"] .lower-card-title,
 html[data-theme="day"] .wallet-modal-title,
@@ -6505,7 +6539,6 @@ html[data-theme="day"] .payout-card,
 html[data-theme="day"] .active-mining,
 html[data-theme="day"] .task-card,
 html[data-theme="day"] .info-modal-body,
-html[data-theme="day"] .profile-user-card,
 html[data-theme="day"] .profile-card,
 html[data-theme="day"] .wallet-modal-dialog,
 html[data-theme="day"] .deposit-modal-dialog,
@@ -6819,7 +6852,6 @@ html[data-theme="day"] .deposit-copy-btn,
 html[data-theme="day"] .wallet-paste-btn,
 html[data-theme="day"] .deposit-paste-btn,
 html[data-theme="day"] .language-option,
-html[data-theme="day"] .profile-uid-pill,
 html[data-theme="day"] .admin-target-pill,
 html[data-theme="day"] .admin-subpanel-box,
 html[data-theme="day"] .zenivora-maint-admin-btn {
@@ -6993,62 +7025,9 @@ html[data-theme="day"] .profile-header-icon {
   color: #0062e6;
 }
 
-html[data-theme="day"] .profile-header-icon svg[fill="#38bdf8"],
-html[data-theme="day"] .profile-verified-badge[fill="#38bdf8"],
-html[data-theme="day"] .profile-tg-icon[fill="#38bdf8"] {
+html[data-theme="day"] .profile-header-icon svg[fill="#38bdf8"] {
   fill: #0062e6;
 }
-
-html[data-theme="day"] .profile-avatar {
-  border-color: #ffffff;
-  box-shadow: 0 6px 18px rgba(0, 98, 230, 0.24);
-}
-
-html[data-theme="day"] .profile-avatar-camera {
-  border-color: #ffffff;
-}
-
-html[data-theme="day"] .profile-username {
-  color: #0062e6;
-}
-
-html[data-theme="day"] .profile-verified-pill {
-  background: rgba(14, 165, 233, 0.14);
-  border-color: rgba(14, 165, 233, 0.42);
-  color: #0062e6;
-}
-
-html[data-theme="day"] .profile-uid-label {
-  color: #58769e;
-}
-
-html[data-theme="day"] .profile-uid-copy-btn {
-  color: #0062e6;
-}
-
-html[data-theme="day"] .profile-stat-card {
-  box-shadow: var(--blue-neon-glow-subtle);
-}
-
-html[data-theme="day"] .profile-stat-card.stat-withdraw {
-  background: linear-gradient(155deg, rgba(236, 253, 245, 0.96) 0%, rgba(255, 255, 255, 0.96) 100%);
-  border-color: rgba(16, 185, 129, 0.44);
-}
-
-html[data-theme="day"] .profile-stat-card.stat-earned {
-  background: linear-gradient(155deg, rgba(245, 243, 255, 0.96) 0%, rgba(255, 255, 255, 0.96) 100%);
-  border-color: rgba(139, 92, 246, 0.42);
-}
-
-html[data-theme="day"] .profile-stat-card.stat-referrals {
-  background: linear-gradient(155deg, rgba(253, 242, 248, 0.96) 0%, rgba(255, 255, 255, 0.96) 100%);
-  border-color: rgba(236, 72, 153, 0.4);
-}
-
-html[data-theme="day"] .stat-label { color: #3b5882; }
-html[data-theme="day"] .val-green { color: #059669; }
-html[data-theme="day"] .val-purple { color: #7c3aed; }
-html[data-theme="day"] .val-pink { color: #db2777; }
 
 html[data-theme="day"] .lower-nav-card,
 html[data-theme="day"] .card-lang,
@@ -10037,7 +10016,7 @@ html[data-theme="day"] .admin-fraud-reasons {
       <!-- WITHDRAW BALANCE -->
       <div class="profile-stat-card stat-withdraw">
         <div class="stat-icon-wrap">
-          <svg viewBox="0 0 24 24" fill="#10b981">
+          <svg viewBox="0 0 24 24" fill="#ffffff">
             <path d="M20 7H4c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V9c0-1.1-.9-2-2-2zm-1 9c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm1-7H4V6c0-.55.45-1 1-1h14c.55 0 1 .45 1 1v3z"/>
           </svg>
         </div>
@@ -10053,7 +10032,7 @@ html[data-theme="day"] .admin-fraud-reasons {
       <!-- TOTAL EARNED -->
       <div class="profile-stat-card stat-earned">
         <div class="stat-icon-wrap">
-          <svg viewBox="0 0 24 24" fill="#8b5cf6">
+          <svg viewBox="0 0 24 24" fill="#ffffff">
             <path d="M5 9.2h3V19H5zM10.6 5h2.8v14h-2.8zM16.2 13H19v6h-2.8z"/>
           </svg>
         </div>
@@ -10069,7 +10048,7 @@ html[data-theme="day"] .admin-fraud-reasons {
       <!-- TOTAL REFERRALS -->
       <div class="profile-stat-card stat-referrals">
         <div class="stat-icon-wrap">
-          <svg viewBox="0 0 24 24" fill="#ec4899">
+          <svg viewBox="0 0 24 24" fill="#ffffff">
             <path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/>
           </svg>
         </div>
