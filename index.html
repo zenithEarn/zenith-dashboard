@@ -2405,36 +2405,40 @@ button:active {
   margin-top: 2px;
 }
 
-/* 4 ACCOUNT STATS (COMPACT, 1 ROW) */
+/* 3 ACCOUNT STATS (COMPACT, 1 ROW) */
 .profile-stats-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
   margin-top: 10px;
 }
 
 @media (max-width: 350px) {
   .profile-stats-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 6px;
   }
 }
 
 .profile-stat-card {
-  padding: 9px 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 9px;
   border-radius: 14px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   box-sizing: border-box;
-  min-height: 84px;
-  height: 84px;
+  min-height: 86px;
+  height: 86px;
+  overflow: hidden;
 }
 
 @media (max-width: 350px) {
   .profile-stat-card {
-    min-height: 74px;
-    height: auto;
+    padding: 8px 6px;
+    min-height: 80px;
+    height: 80px;
   }
 }
 
@@ -2451,11 +2455,6 @@ button:active {
 .stat-referrals {
   background: linear-gradient(155deg, rgba(72, 20, 56, 0.78) 0%, rgba(15, 18, 44, 0.92) 100%);
   border: 1.2px solid rgba(244, 114, 182, 0.42);
-}
-
-.stat-mining {
-  background: linear-gradient(155deg, rgba(68, 46, 12, 0.8) 0%, rgba(15, 20, 44, 0.92) 100%);
-  border: 1.2px solid rgba(245, 196, 81, 0.48);
 }
 
 .stat-icon-wrap {
@@ -2512,9 +2511,8 @@ button:active {
 .val-green { color: #34d399; }
 .val-purple { color: #c084fc; }
 .val-pink { color: #f472b6; }
-.val-gold { color: #fbbf24; }
 
-/* REFERRAL LINK & WALLET CARDS */
+/* WALLET CARD */
 .profile-card {
   background: var(--bg-card);
   border: 1.3px solid rgba(56, 189, 248, 0.36);
@@ -7047,16 +7045,10 @@ html[data-theme="day"] .profile-stat-card.stat-referrals {
   border-color: rgba(236, 72, 153, 0.4);
 }
 
-html[data-theme="day"] .profile-stat-card.stat-mining {
-  background: linear-gradient(155deg, rgba(255, 251, 235, 0.96) 0%, rgba(255, 255, 255, 0.96) 100%);
-  border-color: rgba(245, 158, 11, 0.45);
-}
-
 html[data-theme="day"] .stat-label { color: #3b5882; }
 html[data-theme="day"] .val-green { color: #059669; }
 html[data-theme="day"] .val-purple { color: #7c3aed; }
 html[data-theme="day"] .val-pink { color: #db2777; }
-html[data-theme="day"] .val-gold { color: #b45309; }
 
 html[data-theme="day"] .lower-nav-card,
 html[data-theme="day"] .card-lang,
@@ -10040,7 +10032,7 @@ html[data-theme="day"] .admin-fraud-reasons {
       </div>
     </div>
 
-    <!-- 4 ACCOUNT STATS (COMPACT 1 ROW) -->
+    <!-- 3 ACCOUNT STATS (COMPACT 1 ROW) -->
     <div class="profile-stats-grid">
       <!-- WITHDRAW BALANCE -->
       <div class="profile-stat-card stat-withdraw">
@@ -10087,59 +10079,6 @@ html[data-theme="day"] .admin-fraud-reasons {
             <span class="stat-value val-pink" id="profileTotalReferrals">0</span>
           </div>
         </div>
-      </div>
-
-      <!-- MINING POWER -->
-      <div class="profile-stat-card stat-mining">
-        <div class="stat-icon-wrap">
-          <svg viewBox="0 0 24 24" fill="#f59e0b">
-            <path d="M12 2C6.48 2 2 3.34 2 5v14c0 1.66 4.48 3 10 3s10-1.34 10-3V5c0-1.66-4.48-3-10-3zm0 2c4.42 0 8 1.05 8 2s-3.58 2-8 2-8-1.05-8-2 3.58-2 8-2zm0 6c4.42 0 8 1.05 8 2s-3.58 2-8 2-8-1.05-8-2 3.58-2 8-2zm0 6c4.42 0 8 1.05 8 2s-3.58 2-8 2-8-1.05-8-2 3.58-2 8-2z"/>
-          </svg>
-        </div>
-        <div class="stat-text-wrap">
-          <span class="stat-label">Mining<br>Power</span>
-          <div class="stat-value-group">
-            <span class="stat-value val-gold" id="profileMiningPower">0.00</span>
-            <span class="stat-unit val-gold">GH/s</span>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- REFERRAL LINK -->
-    <div class="profile-card">
-      <div class="profile-card-header">
-        <div class="profile-icon-badge">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
-            <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
-          </svg>
-        </div>
-        <div>
-          <h3 class="profile-card-title">Your Referral Link</h3>
-          <p class="profile-card-sub">Invite friends and earn more rewards</p>
-        </div>
-      </div>
-
-      <div class="profile-input-row">
-        <input
-          id="profileReferralLink"
-          type="text"
-          readonly
-          value="https://t.me/ZenivoraBot?start=363361802"
-          class="profile-input"
-        >
-        <button
-          type="button"
-          onclick="zenivoraCopyReferral()"
-          class="profile-btn-blue"
-        >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-          </svg>
-          <span>Copy</span>
-        </button>
       </div>
     </div>
 
@@ -11277,11 +11216,6 @@ function getOrInitUserJoinDate(userId, backendCreatedAt) {
       if (handleRow) handleRow.style.display = "none";
     }
 
-    const referralElement = document.getElementById("profileReferralLink");
-    if (referralElement && activeUid) {
-      referralElement.value = "https://t.me/ZenivoraBot?start=" + activeUid;
-    }
-
     const uidElement = document.getElementById("profileUserId");
     if (uidElement && activeUid) {
       uidElement.textContent = activeUid;
@@ -11390,21 +11324,6 @@ function zenivoraChangeLanguage(language) {
   };
 
   showZenivoraToast("Language selected: " + (names[language] || "English"), "success");
-}
-
-
-/* COPY REFERRAL */
-function zenivoraCopyReferral() {
-
-  const input =
-    document.getElementById("profileReferralLink");
-
-  if (!input || !input.value) {
-    showZenivoraToast("Referral link is not available yet.", "error");
-    return;
-  }
-
-  zenivoraCopyTextSafe(input.value, "✓ Referral link copied!");
 }
 
 
@@ -11835,11 +11754,6 @@ if (window.Telegram && window.Telegram.WebApp) {
       const profileUidEl = document.getElementById("profileUserId");
       if (profileUidEl && cleanUserId) {
         profileUidEl.textContent = cleanUserId;
-      }
-
-      const profileRefEl = document.getElementById("profileReferralLink");
-      if (profileRefEl && cleanUserId) {
-        profileRefEl.value = "https://t.me/ZenivoraBot?start=" + cleanUserId;
       }
 
       const refLinkEl = document.getElementById("refLink");
@@ -13497,8 +13411,6 @@ function applyDepositMiningUI(data, userIdOverride) {
     try {
       localStorage.setItem("zenivora_mining_power_" + userId, cleanMp);
       localStorage.setItem("zenivora_mining_power", cleanMp);
-      const mpEl = document.getElementById("profileMiningPower");
-      if (mpEl) mpEl.textContent = cleanMp;
     } catch (e) {}
   }
 
@@ -13727,8 +13639,6 @@ async function fetchTaskStatuses() {
         if (typeof data.miningPower === "number") {
           try {
             localStorage.setItem("zenivora_mining_power", data.miningPower.toFixed(2));
-            const mpEl = document.getElementById("profileMiningPower");
-            if (mpEl) mpEl.textContent = data.miningPower.toFixed(2);
           } catch (e) {}
         }
         if (data.wallet) {
@@ -14065,20 +13975,10 @@ function populateProfileData() {
     if (refCountEl) {
       refCountEl.textContent = localStorage.getItem("zenivora_referrals_count") || "0";
     }
-    const miningEl = document.getElementById("profileMiningPower");
-    if (miningEl) {
-      const uidForMp = getActiveTelegramUserId();
-      miningEl.textContent = localStorage.getItem("zenivora_mining_power_" + uidForMp) || localStorage.getItem("zenivora_mining_power") || "0.00";
-    }
-
     const activeUid = getActiveTelegramUserId();
     const uidEl = document.getElementById("profileUserId");
     if (uidEl && activeUid) {
       uidEl.textContent = activeUid;
-    }
-    const refInput = document.getElementById("profileReferralLink");
-    if (refInput && activeUid) {
-      refInput.value = "https://t.me/ZenivoraBot?start=" + activeUid;
     }
     const refLinkEl = document.getElementById("refLink");
     if (refLinkEl && activeUid) {
