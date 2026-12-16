@@ -66,10 +66,17 @@
   user-select: none;
 }
 
+html {
+  background: #030a18;
+}
+
+html[data-theme="day"] {
+  background: #0066e6;
+}
+
 html, body {
   margin: 0;
   padding: 0;
-  background: var(--bg-primary);
   color: var(--text-primary);
   font-family: var(--font-sans);
   min-height: 100vh;
@@ -99,6 +106,10 @@ body {
   pointer-events: none;
   z-index: 0;
   overflow: hidden;
+}
+
+html[data-theme="day"] .bg-waves {
+  opacity: 0;
 }
 
 .bg-waves-svg {
@@ -167,21 +178,30 @@ button:active {
   width: 42px;
   height: 42px;
   border-radius: 50%;
-  background: radial-gradient(circle at 30% 25%, #0e2859 0%, #06132b 100%);
-  border: 1.5px solid rgba(245, 196, 81, 0.78);
+  background: linear-gradient(135deg, #0ea5e9 0%, #0284c7 48%, #071a42 100%);
+  border: 1.8px solid rgba(56, 189, 248, 0.78);
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #fde68a;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55), 0 0 14px rgba(245, 196, 81, 0.26);
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(2, 10, 28, 0.48), 0 0 14px rgba(56, 189, 248, 0.32);
   position: relative;
   overflow: hidden;
   flex-shrink: 0;
 }
 
+.avatar img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+}
+
 .avatar svg {
-  width: 24px;
-  height: 24px;
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
 .user-info {
@@ -307,27 +327,43 @@ button:active {
   box-shadow: 0 0 8px rgba(244, 63, 94, 0.75);
 }
 
-/* BALANCE CARD */
+/* BALANCE CARD (Deep Navy Blue Glassmorphism) */
 .balance-card {
   position: relative;
   overflow: hidden;
-  border: 1.4px solid rgba(56, 189, 248, 0.56);
+  border: 1.35px solid rgba(96, 165, 250, 0.44);
   border-radius: 22px;
   padding: 15px 15px 13px;
+  margin-bottom: 10px;
   background:
-    radial-gradient(ellipse 85% 75% at 92% 8%, rgba(34, 211, 238, 0.18) 0%, transparent 56%),
-    radial-gradient(ellipse 65% 60% at 10% 95%, rgba(245, 196, 81, 0.1) 0%, transparent 52%),
-    linear-gradient(155deg, rgba(11, 29, 68, 0.96) 0%, rgba(6, 17, 42, 0.98) 100%);
-  box-shadow: var(--blue-neon-glow-strong), inset 0 1px 0 rgba(186, 230, 253, 0.14);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
+    radial-gradient(ellipse 82% 85% at 92% 8%, rgba(34, 211, 238, 0.22) 0%, rgba(14, 165, 233, 0.1) 44%, transparent 72%),
+    radial-gradient(ellipse 70% 78% at 8% 96%, rgba(37, 99, 235, 0.24) 0%, rgba(15, 43, 102, 0.12) 48%, transparent 74%),
+    linear-gradient(142deg, rgba(6, 17, 46, 0.92) 0%, rgba(10, 31, 78, 0.88) 52%, rgba(17, 58, 140, 0.86) 100%);
+  box-shadow:
+    0 10px 24px rgba(0, 52, 140, 0.34),
+    0 0 18px rgba(56, 189, 248, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.34);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.balance-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 12%;
+  right: 12%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent 0%, rgba(103, 232, 249, 0.72) 50%, transparent 100%);
+  pointer-events: none;
+  z-index: 1;
 }
 
 .balance-card::after {
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(125deg, rgba(255, 255, 255, 0.05) 0%, transparent 42%);
+  background: linear-gradient(122deg, rgba(255, 255, 255, 0.08) 0%, rgba(186, 230, 253, 0.03) 28%, transparent 52%);
   pointer-events: none;
 }
 
@@ -337,7 +373,7 @@ button:active {
   top: 12px;
   width: 120px;
   height: 120px;
-  opacity: 0.06;
+  opacity: 0.07;
   pointer-events: none;
 }
 
@@ -368,7 +404,7 @@ button:active {
   display: flex;
   align-items: center;
   gap: 6px;
-  color: #bae6fd;
+  color: #dbeafe;
   font-size: 12.5px;
   font-weight: 700;
   letter-spacing: 0.15px;
@@ -384,7 +420,7 @@ button:active {
 }
 
 .balance-label svg:hover {
-  color: #fde68a;
+  color: #bae6fd;
 }
 
 .balance-illustration {
@@ -491,7 +527,7 @@ button:active {
 }
 
 .balance {
-  font-size: clamp(23px, 6.4vw, 31px);
+  font-size: clamp(24px, 6.6vw, 32px);
   font-weight: 800;
   letter-spacing: -0.6px;
   color: #ffffff;
@@ -502,24 +538,24 @@ button:active {
   line-height: 1.08;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
-  text-shadow: 0 0 18px rgba(34, 211, 238, 0.22);
+  text-shadow: 0 2px 12px rgba(2, 10, 28, 0.48);
 }
 
 .balance-symbol {
   font-weight: 800;
-  color: #f5c451;
+  color: #ffffff;
   margin-right: 1px;
 }
 
 .balance .currency {
   font-size: clamp(12px, 3.3vw, 15px);
   font-weight: 800;
-  color: #38bdf8;
+  color: #7dd3fc;
   margin-left: 3px;
 }
 
 .usd {
-  color: #9bb8db;
+  color: #bfdbfe;
   font-size: 12px;
   font-weight: 600;
   margin-top: 3px;
@@ -540,14 +576,14 @@ button:active {
 .profit-box {
   padding: 8px 4px 7px;
   border-radius: 13px;
-  background: rgba(6, 17, 42, 0.72);
-  border: 1px solid rgba(56, 189, 248, 0.28);
+  background: rgba(5, 16, 44, 0.56);
+  border: 1px solid rgba(96, 165, 250, 0.30);
   text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 2px;
-  box-shadow: inset 0 1px 0 rgba(186, 230, 253, 0.07);
+  box-shadow: inset 0 1px 0 rgba(186, 230, 253, 0.12);
   min-width: 0;
 }
 
@@ -568,14 +604,14 @@ button:active {
 .profit-box .value {
   font-size: 13px;
   font-weight: 800;
-  color: #f8fbff;
+  color: #ffffff;
   letter-spacing: -0.2px;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
 .profit-box small {
-  color: var(--text-muted);
+  color: #cbd5e1;
   font-size: 8.5px;
   font-weight: 700;
   text-transform: uppercase;
@@ -733,7 +769,7 @@ button:active {
   background:
     radial-gradient(circle at 96% 96%, rgba(34, 211, 238, 0.14) 0%, transparent 48%),
     linear-gradient(160deg, rgba(11, 28, 66, 0.92) 0%, rgba(7, 18, 44, 0.96) 100%);
-  box-shadow: var(--blue-neon-glow);
+  box-shadow: none;
   position: relative;
   overflow: hidden;
   margin-top: 0;
@@ -2219,25 +2255,24 @@ button:active {
   transform: scale(0.96);
 }
 
-/* USER PROFILE CARD (Custom Midnight Navy -> Electric Blue Glassmorphism) */
+/* USER PROFILE CARD (Exact Total Balance Blue Glassmorphism) */
 .profile-user-card {
   background:
-    radial-gradient(ellipse 75% 85% at 94% 6%, rgba(56, 189, 248, 0.22) 0%, rgba(37, 99, 235, 0.14) 44%, transparent 74%),
-    radial-gradient(ellipse 65% 85% at 8% 96%, rgba(37, 99, 235, 0.22) 0%, rgba(15, 43, 102, 0.12) 48%, transparent 75%),
-    linear-gradient(135deg, #040d21 0%, #091d47 42%, #113a8c 78%, #1a54c7 100%);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1.25px solid rgba(96, 165, 250, 0.42);
-  border-radius: 20px;
+    radial-gradient(ellipse 82% 85% at 92% 8%, rgba(34, 211, 238, 0.22) 0%, rgba(14, 165, 233, 0.1) 44%, transparent 72%),
+    radial-gradient(ellipse 70% 78% at 8% 96%, rgba(37, 99, 235, 0.24) 0%, rgba(15, 43, 102, 0.12) 48%, transparent 74%),
+    linear-gradient(142deg, rgba(6, 17, 46, 0.92) 0%, rgba(10, 31, 78, 0.88) 52%, rgba(17, 58, 140, 0.86) 100%);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1.35px solid rgba(96, 165, 250, 0.44);
+  border-radius: 22px;
   padding: 14px;
   display: flex;
   align-items: center;
   gap: 12px;
   box-shadow:
-    0 14px 32px rgba(2, 8, 24, 0.58),
-    0 0 22px rgba(37, 99, 235, 0.22),
-    inset 0 1px 0 rgba(191, 219, 254, 0.24),
-    inset 0 -1px 0 rgba(56, 189, 248, 0.12);
+    0 10px 24px rgba(0, 52, 140, 0.34),
+    0 0 18px rgba(56, 189, 248, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.34);
   position: relative;
   overflow: hidden;
   box-sizing: border-box;
@@ -2246,8 +2281,11 @@ button:active {
 .profile-user-card::before {
   content: "";
   position: absolute;
-  inset: 0;
-  background: linear-gradient(118deg, rgba(255, 255, 255, 0.09) 0%, rgba(186, 230, 253, 0.04) 26%, transparent 52%);
+  top: 0;
+  left: 12%;
+  right: 12%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent 0%, rgba(103, 232, 249, 0.72) 50%, transparent 100%);
   pointer-events: none;
   z-index: 1;
 }
@@ -2255,13 +2293,9 @@ button:active {
 .profile-user-card::after {
   content: "";
   position: absolute;
-  top: 0;
-  left: 14%;
-  right: 14%;
-  height: 1px;
-  background: linear-gradient(90deg, transparent 0%, rgba(56, 189, 248, 0.72) 50%, transparent 100%);
+  inset: 0;
+  background: linear-gradient(122deg, rgba(255, 255, 255, 0.08) 0%, rgba(186, 230, 253, 0.03) 28%, transparent 52%);
   pointer-events: none;
-  z-index: 1;
 }
 
 .profile-avatar-wrap {
@@ -5322,7 +5356,7 @@ html[data-theme="day"] .profile-theme-toggle-btn .theme-icon-moon {
 /* =========================================================
    FRIENDS PAGE — EXACT REFERENCE DESIGN (SCOPED TO FRIENDS)
    ========================================================= */
-body.is-friends-view {
+html[data-theme="day"] body.is-friends-view {
   background:
     radial-gradient(ellipse 115% 42% at 50% -4%, rgba(125, 211, 252, 0.42) 0%, transparent 62%),
     radial-gradient(ellipse 85% 45% at 88% 12%, rgba(56, 189, 248, 0.34) 0%, transparent 60%),
@@ -5330,7 +5364,7 @@ body.is-friends-view {
   background-attachment: fixed !important;
 }
 
-body.is-friends-view .bg-waves {
+html[data-theme="day"] body.is-friends-view .bg-waves {
   opacity: 0 !important;
 }
 
@@ -6113,8 +6147,8 @@ body.is-friends-view #friendsModal.container {
   border-radius: 11px;
 }
 
-/* Scoped Bottom Navigation Appearance on Friends Page Only */
-body.is-friends-view .bottom-nav {
+/* Scoped Bottom Navigation Appearance on Friends Page (Light / Day Mode Only) */
+html[data-theme="day"] body.is-friends-view .bottom-nav {
   background: rgba(255, 255, 255, 0.96) !important;
   border: 1.4px solid rgba(147, 213, 255, 0.88) !important;
   box-shadow: 0 10px 28px rgba(0, 72, 168, 0.22), 0 0 18px rgba(56, 189, 248, 0.26) !important;
@@ -6122,24 +6156,24 @@ body.is-friends-view .bottom-nav {
   padding: 4px 6px !important;
 }
 
-body.is-friends-view #nav-task:not(.active),
-body.is-friends-view #nav-gift:not(.active),
-body.is-friends-view #nav-profile:not(.active) {
+html[data-theme="day"] body.is-friends-view #nav-task:not(.active),
+html[data-theme="day"] body.is-friends-view #nav-gift:not(.active),
+html[data-theme="day"] body.is-friends-view #nav-profile:not(.active) {
   color: #0e2852 !important;
   font-weight: 700 !important;
   font-size: 10.5px !important;
   gap: 3px;
 }
 
-body.is-friends-view #nav-task:not(.active) .nav-svg,
-body.is-friends-view #nav-gift:not(.active) .nav-svg,
-body.is-friends-view #nav-profile:not(.active) .nav-svg {
+html[data-theme="day"] body.is-friends-view #nav-task:not(.active) .nav-svg,
+html[data-theme="day"] body.is-friends-view #nav-gift:not(.active) .nav-svg,
+html[data-theme="day"] body.is-friends-view #nav-profile:not(.active) .nav-svg {
   stroke: #1e3a5f !important;
   width: 19px;
   height: 19px;
 }
 
-body.is-friends-view #nav-friends.active {
+html[data-theme="day"] body.is-friends-view #nav-friends.active {
   width: auto !important;
   height: 50px !important;
   background: transparent !important;
@@ -6151,7 +6185,7 @@ body.is-friends-view #nav-friends.active {
   gap: 3px;
 }
 
-body.is-friends-view #nav-friends.active .nav-svg {
+html[data-theme="day"] body.is-friends-view #nav-friends.active .nav-svg {
   width: 54px !important;
   height: 29px !important;
   padding: 5px 15px !important;
@@ -6164,11 +6198,11 @@ body.is-friends-view #nav-friends.active .nav-svg {
   transform: none !important;
 }
 
-body.is-friends-view #nav-friends.active .nav-indicator {
+html[data-theme="day"] body.is-friends-view #nav-friends.active .nav-indicator {
   display: none !important;
 }
 
-body.is-friends-view #nav-farm {
+html[data-theme="day"] body.is-friends-view #nav-farm {
   width: 58px !important;
   height: 58px !important;
   border-radius: 50% !important;
@@ -6181,19 +6215,232 @@ body.is-friends-view #nav-farm {
   font-size: 10.5px !important;
 }
 
-body.is-friends-view #nav-farm .nav-svg {
+html[data-theme="day"] body.is-friends-view #nav-farm .nav-svg {
   stroke: #ffffff !important;
   width: 19px !important;
   height: 19px !important;
 }
 
-body.is-friends-view #nav-farm .nav-indicator {
+html[data-theme="day"] body.is-friends-view #nav-farm .nav-indicator {
   display: block !important;
   opacity: 1 !important;
   background: #ffffff !important;
   width: 4px;
   height: 4px;
   margin-top: 1px;
+}
+
+/* Friends Page Full Dark / Night Mode Support */
+html[data-theme="night"] body.is-friends-view {
+  background:
+    radial-gradient(ellipse 115% 48% at 50% -10%, rgba(14, 165, 233, 0.24) 0%, rgba(15, 45, 104, 0.28) 42%, transparent 76%),
+    radial-gradient(ellipse 80% 42% at 96% 24%, rgba(34, 211, 238, 0.12) 0%, transparent 62%),
+    radial-gradient(ellipse 70% 40% at 4% 72%, rgba(245, 196, 81, 0.08) 0%, transparent 58%),
+    linear-gradient(180deg, #030a18 0%, #051128 50%, #030917 100%);
+  background-attachment: fixed;
+}
+
+html[data-theme="night"] body.is-friends-view .bg-waves {
+  opacity: 1;
+}
+
+html[data-theme="night"] .friends-back-btn {
+  color: #e0f2fe;
+}
+
+html[data-theme="night"] .friends-back-btn:active {
+  background: rgba(56, 189, 248, 0.16);
+}
+
+html[data-theme="night"] .friends-brand-title {
+  color: #ffffff;
+  text-shadow: 0 2px 10px rgba(2, 8, 24, 0.6);
+}
+
+html[data-theme="night"] .friends-notif-btn {
+  background: rgba(9, 24, 56, 0.92);
+  color: #e0f2fe;
+  border: 1.2px solid rgba(56, 189, 248, 0.42);
+  box-shadow: var(--blue-neon-glow-subtle);
+}
+
+html[data-theme="night"] .friends-promo-banner {
+  background:
+    radial-gradient(ellipse 68% 95% at 18% 52%, rgba(14, 165, 233, 0.24) 0%, transparent 66%),
+    linear-gradient(135deg, rgba(6, 17, 46, 0.96) 0%, rgba(10, 29, 72, 0.94) 55%, rgba(14, 46, 108, 0.92) 100%);
+  border: 1.35px solid rgba(56, 189, 248, 0.46);
+  box-shadow: var(--blue-neon-glow);
+}
+
+html[data-theme="night"] .friends-promo-tagline {
+  background: rgba(4, 14, 38, 0.84);
+  border-color: rgba(56, 189, 248, 0.48);
+  color: #e0f2fe;
+}
+
+html[data-theme="night"] .friends-stat-card.is-blue {
+  background: linear-gradient(160deg, rgba(14, 52, 128, 0.92) 0%, rgba(8, 30, 82, 0.96) 58%, rgba(5, 19, 54, 0.98) 100%);
+  border: 1.4px solid rgba(56, 189, 248, 0.56);
+  box-shadow: 0 8px 22px rgba(2, 10, 28, 0.65), 0 0 14px rgba(56, 189, 248, 0.18), inset 0 1px 0 rgba(186, 230, 253, 0.24);
+}
+
+html[data-theme="night"] .friends-stat-card.is-emerald {
+  background: linear-gradient(160deg, rgba(6, 78, 65, 0.92) 0%, rgba(5, 52, 46, 0.96) 58%, rgba(4, 32, 30, 0.98) 100%);
+  border: 1.4px solid rgba(52, 211, 153, 0.52);
+  box-shadow: 0 8px 22px rgba(2, 10, 28, 0.65), 0 0 14px rgba(16, 185, 129, 0.16), inset 0 1px 0 rgba(167, 243, 208, 0.22);
+}
+
+html[data-theme="night"] .friends-stat-card.is-purple {
+  background: linear-gradient(160deg, rgba(76, 29, 149, 0.9) 0%, rgba(50, 20, 102, 0.95) 58%, rgba(28, 12, 62, 0.98) 100%);
+  border: 1.4px solid rgba(192, 132, 252, 0.52);
+  box-shadow: 0 8px 22px rgba(2, 10, 28, 0.65), 0 0 14px rgba(168, 85, 247, 0.18), inset 0 1px 0 rgba(233, 213, 255, 0.22);
+}
+
+html[data-theme="night"] .friends-stat-label {
+  color: rgba(224, 242, 254, 0.92);
+}
+
+html[data-theme="night"] .friends-stat-val {
+  color: #ffffff;
+}
+
+html[data-theme="night"] .friends-section-card {
+  background: linear-gradient(160deg, rgba(11, 28, 66, 0.92) 0%, rgba(7, 18, 44, 0.96) 100%);
+  border: 1.35px solid var(--blue-neon-border);
+  box-shadow: var(--blue-neon-glow);
+}
+
+html[data-theme="night"] .friends-link-orb {
+  background: radial-gradient(circle at 30% 25%, #38bdf8 0%, #0369a1 100%);
+  border-color: rgba(125, 211, 252, 0.55);
+  box-shadow: 0 4px 12px rgba(14, 165, 233, 0.28), 0 0 0 3px rgba(56, 189, 248, 0.14);
+}
+
+html[data-theme="night"] .friends-link-heading,
+html[data-theme="night"] .friends-section-title {
+  color: #f8fbff;
+}
+
+html[data-theme="night"] .friends-link-box {
+  background: var(--bg-input);
+  border-color: rgba(56, 189, 248, 0.36);
+}
+
+html[data-theme="night"] .friends-link-text {
+  color: #7dd3fc;
+}
+
+html[data-theme="night"] .friends-copy-btn,
+html[data-theme="night"] .friends-share-btn {
+  background: linear-gradient(135deg, #0ea5e9 0%, #0284c7 100%);
+  border-color: rgba(125, 211, 252, 0.45);
+  box-shadow: 0 4px 12px rgba(14, 165, 233, 0.28);
+}
+
+html[data-theme="night"] .friends-info-btn {
+  background: rgba(14, 38, 86, 0.65);
+  border-color: rgba(125, 211, 252, 0.55);
+  color: #bae6fd;
+}
+
+html[data-theme="night"] .friends-level-card {
+  box-shadow: 0 4px 12px rgba(2, 8, 24, 0.48);
+}
+
+html[data-theme="night"] .friends-level-card[data-level="1"] {
+  --lvl-border: rgba(59, 130, 246, 0.52);
+  --lvl-bg: linear-gradient(180deg, rgba(16, 40, 92, 0.92) 0%, rgba(10, 24, 58, 0.96) 100%);
+}
+
+html[data-theme="night"] .friends-level-card[data-level="2"] {
+  --lvl-border: rgba(52, 211, 153, 0.48);
+  --lvl-bg: linear-gradient(180deg, rgba(9, 54, 48, 0.92) 0%, rgba(6, 33, 30, 0.96) 100%);
+}
+
+html[data-theme="night"] .friends-level-card[data-level="3"] {
+  --lvl-border: rgba(192, 132, 252, 0.48);
+  --lvl-bg: linear-gradient(180deg, rgba(46, 22, 86, 0.92) 0%, rgba(28, 13, 56, 0.96) 100%);
+}
+
+html[data-theme="night"] .friends-level-card[data-level="4"] {
+  --lvl-border: rgba(251, 191, 36, 0.5);
+  --lvl-bg: linear-gradient(180deg, rgba(64, 40, 14, 0.92) 0%, rgba(38, 24, 9, 0.96) 100%);
+}
+
+html[data-theme="night"] .friends-level-card[data-level="5"] {
+  --lvl-border: rgba(34, 211, 238, 0.52);
+  --lvl-bg: linear-gradient(180deg, rgba(10, 52, 74, 0.92) 0%, rgba(6, 32, 48, 0.96) 100%);
+}
+
+html[data-theme="night"] .friends-level-card.is-selected {
+  box-shadow: 0 0 0 1.5px rgba(56, 189, 248, 0.55), 0 6px 16px rgba(2, 10, 28, 0.68);
+}
+
+html[data-theme="night"] .friends-level-rate,
+html[data-theme="night"] .friends-level-members,
+html[data-theme="night"] .friends-level-earned-wrap {
+  color: #f8fbff;
+}
+
+html[data-theme="night"] .friends-level-members svg {
+  fill: #38bdf8;
+}
+
+html[data-theme="night"] .friends-level-earned-wrap {
+  border-top-color: rgba(148, 163, 184, 0.22);
+}
+
+html[data-theme="night"] .friends-level-tab {
+  background: rgba(6, 17, 42, 0.88);
+  border-color: rgba(56, 189, 248, 0.34);
+  color: #cbd5e1;
+}
+
+html[data-theme="night"] .friends-level-tab.is-active {
+  background: linear-gradient(135deg, #0ea5e9 0%, #0284c7 100%);
+  border-color: rgba(56, 189, 248, 0.78);
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(14, 165, 233, 0.32);
+}
+
+html[data-theme="night"] .friends-member-row {
+  border-bottom-color: rgba(56, 189, 248, 0.16);
+}
+
+html[data-theme="night"] .friends-avatar-badge {
+  border-color: rgba(56, 189, 248, 0.6);
+  box-shadow: 0 2px 8px rgba(2, 10, 28, 0.48);
+}
+
+html[data-theme="night"] .friends-member-name {
+  color: #f8fbff;
+}
+
+html[data-theme="night"] .friends-member-sub,
+html[data-theme="night"] .friends-member-date-wrap {
+  color: #9bb8db;
+}
+
+html[data-theme="night"] .friends-member-date-wrap svg {
+  stroke: #7dd3fc;
+}
+
+html[data-theme="night"] .friends-member-unverified-pill {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+html[data-theme="night"] .friends-load-more-btn {
+  background: rgba(10, 29, 72, 0.88);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #7dd3fc;
+}
+
+html[data-theme="night"] .friends-empty-box {
+  background: rgba(6, 17, 42, 0.72);
+  border-color: rgba(56, 189, 248, 0.32);
+  color: #9bb8db;
 }
 
 @keyframes friendsPromoAuraPulse {
@@ -6432,35 +6679,45 @@ html[data-theme="day"] {
 
 html[data-theme="day"] body {
   background:
-    radial-gradient(ellipse 92% 52% at 50% 44%, rgba(255, 255, 255, 0.72) 0%, rgba(218, 244, 255, 0.34) 54%, transparent 82%),
-    radial-gradient(ellipse 75% 44% at 12% 16%, rgba(14, 165, 233, 0.44) 0%, transparent 66%),
-    radial-gradient(ellipse 75% 44% at 88% 82%, rgba(2, 132, 199, 0.44) 0%, transparent 66%),
-    linear-gradient(158deg, #1b9cf5 0%, #6dd5ff 26%, #e8f8ff 52%, #74d7ff 78%, #0284c7 100%);
+    radial-gradient(ellipse 115% 42% at 50% -4%, rgba(125, 211, 252, 0.42) 0%, transparent 62%),
+    radial-gradient(ellipse 85% 45% at 88% 12%, rgba(56, 189, 248, 0.34) 0%, transparent 60%),
+    linear-gradient(180deg, #0066e6 0%, #0984f5 24%, #3dbbff 60%, #8be0ff 100%);
   background-attachment: fixed;
   color: #0c1e3e;
 }
 
 /* Header & Brand */
 html[data-theme="day"] .avatar {
-  background: linear-gradient(135deg, #2da4ff 0%, #0062e6 100%);
-  border: 1.5px solid rgba(224, 242, 254, 0.96);
+  background: linear-gradient(135deg, #22d3ee 0%, #0284c7 52%, #1d4ed8 100%);
+  border: 1.8px solid rgba(96, 165, 250, 0.88);
   color: #ffffff;
-  box-shadow: 0 6px 18px rgba(0, 98, 230, 0.34), 0 0 14px rgba(56, 189, 248, 0.48);
+  box-shadow: 0 6px 16px rgba(0, 98, 230, 0.26), 0 0 14px rgba(56, 189, 248, 0.34);
 }
 
-html[data-theme="day"] .username {
-  color: #0c1e3e;
+html[data-theme="day"] .username,
+html[data-theme="day"] .page-view-title,
+html[data-theme="day"] .profile-title,
+html[data-theme="day"] .modal-header h1 {
+  color: #ffffff;
+  text-shadow: 0 2px 8px rgba(0, 42, 118, 0.28);
 }
 
 html[data-theme="day"] .username .brand-accent {
-  background: linear-gradient(90deg, #0062e6 0%, #0ea5e9 100%);
+  background: linear-gradient(90deg, #bae6fd 0%, #e0f2fe 55%, #fde68a 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
 }
 
-html[data-theme="day"] .user-subtitle {
-  color: #35537d;
+html[data-theme="day"] .user-subtitle,
+html[data-theme="day"] .page-view-sub,
+html[data-theme="day"] .profile-subtitle,
+html[data-theme="day"] .modal-header p {
+  color: rgba(224, 242, 254, 0.92);
+}
+
+html[data-theme="day"] .profile-header-icon svg {
+  fill: #ffffff;
 }
 
 html[data-theme="day"] .header-btn,
@@ -6480,7 +6737,6 @@ html[data-theme="day"] .notif-dot {
 }
 
 /* Dark headings -> crisp deep navy */
-html[data-theme="day"] .profit-box .value,
 html[data-theme="day"] .wallet-badge-title,
 html[data-theme="day"] .free-title,
 html[data-theme="day"] .deposit-title,
@@ -6489,11 +6745,8 @@ html[data-theme="day"] .active-title,
 html[data-theme="day"] .active-info strong,
 html[data-theme="day"] .referral-title,
 html[data-theme="day"] .payout-left strong,
-html[data-theme="day"] .modal-header h1,
 html[data-theme="day"] .task-title,
 html[data-theme="day"] .info-modal-body h3,
-html[data-theme="day"] .page-view-title,
-html[data-theme="day"] .profile-title,
 html[data-theme="day"] .profile-card-title,
 html[data-theme="day"] .lower-card-title,
 html[data-theme="day"] .wallet-modal-title,
@@ -6530,7 +6783,6 @@ html[data-theme="day"] .admin-title-strong {
 }
 
 /* Frosted white / ice-blue glass cards */
-html[data-theme="day"] .balance-card,
 html[data-theme="day"] .free-card,
 html[data-theme="day"] .deposit-card,
 html[data-theme="day"] .info-card,
@@ -6560,64 +6812,25 @@ html[data-theme="day"] .admin-confirm-card {
   box-shadow: var(--blue-neon-glow);
 }
 
+html[data-theme="day"] .free-card {
+  box-shadow: none;
+}
+
 html[data-theme="day"] .wallet-modal-dialog,
 html[data-theme="day"] .deposit-modal-dialog {
   background: linear-gradient(155deg, #ffffff 0%, #edf7ff 100%);
 }
 
-html[data-theme="day"] .balance-card::after {
-  background: linear-gradient(125deg, rgba(255, 255, 255, 0.55) 0%, transparent 45%);
+html[data-theme="day"] .balance-card {
+  box-shadow:
+    0 10px 24px rgba(0, 52, 140, 0.34),
+    0 0 18px rgba(56, 189, 248, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.34);
 }
 
-/* Balance Card Typography & SVG */
-html[data-theme="day"] .balance-label,
 html[data-theme="day"] .level {
   color: #0c1e3e;
   font-weight: 800;
-}
-
-html[data-theme="day"] .balance-label svg {
-  color: #026ce8;
-}
-
-html[data-theme="day"] .balance {
-  color: #0062e6;
-  text-shadow: none;
-}
-
-html[data-theme="day"] .balance-symbol {
-  color: #0062e6;
-}
-
-html[data-theme="day"] .balance .currency {
-  color: #0284c7;
-}
-
-html[data-theme="day"] .usd {
-  color: #3b5882;
-}
-
-html[data-theme="day"] .bal-vault-stop-1 { stop-color: #38bdf8; }
-html[data-theme="day"] .bal-vault-stop-2 { stop-color: #0062e6; }
-html[data-theme="day"] .bal-vault-stop-3 { stop-color: #003e9c; }
-html[data-theme="day"] .bal-usdt-rim { fill: #ffffff; }
-
-html[data-theme="day"] .balance-emblem-svg {
-  filter: drop-shadow(0 6px 14px rgba(0, 98, 230, 0.24));
-}
-
-html[data-theme="day"] .profit-box {
-  background: linear-gradient(180deg, rgba(244, 250, 255, 0.96) 0%, rgba(226, 243, 255, 0.9) 100%);
-  border: 1.2px solid rgba(56, 189, 248, 0.48);
-  box-shadow: inset 0 1px 0 #ffffff, 0 3px 10px rgba(14, 165, 233, 0.08);
-}
-
-html[data-theme="day"] .profit-box .icon-wrap {
-  color: #0284c7;
-}
-
-html[data-theme="day"] .profit-box small {
-  color: #355a8a;
 }
 
 /* Locked Balance Section (Clean Compact Blue-Themed UI) */
@@ -7095,9 +7308,24 @@ html[data-theme="day"] .bottom-btn:not(.active) .nav-svg {
 
 /* Modals, Calculator & Maintenance */
 html[data-theme="day"] .modal-overlay,
-html[data-theme="day"] .calc-modal-dialog,
-html[data-theme="day"] .admin-shell-dialog,
 html[data-theme="day"] .zenivora-maintenance-overlay {
+  background:
+    radial-gradient(ellipse 115% 42% at 50% -4%, rgba(125, 211, 252, 0.42) 0%, transparent 62%),
+    radial-gradient(ellipse 85% 45% at 88% 12%, rgba(56, 189, 248, 0.34) 0%, transparent 60%),
+    linear-gradient(180deg, #0066e6 0%, #0984f5 24%, #3dbbff 60%, #8be0ff 100%);
+  color: #ffffff;
+}
+
+html[data-theme="day"] .wallet-modal-overlay,
+html[data-theme="day"] .deposit-modal-overlay,
+html[data-theme="day"] .admin-modal-overlay,
+html[data-theme="day"] .calc-modal-overlay,
+html[data-theme="day"] .language-modal-overlay {
+  background: linear-gradient(180deg, rgba(0, 102, 230, 0.46) 0%, rgba(9, 132, 245, 0.42) 24%, rgba(61, 187, 255, 0.40) 60%, rgba(139, 224, 255, 0.46) 100%);
+}
+
+html[data-theme="day"] .calc-modal-dialog,
+html[data-theme="day"] .admin-shell-dialog {
   background:
     radial-gradient(ellipse 90% 50% at 50% 35%, rgba(255, 255, 255, 0.65) 0%, transparent 72%),
     linear-gradient(160deg, #54c6ff 0%, #ddf3ff 52%, #8ce0ff 100%);
@@ -8948,8 +9176,22 @@ html[data-theme="day"] .admin-fraud-reasons {
   <div class="header">
     <div class="profile" onclick="handleNavClick('profile')" style="cursor:pointer;" title="View Profile">
       <div class="avatar" id="avatarBadge">
-        <svg viewBox="0 0 24 24" fill="currentColor">
-          <path d="M6 3h13v3.2H9.8v4.2h8.2v3.2H9.8V21H6V3z"/>
+        <svg id="farmAvatarDefaultSvg" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <defs>
+            <linearGradient id="zvAvatarBgGrad" x1="4" y1="4" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#0ea5e9"/>
+              <stop offset="52%" stop-color="#0369a1"/>
+              <stop offset="100%" stop-color="#071a42"/>
+            </linearGradient>
+            <linearGradient id="zvAvatarUserGrad" x1="12" y1="10" x2="28" y2="34" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#ffffff"/>
+              <stop offset="100%" stop-color="#bae6fd"/>
+            </linearGradient>
+          </defs>
+          <circle cx="20" cy="20" r="20" fill="url(#zvAvatarBgGrad)"/>
+          <circle cx="20" cy="20" r="18.5" stroke="#7dd3fc" stroke-opacity="0.35" stroke-width="1"/>
+          <circle cx="20" cy="14.5" r="5.5" fill="url(#zvAvatarUserGrad)"/>
+          <path d="M9.5 33.2C10.8 27.2 14.9 24.2 20 24.2C25.1 24.2 29.2 27.2 30.5 33.2" fill="url(#zvAvatarUserGrad)"/>
         </svg>
       </div>
       <div class="user-info">
@@ -11098,6 +11340,130 @@ function getOrInitUserJoinDate(userId, backendCreatedAt) {
   return formattedNow;
 }
 
+function getCleanZenivoraUidSync() {
+  try {
+    if (typeof getActiveTelegramUserId === "function") {
+      return String(getActiveTelegramUserId() || "").trim().replace(/^(tg_|ref_)/, "").replace(/_tg$/, "");
+    }
+    if (window.Telegram && window.Telegram.WebApp) {
+      const u = window.Telegram.WebApp.initDataUnsafe && window.Telegram.WebApp.initDataUnsafe.user;
+      if (u && u.id) {
+        return String(u.id).trim().replace(/^(tg_|ref_)/, "").replace(/_tg$/, "");
+      }
+      if (window.Telegram.WebApp.initData) {
+        const dp = new URLSearchParams(window.Telegram.WebApp.initData);
+        const uj = dp.get("user");
+        if (uj) {
+          const parsed = JSON.parse(decodeURIComponent(uj));
+          if (parsed && parsed.id) {
+            return String(parsed.id).trim().replace(/^(tg_|ref_)/, "").replace(/_tg$/, "");
+          }
+        }
+      }
+    }
+  } catch (e) {}
+  return String(localStorage.getItem("zenivora_uid") || "").trim().replace(/^(tg_|ref_)/, "").replace(/_tg$/, "");
+}
+
+function resetZenivoraAvatarSlot(containerId, defaultSvgId) {
+  const container = document.getElementById(containerId);
+  const defaultSvg = document.getElementById(defaultSvgId);
+  if (container) {
+    const imgs = container.querySelectorAll("img");
+    imgs.forEach((el) => el.remove());
+  }
+  if (defaultSvg) {
+    defaultSvg.style.display = "block";
+  }
+}
+
+function applyZenivoraAvatarToSlot(containerId, defaultSvgId, imgId, altText, safeUrl, expectedUid) {
+  const container = document.getElementById(containerId);
+  const defaultSvg = document.getElementById(defaultSvgId);
+  if (!container) return;
+
+  if (!safeUrl) {
+    resetZenivoraAvatarSlot(containerId, defaultSvgId);
+    return;
+  }
+
+  let img = container.querySelector("img");
+  if (!img) {
+    img = document.createElement("img");
+    img.id = imgId;
+    img.alt = altText;
+    img.decoding = "async";
+    img.referrerPolicy = "no-referrer";
+    img.style.display = "none";
+    container.insertBefore(img, container.firstChild);
+  }
+
+  if (img.dataset.zvSrc === safeUrl && img.complete && img.naturalWidth > 0) {
+    img.style.display = "block";
+    if (defaultSvg) defaultSvg.style.display = "none";
+    return;
+  }
+
+  img.dataset.zvSrc = safeUrl;
+  img.dataset.zvUid = expectedUid || "";
+  img.style.display = "none";
+  if (defaultSvg) defaultSvg.style.display = "block";
+
+  img.onload = function () {
+    const activeUidNow = getCleanZenivoraUidSync();
+    if (expectedUid && activeUidNow && expectedUid !== activeUidNow) {
+      resetZenivoraAvatarSlot(containerId, defaultSvgId);
+      return;
+    }
+    if (img.dataset.zvSrc === safeUrl && img.naturalWidth > 0) {
+      img.style.display = "block";
+      if (defaultSvg) defaultSvg.style.display = "none";
+    } else {
+      resetZenivoraAvatarSlot(containerId, defaultSvgId);
+    }
+  };
+
+  img.onerror = function () {
+    resetZenivoraAvatarSlot(containerId, defaultSvgId);
+  };
+
+  img.src = safeUrl;
+  if (img.complete && img.naturalWidth > 0) {
+    img.style.display = "block";
+    if (defaultSvg) defaultSvg.style.display = "none";
+  }
+}
+
+function applyZenivoraUserAvatar(rawPhotoUrl, expectedUserId) {
+  const cleanExpectedUid = String(expectedUserId || "").trim().replace(/^(tg_|ref_)/, "").replace(/_tg$/, "");
+  const activeUid = getCleanZenivoraUidSync();
+  if (cleanExpectedUid && activeUid && cleanExpectedUid !== activeUid) {
+    return false;
+  }
+
+  const candidate = typeof rawPhotoUrl === "string" ? rawPhotoUrl.trim() : "";
+  const isSafeHttps = Boolean(candidate && candidate.length <= 512 && /^https:\/\/[^\s"'<>]+$/i.test(candidate));
+
+  if (!isSafeHttps) {
+    resetZenivoraAvatarSlot("avatarBadge", "farmAvatarDefaultSvg");
+    resetZenivoraAvatarSlot("profileAvatar", "profileAvatarSvg");
+    return false;
+  }
+
+  const storageUid = cleanExpectedUid || activeUid;
+  try {
+    if (storageUid) {
+      localStorage.setItem("zenivora_photo_url_" + storageUid, candidate);
+      localStorage.setItem("zenivora_photo_uid", storageUid);
+    }
+    localStorage.setItem("zenivora_photo_url", candidate);
+  } catch (e) {}
+
+  applyZenivoraAvatarToSlot("avatarBadge", "farmAvatarDefaultSvg", "farmAvatarImg", "Profile avatar", candidate, storageUid);
+  applyZenivoraAvatarToSlot("profileAvatar", "profileAvatarSvg", "profileAvatarImg", "Profile avatar", candidate, storageUid);
+  return true;
+}
+
 (function () {
 
   /* Telegram user information */
@@ -11136,9 +11502,19 @@ function getOrInitUserJoinDate(userId, backendCreatedAt) {
       }
       if (tgUser.id) {
         const cleanId = String(tgUser.id).replace(/^(tg_|ref_)/, "").replace(/_tg$/, "");
+        const prevUid = localStorage.getItem("zenivora_uid");
+        if (prevUid && prevUid !== cleanId) {
+          localStorage.removeItem("zenivora_photo_url");
+          localStorage.removeItem("zenivora_photo_uid");
+        }
         localStorage.setItem("zenivora_uid", cleanId);
       }
       if (tgUser.photo_url) {
+        const cleanPhotoUid = String(tgUser.id || localStorage.getItem("zenivora_uid") || "").replace(/^(tg_|ref_)/, "").replace(/_tg$/, "");
+        if (cleanPhotoUid) {
+          localStorage.setItem("zenivora_photo_url_" + cleanPhotoUid, tgUser.photo_url);
+          localStorage.setItem("zenivora_photo_uid", cleanPhotoUid);
+        }
         localStorage.setItem("zenivora_photo_url", tgUser.photo_url);
       }
       if (tgUser.is_verified) {
@@ -11206,19 +11582,12 @@ function getOrInitUserJoinDate(userId, backendCreatedAt) {
     if (vBadge) vBadge.style.display = isVerified ? "inline-block" : "none";
     if (vPill) vPill.style.display = isVerified ? "inline-flex" : "none";
 
-    const photoUrl = tgUser?.photo_url || localStorage.getItem("zenivora_photo_url");
-    if (photoUrl) {
-      const avEl = document.getElementById("profileAvatar");
-      const svgEl = document.getElementById("profileAvatarSvg");
-      if (avEl && svgEl) {
-        svgEl.style.display = "none";
-        let img = avEl.querySelector("img");
-        if (!img) {
-          img = document.createElement("img");
-          avEl.insertBefore(img, avEl.firstChild);
-        }
-        img.src = photoUrl;
-      }
+    const scopedStoredPhoto = activeUid ? localStorage.getItem("zenivora_photo_url_" + activeUid) : "";
+    const legacyPhotoUid = localStorage.getItem("zenivora_photo_uid");
+    const legacyPhoto = (!legacyPhotoUid || legacyPhotoUid === activeUid) ? localStorage.getItem("zenivora_photo_url") : "";
+    const photoUrl = tgUser?.photo_url || scopedStoredPhoto || legacyPhoto;
+    if (typeof applyZenivoraUserAvatar === "function") {
+      applyZenivoraUserAvatar(photoUrl, activeUid);
     }
 
     const memberDateElement = document.getElementById("profileMemberDate");
@@ -11693,7 +12062,7 @@ if (window.Telegram && window.Telegram.WebApp) {
     
     // Set Header & Background Color in Telegram to match active Night/Day Mode
     const activeTheme = (typeof localStorage !== "undefined" && localStorage.getItem("zenivora_theme_v3") === "night") ? "night" : "day";
-    const tgChromeColor = activeTheme === "day" ? "#bde8ff" : "#040d21";
+    const tgChromeColor = activeTheme === "day" ? "#0066e6" : "#040d21";
     if (Telegram.WebApp.setHeaderColor) {
       Telegram.WebApp.setHeaderColor(tgChromeColor);
     }
@@ -11707,11 +12076,22 @@ if (window.Telegram && window.Telegram.WebApp) {
         (tgUser.first_name + (tgUser.last_name ? ' ' + tgUser.last_name : '')) : 
         (tgUser.username || '');
       
-      const cleanUserId = String(tgUser.id).replace(/^tg_/, "").replace(/_tg$/, "");
+      const cleanUserId = tgUser.id ? String(tgUser.id).replace(/^(tg_|ref_)/, "").replace(/_tg$/, "") : "";
+      const prevUid = localStorage.getItem("zenivora_uid");
+      if (prevUid && cleanUserId && prevUid !== cleanUserId) {
+        localStorage.removeItem("zenivora_photo_url");
+        localStorage.removeItem("zenivora_photo_uid");
+      }
       if (displayName) localStorage.setItem("zenivora_user_name", displayName);
       if (tgUser.username) localStorage.setItem("zenivora_username", tgUser.username);
       if (cleanUserId) localStorage.setItem("zenivora_uid", cleanUserId);
-      if (tgUser.photo_url) localStorage.setItem("zenivora_photo_url", tgUser.photo_url);
+      if (tgUser.photo_url && cleanUserId) {
+        localStorage.setItem("zenivora_photo_url_" + cleanUserId, tgUser.photo_url);
+        localStorage.setItem("zenivora_photo_uid", cleanUserId);
+        localStorage.setItem("zenivora_photo_url", tgUser.photo_url);
+      } else if (tgUser.photo_url) {
+        localStorage.setItem("zenivora_photo_url", tgUser.photo_url);
+      }
       if (tgUser.is_verified) localStorage.setItem("zenivora_verified", "true");
 
       const userEl = document.getElementById("username");
@@ -11740,19 +12120,8 @@ if (window.Telegram && window.Telegram.WebApp) {
         refLinkEl.textContent = "https://t.me/ZenivoraBot?start=" + cleanUserId;
       }
 
-      if (tgUser.photo_url) {
-        const avEl = document.getElementById("profileAvatar");
-        const svgEl = document.getElementById("profileAvatarSvg");
-        if (avEl && svgEl) {
-          svgEl.style.display = "none";
-          let img = avEl.querySelector("img");
-          if (!img) {
-            img = document.createElement("img");
-            avEl.insertBefore(img, avEl.firstChild);
-          }
-          img.src = tgUser.photo_url;
-        }
-      }
+      const scopedPhoto = cleanUserId ? localStorage.getItem("zenivora_photo_url_" + cleanUserId) : "";
+      applyZenivoraUserAvatar(tgUser.photo_url || scopedPhoto || "", cleanUserId);
 
       if (tgUser.is_verified || localStorage.getItem("zenivora_verified") === "true") {
         const vBadge = document.getElementById("profileVerifiedBadge");
@@ -13634,6 +14003,11 @@ async function fetchTaskStatuses() {
             const mEl = document.getElementById("profileMemberDate");
             if (mEl && formatted) mEl.textContent = formatted;
           } catch (e) {}
+        }
+        if (data.photoUrl && (!data.userId || String(data.userId) === String(userId))) {
+          if (typeof applyZenivoraUserAvatar === "function") {
+            applyZenivoraUserAvatar(data.photoUrl, userId);
+          }
         }
         applyFreeMiningState(data, userId);
         if (typeof applyDepositMiningUI === "function") {
@@ -18042,7 +18416,7 @@ function applyZenivoraTheme(theme, persist) {
   }
   if (window.Telegram && window.Telegram.WebApp) {
     try {
-      const chromeColor = normalized === "day" ? "#bde8ff" : "#040d21";
+      const chromeColor = normalized === "day" ? "#0066e6" : "#040d21";
       if (Telegram.WebApp.setHeaderColor) Telegram.WebApp.setHeaderColor(chromeColor);
       if (Telegram.WebApp.setBackgroundColor) Telegram.WebApp.setBackgroundColor(chromeColor);
     } catch (e) {}

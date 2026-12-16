@@ -6057,6 +6057,7 @@ export default {
           userId: state.userId,
           username: state.username,
           firstName: state.firstName,
+          photoUrl: sanitizePublicPhotoUrl(state),
           status: state.status,
           miningDisabled: state.miningDisabled,
           tasks: state.tasks,

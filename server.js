@@ -2691,6 +2691,7 @@ app.get('/api/tasks/status', (req, res) => {
       userId: state.userId,
       username: state.username,
       firstName: state.firstName,
+      photoUrl: (typeof state.photoUrl === 'string' && /^https:\/\/[^\s"'<>]+$/.test(state.photoUrl.trim())) ? state.photoUrl.trim().slice(0, 512) : null,
       status: state.status,
       miningDisabled: state.miningDisabled,
       tasks: state.tasks,
