@@ -18223,22 +18223,31 @@ async function loadAdminUserDetail(userId) {
 
     const wdRows = (u.withdrawals || []).slice(0, 15).map(w => {
       const ref = String(w.referenceId || w.id || "");
+      const rawWallet = String(w.wallet || "").trim();
+      const maskedLabel = escapeHtml(maskWalletAddressDisplay(rawWallet) || rawWallet.slice(0, 14));
+      const walletEl = rawWallet
+        ? `<button type="button" class="withdraw-copy-addr-btn" data-copy-ref="${escapeHtml(ref)}" data-copy-src="userWd" data-orig-label="${maskedLabel}" onclick="copyAdminWalletAddress(event, this)" title="Tap to copy full address"><span class="withdraw-copy-addr-label">${maskedLabel}</span><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></button>`
+        : "";
       const url = typeof buildBscScanUrlClient === "function" ? buildBscScanUrlClient(w.txHash) : "";
       const txEl = url
         ? ` · <a class="admin-bscscan-link" style="margin-top:0;font-size:10.5px;" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">BscScan ↗</a>`
         : "";
-      return `<div class="admin-switch-row"><div><strong>${fmtUsd(w.amount)}</strong> · <span style="font-family:monospace;font-size:11px;">${escapeHtml(maskWalletAddressDisplay(w.wallet || "") || (w.wallet || "").slice(0, 14))}</span>${txEl}<div class="admin-muted-text is-xs">${escapeHtml(ref)} · ${escapeHtml(formatDepositDate(w.createdAt))}</div></div><span class="admin-badge ${w.status === "Rejected" ? "is-red" : (w.status === "Paid" ? "is-green" : "is-amber")}">${escapeHtml(w.status)}</span></div>`;
+      return `<div class="admin-switch-row"><div><strong>${fmtUsd(w.amount)}</strong>${walletEl ? ` · ${walletEl}` : ""}${txEl}<div class="admin-muted-text is-xs">${escapeHtml(ref)} · ${escapeHtml(formatDepositDate(w.createdAt))}</div></div><span class="admin-badge ${w.status === "Rejected" ? "is-red" : (w.status === "Paid" ? "is-green" : "is-amber")}">${escapeHtml(w.status)}</span></div>`;
     }).join("") || `<div class="admin-muted-text is-sm">No withdrawals.</div>`;
 
     const adjRows = (u.balanceAdjustments || []).slice(0, 15).map(a =>
       `<div class="admin-switch-row"><div><strong>${escapeHtml(a.balanceType)} ${escapeHtml(a.operation)} ${fmtUsd(a.amount)}</strong> (${fmtUsd(a.previousBalance)} → ${fmtUsd(a.newBalance)})<div class="admin-muted-text is-xs">${escapeHtml(a.reason)} · ${escapeHtml(formatDepositDate(a.createdAt))}</div></div></div>`
     ).join("") || `<div class="admin-muted-text is-sm">No manual balance adjustments.</div>`;
 
+    const headerWalletHtml = u.wallet
+      ? `<button type="button" class="withdraw-copy-addr-btn" data-copy-ref="${escapeHtml(u.userId || "")}" data-copy-src="userHeader" data-orig-label="${escapeHtml(u.wallet)}" onclick="copyAdminWalletAddress(event, this)" title="Tap to copy full address" style="max-width:100%;word-break:break-all;text-align:left;"><span class="withdraw-copy-addr-label">${escapeHtml(u.wallet)}</span><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></button>`
+      : "Not set";
+
     body.innerHTML = `
       <div class="admin-section-header">
         <div>
           <h2 class="admin-section-title">User #${escapeHtml(u.userId)} ${u.username ? `(@${escapeHtml(u.username)})` : ""}</h2>
-          <p class="admin-section-sub">Registered: ${escapeHtml(formatDepositDate(u.createdAt))} · Wallet: ${escapeHtml(u.wallet || "Not set")}</p>
+          <p class="admin-section-sub">Registered: ${escapeHtml(formatDepositDate(u.createdAt))} · Wallet: ${headerWalletHtml}</p>
         </div>
         <button type="button" class="admin-btn-sm admin-btn-soft" onclick="adminUiState.selectedUser=null;loadAdminUsers()">← Back to Users</button>
       </div>
@@ -18504,6 +18513,79 @@ function promptRejectAdminDeposit(depositId) {
 }
 
 // 4. WITHDRAWAL MANAGEMENT
+function copyAdminWalletAddress(evt, btnEl) {
+  if (evt) {
+    if (typeof evt.stopPropagation === "function") evt.stopPropagation();
+    if (typeof evt.preventDefault === "function") evt.preventDefault();
+  }
+  if (!btnEl) return;
+  const ref = String(btnEl.getAttribute("data-copy-ref") || "");
+  const src = String(btnEl.getAttribute("data-copy-src") || "wdList");
+  let fullWallet = "";
+  if (src === "userHeader") {
+    fullWallet = adminUiState.selectedUser && adminUiState.selectedUser.wallet ? String(adminUiState.selectedUser.wallet).trim() : "";
+  } else if (src === "userWd") {
+    const list = (adminUiState.selectedUser && Array.isArray(adminUiState.selectedUser.withdrawals)) ? adminUiState.selectedUser.withdrawals : [];
+    const hit = list.find(w => String(w.referenceId || w.id || "") === ref || String(w.id || "") === ref);
+    fullWallet = hit && hit.wallet ? String(hit.wallet).trim() : "";
+  } else {
+    const list = Array.isArray(adminUiState.withdrawals) ? adminUiState.withdrawals : [];
+    const hit = list.find(w => String(w.referenceId || w.id || "") === ref || String(w.id || "") === ref);
+    fullWallet = hit && hit.wallet ? String(hit.wallet).trim() : "";
+  }
+
+  if (!fullWallet) {
+    showAdminFeedback("error", "Wallet address unavailable to copy.");
+    return;
+  }
+
+  const markCopied = () => {
+    const labelSpan = btnEl.querySelector(".withdraw-copy-addr-label");
+    const origText = btnEl.getAttribute("data-orig-label") || (labelSpan ? labelSpan.textContent : fullWallet);
+    btnEl.setAttribute("data-orig-label", origText);
+    btnEl.classList.add("is-copied");
+    if (labelSpan) labelSpan.textContent = "Copied!";
+    if (btnEl._copyResetTimer) clearTimeout(btnEl._copyResetTimer);
+    btnEl._copyResetTimer = setTimeout(() => {
+      btnEl.classList.remove("is-copied");
+      if (labelSpan) labelSpan.textContent = origText;
+    }, 1800);
+    showAdminFeedback("success", "✓ Full wallet address copied!");
+    if (typeof showZenivoraToast === "function") showZenivoraToast("✓ Full wallet address copied!", "success");
+  };
+
+  const fallbackCopy = () => {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = fullWallet;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.left = "-9999px";
+      ta.style.top = "0";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      if (typeof ta.setSelectionRange === "function") ta.setSelectionRange(0, fullWallet.length);
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      if (ok) {
+        markCopied();
+      } else {
+        showAdminFeedback("error", "Copy failed — please copy manually.");
+      }
+    } catch (e) {
+      showAdminFeedback("error", "Copy failed — please copy manually.");
+    }
+  };
+
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    navigator.clipboard.writeText(fullWallet).then(markCopied).catch(fallbackCopy);
+  } else {
+    fallbackCopy();
+  }
+}
+
 async function loadAdminWithdrawals(pageOverride) {
   const body = document.getElementById("adminWorkspaceBody");
   if (!body) return;
@@ -18551,7 +18633,7 @@ async function loadAdminWithdrawals(pageOverride) {
                 <span class="admin-badge ${badgeCls}">${escapeHtml(status)}</span>
               </div>
               <div class="admin-record-meta">User ID: <strong class="admin-link-id" onclick="openAdminUserFromAnywhere('${escapeHtml(wd.userId)}')">${escapeHtml(wd.userId || "")}</strong> · <span style="font-family:monospace;">${safeRefId}</span> · ${escapeHtml(formatDepositDate(wd.createdAt))}</div>
-              <div class="admin-record-meta">BEP20: <span style="font-family:monospace;">${escapeHtml(wd.wallet || "")}</span></div>
+              <div class="admin-record-meta">BEP20: ${wd.wallet ? `<button type="button" class="withdraw-copy-addr-btn" data-copy-ref="${safeRefId}" data-copy-src="wdList" data-orig-label="${escapeHtml(wd.wallet)}" onclick="copyAdminWalletAddress(event, this)" title="Tap to copy full address" style="max-width:100%;word-break:break-all;text-align:left;"><span class="withdraw-copy-addr-label">${escapeHtml(wd.wallet)}</span><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></button>` : ""}</div>
               ${wd.adminNote ? `<div class="admin-record-meta">Note: ${escapeHtml(wd.adminNote)}</div>` : ""}
               ${txLink}
               <div class="admin-action-row">${btns}</div>

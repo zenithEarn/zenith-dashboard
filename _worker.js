@@ -2669,10 +2669,11 @@ function buildWithdrawChannelCaptionKV({ state, record, amount, wallet, txHash }
   ];
   if (maskedAddr) lines.push(`Address: ${escapeTelegramHtml(maskedAddr)}`);
   lines.push(
-    `🔗 TXID: <a href="${escapeTelegramHtml(txUrl)}">BSC Scan with tx</a>`,
+    `🔗 TXID: <a href="${escapeTelegramHtml(txUrl)}">View on BSC Scan</a>`,
     '━━━━━━━━━━━━━━━━━━',
     '✅ Payment has been completed successfully.',
-    'Join Now: @ZenivoraBot'
+    '',
+    '👉 Join Now: @ZenivoraBot'
   );
   return lines.join('\n');
 }
@@ -2692,10 +2693,11 @@ function buildDepositChannelCaptionKV({ state, record, amount, fromAddress, txHa
   ];
   if (maskedAddr) lines.push(`Address: ${escapeTelegramHtml(maskedAddr)}`);
   lines.push(
-    `🔗 TXID: <a href="${escapeTelegramHtml(txUrl)}">BSC Scan with tx</a>`,
+    `🔗 TXID: <a href="${escapeTelegramHtml(txUrl)}">View on BSC Scan</a>`,
     '━━━━━━━━━━━━━━━━━━',
     '✅ Deposit has been completed successfully.',
-    'Join Now: @ZenivoraBot'
+    '',
+    '👉 Join Now: @ZenivoraBot'
   );
   return lines.join('\n');
 }
