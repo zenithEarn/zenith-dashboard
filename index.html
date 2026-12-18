@@ -444,26 +444,14 @@ button:active {
 }
 
 .balance-card-watermark {
-  position: absolute;
-  right: -12px;
-  top: 12px;
-  width: 120px;
-  height: 120px;
-  opacity: 0.07;
-  pointer-events: none;
-}
-
-.balance-card-watermark svg {
-  width: 100%;
-  height: 100%;
-  fill: var(--accent-cyan);
+  display: none;
 }
 
 .balance-top-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   position: relative;
   z-index: 2;
   margin-bottom: 12px;
@@ -501,19 +489,156 @@ button:active {
 
 .balance-illustration {
   flex: 0 0 auto;
-  width: clamp(82px, 24vw, 112px);
+  width: clamp(122px, 34vw, 158px);
+  height: 86px;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   pointer-events: none;
+  position: relative;
+  overflow: hidden;
+  border-radius: 14px;
+  -webkit-mask-image: radial-gradient(ellipse 96% 94% at 52% 50%, #000 68%, rgba(0, 0, 0, 0.45) 88%, transparent 100%);
+  mask-image: radial-gradient(ellipse 96% 94% at 52% 50%, #000 68%, rgba(0, 0, 0, 0.45) 88%, transparent 100%);
 }
 
 .balance-emblem-svg {
   width: 100%;
-  height: auto;
-  max-height: 76px;
+  height: 100%;
   display: block;
-  filter: drop-shadow(0 6px 16px rgba(0, 0, 0, 0.5)) drop-shadow(0 0 14px rgba(56, 189, 248, 0.24));
+  overflow: visible;
+}
+
+.zv-chart-grid-line {
+  stroke: rgba(148, 163, 184, 0.12);
+  stroke-width: 0.6;
+}
+
+.zv-candle {
+  will-change: opacity;
+}
+
+.zv-candle.is-bull .zv-candle-wick {
+  stroke: rgba(74, 222, 128, 0.84);
+}
+
+.zv-candle.is-bull .zv-candle-body {
+  fill: rgba(34, 197, 94, 0.72);
+  stroke: rgba(134, 239, 172, 0.45);
+  stroke-width: 0.45;
+}
+
+.zv-candle.is-bear .zv-candle-wick {
+  stroke: rgba(248, 113, 113, 0.80);
+}
+
+.zv-candle.is-bear .zv-candle-body {
+  fill: rgba(239, 68, 68, 0.66);
+  stroke: rgba(252, 165, 165, 0.38);
+  stroke-width: 0.45;
+}
+
+.zv-energy-ring-primary {
+  transform-origin: 84px 44px;
+  animation: zvBalanceRingSpin 18s linear infinite;
+  will-change: transform;
+}
+
+.zv-energy-ring-secondary {
+  transform-origin: 84px 44px;
+  animation: zvBalanceRingSpinRev 28s linear infinite;
+  will-change: transform;
+}
+
+.zv-z-emblem-glow {
+  transform-origin: 84px 44px;
+  animation: zvZEmblemGlowPulse 4.6s ease-in-out infinite;
+  will-change: opacity, transform;
+}
+
+.zv-z-emblem-group {
+  transform-origin: 84px 44px;
+  animation: zvZEmblemBreathe 5.2s ease-in-out infinite;
+  will-change: transform;
+  filter: drop-shadow(0 6px 14px rgba(2, 6, 23, 0.65)) drop-shadow(0 0 8px rgba(56, 189, 248, 0.16));
+}
+
+.zv-z-sheen-sweep {
+  animation: zvZSheenSweep 4.8s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.zv-usdt-coin-1 {
+  transform-origin: 125px 61px;
+  animation: zvCoinFloatA 4.8s ease-in-out infinite;
+  will-change: transform;
+  filter: drop-shadow(0 3px 6px rgba(2, 6, 23, 0.55));
+}
+
+.zv-usdt-coin-2 {
+  transform-origin: 43px 24px;
+  animation: zvCoinFloatB 5.6s ease-in-out infinite;
+  will-change: transform;
+  filter: drop-shadow(0 2px 5px rgba(2, 6, 23, 0.5));
+}
+
+@keyframes zvBalanceRingSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes zvBalanceRingSpinRev {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+@keyframes zvZEmblemBreathe {
+  0%, 100% { transform: translateY(0px) scale(1); }
+  50% { transform: translateY(-1.8px) scale(1.018); }
+}
+
+@keyframes zvZEmblemGlowPulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.97); }
+  50% { opacity: 0.78; transform: scale(1.04); }
+}
+
+@keyframes zvZSheenSweep {
+  0%, 18% { transform: translateX(-34px); opacity: 0; }
+  30% { opacity: 0.85; }
+  52% { transform: translateX(34px); opacity: 0; }
+  100% { transform: translateX(34px); opacity: 0; }
+}
+
+@keyframes zvCoinFloatA {
+  0%, 100% { transform: translateY(0px) translateX(0px); }
+  50% { transform: translateY(-3px) translateX(1px); }
+}
+
+@keyframes zvCoinFloatB {
+  0%, 100% { transform: translateY(0px) translateX(0px); }
+  50% { transform: translateY(2.5px) translateX(-1px); }
+}
+
+.balance-illustration.is-paused .zv-energy-ring-primary,
+.balance-illustration.is-paused .zv-energy-ring-secondary,
+.balance-illustration.is-paused .zv-z-emblem-glow,
+.balance-illustration.is-paused .zv-z-emblem-group,
+.balance-illustration.is-paused .zv-z-sheen-sweep,
+.balance-illustration.is-paused .zv-usdt-coin-1,
+.balance-illustration.is-paused .zv-usdt-coin-2 {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .zv-energy-ring-primary,
+  .zv-energy-ring-secondary,
+  .zv-z-emblem-glow,
+  .zv-z-emblem-group,
+  .zv-z-sheen-sweep,
+  .zv-usdt-coin-1,
+  .zv-usdt-coin-2 {
+    animation: none !important;
+  }
 }
 
 .wallet-badge {
@@ -2310,7 +2435,8 @@ button:active {
     font-size: 11.5px;
   }
   .balance-illustration {
-    width: 88px;
+    width: clamp(108px, 31vw, 128px);
+    height: 78px;
   }
   .profit-box {
     padding: 7px 2px;
@@ -6926,10 +7052,32 @@ html[data-theme="night"] .friends-empty-box {
   color: #fbbf24;
 }
 
-.bal-vault-stop-1 { stop-color: #1d4ed8; }
-.bal-vault-stop-2 { stop-color: #0b1f54; }
-.bal-vault-stop-3 { stop-color: #030a18; }
-.bal-usdt-rim { fill: #06142e; }
+.bal-vault-stop-1 { stop-color: #162a56; }
+.bal-vault-stop-2 { stop-color: #09142b; }
+.bal-vault-stop-3 { stop-color: #040915; }
+.bal-usdt-rim { fill: #071326; }
+.zv-ring-arc-stop-1 { stop-color: rgba(125, 211, 252, 0.52); }
+.zv-ring-arc-stop-2 { stop-color: rgba(56, 189, 248, 0.22); }
+.zv-ring-arc-stop-3 { stop-color: rgba(14, 165, 233, 0.04); }
+.zv-hex-rim-stop-1 { stop-color: #cbd5e1; }
+.zv-hex-rim-stop-2 { stop-color: #38bdf8; }
+.zv-hex-rim-stop-3 { stop-color: #1e3a8a; }
+
+html[data-theme="day"] .bal-vault-stop-1 { stop-color: #1d4ed8; }
+html[data-theme="day"] .bal-vault-stop-2 { stop-color: #0f2964; }
+html[data-theme="day"] .bal-vault-stop-3 { stop-color: #08173c; }
+html[data-theme="day"] .bal-usdt-rim { fill: #0a214e; }
+html[data-theme="day"] .zv-chart-grid-line { stroke: rgba(191, 219, 254, 0.18); }
+html[data-theme="day"] .zv-candle.is-bull .zv-candle-wick { stroke: rgba(110, 231, 183, 0.72); }
+html[data-theme="day"] .zv-candle.is-bull .zv-candle-body { fill: rgba(52, 211, 153, 0.58); stroke: rgba(167, 243, 208, 0.48); }
+html[data-theme="day"] .zv-candle.is-bear .zv-candle-wick { stroke: rgba(253, 164, 175, 0.65); }
+html[data-theme="day"] .zv-candle.is-bear .zv-candle-body { fill: rgba(251, 113, 133, 0.50); stroke: rgba(254, 205, 211, 0.36); }
+html[data-theme="day"] .zv-ring-arc-stop-1 { stop-color: rgba(224, 242, 254, 0.68); }
+html[data-theme="day"] .zv-ring-arc-stop-2 { stop-color: rgba(125, 211, 252, 0.30); }
+html[data-theme="day"] .zv-ring-arc-stop-3 { stop-color: rgba(56, 189, 248, 0.06); }
+html[data-theme="day"] .zv-hex-rim-stop-1 { stop-color: #f8fafc; }
+html[data-theme="day"] .zv-hex-rim-stop-2 { stop-color: #7dd3fc; }
+html[data-theme="day"] .zv-hex-rim-stop-3 { stop-color: #2563eb; }
 
 /* ========================================================
    ICE-BLUE & WHITE GLASS REFERENCE THEME (DEFAULT / DAY MODE)
@@ -9957,39 +10105,146 @@ html[data-theme="day"] .admin-fraud-reasons {
         <div class="usd">≈ $<span id="usdBalance">0.00</span></div>
       </div>
 
-      <div class="balance-illustration" aria-hidden="true">
-        <svg class="balance-emblem-svg" viewBox="0 0 130 96" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <div class="balance-illustration" id="balanceVisualStage" aria-hidden="true">
+        <svg class="balance-emblem-svg" viewBox="0 0 164 88" fill="none" xmlns="http://www.w3.org/2000/svg">
           <defs>
-            <linearGradient id="balGoldRim" x1="18" y1="8" x2="94" y2="86" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stop-color="#fef08a"/>
-              <stop offset="50%" stop-color="#f5c451"/>
-              <stop offset="100%" stop-color="#b45309"/>
-            </linearGradient>
-            <radialGradient id="balVaultCore" cx="42%" cy="35%" r="68%">
-              <stop offset="0%" class="bal-vault-stop-1" stop-color="#1d4ed8"/>
-              <stop offset="60%" class="bal-vault-stop-2" stop-color="#0b1f54"/>
-              <stop offset="100%" class="bal-vault-stop-3" stop-color="#030a18"/>
+            <!-- Symmetrical Circular 3D Emblem Surfaces -->
+            <radialGradient id="balVaultCore" cx="38%" cy="30%" r="74%">
+              <stop offset="0%" class="bal-vault-stop-1" stop-color="#183369"/>
+              <stop offset="56%" class="bal-vault-stop-2" stop-color="#091530"/>
+              <stop offset="100%" class="bal-vault-stop-3" stop-color="#040915"/>
             </radialGradient>
-            <linearGradient id="balCyanStroke" x1="28" y1="22" x2="82" y2="74" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stop-color="#a5f3fc"/>
-              <stop offset="55%" stop-color="#22d3ee"/>
-              <stop offset="100%" stop-color="#fde68a"/>
+            <linearGradient id="zvCoinBevelOuter" x1="56" y1="12" x2="112" y2="76" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" class="zv-hex-rim-stop-1" stop-color="#e2e8f0"/>
+              <stop offset="35%" class="zv-hex-rim-stop-2" stop-color="#38bdf8"/>
+              <stop offset="72%" stop-color="#1e3a8a"/>
+              <stop offset="100%" class="zv-hex-rim-stop-3" stop-color="#0f172a"/>
             </linearGradient>
-            <linearGradient id="balUsdtBadge" x1="78" y1="42" x2="118" y2="82" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stop-color="#34d399"/>
-              <stop offset="100%" stop-color="#059669"/>
+            <linearGradient id="zvCoinBevelInner" x1="60" y1="16" x2="108" y2="72" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#020617" stop-opacity="0.88"/>
+              <stop offset="55%" stop-color="#0f172a" stop-opacity="0.65"/>
+              <stop offset="100%" stop-color="#7dd3fc" stop-opacity="0.38"/>
             </linearGradient>
+            <linearGradient id="zvGlassSheen" x1="62" y1="15" x2="98" y2="48" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#ffffff" stop-opacity="0.24"/>
+              <stop offset="55%" stop-color="#bae6fd" stop-opacity="0.06"/>
+              <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+            </linearGradient>
+            <clipPath id="zvEmblemInnerClip">
+              <circle cx="84" cy="44" r="26.5"/>
+            </clipPath>
+            <!-- Metallic Silver/White 3D Z Symbol (scaled ~14% larger) -->
+            <linearGradient id="zvZMetalTop" x1="70" y1="29" x2="98" y2="59" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#ffffff"/>
+              <stop offset="46%" stop-color="#e2e8f0"/>
+              <stop offset="100%" stop-color="#94a3b8"/>
+            </linearGradient>
+            <linearGradient id="zvZEdgeLight" x1="70" y1="29" x2="98" y2="59" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#ffffff" stop-opacity="0.95"/>
+              <stop offset="60%" stop-color="#7dd3fc" stop-opacity="0.72"/>
+              <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.4"/>
+            </linearGradient>
+            <linearGradient id="zvZSheenGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#ffffff" stop-opacity="0"/>
+              <stop offset="45%" stop-color="#ffffff" stop-opacity="0.58"/>
+              <stop offset="60%" stop-color="#bae6fd" stop-opacity="0.32"/>
+              <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+            </linearGradient>
+            <clipPath id="zvZShapeClip">
+              <path d="M72.8 32.9 H95.2 V37.1 L80.0 50.9 H95.2 V55.1 H72.8 V50.9 L88.0 37.1 H72.8 Z"/>
+            </clipPath>
+            <!-- Subtle Orbital Energy Ring Arc Gradients -->
+            <linearGradient id="zvRingSweepA" x1="48" y1="8" x2="120" y2="80" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" class="zv-ring-arc-stop-1" stop-color="rgba(125,211,252,0.52)"/>
+              <stop offset="45%" class="zv-ring-arc-stop-2" stop-color="rgba(56,189,248,0.22)"/>
+              <stop offset="100%" class="zv-ring-arc-stop-3" stop-color="rgba(14,165,233,0.04)"/>
+            </linearGradient>
+            <radialGradient id="zvAmbientGlow" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.22"/>
+              <stop offset="58%" stop-color="#0284c7" stop-opacity="0.08"/>
+              <stop offset="100%" stop-color="#0284c7" stop-opacity="0"/>
+            </radialGradient>
+            <!-- Metallic Emerald USDT Coins -->
+            <linearGradient id="balUsdtBadge" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#6ee7b7"/>
+              <stop offset="45%" stop-color="#10b981"/>
+              <stop offset="100%" stop-color="#047857"/>
+            </linearGradient>
+            <linearGradient id="zvCoinRim" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#a7f3d0"/>
+              <stop offset="55%" stop-color="#34d399"/>
+              <stop offset="100%" stop-color="#065f46"/>
+            </linearGradient>
+            <clipPath id="zvChartClip">
+              <rect x="4" y="4" width="156" height="80" rx="10"/>
+            </clipPath>
           </defs>
-          <ellipse cx="64" cy="84" rx="44" ry="7" fill="#22d3ee" opacity="0.16"/>
-          <circle cx="56" cy="46" r="36" fill="url(#balGoldRim)" opacity="0.22"/>
-          <circle cx="56" cy="46" r="32" fill="url(#balVaultCore)" stroke="url(#balGoldRim)" stroke-width="2.6"/>
-          <circle cx="56" cy="46" r="25.5" stroke="#38bdf8" stroke-width="0.9" stroke-dasharray="3 2.5" opacity="0.6"/>
-          <path d="M43 34H69L49 58H69" stroke="url(#balCyanStroke)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-          <circle cx="96" cy="60" r="19" class="bal-usdt-rim" fill="#06142e" stroke="#6ee7b7" stroke-width="1.6"/>
-          <circle cx="96" cy="60" r="16" fill="url(#balUsdtBadge)"/>
-          <path d="M89.5 55.2H102.5M96 55.2V66.5" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>
-          <ellipse cx="96" cy="59.8" rx="8.2" ry="2.2" stroke="#ffffff" stroke-width="1.5" fill="none"/>
-          <path d="M98 18L99.4 21.6L103 23L99.4 24.4L98 28L96.6 24.4L93 23L96.6 21.6Z" fill="#fde68a"/>
+
+          <!-- LAYER 3 (BACK): LEFT-TO-RIGHT PROGRESSIVE OHLC CANDLESTICK CHART -->
+          <g clip-path="url(#zvChartClip)" opacity="0.96">
+            <line class="zv-chart-grid-line" x1="8" y1="22" x2="156" y2="22"/>
+            <line class="zv-chart-grid-line" x1="8" y1="44" x2="156" y2="44"/>
+            <line class="zv-chart-grid-line" x1="8" y1="66" x2="156" y2="66"/>
+            <line class="zv-chart-grid-line" x1="36" y1="8" x2="36" y2="80"/>
+            <line class="zv-chart-grid-line" x1="84" y1="8" x2="84" y2="80"/>
+            <line class="zv-chart-grid-line" x1="132" y1="8" x2="132" y2="80"/>
+            <g id="zvLiveCandlesLayer"></g>
+          </g>
+
+          <!-- Subtle Periodic Soft Glow Pulse Behind Emblem -->
+          <circle class="zv-z-emblem-glow" cx="84" cy="44" r="42" fill="url(#zvAmbientGlow)"/>
+
+          <!-- LAYER 2: SUBTLE 360-DEGREE ROTATING ENERGY RING -->
+          <g class="zv-energy-ring-secondary">
+            <circle cx="84" cy="44" r="39.2" stroke="rgba(56, 189, 248, 0.14)" stroke-width="0.65" stroke-dasharray="10 7 4 7"/>
+            <circle cx="84" cy="4.8" r="1.05" fill="rgba(125, 211, 252, 0.48)"/>
+            <circle cx="84" cy="83.2" r="0.9" fill="rgba(56, 189, 248, 0.36)"/>
+          </g>
+          <g class="zv-energy-ring-primary">
+            <circle cx="84" cy="44" r="35.2" stroke="rgba(56, 189, 248, 0.14)" stroke-width="0.9"/>
+            <path d="M 84 8.8 A 35.2 35.2 0 0 1 118.2 52.0" stroke="url(#zvRingSweepA)" stroke-width="1.25" stroke-linecap="round"/>
+            <path d="M 84 79.2 A 35.2 35.2 0 0 1 49.8 36.0" stroke="url(#zvRingSweepA)" stroke-width="0.95" stroke-linecap="round" opacity="0.6"/>
+            <circle cx="118.2" cy="52.0" r="1.25" fill="rgba(186, 230, 253, 0.68)"/>
+          </g>
+
+          <!-- LAYER 1 (PRIMARY FOCUS): ENLARGED SYMMETRICAL CIRCULAR 3D Z CRYPTO EMBLEM -->
+          <g class="zv-z-emblem-group">
+            <!-- Outer Machined Metallic Silver-Cyan Bezel -->
+            <circle cx="84" cy="44" r="30.0" fill="url(#zvCoinBevelOuter)"/>
+            <!-- Chamfered Inner Lip -->
+            <circle cx="84" cy="44" r="27.4" fill="none" stroke="url(#zvCoinBevelInner)" stroke-width="1.45"/>
+            <!-- Recessed Deep Navy Dial Core -->
+            <circle cx="84" cy="44" r="26.5" fill="url(#balVaultCore)" stroke="rgba(125, 211, 252, 0.32)" stroke-width="0.75"/>
+            <!-- Subtle Sapphire Glass Reflection Across Upper-Left Hemisphere -->
+            <ellipse cx="76" cy="27" rx="25" ry="14.5" transform="rotate(-18 76 27)" fill="url(#zvGlassSheen)" clip-path="url(#zvEmblemInnerClip)"/>
+            <!-- Precision Concentric Inner Ring -->
+            <circle cx="84" cy="44" r="22.4" stroke="rgba(148, 163, 184, 0.18)" stroke-width="0.65"/>
+
+            <!-- 3D Sculpted Z Symbol: Extruded Depth Shadow -->
+            <path d="M72.8 32.9 H95.2 V37.1 L80.0 50.9 H95.2 V55.1 H72.8 V50.9 L88.0 37.1 H72.8 Z" transform="translate(0.85, 1.25)" fill="#020617" opacity="0.76"/>
+            <!-- 3D Sculpted Z Symbol: Brushed Metallic Silver/White Face -->
+            <path d="M72.8 32.9 H95.2 V37.1 L80.0 50.9 H95.2 V55.1 H72.8 V50.9 L88.0 37.1 H72.8 Z" fill="url(#zvZMetalTop)" stroke="url(#zvZEdgeLight)" stroke-width="0.65" stroke-linejoin="round"/>
+            <!-- Gentle Metallic Reflection Sweep Clipped Strictly to Z -->
+            <g clip-path="url(#zvZShapeClip)">
+              <rect class="zv-z-sheen-sweep" x="72" y="28" width="12" height="32" transform="skewX(-22)" fill="url(#zvZSheenGrad)"/>
+            </g>
+            <!-- Crisp Specular Edge Highlight -->
+            <path d="M73.5 33.4 H94.4 M73.5 51.0 L88.5 37.4" stroke="#ffffff" stroke-width="0.7" stroke-linecap="round" opacity="0.82"/>
+          </g>
+
+          <!-- LAYER 4: SMALL FLOATING METALLIC USDT COINS -->
+          <g class="zv-usdt-coin-1">
+            <circle cx="125" cy="61" r="9.2" class="bal-usdt-rim" stroke="url(#zvCoinRim)" stroke-width="1.1"/>
+            <circle cx="125" cy="61" r="7.4" fill="url(#balUsdtBadge)"/>
+            <path d="M121.8 58.2 H128.2 M125 58.2 V64.1" stroke="#ffffff" stroke-width="1.25" stroke-linecap="round"/>
+            <ellipse cx="125" cy="60.7" rx="4.1" ry="1.2" stroke="#ffffff" stroke-width="0.8" fill="none"/>
+          </g>
+          <g class="zv-usdt-coin-2">
+            <circle cx="43" cy="24" r="6.8" class="bal-usdt-rim" stroke="url(#zvCoinRim)" stroke-width="0.95"/>
+            <circle cx="43" cy="24" r="5.3" fill="url(#balUsdtBadge)"/>
+            <path d="M40.8 22.0 H45.2 M43 22.0 V26.1" stroke="#ffffff" stroke-width="0.98" stroke-linecap="round"/>
+            <ellipse cx="43" cy="23.8" rx="2.9" ry="0.88" stroke="#ffffff" stroke-width="0.68" fill="none"/>
+          </g>
         </svg>
       </div>
     </div>
@@ -15228,6 +15483,9 @@ function switchTab(tab, pushToHistory = true) {
   if (tab !== "gift" && typeof stopLiveGiftActivityPolling === "function") {
     stopLiveGiftActivityPolling();
   }
+  if (typeof window.syncZenivoraBalanceVisual === "function") {
+    window.syncZenivoraBalanceVisual();
+  }
 
   // 4. Scroll to top instantly
   window.scrollTo({ top: 0, behavior: "instant" });
@@ -20397,6 +20655,265 @@ async function verifyReferralMembership() {
 }
 </script>
   <script>
+(function initBalanceCardVisualAnimation() {
+  const stage = document.getElementById("balanceVisualStage");
+  const layer = document.getElementById("zvLiveCandlesLayer");
+  if (!stage || !layer) return;
+
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const TOTAL_SLOTS = 13;
+  const INITIAL_VISIBLE = 7; // Slots 0..5 completed historical on left, slot 6 actively forming
+  const STEP_X = 11.8;
+  const START_X = 11;
+  const MIN_Y = 12;
+  const MAX_Y = 76;
+  const reducedMotionQuery = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+
+  let currentPrice = 44;
+  let phaseDir = -1; // alternates naturally between bullish (-1 in SVG Y) and bearish (+1 in SVG Y)
+  let phaseRemaining = 3;
+  let activeCount = INITIAL_VISIBLE;
+  let cycleFadePhase = "none"; // "none" | "out" | "in"
+  let cycleFadeElapsed = 0;
+  const CYCLE_FADE_MS = 340;
+  const candles = [];
+
+  function clamp(v, lo, hi) {
+    return Math.max(lo, Math.min(hi, v));
+  }
+
+  function createNextCandle(prevClose) {
+    phaseRemaining--;
+    if (phaseRemaining <= 0) {
+      phaseDir = phaseDir === -1 ? 1 : -1;
+      phaseRemaining = 2 + Math.floor(Math.random() * 3);
+    }
+    if (prevClose < MIN_Y + 14) phaseDir = 1;
+    else if (prevClose > MAX_Y - 14) phaseDir = -1;
+
+    const open = clamp(prevClose + (Math.random() - 0.5) * 2.2, MIN_Y + 9, MAX_Y - 9);
+    const bodyMag = 5.0 + Math.random() * 11.5;
+    const dir = Math.random() < 0.78 ? phaseDir : -phaseDir;
+    const close = clamp(open + dir * bodyMag, MIN_Y + 6, MAX_Y - 6);
+    const top = Math.min(open, close);
+    const bot = Math.max(open, close);
+    const high = clamp(top - (2.6 + Math.random() * 8.2), MIN_Y, top - 1.8);
+    const low = clamp(bot + (2.6 + Math.random() * 8.2), bot + 1.8, MAX_Y);
+    return { open, close, high, low };
+  }
+
+  // Create fixed pool of 13 slot elements anchored left-to-right (never sliding backward)
+  for (let i = 0; i < TOTAL_SLOTS; i++) {
+    const g = document.createElementNS(SVG_NS, "g");
+    const wick = document.createElementNS(SVG_NS, "line");
+    const body = document.createElementNS(SVG_NS, "rect");
+    const x = START_X + i * STEP_X;
+    g.setAttribute("transform", `translate(${x.toFixed(2)}, 0)`);
+
+    wick.setAttribute("class", "zv-candle-wick");
+    wick.setAttribute("x1", "0");
+    wick.setAttribute("x2", "0");
+    wick.setAttribute("stroke-width", "1.2");
+    wick.setAttribute("stroke-linecap", "round");
+
+    body.setAttribute("class", "zv-candle-body");
+    body.setAttribute("x", "-2.7");
+    body.setAttribute("width", "5.4");
+    body.setAttribute("rx", "1.2");
+
+    g.appendChild(wick);
+    g.appendChild(body);
+    layer.appendChild(g);
+    candles.push({
+      x,
+      data: { open: 44, close: 44, high: 40, low: 48 },
+      target: { open: 44, close: 44, high: 40, low: 48 },
+      spawnAlpha: 1,
+      el: g,
+      wick,
+      body
+    });
+  }
+
+  function seedForwardSequence(seedPrice) {
+    currentPrice = clamp(seedPrice, MIN_Y + 12, MAX_Y - 12);
+    activeCount = INITIAL_VISIBLE;
+    for (let i = 0; i < TOTAL_SLOTS; i++) {
+      if (i < INITIAL_VISIBLE) {
+        const c = createNextCandle(currentPrice);
+        currentPrice = c.close;
+        const isFormingEdge = i === INITIAL_VISIBLE - 1;
+        candles[i].data = isFormingEdge
+          ? { open: c.open, close: c.open + (c.close > c.open ? 2 : -2), high: c.open - 2, low: c.open + 2 }
+          : { ...c };
+        candles[i].target = { ...c };
+        candles[i].spawnAlpha = 1;
+      } else {
+        candles[i].spawnAlpha = 0;
+      }
+    }
+  }
+
+  seedForwardSequence(44);
+
+  function renderCandles(layerOpacity) {
+    layer.setAttribute("opacity", layerOpacity.toFixed(2));
+    for (let i = 0; i < TOTAL_SLOTS; i++) {
+      const item = candles[i];
+      if (i >= activeCount) {
+        item.el.setAttribute("opacity", "0");
+        continue;
+      }
+      const d = item.data;
+      const isBull = d.close <= d.open;
+      const top = Math.min(d.open, d.close);
+      const bodyH = Math.max(3.0, Math.abs(d.close - d.open));
+
+      let edgeAlpha = item.spawnAlpha;
+      if (item.x < 18) edgeAlpha *= clamp((item.x - 2) / 16, 0, 1);
+      else if (item.x > 148) edgeAlpha *= clamp((160 - item.x) / 12, 0, 1);
+
+      item.el.setAttribute("class", "zv-candle " + (isBull ? "is-bull" : "is-bear"));
+      item.el.setAttribute("opacity", edgeAlpha.toFixed(2));
+
+      item.wick.setAttribute("y1", d.high.toFixed(2));
+      item.wick.setAttribute("y2", d.low.toFixed(2));
+      item.body.setAttribute("y", top.toFixed(2));
+      item.body.setAttribute("height", bodyH.toFixed(2));
+    }
+  }
+
+  renderCandles(1);
+
+  let lastRenderTs = 0;
+  let stepElapsed = 0;
+  let liveTickElapsed = 0;
+  let rafId = null;
+  const STEP_DURATION_MS = 950;
+
+  function isAnimationAllowed() {
+    if (document.hidden) return false;
+    if (reducedMotionQuery && reducedMotionQuery.matches) return false;
+    const farmPage = document.getElementById("mainApp");
+    if (farmPage && farmPage.style.display === "none") return false;
+    return true;
+  }
+
+  function frame(ts) {
+    rafId = null;
+    if (!isAnimationAllowed()) {
+      stage.classList.add("is-paused");
+      return;
+    }
+    stage.classList.remove("is-paused");
+
+    if (!lastRenderTs) {
+      lastRenderTs = ts;
+      rafId = requestAnimationFrame(frame);
+      return;
+    }
+
+    const elapsedSinceRender = ts - lastRenderTs;
+    if (elapsedSinceRender < 32) {
+      rafId = requestAnimationFrame(frame);
+      return;
+    }
+    lastRenderTs = ts;
+
+    const dt = Math.min(elapsedSinceRender, 80);
+
+    // Gentle crossfade when full left-to-right sequence completes so it restarts smoothly from left history
+    if (cycleFadePhase === "out") {
+      cycleFadeElapsed += dt;
+      const p = clamp(cycleFadeElapsed / CYCLE_FADE_MS, 0, 1);
+      renderCandles(1 - p);
+      if (p >= 1) {
+        cycleFadePhase = "in";
+        cycleFadeElapsed = 0;
+        seedForwardSequence(currentPrice);
+      }
+      rafId = requestAnimationFrame(frame);
+      return;
+    }
+
+    let globalAlpha = 1;
+    if (cycleFadePhase === "in") {
+      cycleFadeElapsed += dt;
+      const p = clamp(cycleFadeElapsed / CYCLE_FADE_MS, 0, 1);
+      globalAlpha = p;
+      if (p >= 1) {
+        cycleFadePhase = "none";
+        cycleFadeElapsed = 0;
+      }
+    }
+
+    stepElapsed += dt;
+    liveTickElapsed += dt;
+
+    // Live up/down fluctuations on the newest candle forming at the current right edge
+    const activeIdx = activeCount - 1;
+    const active = candles[activeIdx];
+    if (liveTickElapsed >= 150) {
+      liveTickElapsed = 0;
+      const swing = (Math.random() - 0.48) * 11;
+      active.target.close = clamp(active.target.close + swing, MIN_Y + 6, MAX_Y - 6);
+      active.target.high = clamp(Math.min(active.target.high, Math.min(active.target.open, active.target.close) - (1.8 + Math.random() * 3)), MIN_Y, MAX_Y - 8);
+      active.target.low = clamp(Math.max(active.target.low, Math.max(active.target.open, active.target.close) + (1.8 + Math.random() * 3)), MIN_Y + 8, MAX_Y);
+    }
+
+    active.data.close += (active.target.close - active.data.close) * 0.26;
+    active.data.high += (active.target.high - active.data.high) * 0.26;
+    active.data.low += (active.target.low - active.data.low) * 0.26;
+    active.spawnAlpha = Math.min(1, active.spawnAlpha + 0.18);
+
+    // Advance forward to the RIGHT once the active candle finishes
+    if (stepElapsed >= STEP_DURATION_MS) {
+      stepElapsed = 0;
+      active.data = { ...active.target };
+      active.spawnAlpha = 1;
+      currentPrice = active.data.close;
+
+      if (activeCount < TOTAL_SLOTS) {
+        const nextIdx = activeCount;
+        const next = createNextCandle(currentPrice);
+        candles[nextIdx].data = { open: next.open, close: next.open + (next.close > next.open ? 2 : -2), high: next.open - 2, low: next.open + 2 };
+        candles[nextIdx].target = { ...next };
+        candles[nextIdx].spawnAlpha = 0.2;
+        activeCount++;
+      } else {
+        cycleFadePhase = "out";
+        cycleFadeElapsed = 0;
+      }
+    }
+
+    renderCandles(globalAlpha);
+    rafId = requestAnimationFrame(frame);
+  }
+
+  function syncAnimationState() {
+    if (isAnimationAllowed()) {
+      stage.classList.remove("is-paused");
+      if (!rafId) {
+        lastRenderTs = 0;
+        rafId = requestAnimationFrame(frame);
+      }
+    } else {
+      stage.classList.add("is-paused");
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    }
+  }
+
+  document.addEventListener("visibilitychange", syncAnimationState);
+  if (reducedMotionQuery && reducedMotionQuery.addEventListener) {
+    reducedMotionQuery.addEventListener("change", syncAnimationState);
+  }
+  window.syncZenivoraBalanceVisual = syncAnimationState;
+  syncAnimationState();
+})();
+
 document.addEventListener("DOMContentLoaded", function () {
     applyZenivoraTheme(getZenivoraTheme(), false);
     const savedLanguage = zvNormalizeLanguage(localStorage.getItem("zenivoraLanguage") || "en");
@@ -20410,6 +20927,9 @@ document.addEventListener("DOMContentLoaded", function () {
     }
     if (typeof currentNavTab !== "undefined" && currentNavTab === "friends") {
       loadFriendsDashboard(true);
+    }
+    if (typeof window.syncZenivoraBalanceVisual === "function") {
+      window.syncZenivoraBalanceVisual();
     }
 });
   </script>
