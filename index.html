@@ -2637,11 +2637,14 @@ button:active {
 .profile-stat-card {
   width: 100%;
   min-width: 0;
-  padding: 10px 9px;
+  padding: 10px 6px;
   border-radius: 16px;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 3px;
   box-sizing: border-box;
   min-height: 90px;
   height: 90px;
@@ -2651,9 +2654,10 @@ button:active {
 
 @media (max-width: 350px) {
   .profile-stat-card {
-    padding: 8px 6px;
+    padding: 8px 4px;
     min-height: 82px;
     height: 82px;
+    gap: 2px;
   }
 }
 
@@ -2666,7 +2670,8 @@ button:active {
   display: flex;
   align-items: center;
   justify-content: center;
-  margin-bottom: 2px;
+  margin: 0 auto 2px;
+  flex-shrink: 0;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14);
 }
 
@@ -2678,27 +2683,36 @@ button:active {
 }
 
 .stat-text-wrap {
+  width: 100%;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  align-items: center;
+  gap: 2px;
 }
 
 .stat-label {
-  font-size: 10px;
+  font-size: clamp(9px, 2.6vw, 10.5px);
   font-weight: 600;
   color: rgba(255, 255, 255, 0.96);
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
   line-height: 1.15;
-  white-space: normal;
-  word-break: normal;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  text-align: center;
 }
 
 .stat-value-group {
   display: flex;
   align-items: baseline;
+  justify-content: center;
   gap: 2px;
   flex-wrap: nowrap;
-  margin-top: 2px;
+  margin-top: 1px;
+  max-width: 100%;
 }
 
 .stat-value {
@@ -10913,7 +10927,7 @@ html[data-theme="day"] .admin-fraud-reasons {
           </svg>
         </div>
         <div class="stat-text-wrap">
-          <span class="stat-label">Withdraw<br>Balance</span>
+          <span class="stat-label">Withdraw Balance</span>
           <div class="stat-value-group">
             <span class="stat-value val-green" id="profileWithdrawBalance">$0.00</span>
             <span class="stat-unit val-green">USDT</span>
@@ -10929,7 +10943,7 @@ html[data-theme="day"] .admin-fraud-reasons {
           </svg>
         </div>
         <div class="stat-text-wrap">
-          <span class="stat-label">Total<br>Earned</span>
+          <span class="stat-label">Total Earned</span>
           <div class="stat-value-group">
             <span class="stat-value val-purple" id="profileTotalEarned">$0.00</span>
             <span class="stat-unit val-purple">USDT</span>
@@ -10945,7 +10959,7 @@ html[data-theme="day"] .admin-fraud-reasons {
           </svg>
         </div>
         <div class="stat-text-wrap">
-          <span class="stat-label">Total<br>Referrals</span>
+          <span class="stat-label">Total Referrals</span>
           <div class="stat-value-group">
             <span class="stat-value val-pink" id="profileTotalReferrals">0</span>
           </div>
@@ -19349,24 +19363,17 @@ function selectLanguage(lang) {
     document.querySelectorAll("body *").forEach(element => {
         if (element.closest("#adminReviewModal, #adminConfirmOverlay")) return;
 
-        // Stat labels containing <br> (Withdraw<br>Balance, Total<br>Earned, Total<br>Referrals)
+        // Stat labels (single line: Withdraw Balance, Total Earned, Total Referrals)
         if (element.classList && element.classList.contains("stat-label")) {
             if (!element.dataset.i18nKey) {
-                const normalized = element.innerHTML.replace(/<br\s*\/?>/gi, " ").replace(/\s+/g, " ").trim();
+                const normalized = element.textContent.replace(/\s+/g, " ").trim();
                 if (normalized) {
                     element.dataset.i18nKey = normalized;
-                    element.dataset.i18nBr = "1";
                 }
             }
-            const brKey = element.dataset.i18nKey;
-            if (brKey) {
-                const out = Object.prototype.hasOwnProperty.call(selected, brKey) ? selected[brKey] : brKey;
-                const parts = out.split(/\s+/);
-                if (element.dataset.i18nBr === "1" && parts.length === 2) {
-                    element.innerHTML = escapeHtml(parts[0]) + "<br>" + escapeHtml(parts[1]);
-                } else {
-                    element.textContent = out;
-                }
+            const statKey = element.dataset.i18nKey;
+            if (statKey) {
+                element.textContent = Object.prototype.hasOwnProperty.call(selected, statKey) ? selected[statKey] : statKey;
             }
             return;
         }
