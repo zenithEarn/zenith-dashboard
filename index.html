@@ -7770,8 +7770,9 @@ html[data-theme="day"] .deposit-empty-state {
   position: relative;
   overflow: hidden;
   border-radius: var(--radius-hero);
-  padding: 18px 16px 20px;
+  padding: 16px 15px 16px;
   margin-bottom: 12px;
+  height: auto;
   background: var(--bg-card);
   backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
@@ -7795,7 +7796,7 @@ html[data-theme="day"] .deposit-empty-state {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
-  margin-bottom: 16px;
+  margin-bottom: 12px;
 }
 
 .gift-pack-stat {
@@ -7870,8 +7871,8 @@ html[data-theme="day"] .deposit-empty-state {
   --pack-spark-3: #7dd3fc;
   position: relative;
   z-index: 1;
-  min-height: 300px;
-  margin: 4px auto 14px;
+  min-height: 284px;
+  margin: 2px auto 12px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -8645,7 +8646,7 @@ html[data-theme="day"] .deposit-empty-state {
   position: relative;
   z-index: 1;
   margin-top: 10px;
-  padding: 10px 12px;
+  padding: 11px 14px;
   border-radius: var(--radius-subcard);
   font-size: 12.5px;
   font-weight: 700;
@@ -8656,26 +8657,27 @@ html[data-theme="day"] .deposit-empty-state {
   color: #cbd5e1;
 }
 
+.gift-pack-status-note.is-clickable {
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.18s ease, box-shadow 0.18s ease, opacity 0.14s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.gift-pack-status-note.is-clickable:hover {
+  border-color: rgba(148, 163, 184, 0.34);
+}
+
+.gift-pack-status-note.is-clickable:active {
+  transform: scale(0.985);
+  border-color: rgba(56, 189, 248, 0.42);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  opacity: 0.92;
+}
+
 .gift-pack-status-note.is-limit {
   background: rgba(245, 158, 11, 0.14);
   border-color: rgba(245, 196, 81, 0.42);
   color: #fde68a;
-}
-
-.gift-pack-invite-link {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  margin-top: 8px;
-  padding: 8px 16px;
-  border-radius: 9999px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.06);
-  color: #f8fafc;
-  font-size: 12.5px;
-  font-weight: 800;
-  cursor: pointer;
 }
 
 .gift-recent-list {
@@ -9025,16 +9027,20 @@ html[data-theme="day"] .gift-pack-status-note {
   color: #1e3a5f;
 }
 
+html[data-theme="day"] .gift-pack-status-note.is-clickable:hover {
+  border-color: rgba(59, 130, 246, 0.45);
+}
+
+html[data-theme="day"] .gift-pack-status-note.is-clickable:active {
+  border-color: rgba(37, 99, 235, 0.58);
+  box-shadow: 0 2px 6px rgba(7, 45, 108, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  opacity: 0.92;
+}
+
 html[data-theme="day"] .gift-pack-status-note.is-limit {
   background: #fffbeb;
   border-color: rgba(245, 158, 11, 0.48);
   color: #b45309;
-}
-
-html[data-theme="day"] .gift-pack-invite-link {
-  background: #ffffff;
-  color: #0062e6;
-  border-color: rgba(14, 165, 233, 0.45);
 }
 
 html[data-theme="day"] .gift-recent-item {
@@ -10780,13 +10786,8 @@ html[data-theme="day"] .admin-fraud-reasons {
       <span id="openGiftPackBtnLabel">Open Mystery Pack</span>
     </button>
 
-    <div id="giftPackStatusNote" class="gift-pack-status-note">
+    <div id="giftPackStatusNote" class="gift-pack-status-note is-clickable" role="button" tabindex="0" onclick="handleGiftStatusNoteClick()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();handleGiftStatusNoteClick();}">
       Invite 1 verified friend to earn 1 Mystery Pack!
-    </div>
-    <div id="giftPackInviteActionWrap" style="display:none;">
-      <button type="button" class="gift-pack-invite-link" onclick="switchTab('friends', true)">
-        Invite Friends to Earn Packs
-      </button>
     </div>
   </div>
 
@@ -15625,6 +15626,14 @@ function animateGiftRewardCounter(el, targetAmount, openingId) {
   giftRewardCounterRafId = requestAnimationFrame(step);
 }
 
+function handleGiftStatusNoteClick() {
+  const noteEl = document.getElementById("giftPackStatusNote");
+  if (!noteEl || !noteEl.classList.contains("is-clickable")) return;
+  if (typeof switchTab === "function") {
+    switchTab("friends", true);
+  }
+}
+
 function renderGiftPackUI() {
   const availEl = document.getElementById("giftAvailablePacksCount");
   const openedEl = document.getElementById("giftOpenedTodayCount");
@@ -15636,7 +15645,6 @@ function renderGiftPackUI() {
   const emergeLabelEl = document.getElementById("mysteryPackEmergeLabel");
   const revealEl = document.getElementById("mysteryGiftRevealPanel");
   const noteEl = document.getElementById("giftPackStatusNote");
-  const inviteWrapEl = document.getElementById("giftPackInviteActionWrap");
   const histCardEl = document.getElementById("giftRecentHistoryCard");
   const histListEl = document.getElementById("giftPackRecentList");
 
@@ -15766,6 +15774,7 @@ function renderGiftPackUI() {
 
   if (noteEl) {
     noteEl.className = "gift-pack-status-note";
+    const isReferralCardClickable = !pendingGiftReveal && !limitReached && availablePacks <= 0;
     if (pendingGiftReveal && pendingGiftReveal.outcome === "reward" && !pendingGiftReveal.claimed) {
       const unlockMsg = "Your unlocked reward is waiting above. Claim it before opening your next pack.";
       noteEl.dataset.i18nKey = unlockMsg;
@@ -15793,10 +15802,15 @@ function renderGiftPackUI() {
         noteEl.textContent = `You have ${availablePacks} unopened pack${availablePacks === 1 ? "" : "s"} saved. Up to ${dailyLimit} opens allowed per day.`;
       }
     }
-  }
 
-  if (inviteWrapEl) {
-    inviteWrapEl.style.display = availablePacks <= 0 && !limitReached && !pendingGiftReveal ? "block" : "none";
+    if (isReferralCardClickable) {
+      noteEl.classList.add("is-clickable");
+      noteEl.setAttribute("role", "button");
+      noteEl.setAttribute("tabindex", "0");
+    } else {
+      noteEl.removeAttribute("role");
+      noteEl.removeAttribute("tabindex");
+    }
   }
 
   if (histCardEl && histListEl) {
