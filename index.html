@@ -7866,12 +7866,13 @@ html[data-theme="day"] .deposit-empty-state {
   --pack-spark-3: #7dd3fc;
   position: relative;
   z-index: 1;
-  min-height: 236px;
-  margin: 2px auto 14px;
+  min-height: 300px;
+  margin: 4px auto 14px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  perspective: 1000px;
 }
 
 .mystery-pack-stage[data-pack-color="purple"] {
@@ -8024,19 +8025,199 @@ html[data-theme="day"] .deposit-empty-state {
 
 .mystery-pack-aura {
   position: absolute;
-  width: 210px;
-  height: 210px;
+  top: 50%;
+  left: 50%;
+  width: 276px;
+  height: 276px;
   border-radius: 50%;
   background: var(--pack-aura-idle);
-  filter: blur(4px);
-  transform: scale(0.95);
-  opacity: 0.85;
-  transition: transform 0.35s ease, opacity 0.35s ease, background 0.35s ease;
+  filter: blur(6px);
+  transform: translate3d(-50%, -54%, 0) scale(0.95);
+  opacity: 0.88;
+  transition: transform 0.4s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.35s ease, background 0.35s ease;
   pointer-events: none;
+}
+
+/* Crypto Orbital Halo Ring (golden + emerald circuit glow during charge/reveal) */
+.mystery-crypto-ring {
+  position: absolute;
+  top: 136px;
+  left: 50%;
+  width: 256px;
+  height: 256px;
+  transform: translate3d(-50%, -50%, 0) scale(0.76);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 1;
+  transition: opacity 0.32s ease, transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mystery-crypto-ring-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+}
+
+.mystery-crypto-ring-outer {
+  transform-origin: 128px 128px;
+}
+
+.mystery-crypto-ring-inner {
+  transform-origin: 128px 128px;
+}
+
+.mystery-pack-stage.is-sealed .mystery-crypto-ring {
+  opacity: 0.36;
+  transform: translate3d(-50%, -50%, 0) scale(0.92);
+}
+
+.mystery-pack-stage.is-sealed .mystery-crypto-ring-outer {
+  animation: mysteryCryptoSpinCW 22s linear infinite;
+}
+
+.mystery-pack-stage.is-sealed .mystery-crypto-ring-inner {
+  animation: mysteryCryptoSpinCCW 16s linear infinite;
+}
+
+.mystery-pack-stage.is-opening .mystery-crypto-ring {
+  opacity: 1;
+  transform: translate3d(-50%, -50%, 0) scale(1.06);
+}
+
+.mystery-pack-stage.is-opening .mystery-crypto-ring-outer {
+  animation: mysteryCryptoSpinCW 2.4s linear infinite;
+}
+
+.mystery-pack-stage.is-opening .mystery-crypto-ring-inner {
+  animation: mysteryCryptoSpinCCW 1.8s linear infinite;
+}
+
+.mystery-pack-stage.is-tearing .mystery-crypto-ring,
+.mystery-pack-stage.is-win .mystery-crypto-ring,
+.mystery-pack-stage.is-claimed .mystery-crypto-ring {
+  opacity: 0.84;
+  transform: translate3d(-50%, -50%, 0) scale(1.1);
+}
+
+.mystery-pack-stage.is-tearing .mystery-crypto-ring-outer,
+.mystery-pack-stage.is-win .mystery-crypto-ring-outer,
+.mystery-pack-stage.is-claimed .mystery-crypto-ring-outer {
+  animation: mysteryCryptoSpinCW 9s linear infinite;
+}
+
+/* Golden & Emerald Radial Burst Behind Open Seal */
+.mystery-golden-burst {
+  position: absolute;
+  top: 76px;
+  left: 50%;
+  width: 280px;
+  height: 280px;
+  border-radius: 50%;
+  transform: translate3d(-50%, -50%, 0) scale(0.35);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 2;
+  background:
+    radial-gradient(circle at 50% 50%, rgba(254, 243, 199, 0.92) 0%, rgba(245, 196, 81, 0.54) 24%, rgba(16, 185, 129, 0.24) 48%, transparent 72%),
+    conic-gradient(from 0deg at 50% 50%, rgba(245, 196, 81, 0.26) 0deg 18deg, transparent 18deg 45deg, rgba(52, 211, 153, 0.22) 45deg 63deg, transparent 63deg 90deg, rgba(245, 196, 81, 0.26) 90deg 108deg, transparent 108deg 135deg, rgba(52, 211, 153, 0.22) 135deg 153deg, transparent 153deg 180deg, rgba(245, 196, 81, 0.26) 180deg 198deg, transparent 198deg 225deg, rgba(52, 211, 153, 0.22) 225deg 243deg, transparent 243deg 270deg, rgba(245, 196, 81, 0.26) 270deg 288deg, transparent 288deg 315deg, rgba(52, 211, 153, 0.22) 315deg 333deg, transparent 333deg 360deg);
+  -webkit-mask-image: radial-gradient(circle, #000 0%, #000 40%, transparent 72%);
+  mask-image: radial-gradient(circle, #000 0%, #000 40%, transparent 72%);
+}
+
+.mystery-pack-stage.is-tearing .mystery-golden-burst {
+  animation: mysteryGoldenBurstFlash 0.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.mystery-pack-stage.is-win .mystery-golden-burst,
+.mystery-pack-stage.is-claimed .mystery-golden-burst {
+  opacity: 0.56;
+  transform: translate3d(-50%, -50%, 0) scale(1.04);
+  animation: mysteryGoldenBurstGlow 3.2s ease-in-out infinite;
+}
+
+.mystery-pack-stage.is-loss .mystery-golden-burst {
+  background: radial-gradient(circle at 50% 50%, rgba(148, 163, 184, 0.35) 0%, rgba(71, 85, 105, 0.14) 45%, transparent 72%);
+  opacity: 0.32;
+  transform: translate3d(-50%, -50%, 0) scale(0.86);
+}
+
+/* Floating Digital Crypto Coins */
+.mystery-crypto-coins {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+  overflow: visible;
+}
+
+.mystery-crypto-coin {
+  position: absolute;
+  left: 50%;
+  top: 56px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transform: translate3d(-50%, 16px, 0) scale(0.35);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.48), 0 0 14px rgba(245, 196, 81, 0.42);
+  will-change: transform, opacity;
+}
+
+.mystery-crypto-coin.is-gold {
+  background: radial-gradient(circle at 32% 30%, #fef3c7 0%, #f5c451 45%, #b45309 100%);
+  border: 1.5px solid #fde68a;
+  color: #451a03;
+}
+
+.mystery-crypto-coin.is-emerald {
+  background: radial-gradient(circle at 32% 30%, #a7f3d0 0%, #10b981 48%, #047857 100%);
+  border: 1.5px solid #d1fae5;
+  color: #022c22;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.48), 0 0 14px rgba(52, 211, 153, 0.45);
+}
+
+.mystery-crypto-coin.c1 { --cx: -112px; --cy: -24px; --crot: -18deg; width: 30px; height: 30px; }
+.mystery-crypto-coin.c2 { --cx: 112px; --cy: -22px; --crot: 16deg; width: 29px; height: 29px; }
+.mystery-crypto-coin.c3 { --cx: -86px; --cy: -62px; --crot: -12deg; width: 24px; height: 24px; }
+.mystery-crypto-coin.c4 { --cx: 86px; --cy: -60px; --crot: 14deg; width: 25px; height: 25px; }
+
+.mystery-pack-stage.is-opening .mystery-crypto-coin {
+  opacity: 0;
+}
+
+.mystery-pack-stage.is-tearing .mystery-crypto-coin {
+  animation: mysteryCryptoCoinLaunch 0.82s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.mystery-pack-stage.is-tearing .mystery-crypto-coin.c2 { animation-delay: 0.05s; }
+.mystery-pack-stage.is-tearing .mystery-crypto-coin.c3 { animation-delay: 0.1s; }
+.mystery-pack-stage.is-tearing .mystery-crypto-coin.c4 { animation-delay: 0.14s; }
+
+.mystery-pack-stage.is-win .mystery-crypto-coin,
+.mystery-pack-stage.is-claimed .mystery-crypto-coin {
+  opacity: 0.92;
+  transform: translate3d(calc(-50% + var(--cx)), var(--cy), 0) rotate(var(--crot)) scale(1);
+  animation: mysteryCryptoCoinHover 3s ease-in-out infinite;
+}
+
+.mystery-pack-stage.is-win .mystery-crypto-coin.c2,
+.mystery-pack-stage.is-claimed .mystery-crypto-coin.c2 { animation-delay: 0.6s; }
+.mystery-pack-stage.is-win .mystery-crypto-coin.c3,
+.mystery-pack-stage.is-claimed .mystery-crypto-coin.c3 { animation-delay: 1.1s; }
+.mystery-pack-stage.is-win .mystery-crypto-coin.c4,
+.mystery-pack-stage.is-claimed .mystery-crypto-coin.c4 { animation-delay: 1.6s; }
+
+.mystery-pack-stage.is-loss .mystery-crypto-coin {
+  opacity: 0;
 }
 
 .mystery-pack-btn {
   position: relative;
+  z-index: 3;
   border: none;
   background: transparent;
   padding: 0;
@@ -8045,6 +8226,7 @@ html[data-theme="day"] .deposit-empty-state {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  transform-style: preserve-3d;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -8054,13 +8236,34 @@ html[data-theme="day"] .deposit-empty-state {
 
 .mystery-pack-visual {
   position: relative;
-  width: 158px;
-  height: 208px;
+  width: 206px;
+  height: 270px;
   display: flex;
   align-items: center;
   justify-content: center;
   transform-origin: center center;
-  filter: drop-shadow(0 16px 26px rgba(2, 16, 48, 0.55));
+  transform-style: preserve-3d;
+  will-change: transform;
+  filter: drop-shadow(0 20px 32px rgba(2, 16, 48, 0.62));
+}
+
+@media (max-width: 360px) {
+  .mystery-pack-stage {
+    min-height: 268px;
+  }
+  .mystery-pack-visual {
+    width: 184px;
+    height: 241px;
+  }
+  .mystery-pack-aura {
+    width: 244px;
+    height: 244px;
+  }
+  .mystery-crypto-ring {
+    width: 226px;
+    height: 226px;
+    top: 122px;
+  }
 }
 
 .mystery-pack-svg {
@@ -8073,11 +8276,11 @@ html[data-theme="day"] .deposit-empty-state {
 /* Foil shimmer sweep clipped to packet shape */
 .mystery-pack-sheen-layer {
   position: absolute;
-  left: 23px;
-  right: 23px;
-  top: 15px;
-  bottom: 16px;
-  border-radius: 8px;
+  left: 13.33%;
+  right: 13.33%;
+  top: 5.5%;
+  bottom: 6.8%;
+  border-radius: 10px;
   overflow: hidden;
   pointer-events: none;
 }
@@ -8091,9 +8294,9 @@ html[data-theme="day"] .deposit-empty-state {
   background: linear-gradient(
     105deg,
     rgba(255, 255, 255, 0) 0%,
-    rgba(224, 242, 254, 0.12) 38%,
-    rgba(255, 255, 255, 0.42) 50%,
-    rgba(125, 211, 252, 0.14) 62%,
+    rgba(224, 242, 254, 0.14) 36%,
+    rgba(255, 255, 255, 0.46) 50%,
+    rgba(245, 196, 81, 0.18) 64%,
     rgba(255, 255, 255, 0) 100%
   );
   transform: translateX(0) skewX(-18deg);
@@ -8102,7 +8305,7 @@ html[data-theme="day"] .deposit-empty-state {
 }
 
 .mystery-pack-stage.is-sealed .mystery-pack-visual {
-  animation: mysteryPackHover 3.4s ease-in-out infinite;
+  animation: mysteryPackHover 3.6s ease-in-out infinite;
 }
 
 .mystery-pack-stage.is-sealed .mystery-pack-sheen {
@@ -8110,11 +8313,11 @@ html[data-theme="day"] .deposit-empty-state {
 }
 
 .mystery-pack-stage.is-opening .mystery-pack-visual {
-  animation: mysteryPackChargeShake 0.68s cubic-bezier(0.36, 0.07, 0.19, 0.97) infinite;
+  animation: mysteryPackCryptoCharge 0.92s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .mystery-pack-stage.is-tearing .mystery-pack-visual {
-  animation: mysteryPackUnfold 0.58s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: mysteryPackCryptoOpen 0.78s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .mystery-pack-stage.is-loss .mystery-pack-visual {
@@ -8126,7 +8329,7 @@ html[data-theme="day"] .deposit-empty-state {
 .mystery-pack-stage.is-win .mystery-pack-aura,
 .mystery-pack-stage.is-claimed .mystery-pack-aura {
   background: var(--pack-aura-active);
-  transform: scale(1.22);
+  transform: translate3d(-50%, -54%, 0) scale(1.24);
   opacity: 1;
 }
 
@@ -8135,70 +8338,70 @@ html[data-theme="day"] .deposit-empty-state {
 }
 
 .mystery-pack-tear-strip {
-  transform-origin: 36px 46px;
-  transition: transform 0.52s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.45s ease;
+  transform-origin: 90px 46px;
+  transition: transform 0.62s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.48s ease;
 }
 
 .mystery-pack-inner-glow {
   opacity: 0;
   transform: translateY(8px) scaleY(0.7);
   transform-origin: 90px 48px;
-  transition: opacity 0.38s ease, transform 0.46s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 0.38s ease, transform 0.52s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .mystery-pack-stage.is-opening .mystery-pack-tear-strip {
-  animation: mysteryTearWiggle 0.34s ease-in-out infinite;
-  opacity: 0.96;
+  animation: mysteryTearChargeLift 0.85s ease-in-out infinite;
+  opacity: 1;
 }
 
 .mystery-pack-stage.is-tearing .mystery-pack-tear-strip {
-  transform: translate(26px, -46px) rotate(18deg) scale(0.95);
-  opacity: 0.16;
+  transform: perspective(700px) translate3d(18px, -48px, 34px) rotateX(-116deg) rotateZ(14deg) scale(0.9);
+  opacity: 0.14;
 }
 
 .mystery-pack-stage.is-win .mystery-pack-tear-strip,
 .mystery-pack-stage.is-claimed .mystery-pack-tear-strip,
 .mystery-pack-stage.is-loss .mystery-pack-tear-strip {
-  transform: translate(26px, -46px) rotate(18deg) scale(0.94);
-  opacity: 0.12;
+  transform: perspective(700px) translate3d(20px, -50px, 30px) rotateX(-122deg) rotateZ(16deg) scale(0.88);
+  opacity: 0.1;
 }
 
 .mystery-pack-stage.is-tearing .mystery-pack-inner-glow,
 .mystery-pack-stage.is-win .mystery-pack-inner-glow,
 .mystery-pack-stage.is-claimed .mystery-pack-inner-glow {
   opacity: 1;
-  transform: translateY(-2px) scaleY(1.25);
+  transform: translateY(-4px) scaleY(1.38);
 }
 
 .mystery-pack-stage.is-loss .mystery-pack-inner-glow {
-  opacity: 0.48;
+  opacity: 0.46;
   transform: translateY(0) scaleY(0.92);
 }
 
 .mystery-pack-reward-emerge {
   position: absolute;
   left: 50%;
-  top: 12px;
+  top: 10px;
   transform: translate(-50%, 34px) scale(0.32);
   opacity: 0;
   pointer-events: none;
-  z-index: 4;
+  z-index: 5;
 }
 
 .mystery-pack-emerge-coin {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  padding: 6px 14px;
+  gap: 5px;
+  padding: 7px 16px;
   border-radius: 999px;
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 900;
   letter-spacing: 0.02em;
   color: #ffffff;
-  background: linear-gradient(135deg, #10b981 0%, #059669 55%, #047857 100%);
-  border: 1.5px solid #a7f3d0;
-  box-shadow: 0 0 20px rgba(52, 211, 153, 0.72), 0 6px 16px rgba(2, 16, 48, 0.48);
+  background: linear-gradient(135deg, #10b981 0%, #059669 60%, #047857 100%);
+  border: 1.5px solid #fde68a;
+  box-shadow: 0 0 24px rgba(245, 196, 81, 0.55), 0 0 18px rgba(52, 211, 153, 0.58), 0 8px 18px rgba(2, 16, 48, 0.52);
   white-space: nowrap;
 }
 
@@ -8206,30 +8409,30 @@ html[data-theme="day"] .deposit-empty-state {
   background: linear-gradient(135deg, #475569 0%, #334155 100%);
   border-color: rgba(203, 213, 225, 0.55);
   box-shadow: 0 4px 12px rgba(15, 23, 42, 0.42);
-  font-size: 11px;
-  padding: 5px 12px;
+  font-size: 11.5px;
+  padding: 6px 13px;
 }
 
 .mystery-pack-stage.is-tearing .mystery-pack-reward-emerge {
-  animation: mysteryRewardEmerge 0.56s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: mysteryRewardEmerge 0.62s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .mystery-pack-stage.is-win .mystery-pack-reward-emerge,
 .mystery-pack-stage.is-claimed .mystery-pack-reward-emerge {
   opacity: 1;
-  transform: translate(-50%, -18px) scale(1.04);
-  animation: mysteryRewardFloat 2.4s ease-in-out infinite;
+  transform: translate(-50%, -22px) scale(1.04);
+  animation: mysteryRewardFloat 2.6s ease-in-out infinite;
 }
 
 .mystery-pack-stage.is-loss .mystery-pack-reward-emerge {
   opacity: 0.92;
-  transform: translate(-50%, -12px) scale(0.96);
+  transform: translate(-50%, -14px) scale(0.96);
 }
 
 .mystery-pack-stage.is-empty .mystery-pack-visual,
 .mystery-pack-stage.is-limit .mystery-pack-visual {
   opacity: 0.86;
-  filter: saturate(0.88) drop-shadow(0 12px 20px rgba(2, 16, 48, 0.38));
+  filter: saturate(0.88) drop-shadow(0 14px 24px rgba(2, 16, 48, 0.42));
 }
 
 .mystery-gift-particles {
@@ -8237,23 +8440,34 @@ html[data-theme="day"] .deposit-empty-state {
   inset: 0;
   pointer-events: none;
   overflow: visible;
-  z-index: 3;
+  z-index: 4;
 }
 
 .mystery-spark {
   position: absolute;
   left: 50%;
-  top: 42%;
+  top: 44%;
   width: 9px;
   height: 9px;
   border-radius: 999px;
   opacity: 0;
   transform: translate(-50%, -50%) scale(0.4);
+  will-change: transform, opacity;
 }
 
 .mystery-pack-stage.is-opening .mystery-spark {
-  animation: mysterySparkOrbit 0.68s ease-in-out infinite;
+  animation: mysterySparkCryptoOrbit 0.92s ease-in-out infinite;
 }
+
+.mystery-pack-stage.is-opening .mystery-spark.s2,
+.mystery-pack-stage.is-opening .mystery-spark.s6,
+.mystery-pack-stage.is-opening .mystery-spark.s10 { animation-delay: 0.18s; }
+.mystery-pack-stage.is-opening .mystery-spark.s3,
+.mystery-pack-stage.is-opening .mystery-spark.s7,
+.mystery-pack-stage.is-opening .mystery-spark.s11 { animation-delay: 0.34s; }
+.mystery-pack-stage.is-opening .mystery-spark.s4,
+.mystery-pack-stage.is-opening .mystery-spark.s8,
+.mystery-pack-stage.is-opening .mystery-spark.s12 { animation-delay: 0.5s; }
 
 .mystery-pack-stage.is-tearing .mystery-spark,
 .mystery-pack-stage.is-win .mystery-spark,
@@ -8261,16 +8475,18 @@ html[data-theme="day"] .deposit-empty-state {
   animation: mysterySparkBurst 1.05s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-.mystery-spark.s1 { background: var(--pack-spark-1); --tx: -78px; --ty: -74px; }
-.mystery-spark.s2 { background: #ffffff; --tx: 80px; --ty: -68px; }
-.mystery-spark.s3 { background: var(--pack-spark-2); --tx: -92px; --ty: 14px; }
-.mystery-spark.s4 { background: var(--pack-spark-3); --tx: 90px; --ty: 18px; }
-.mystery-spark.s5 { background: #34d399; --tx: -44px; --ty: -98px; }
-.mystery-spark.s6 { background: #f5c451; --tx: 46px; --ty: -96px; }
-.mystery-spark.s7 { background: #a7f3d0; --tx: -64px; --ty: 62px; width: 7px; height: 7px; }
-.mystery-spark.s8 { background: #fde68a; --tx: 66px; --ty: 60px; width: 7px; height: 7px; }
-.mystery-spark.s9 { background: #ffffff; --tx: 0px; --ty: -108px; width: 10px; height: 10px; }
-.mystery-spark.s10 { background: var(--pack-spark-1); --tx: -16px; --ty: 78px; width: 7px; height: 7px; }
+.mystery-spark.s1 { background: #f5c451; box-shadow: 0 0 10px rgba(245, 196, 81, 0.8); --tx: -108px; --ty: -90px; }
+.mystery-spark.s2 { background: #34d399; box-shadow: 0 0 10px rgba(52, 211, 153, 0.8); --tx: 110px; --ty: -86px; }
+.mystery-spark.s3 { background: var(--pack-spark-1); --tx: -124px; --ty: 14px; }
+.mystery-spark.s4 { background: #fde68a; box-shadow: 0 0 10px rgba(253, 230, 138, 0.85); --tx: 122px; --ty: 18px; }
+.mystery-spark.s5 { background: #10b981; box-shadow: 0 0 10px rgba(16, 185, 129, 0.85); --tx: -64px; --ty: -126px; }
+.mystery-spark.s6 { background: #f5c451; box-shadow: 0 0 12px rgba(245, 196, 81, 0.9); --tx: 66px; --ty: -124px; }
+.mystery-spark.s7 { background: #a7f3d0; --tx: -86px; --ty: 82px; width: 7px; height: 7px; }
+.mystery-spark.s8 { background: #fde68a; --tx: 88px; --ty: 78px; width: 7px; height: 7px; }
+.mystery-spark.s9 { background: #fef3c7; box-shadow: 0 0 12px rgba(254, 243, 199, 0.9); --tx: 0px; --ty: -136px; width: 10px; height: 10px; }
+.mystery-spark.s10 { background: var(--pack-spark-2); --tx: -20px; --ty: 98px; width: 7px; height: 7px; }
+.mystery-spark.s11 { background: #34d399; box-shadow: 0 0 9px rgba(52, 211, 153, 0.8); --tx: -116px; --ty: -38px; width: 8px; height: 8px; }
+.mystery-spark.s12 { background: #f5c451; box-shadow: 0 0 9px rgba(245, 196, 81, 0.8); --tx: 116px; --ty: -36px; width: 8px; height: 8px; }
 
 .mystery-reveal-panel {
   position: relative;
@@ -8288,11 +8504,11 @@ html[data-theme="day"] .deposit-empty-state {
 
 .mystery-reveal-panel.is-win,
 .mystery-reveal-panel.is-claimed {
-  border-color: rgba(34, 197, 94, 0.42);
+  border-color: rgba(245, 196, 81, 0.38);
   background:
-    radial-gradient(ellipse 90% 60% at 50% 0%, rgba(34, 197, 94, 0.12) 0%, transparent 70%),
-    linear-gradient(172deg, rgba(24, 31, 42, 0.98) 0%, rgba(14, 18, 27, 0.99) 100%);
-  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.55);
+    radial-gradient(ellipse 92% 64% at 50% 0%, rgba(245, 196, 81, 0.12) 0%, rgba(16, 185, 129, 0.08) 45%, transparent 74%),
+    linear-gradient(172deg, rgba(22, 29, 43, 0.98) 0%, rgba(12, 16, 26, 0.99) 100%);
+  box-shadow: 0 16px 34px rgba(0, 0, 0, 0.6), 0 0 24px rgba(245, 196, 81, 0.12);
 }
 
 .mystery-reveal-panel.is-loss {
@@ -8315,9 +8531,9 @@ html[data-theme="day"] .deposit-empty-state {
 
 .mystery-reveal-panel.is-win .mystery-reveal-badge,
 .mystery-reveal-panel.is-claimed .mystery-reveal-badge {
-  background: rgba(34, 197, 94, 0.16);
-  color: #4ade80;
-  border: 1px solid rgba(34, 197, 94, 0.38);
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.18) 0%, rgba(245, 196, 81, 0.16) 100%);
+  color: #fde68a;
+  border: 1px solid rgba(245, 196, 81, 0.42);
 }
 
 .mystery-reveal-panel.is-loss .mystery-reveal-badge {
@@ -8327,11 +8543,13 @@ html[data-theme="day"] .deposit-empty-state {
 }
 
 .mystery-reveal-amount {
-  font-size: 26px;
+  font-size: 28px;
   font-weight: 900;
-  color: #22c55e;
+  color: #34d399;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 2px 14px rgba(16, 185, 129, 0.32);
   line-height: 1.15;
-  margin: 2px 0 4px;
+  margin: 4px 0 6px;
 }
 
 .mystery-reveal-panel.is-claimed .mystery-reveal-amount {
@@ -8702,13 +8920,22 @@ html[data-theme="day"] .mystery-gift-hero {
 }
 
 html[data-theme="day"] .mystery-pack-visual {
-  filter: drop-shadow(0 14px 24px rgba(0, 74, 173, 0.24));
+  filter: drop-shadow(0 18px 28px rgba(0, 74, 173, 0.28));
+}
+
+html[data-theme="day"] .mystery-crypto-ring {
+  filter: drop-shadow(0 2px 8px rgba(217, 119, 6, 0.22));
+}
+
+html[data-theme="day"] .mystery-golden-burst {
+  background:
+    radial-gradient(circle at 50% 50%, rgba(254, 243, 199, 0.96) 0%, rgba(245, 158, 11, 0.42) 26%, rgba(16, 185, 129, 0.18) 50%, transparent 72%);
 }
 
 html[data-theme="day"] .mystery-pack-stage.is-empty .mystery-pack-visual,
 html[data-theme="day"] .mystery-pack-stage.is-limit .mystery-pack-visual {
   opacity: 0.86;
-  filter: saturate(0.86) drop-shadow(0 10px 18px rgba(0, 74, 173, 0.18));
+  filter: saturate(0.86) drop-shadow(0 12px 22px rgba(0, 74, 173, 0.18));
 }
 
 html[data-theme="day"] .gift-pack-stat {
@@ -8821,36 +9048,72 @@ html[data-theme="day"] .gift-recent-outcome.is-win {
 }
 
 @keyframes mysteryPackHover {
-  0%, 100% { transform: translateY(0px) scale(1); }
-  50% { transform: translateY(-5px) scale(1.018); }
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(0, -6px, 0) scale(1.018); }
 }
 
 @keyframes mysteryPackFoilSweep {
   0% { transform: translateX(0%) skewX(-18deg); opacity: 0; }
   12% { opacity: 0.9; }
-  45% { transform: translateX(360%) skewX(-18deg); opacity: 0.7; }
+  45% { transform: translateX(360%) skewX(-18deg); opacity: 0.72; }
   55%, 100% { transform: translateX(360%) skewX(-18deg); opacity: 0; }
 }
 
-@keyframes mysteryPackChargeShake {
-  0% { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); }
-  18% { transform: translate3d(-4px, -2px, 0) scale(1.03) rotate(-2.5deg); }
-  36% { transform: translate3d(5px, -3px, 0) scale(1.055) rotate(2.6deg); }
-  54% { transform: translate3d(-5px, -2px, 0) scale(1.065) rotate(-2.4deg); }
-  74% { transform: translate3d(4px, -4px, 0) scale(1.05) rotate(2deg); }
-  100% { transform: translate3d(0, 0, 0) scale(1.02) rotate(0deg); }
+@keyframes mysteryPackCryptoCharge {
+  0% { transform: perspective(900px) translate3d(0, 0, 0) scale3d(1, 1, 1) rotateY(0deg); }
+  35% { transform: perspective(900px) translate3d(0, -8px, 18px) scale3d(1.06, 1.06, 1) rotateY(-4deg); }
+  70% { transform: perspective(900px) translate3d(0, -12px, 28px) scale3d(1.095, 1.095, 1) rotateY(4deg); }
+  100% { transform: perspective(900px) translate3d(0, -10px, 26px) scale3d(1.085, 1.085, 1) rotateY(0deg); }
 }
 
-@keyframes mysteryTearWiggle {
-  0%, 100% { transform: translate(0, 0) rotate(0deg); }
-  50% { transform: translate(2px, -3px) rotate(-1.5deg); }
+@keyframes mysteryTearChargeLift {
+  0%, 100% { transform: translate3d(0, 0, 0) rotateX(0deg); }
+  50% { transform: translate3d(0, -2.5px, 6px) rotateX(-10deg); }
 }
 
-@keyframes mysteryPackUnfold {
-  0% { transform: scaleX(1) scaleY(1); }
-  35% { transform: scaleX(1.07) scaleY(0.95); }
-  70% { transform: scaleX(0.98) scaleY(1.03); }
-  100% { transform: scaleX(1) scaleY(1); }
+@keyframes mysteryPackCryptoOpen {
+  0% { transform: perspective(900px) translate3d(0, -10px, 26px) scale3d(1.085, 1.085, 1); }
+  36% { transform: perspective(900px) translate3d(0, 2px, 10px) scale3d(1.05, 0.96, 1); }
+  70% { transform: perspective(900px) translate3d(0, -4px, 6px) scale3d(0.99, 1.02, 1); }
+  100% { transform: perspective(900px) translate3d(0, 0, 0) scale3d(1, 1, 1); }
+}
+
+@keyframes mysteryCryptoSpinCW {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+@keyframes mysteryCryptoSpinCCW {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(-360deg); }
+}
+
+@keyframes mysteryGoldenBurstFlash {
+  0% { opacity: 0; transform: translate3d(-50%, -50%, 0) scale(0.32) rotate(0deg); }
+  40% { opacity: 0.96; transform: translate3d(-50%, -50%, 0) scale(1.18) rotate(24deg); }
+  100% { opacity: 0.62; transform: translate3d(-50%, -50%, 0) scale(1.04) rotate(45deg); }
+}
+
+@keyframes mysteryGoldenBurstGlow {
+  0%, 100% { opacity: 0.48; transform: translate3d(-50%, -50%, 0) scale(1.02); }
+  50% { opacity: 0.68; transform: translate3d(-50%, -50%, 0) scale(1.08); }
+}
+
+@keyframes mysteryCryptoCoinCharge {
+  0% { opacity: 0; transform: translate3d(-50%, 18px, 0) scale(0.35); }
+  45% { opacity: 0.92; transform: translate3d(calc(-50% + var(--cx) * 0.62), calc(var(--cy) * 0.45), 0) rotateY(160deg) scale(0.88); }
+  100% { opacity: 0.2; transform: translate3d(calc(-50% + var(--cx) * 0.9), calc(var(--cy) * 0.72), 0) rotateY(320deg) scale(0.62); }
+}
+
+@keyframes mysteryCryptoCoinLaunch {
+  0% { opacity: 0; transform: translate3d(-50%, 18px, 0) scale(0.32) rotateY(0deg); }
+  48% { opacity: 1; transform: translate3d(calc(-50% + var(--cx) * 0.85), calc(var(--cy) * 1.12), 0) rotateY(180deg) scale(1.08); }
+  100% { opacity: 0.94; transform: translate3d(calc(-50% + var(--cx)), var(--cy), 0) rotate(var(--crot)) rotateY(360deg) scale(1); }
+}
+
+@keyframes mysteryCryptoCoinHover {
+  0%, 100% { transform: translate3d(calc(-50% + var(--cx)), var(--cy), 0) rotate(var(--crot)) scale(1); }
+  50% { transform: translate3d(calc(-50% + var(--cx)), calc(var(--cy) - 7px), 0) rotate(var(--crot)) scale(1.05); }
 }
 
 @keyframes mysteryPackLossSettle {
@@ -8861,13 +9124,13 @@ html[data-theme="day"] .gift-recent-outcome.is-win {
 
 @keyframes mysteryRewardEmerge {
   0% { opacity: 0; transform: translate(-50%, 34px) scale(0.32); }
-  60% { opacity: 1; transform: translate(-50%, -24px) scale(1.1); }
-  100% { opacity: 1; transform: translate(-50%, -18px) scale(1.04); }
+  60% { opacity: 1; transform: translate(-50%, -28px) scale(1.1); }
+  100% { opacity: 1; transform: translate(-50%, -22px) scale(1.04); }
 }
 
 @keyframes mysteryRewardFloat {
-  0%, 100% { transform: translate(-50%, -18px) scale(1.04); }
-  50% { transform: translate(-50%, -23px) scale(1.07); }
+  0%, 100% { transform: translate(-50%, -22px) scale(1.04); }
+  50% { transform: translate(-50%, -27px) scale(1.07); }
 }
 
 @keyframes mysteryRevealPop {
@@ -8881,42 +9144,57 @@ html[data-theme="day"] .gift-recent-outcome.is-win {
   100% { opacity: 1; transform: translateY(0) scale(1); }
 }
 
-@keyframes mysterySparkOrbit {
-  0%, 100% { opacity: 0.25; transform: translate(-50%, -50%) scale(0.45); }
-  50% { opacity: 0.95; transform: translate(calc(-50% + var(--tx) * 0.55), calc(-50% + var(--ty) * 0.55)) scale(0.95); }
+@keyframes mysterySparkCryptoOrbit {
+  0%, 100% { opacity: 0.3; transform: translate3d(-50%, -50%, 0) scale(0.5); }
+  50% { opacity: 0.96; transform: translate3d(calc(-50% + var(--tx) * 0.68), calc(-50% + var(--ty) * 0.68), 0) scale(1.05); }
 }
 
 @keyframes mysterySparkBurst {
-  0% { opacity: 1; transform: translate(-50%, -50%) scale(0.55); }
-  70% { opacity: 0.95; transform: translate(calc(-50% + var(--tx)), calc(-50% + var(--ty))) scale(1.2); }
-  100% { opacity: 0; transform: translate(calc(-50% + var(--tx) * 1.2), calc(-50% + var(--ty) * 1.2)) scale(0.3); }
+  0% { opacity: 1; transform: translate3d(-50%, -50%, 0) scale(0.55); }
+  70% { opacity: 0.95; transform: translate3d(calc(-50% + var(--tx)), calc(-50% + var(--ty)), 0) scale(1.22); }
+  100% { opacity: 0; transform: translate3d(calc(-50% + var(--tx) * 1.2), calc(-50% + var(--ty) * 1.2), 0) scale(0.3); }
 }
 
 @keyframes mysteryClaimBtnPulse {
-  0%, 100% { transform: scale(1); box-shadow: 0 6px 18px rgba(14, 165, 233, 0.34); }
-  50% { transform: scale(1.022); box-shadow: 0 8px 24px rgba(14, 165, 233, 0.52); }
+  0%, 100% { box-shadow: 0 6px 18px rgba(14, 165, 233, 0.34); }
+  50% { box-shadow: 0 8px 26px rgba(245, 196, 81, 0.42), 0 0 18px rgba(52, 211, 153, 0.32); }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .mystery-pack-stage.is-sealed .mystery-pack-visual,
   .mystery-pack-stage.is-sealed .mystery-pack-sheen,
+  .mystery-pack-stage.is-sealed .mystery-crypto-ring-outer,
+  .mystery-pack-stage.is-sealed .mystery-crypto-ring-inner,
   .mystery-pack-stage.is-opening .mystery-pack-visual,
   .mystery-pack-stage.is-opening .mystery-pack-tear-strip,
   .mystery-pack-stage.is-opening .mystery-spark,
+  .mystery-pack-stage.is-opening .mystery-crypto-ring-outer,
+  .mystery-pack-stage.is-opening .mystery-crypto-ring-inner,
+  .mystery-pack-stage.is-opening .mystery-crypto-coin,
   .mystery-pack-stage.is-tearing .mystery-pack-visual,
   .mystery-pack-stage.is-tearing .mystery-pack-reward-emerge,
   .mystery-pack-stage.is-tearing .mystery-spark,
+  .mystery-pack-stage.is-tearing .mystery-golden-burst,
+  .mystery-pack-stage.is-tearing .mystery-crypto-coin,
+  .mystery-pack-stage.is-tearing .mystery-crypto-ring-outer,
   .mystery-pack-stage.is-win .mystery-pack-reward-emerge,
   .mystery-pack-stage.is-win .mystery-spark,
+  .mystery-pack-stage.is-win .mystery-golden-burst,
+  .mystery-pack-stage.is-win .mystery-crypto-coin,
+  .mystery-pack-stage.is-win .mystery-crypto-ring-outer,
   .mystery-pack-stage.is-claimed .mystery-pack-reward-emerge,
   .mystery-pack-stage.is-claimed .mystery-spark,
+  .mystery-pack-stage.is-claimed .mystery-golden-burst,
+  .mystery-pack-stage.is-claimed .mystery-crypto-coin,
+  .mystery-pack-stage.is-claimed .mystery-crypto-ring-outer,
   .mystery-pack-stage.is-loss .mystery-pack-visual,
   .mystery-collect-btn,
   .mystery-reveal-panel {
     animation: none !important;
   }
   .mystery-pack-tear-strip,
-  .mystery-pack-inner-glow {
+  .mystery-pack-inner-glow,
+  .mystery-crypto-ring {
     transition: none;
   }
 }
@@ -10309,6 +10587,23 @@ html[data-theme="day"] .admin-fraud-reasons {
 
     <div id="mysteryGiftBoxStage" class="mystery-pack-stage is-sealed" data-pack-color="blue">
       <div class="mystery-pack-aura" aria-hidden="true"></div>
+      <div class="mystery-crypto-ring" aria-hidden="true">
+        <svg class="mystery-crypto-ring-svg" viewBox="0 0 256 256" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <g class="mystery-crypto-ring-outer">
+            <circle cx="128" cy="128" r="118" stroke="#f5c451" stroke-opacity="0.46" stroke-width="1.4" stroke-dasharray="16 10 4 10"/>
+            <circle cx="128" cy="10" r="3.2" fill="#fde68a"/>
+            <circle cx="246" cy="128" r="3.2" fill="#34d399"/>
+            <circle cx="128" cy="246" r="3.2" fill="#fde68a"/>
+            <circle cx="10" cy="128" r="3.2" fill="#34d399"/>
+          </g>
+          <g class="mystery-crypto-ring-inner">
+            <circle cx="128" cy="128" r="102" stroke="#34d399" stroke-opacity="0.42" stroke-width="1.2" stroke-dasharray="8 14"/>
+            <path d="M128 21L132 26L128 31L124 26Z" fill="#34d399" fill-opacity="0.85"/>
+            <path d="M128 225L132 230L128 235L124 230Z" fill="#f5c451" fill-opacity="0.85"/>
+          </g>
+        </svg>
+      </div>
+      <div class="mystery-golden-burst" aria-hidden="true"></div>
       <div class="mystery-gift-particles" aria-hidden="true">
         <span class="mystery-spark s1"></span>
         <span class="mystery-spark s2"></span>
@@ -10320,6 +10615,22 @@ html[data-theme="day"] .admin-fraud-reasons {
         <span class="mystery-spark s8"></span>
         <span class="mystery-spark s9"></span>
         <span class="mystery-spark s10"></span>
+        <span class="mystery-spark s11"></span>
+        <span class="mystery-spark s12"></span>
+      </div>
+      <div class="mystery-crypto-coins" aria-hidden="true">
+        <div class="mystery-crypto-coin is-gold c1">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6h12M12 6v12M8.5 11.5c2.2.8 4.8.8 7 0"/></svg>
+        </div>
+        <div class="mystery-crypto-coin is-emerald c2">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10l-9 10h9"/></svg>
+        </div>
+        <div class="mystery-crypto-coin is-emerald c3">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6h12M12 6v12"/></svg>
+        </div>
+        <div class="mystery-crypto-coin is-gold c4">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10l-9 10h9"/></svg>
+        </div>
       </div>
 
       <button type="button" id="mysteryBoxTapBtn" class="mystery-pack-btn" onclick="openMysteryGiftPack()" aria-label="Open Mystery Pack">
@@ -10350,16 +10661,16 @@ html[data-theme="day"] .admin-fraud-reasons {
                 <stop offset="100%" style="stop-color:var(--pack-crimp-5)"/>
               </linearGradient>
               <linearGradient id="zgPackSideRimL" x1="24" y1="0" x2="36" y2="0" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" style="stop-color:var(--pack-rim-bright);stop-opacity:0.72"/>
+                <stop offset="0%" style="stop-color:var(--pack-rim-bright);stop-opacity:0.78"/>
                 <stop offset="100%" style="stop-color:var(--pack-foil-2);stop-opacity:0"/>
               </linearGradient>
               <linearGradient id="zgPackSideRimR" x1="144" y1="0" x2="156" y2="0" gradientUnits="userSpaceOnUse">
                 <stop offset="0%" style="stop-color:var(--pack-foil-2);stop-opacity:0"/>
-                <stop offset="100%" style="stop-color:var(--pack-rim-dark);stop-opacity:0.65"/>
+                <stop offset="100%" style="stop-color:var(--pack-rim-dark);stop-opacity:0.7"/>
               </linearGradient>
               <linearGradient id="zgPackStreak" x1="20" y1="50" x2="160" y2="195" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#ffffff" stop-opacity="0.34"/>
-                <stop offset="55%" style="stop-color:var(--pack-text-light);stop-opacity:0.1"/>
+                <stop offset="0%" stop-color="#ffffff" stop-opacity="0.36"/>
+                <stop offset="55%" style="stop-color:var(--pack-text-light);stop-opacity:0.12"/>
                 <stop offset="100%" style="stop-color:var(--pack-streak-end);stop-opacity:0"/>
               </linearGradient>
               <linearGradient id="zgPackMedallion" x1="60" y1="74" x2="120" y2="134" gradientUnits="userSpaceOnUse">
@@ -10367,24 +10678,32 @@ html[data-theme="day"] .admin-fraud-reasons {
                 <stop offset="45%" style="stop-color:var(--pack-medallion-2)"/>
                 <stop offset="100%" style="stop-color:var(--pack-medallion-3)"/>
               </linearGradient>
-              <linearGradient id="zgPackInnerGlow" x1="90" y1="26" x2="90" y2="66" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" style="stop-color:var(--pack-inner-1);stop-opacity:0.95"/>
+              <linearGradient id="zgPackInnerGlow" x1="90" y1="22" x2="90" y2="66" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#fef3c7" stop-opacity="0.98"/>
+                <stop offset="48%" style="stop-color:var(--pack-inner-1);stop-opacity:0.85"/>
                 <stop offset="100%" style="stop-color:var(--pack-inner-2);stop-opacity:0"/>
+              </linearGradient>
+              <linearGradient id="zgPackGoldRim" x1="35" y1="56" x2="145" y2="196" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#fde68a" stop-opacity="0.72"/>
+                <stop offset="50%" style="stop-color:var(--pack-rim-bright);stop-opacity:0.5"/>
+                <stop offset="100%" stop-color="#34d399" stop-opacity="0.45"/>
               </linearGradient>
             </defs>
 
             <!-- Soft Ground Shadow -->
-            <ellipse cx="90" cy="227" rx="52" ry="7" fill="#020b24" fill-opacity="0.32"/>
+            <ellipse cx="90" cy="227" rx="56" ry="8" fill="#020b24" fill-opacity="0.38"/>
 
             <!-- Inner Energy Glow Visible When Top Seal Tears Open -->
             <g class="mystery-pack-inner-glow">
-              <path d="M36 48C48 26 70 20 90 20C110 20 132 26 144 48H36Z" fill="url(#zgPackInnerGlow)"/>
-              <rect x="44" y="34" width="92" height="16" rx="4" fill="#ffffff" fill-opacity="0.88"/>
+              <path d="M26 47L42 12H138L154 47H26Z" fill="url(#zgPackInnerGlow)" fill-opacity="0.72"/>
+              <path d="M40 47C52 24 70 18 90 18C110 18 128 24 140 47H40Z" fill="url(#zgPackInnerGlow)"/>
+              <ellipse cx="90" cy="45.5" rx="54" ry="5.5" fill="#fef3c7" fill-opacity="0.92"/>
+              <ellipse cx="90" cy="46" rx="40" ry="3" fill="#ffffff" fill-opacity="0.96"/>
             </g>
 
             <!-- Sealed Foil Packet Lower Body (with serrated bottom edge) -->
             <g class="mystery-pack-body">
-              <path d="M24 46H156V208C156 210 155 212 153 213L150 219L144 214L138 219L132 214L126 219L120 214L114 219L108 214L102 219L96 214L90 219L84 214L78 219L72 214L66 219L60 214L54 219L48 214L42 219L36 214L30 219L27 213C25 212 24 210 24 208V46Z" fill="url(#zgPackFoil)" style="stroke:var(--pack-rim-mid)" stroke-width="1.35"/>
+              <path d="M24 46H156V208C156 210 155 212 153 213L150 219L144 214L138 219L132 214L126 219L120 214L114 219L108 214L102 219L96 214L90 219L84 214L78 219L72 214L66 219L60 214L54 219L48 214L42 219L36 214L30 219L27 213C25 212 24 210 24 208V46Z" fill="url(#zgPackFoil)" style="stroke:var(--pack-rim-mid)" stroke-width="1.4"/>
 
               <!-- Glossy Diagonal Metallic Foil Reflections -->
               <path d="M25 60L128 46H155V86L25 148V60Z" fill="url(#zgPackStreak)"/>
@@ -10392,16 +10711,18 @@ html[data-theme="day"] .admin-fraud-reasons {
               <rect x="24.5" y="46" width="12" height="164" fill="url(#zgPackSideRimL)"/>
               <rect x="143.5" y="46" width="12" height="164" fill="url(#zgPackSideRimR)"/>
 
-              <!-- Subtle Inner Metallic Border Frame -->
-              <rect x="35" y="56" width="110" height="140" rx="8" style="fill:var(--pack-frame-fill);stroke:var(--pack-rim-bright)" fill-opacity="0.42" stroke-opacity="0.48" stroke-width="1"/>
-              <rect x="39" y="60" width="102" height="132" rx="6" style="stroke:var(--pack-foil-3)" stroke-opacity="0.32" stroke-width="0.8"/>
+              <!-- Precision Crypto Circuit Frame Lines -->
+              <rect x="35" y="56" width="110" height="140" rx="9" style="fill:var(--pack-frame-fill)" fill-opacity="0.46" stroke="url(#zgPackGoldRim)" stroke-width="1.15"/>
+              <rect x="39" y="60" width="102" height="132" rx="6.5" style="stroke:var(--pack-foil-3)" stroke-opacity="0.34" stroke-width="0.8"/>
+              <path d="M44 69H52M128 69H136M44 183H52M128 183H136" stroke="#fde68a" stroke-opacity="0.42" stroke-width="1" stroke-linecap="round"/>
 
               <!-- Top Brand Tag -->
               <text x="90" y="75" text-anchor="middle" style="fill:var(--pack-text-light)" font-family="Inter, Arial, sans-serif" font-size="9.5" font-weight="800" letter-spacing="2.4">ZENIVORA</text>
 
-              <!-- Unique Zenivora Emblem Medallion -->
-              <circle cx="90" cy="112" r="30" style="fill:var(--pack-medallion-bg)" fill-opacity="0.76" stroke="url(#zgPackMedallion)" stroke-width="2.2"/>
-              <circle cx="90" cy="112" r="24" fill="url(#zgPackMedallion)" fill-opacity="0.22" style="stroke:var(--pack-rim-bright)" stroke-opacity="0.65" stroke-width="1"/>
+              <!-- Unique Zenivora Crypto Emblem Medallion -->
+              <circle cx="90" cy="112" r="32.5" stroke="#fde68a" stroke-opacity="0.35" stroke-width="0.9" stroke-dasharray="3 4"/>
+              <circle cx="90" cy="112" r="30" style="fill:var(--pack-medallion-bg)" fill-opacity="0.8" stroke="url(#zgPackMedallion)" stroke-width="2.2"/>
+              <circle cx="90" cy="112" r="24" fill="url(#zgPackMedallion)" fill-opacity="0.24" style="stroke:var(--pack-rim-bright)" stroke-opacity="0.68" stroke-width="1"/>
               <!-- Geometric Zenivora Z Mark -->
               <path d="M77 99H103L86 119H104L100 125H75L92 105H74L77 99Z" fill="#ffffff"/>
               <path d="M77 99H103L100.8 102.5H75.2L77 99Z" style="fill:var(--pack-rim-bright)"/>
@@ -15256,6 +15577,50 @@ window.addEventListener("resize", () => {
   }
 });
 
+let lastAnimatedGiftRevealId = null;
+let giftRewardCounterRafId = null;
+
+function cancelGiftRewardCounter() {
+  if (giftRewardCounterRafId !== null) {
+    cancelAnimationFrame(giftRewardCounterRafId);
+    giftRewardCounterRafId = null;
+  }
+}
+
+function animateGiftRewardCounter(el, targetAmount, openingId) {
+  cancelGiftRewardCounter();
+  if (!el) return;
+  const finalAmount = Math.max(0, Number(targetAmount) || 0);
+  const formattedFinal = `+$${finalAmount.toFixed(2)} USDT`;
+  const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const revealKey = openingId || `amt_${finalAmount.toFixed(2)}`;
+  if (reducedMotion || finalAmount <= 0 || lastAnimatedGiftRevealId === revealKey) {
+    el.textContent = formattedFinal;
+    lastAnimatedGiftRevealId = revealKey;
+    return;
+  }
+
+  lastAnimatedGiftRevealId = revealKey;
+  el.textContent = "+$0.00 USDT";
+  const durationMs = 740;
+  const startTime = performance.now();
+
+  const step = (now) => {
+    const progress = Math.max(0, Math.min(1, (now - startTime) / durationMs));
+    const eased = 1 - Math.pow(1 - progress, 3);
+    const current = finalAmount * eased;
+    if (progress >= 1) {
+      el.textContent = formattedFinal;
+      giftRewardCounterRafId = null;
+      return;
+    }
+    el.textContent = `+$${current.toFixed(2)} USDT`;
+    giftRewardCounterRafId = requestAnimationFrame(step);
+  };
+
+  giftRewardCounterRafId = requestAnimationFrame(step);
+}
+
 function renderGiftPackUI() {
   const availEl = document.getElementById("giftAvailablePacksCount");
   const openedEl = document.getElementById("giftOpenedTodayCount");
@@ -15271,6 +15636,7 @@ function renderGiftPackUI() {
   const histCardEl = document.getElementById("giftRecentHistoryCard");
   const histListEl = document.getElementById("giftPackRecentList");
 
+  const t = (str) => ((typeof window.zvT === "function") ? window.zvT(str) : str);
   const availablePacks = Math.max(0, Number(giftPackClientState.availablePacks) || 0);
   const dailyLimit = Math.max(1, Number(giftPackClientState.dailyLimit) || 5);
   const openedToday = Math.min(dailyLimit, Math.max(0, Number(giftPackClientState.openedToday) || 0));
@@ -15316,7 +15682,7 @@ function renderGiftPackUI() {
     if (pendingGiftReveal && pendingGiftReveal.outcome === "reward" && Number(pendingGiftReveal.reward) > 0) {
       emergeLabelEl.textContent = `+$${Number(pendingGiftReveal.reward).toFixed(2)} USDT`;
     } else if (pendingGiftReveal) {
-      emergeLabelEl.textContent = "Try Again";
+      emergeLabelEl.textContent = t("Try Again");
     } else {
       emergeLabelEl.textContent = "";
     }
@@ -15326,34 +15692,39 @@ function renderGiftPackUI() {
     if (pendingGiftReveal && !isAnimating) {
       const isWin = pendingGiftReveal.outcome === "reward" && Number(pendingGiftReveal.reward) > 0;
       if (isWin && pendingGiftReveal.claimed) {
+        cancelGiftRewardCounter();
         const amtText = `+$${Number(pendingGiftReveal.reward).toFixed(2)} USDT`;
         revealEl.className = "mystery-reveal-panel is-claimed";
         revealEl.innerHTML = `
-          <div class="mystery-reveal-badge">✓ Reward Claimed</div>
-          <div class="mystery-reveal-amount">Reward Successfully Added!</div>
-          <p class="mystery-reveal-sub">${escapeHtml(amtText)} has been added to your Main Balance.</p>
-          <button type="button" id="giftRewardDoneBtn" class="mystery-continue-btn" onclick="collectGiftReward()">Continue</button>
+          <div class="mystery-reveal-badge">${escapeHtml(t("✓ Reward Claimed"))}</div>
+          <div class="mystery-reveal-amount">${escapeHtml(t("Reward Successfully Added!"))}</div>
+          <p class="mystery-reveal-sub">${escapeHtml(amtText)} ${escapeHtml(t("has been added to your Main Balance."))}</p>
+          <button type="button" id="giftRewardDoneBtn" class="mystery-continue-btn" onclick="collectGiftReward()">${escapeHtml(t("Continue"))}</button>
         `;
       } else if (isWin) {
         const amtText = `+$${Number(pendingGiftReveal.reward).toFixed(2)} USDT`;
         revealEl.className = "mystery-reveal-panel is-win";
         revealEl.innerHTML = `
-          <div class="mystery-reveal-badge">Mystery Reward Unlocked</div>
-          <div class="mystery-reveal-amount">${escapeHtml(amtText)}</div>
-          <p class="mystery-reveal-sub">Congratulations! Tap below to claim your USDT reward into your Main Balance.</p>
-          <button type="button" id="giftCollectRewardBtn" class="mystery-collect-btn" ${isClaimingGiftReward ? "disabled" : ""} onclick="claimMysteryGiftReward()">${isClaimingGiftReward ? "Claiming Reward..." : "Claim Reward"}</button>
+          <div class="mystery-reveal-badge">${escapeHtml(t("Mystery Reward Unlocked"))}</div>
+          <div class="mystery-reveal-amount" id="mysteryRevealCounterVal">${escapeHtml(amtText)}</div>
+          <p class="mystery-reveal-sub">${escapeHtml(t("Congratulations! Tap below to claim your USDT reward into your Main Balance."))}</p>
+          <button type="button" id="giftCollectRewardBtn" class="mystery-collect-btn" ${isClaimingGiftReward ? "disabled" : ""} onclick="claimMysteryGiftReward()">${escapeHtml(isClaimingGiftReward ? t("Claiming Reward...") : t("Claim Reward"))}</button>
         `;
+        const counterEl = document.getElementById("mysteryRevealCounterVal");
+        animateGiftRewardCounter(counterEl, Number(pendingGiftReveal.reward), pendingGiftReveal.openingId);
       } else {
+        cancelGiftRewardCounter();
         revealEl.className = "mystery-reveal-panel is-loss";
         revealEl.innerHTML = `
-          <div class="mystery-reveal-badge">Mystery Pack Opened</div>
-          <div class="mystery-reveal-amount">Better Luck Next Time!</div>
-          <p class="mystery-reveal-sub">No USDT reward in this pack. Open another Mystery Pack or invite a friend for more!</p>
-          <button type="button" id="giftConsolationBtn" class="mystery-continue-btn" onclick="collectGiftReward()">Continue</button>
+          <div class="mystery-reveal-badge">${escapeHtml(t("Mystery Pack Opened"))}</div>
+          <div class="mystery-reveal-amount">${escapeHtml(t("Better Luck Next Time!"))}</div>
+          <p class="mystery-reveal-sub">${escapeHtml(t("No USDT reward in this pack. Open another Mystery Pack or invite a friend for more!"))}</p>
+          <button type="button" id="giftConsolationBtn" class="mystery-continue-btn" onclick="collectGiftReward()">${escapeHtml(t("Continue"))}</button>
         `;
       }
       revealEl.style.display = "block";
     } else {
+      cancelGiftRewardCounter();
       revealEl.style.display = "none";
       revealEl.innerHTML = "";
     }
@@ -15362,26 +15733,26 @@ function renderGiftPackUI() {
   if (btnEl && btnLabelEl) {
     if (isAnimating) {
       btnEl.disabled = true;
-      btnLabelEl.textContent = isTearingGiftPack ? "Revealing Reward..." : "Opening Mystery Pack...";
+      btnLabelEl.textContent = isTearingGiftPack ? t("Revealing Reward...") : t("Opening Mystery Pack...");
     } else if (pendingGiftReveal) {
       btnEl.disabled = true;
       if (pendingGiftReveal.outcome === "reward" && !pendingGiftReveal.claimed) {
-        btnLabelEl.textContent = "Claim Reward Above";
+        btnLabelEl.textContent = t("Claim Reward Above");
       } else {
-        btnLabelEl.textContent = "Continue Above";
+        btnLabelEl.textContent = t("Continue Above");
       }
     } else if (limitReached) {
       btnEl.disabled = true;
       btnLabelEl.dataset.i18nKey = "Daily Limit Reached";
-      btnLabelEl.textContent = (typeof window.zvT === "function") ? window.zvT("Daily Limit Reached") : "Daily Limit Reached";
+      btnLabelEl.textContent = t("Daily Limit Reached");
     } else if (availablePacks <= 0) {
       btnEl.disabled = true;
       btnLabelEl.dataset.i18nKey = "No Mystery Packs Available";
-      btnLabelEl.textContent = (typeof window.zvT === "function") ? window.zvT("No Mystery Packs Available") : "No Mystery Packs Available";
+      btnLabelEl.textContent = t("No Mystery Packs Available");
     } else {
       btnEl.disabled = false;
       btnLabelEl.dataset.i18nKey = "Open Mystery Pack";
-      btnLabelEl.textContent = (typeof window.zvT === "function") ? window.zvT("Open Mystery Pack") : "Open Mystery Pack";
+      btnLabelEl.textContent = t("Open Mystery Pack");
     }
   }
 
@@ -15564,7 +15935,7 @@ async function openMysteryGiftPack() {
   const userId = getActiveTelegramUserId();
   const initData = typeof getTelegramInitData === "function" ? getTelegramInitData() : "";
   const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const shakeMinDelay = new Promise(resolve => setTimeout(resolve, reducedMotion ? 120 : 680));
+  const chargeMinDelay = new Promise(resolve => setTimeout(resolve, reducedMotion ? 120 : 880));
 
   try {
     const headers = { "Content-Type": "application/json" };
@@ -15576,7 +15947,7 @@ async function openMysteryGiftPack() {
         headers,
         body: JSON.stringify({ userId, initData })
       }),
-      shakeMinDelay
+      chargeMinDelay
     ]);
     const data = await res.json().catch(() => null);
 
@@ -15592,6 +15963,7 @@ async function openMysteryGiftPack() {
       return;
     }
 
+    lastAnimatedGiftRevealId = null;
     pendingGiftReveal = {
       openingId: data.openingId || "",
       packColor: resolveMysteryPackColor(data.packColor || activeOpeningPackColor, data.packIndex ?? giftPackClientState.currentPackIndex),
@@ -15602,11 +15974,11 @@ async function openMysteryGiftPack() {
       claimed: false
     };
 
-    // Phase 2: Tear open seal, unfold foil, and emerge reward from inside the pack
+    // Phase 2: 3D foil peel, golden light burst, floating crypto coins, and reward emergence
     isOpeningGiftPack = false;
     isTearingGiftPack = true;
     renderGiftPackUI();
-    await new Promise(resolve => setTimeout(resolve, reducedMotion ? 120 : 620));
+    await new Promise(resolve => setTimeout(resolve, reducedMotion ? 120 : 780));
 
     isTearingGiftPack = false;
     activeOpeningPackColor = null;
@@ -18781,7 +19153,23 @@ const translations = {
             "Task verified successfully.": "Задание успешно подтверждено.",
             "No active tasks available right now.": "Сейчас нет активных заданий.",
             "ACTIVE": "АКТИВЕН",
-            "received": "получил"
+            "received": "получил",
+            "Opening Mystery Pack...": "Открытие набора...",
+            "Revealing Reward...": "Открытие награды...",
+            "Mystery Reward Unlocked": "Награда разблокирована",
+            "Congratulations! Tap below to claim your USDT reward into your Main Balance.": "Поздравляем! Нажмите ниже, чтобы зачислить награду USDT на основной баланс.",
+            "Claim Reward": "Забрать награду",
+            "Claiming Reward...": "Зачисление...",
+            "Claim Reward Above": "Заберите награду выше",
+            "Continue Above": "Продолжить выше",
+            "✓ Reward Claimed": "✓ Награда получена",
+            "Reward Successfully Added!": "Награда успешно начислена!",
+            "has been added to your Main Balance.": "добавлено на ваш основной баланс.",
+            "Continue": "Продолжить",
+            "Mystery Pack Opened": "Тайный набор открыт",
+            "Better Luck Next Time!": "Повезёт в следующий раз!",
+            "No USDT reward in this pack. Open another Mystery Pack or invite a friend for more!": "В этом наборе нет USDT. Откройте другой набор или пригласите друга!",
+            "Try Again": "Ещё раз"
         },
 
         en: {
