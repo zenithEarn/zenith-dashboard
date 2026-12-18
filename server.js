@@ -1567,8 +1567,15 @@ function getWelcomeBannerBytes() {
 
 async function sendTelegramStartWelcomePhoto({ botToken, chatId, miniAppUrl, updateId, messageId }) {
   if (!botToken || !chatId) {
-    return { sent: false, reason: !botToken ? 'MISSING_BOT_TOKEN' : 'MISSING_CHAT_ID' };
+    const reason = !botToken ? 'MISSING_BOT_TOKEN' : 'MISSING_CHAT_ID';
+    console.warn('[Telegram Welcome Photo Skipped]:', JSON.stringify({ reason }));
+    return { sent: false, reason };
   }
+  const sanitizeTelegramError = (raw) => {
+    let text = String(raw || 'Unknown error');
+    if (botToken) text = text.split(botToken).join('[REDACTED]');
+    return redactTelegramSecrets(text);
+  };
   const dedupKeys = [];
   if (updateId !== undefined && updateId !== null && String(updateId).trim() !== '') {
     dedupKeys.push(`tg_start:u:${String(updateId).trim()}`);
@@ -1585,7 +1592,7 @@ async function sendTelegramStartWelcomePhoto({ botToken, chatId, miniAppUrl, upd
   }
   const imageBuffer = getWelcomeBannerBytes();
   if (!imageBuffer || imageBuffer.length === 0) {
-    console.warn('[Telegram Welcome Photo Skipped]: MISSING_BANNER_ASSET');
+    console.warn('[Telegram Welcome Photo Skipped]:', JSON.stringify({ reason: 'MISSING_BANNER_ASSET' }));
     return { sent: false, reason: 'MISSING_BANNER_ASSET' };
   }
 
@@ -1601,22 +1608,29 @@ async function sendTelegramStartWelcomePhoto({ botToken, chatId, miniAppUrl, upd
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
-    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendPhoto`, {
-      method: 'POST',
-      body: form,
-      signal: controller.signal
-    });
-    clearTimeout(timer);
+    const timer = setTimeout(() => controller.abort(), 10000);
+    let res;
+    try {
+      res = await fetch(`https://api.telegram.org/bot${botToken}/sendPhoto`, {
+        method: 'POST',
+        body: form,
+        signal: controller.signal
+      });
+    } finally {
+      clearTimeout(timer);
+    }
 
     const tgData = await res.json().catch(() => null);
     if (!res.ok || !tgData || tgData.ok !== true) {
-      const safeDesc = redactTelegramSecrets(tgData?.description || `HTTP ${res.status}`);
+      const safeDesc = sanitizeTelegramError(tgData?.description || `HTTP ${res.status}`);
+      const errorCode = tgData?.error_code || null;
       console.warn('[Telegram Welcome Photo Failed]:', JSON.stringify({
+        method: 'sendPhoto',
         statusCode: res.status,
+        errorCode,
         error: safeDesc
       }));
-      return { sent: false, reason: 'TELEGRAM_API_ERROR', statusCode: res.status, error: safeDesc };
+      return { sent: false, reason: 'TELEGRAM_API_ERROR', statusCode: res.status, errorCode, error: safeDesc };
     }
 
     dedupKeys.forEach(k => sentTelegramNotifyKeys.add(k));
@@ -1632,12 +1646,14 @@ async function sendTelegramStartWelcomePhoto({ botToken, chatId, miniAppUrl, upd
 
     return { sent: true, messageId: tgData.result?.message_id || null };
   } catch (err) {
-    const safeMsg = redactTelegramSecrets(err?.message || 'Network error');
+    const reason = err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR';
+    const safeMsg = sanitizeTelegramError(err?.message || 'Network error');
     console.warn('[Telegram Welcome Photo Error]:', JSON.stringify({
-      reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR',
+      method: 'sendPhoto',
+      reason,
       error: safeMsg
     }));
-    return { sent: false, reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR' };
+    return { sent: false, reason, error: safeMsg };
   } finally {
     dedupKeys.forEach(k => telegramNotifyInFlight.delete(k));
   }
@@ -4399,6 +4415,10 @@ async function handleTelegramBotWebhook(req, res) {
   if (configuredWebhookSecret) {
     const headerToken = String(req.headers['x-telegram-bot-api-secret-token'] || '').trim();
     if (!safeTimingEqual(headerToken, configuredWebhookSecret)) {
+      console.warn('[Telegram Webhook Rejected]:', JSON.stringify({
+        reason: 'INVALID_WEBHOOK_SECRET',
+        hasHeader: Boolean(headerToken)
+      }));
       return res.status(401).json({ ok: false, error: 'INVALID_WEBHOOK_SECRET' });
     }
   }
@@ -4409,17 +4429,24 @@ async function handleTelegramBotWebhook(req, res) {
   const text = typeof msg?.text === 'string' ? msg.text.trim() : '';
 
   let referralResult = null;
-  if (msg && from && from.id && from.is_bot !== true && /^\/start(?:\s+|$)/i.test(text)) {
+  if (msg && from && from.id && from.is_bot !== true && /^\/start(?:@[a-zA-Z0-9_]+)?(?:\s+|$)/i.test(text)) {
     const referredId = cleanUserIdStr(from.id);
     const match = text.match(/^\/start(?:@[a-zA-Z0-9_]+)?\s+([A-Za-z0-9_-]+)/i);
     const rawPayload = match ? match[1] : '';
     const referrerId = cleanUserIdStr(rawPayload.replace(/^ref_/i, ''));
 
     if (/^\d+$/.test(referredId)) {
-      getUserState(referredId, {
-        username: from.username || null,
-        firstName: from.first_name || null
-      });
+      try {
+        getUserState(referredId, {
+          username: from.username || null,
+          firstName: from.first_name || null
+        });
+      } catch (err) {
+        console.warn('[Telegram Webhook User State Error]:', JSON.stringify({
+          reason: 'USER_STATE_ERROR',
+          error: redactTelegramSecrets(err?.message || 'State error')
+        }));
+      }
 
       if (/^\d+$/.test(referrerId) && !referralRegisterLocks.has(referredId)) {
         referralRegisterLocks.add(referredId);
@@ -4428,6 +4455,11 @@ async function handleTelegramBotWebhook(req, res) {
             username: from.username || null,
             firstName: from.first_name || null
           });
+        } catch (err) {
+          console.warn('[Telegram Webhook Referral Error]:', JSON.stringify({
+            reason: 'REFERRAL_ERROR',
+            error: redactTelegramSecrets(err?.message || 'Referral error')
+          }));
         } finally {
           referralRegisterLocks.delete(referredId);
         }
@@ -4437,7 +4469,15 @@ async function handleTelegramBotWebhook(req, res) {
       const chatId = msg.chat?.id;
       const miniAppUrl = (process.env.WEBAPP_URL || process.env.APP_URL || 'https://zenithearn.github.io/zenith-dashboard/').trim();
       let welcomeNotification = null;
-      if (botToken && chatId && !update.edited_message) {
+      if (update.edited_message) {
+        welcomeNotification = { sent: false, reason: 'EDITED_MESSAGE_SKIPPED' };
+      } else if (!botToken) {
+        console.warn('[Telegram Welcome Photo Skipped]:', JSON.stringify({ reason: 'MISSING_BOT_TOKEN' }));
+        welcomeNotification = { sent: false, reason: 'MISSING_BOT_TOKEN' };
+      } else if (!chatId) {
+        console.warn('[Telegram Welcome Photo Skipped]:', JSON.stringify({ reason: 'MISSING_CHAT_ID' }));
+        welcomeNotification = { sent: false, reason: 'MISSING_CHAT_ID' };
+      } else {
         welcomeNotification = await sendTelegramStartWelcomePhoto({
           botToken,
           chatId,
