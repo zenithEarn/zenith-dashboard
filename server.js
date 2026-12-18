@@ -26,6 +26,9 @@ import {
 import {
   DAILY_GIFT_PACK_LIMIT,
   MYSTERY_PACK_COLORS,
+  DEFAULT_GIFT_PACK_CONFIG,
+  validateGiftPackConfig,
+  normalizeGiftPackConfig,
   getPackColorForSequence,
   normalizeGiftPackState,
   ensureWelcomePackGranted,
@@ -69,6 +72,17 @@ import {
   assessReferralRisk,
   buildAdminAntiFraudSummary
 } from './lib/security.js';
+import {
+  escapeTelegramHtml,
+  generateTransactionReferenceId,
+  buildWithdrawChannelCaption,
+  buildDepositChannelCaption,
+  buildPrivateWithdrawDmMessage,
+  buildPrivateDepositDmMessage,
+  normalizeSpecialEventsList,
+  validateSpecialEventPayload,
+  getActiveSpecialEvents
+} from './lib/notifications.js';
 
 // Load .env file automatically in Node.js 22 if present
 try {
@@ -360,6 +374,8 @@ function getDefaultAppConfig() {
     freeMiningReward: FREE_MINING_REWARD,
     miningTiers: DEFAULT_MINING_TIERS.map(t => ({ ...t })),
     referralRates: { ...DEFAULT_REFERRAL_RATES },
+    giftPackConfig: normalizeGiftPackConfig(DEFAULT_GIFT_PACK_CONFIG),
+    specialEvents: [],
     announcement: {
       title: '',
       text: '',
@@ -415,6 +431,8 @@ function getAppConfig() {
       withdrawals: saved.telegramNotifications?.withdrawals !== false,
       adminActions: saved.telegramNotifications?.adminActions !== false
     },
+    giftPackConfig: normalizeGiftPackConfig(saved.giftPackConfig),
+    specialEvents: normalizeSpecialEventsList(saved.specialEvents),
     announcement: {
       title: String(saved.announcement?.title || ''),
       text: String(saved.announcement?.text || ''),
@@ -570,6 +588,7 @@ function normalizeDeposits(list, depositAddressFallback = SHARED_DEPOSIT_ADDRESS
     .filter(item => item && typeof item === 'object' && item.id)
     .map(item => ({
       id: String(item.id),
+      referenceId: item.referenceId ? String(item.referenceId) : String(item.id),
       userId: String(item.userId || ''),
       amount: roundUsd(item.amount),
       txid: String(item.txid || '').toLowerCase(),
@@ -612,6 +631,7 @@ function normalizeWithdrawals(list) {
     .filter(item => item && typeof item === 'object' && item.id)
     .map(item => ({
       id: String(item.id),
+      referenceId: item.referenceId ? String(item.referenceId) : String(item.id),
       requestId: item.requestId ? String(item.requestId) : null,
       userId: String(item.userId || ''),
       amount: roundUsd(item.amount),
@@ -941,13 +961,6 @@ function resolveNotificationChatId() {
     return `@${tmeMatch[1]}`;
   }
   return raw;
-}
-
-function escapeTelegramHtml(value) {
-  return String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
 }
 
 function redactTelegramSecrets(text) {
@@ -1529,80 +1542,43 @@ function getDepositSuccessBannerBytes() {
   return null;
 }
 
-async function sendWithdrawalSuccessPhotoNotification(updatedRecord, state) {
-  if (!updatedRecord || updatedRecord.status !== 'Paid') {
-    return { sent: false, reason: 'NOT_PAID_STATUS' };
+async function sendPrivateUserTransactionNotification({ type, record, state, amount, botToken }) {
+  const token = botToken || resolveTelegramBotToken();
+  if (!token) {
+    return { sent: false, reason: 'MISSING_BOT_TOKEN' };
+  }
+  const targetUserId = cleanUserIdStr(state?.userId || record?.userId || '');
+  if (!targetUserId || !/^\d+$/.test(targetUserId)) {
+    return { sent: false, reason: 'INVALID_USER_ID' };
   }
 
-  const cleanTxid = updatedRecord.txHash ? String(updatedRecord.txHash).trim() : '';
-  if (!/^0x[a-fA-F0-9]{64}$/.test(cleanTxid)) {
-    return { sent: false, reason: 'MISSING_TXHASH' };
-  }
-
-  const paidAmount = resolveWithdrawalPaidAmount(updatedRecord);
-  if (!Number.isFinite(paidAmount) || paidAmount <= 0) {
-    return { sent: false, reason: 'INVALID_PAID_AMOUNT' };
-  }
-
-  const cfg = getAppConfig();
-  if (cfg.telegramNotifications?.withdrawals === false) {
-    return { sent: false, reason: 'DISABLED_BY_SETTINGS' };
-  }
-
-  const botToken = resolveTelegramBotToken();
-  const chatId = resolveNotificationChatId();
-  if (!botToken || !chatId) {
-    const missingReason = !botToken ? 'MISSING_BOT_TOKEN' : 'MISSING_NOTIFICATION_CHAT_ID';
-    console.warn('[Telegram Withdraw Photo Skipped]:', missingReason);
-    return { sent: false, reason: missingReason };
-  }
-
-  const cleanDedupKey = `withdrawal_paid:${String(updatedRecord.id).trim()}`;
+  const dmDedupKey = `dm:${type}:${String(record?.id || '').trim()}`;
   const disk = loadDiskStore();
-  if (telegramNotifyInFlight.has(cleanDedupKey) || sentTelegramNotifyKeys.has(cleanDedupKey) || disk[`zenivora:notify:${cleanDedupKey}`]) {
-    sentTelegramNotifyKeys.add(cleanDedupKey);
+  if (telegramNotifyInFlight.has(dmDedupKey) || sentTelegramNotifyKeys.has(dmDedupKey) || disk[`zenivora:notify:${dmDedupKey}`]) {
+    sentTelegramNotifyKeys.add(dmDedupKey);
     return { sent: false, duplicate: true, reason: 'ALREADY_SENT' };
   }
-  telegramNotifyInFlight.add(cleanDedupKey);
 
-  const cleanUsername = state?.username ? String(state.username).replace(/^@/, '').trim() : '';
-  const rawFirstName = state?.firstName ? String(state.firstName).trim() : '';
-  const cleanFirstName = rawFirstName && !/^\d+$/.test(rawFirstName) ? rawFirstName : '';
-  const userDisplay = cleanUsername
-    ? `@${escapeTelegramHtml(cleanUsername)}`
-    : (cleanFirstName ? escapeTelegramHtml(cleanFirstName) : 'Zenivora User');
-  const amountStr = paidAmount.toFixed(2);
-  const txidDisplay = escapeTelegramHtml(cleanTxid);
+  const text = type === 'deposit_approved'
+    ? buildPrivateDepositDmMessage({ record, amount })
+    : buildPrivateWithdrawDmMessage({ record, amount });
+  if (!text) {
+    return { sent: false, reason: 'INVALID_DM_PAYLOAD' };
+  }
 
-  const caption = [
-    '<b>🎉 Withdraw Successful</b>',
-    '',
-    `👤 User: ${userDisplay}`,
-    `💰 Amount: $${amountStr} USDT`,
-    `🔗 TXID: ${txidDisplay}`,
-    '',
-    '━━━━━━━━━━━━━━━━━━',
-    '',
-    '✅ Payment has been completed successfully.'
-  ].join('\n');
-
+  telegramNotifyInFlight.add(dmDedupKey);
   try {
-    const imageBuffer = await renderWithdrawSuccessBannerPng(paidAmount);
-    if (!imageBuffer || imageBuffer.length === 0) {
-      return { sent: false, reason: 'MISSING_BANNER_ASSET' };
-    }
-
-    const form = new FormData();
-    form.append('chat_id', chatId);
-    form.append('photo', new Blob([imageBuffer], { type: 'image/png' }), 'withdraw-success-banner.png');
-    form.append('caption', caption);
-    form.append('parse_mode', 'HTML');
-
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6000);
-    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendPhoto`, {
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: 'POST',
-      body: form,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: targetUserId,
+        text,
+        parse_mode: 'HTML',
+        disable_web_page_preview: true
+      }),
       signal: controller.signal
     });
     clearTimeout(timer);
@@ -1610,184 +1586,314 @@ async function sendWithdrawalSuccessPhotoNotification(updatedRecord, state) {
     const tgData = await res.json().catch(() => null);
     if (!res.ok || !tgData || tgData.ok !== true) {
       const safeDesc = redactTelegramSecrets(tgData?.description || `HTTP ${res.status}`);
-      console.warn('[Telegram Withdraw Photo Failed]:', JSON.stringify({
-        withdrawalId: updatedRecord.id,
+      console.warn('[Telegram Private DM Failed]:', JSON.stringify({
+        type,
+        recordId: record?.id || null,
         statusCode: res.status,
         error: safeDesc
       }));
-      return {
-        sent: false,
-        reason: 'TELEGRAM_API_ERROR',
-        statusCode: res.status,
-        error: safeDesc
-      };
+      return { sent: false, reason: 'TELEGRAM_DM_ERROR', statusCode: res.status };
     }
 
-    sentTelegramNotifyKeys.add(cleanDedupKey);
+    sentTelegramNotifyKeys.add(dmDedupKey);
     try {
       const freshDisk = loadDiskStore();
-      freshDisk[`zenivora:notify:${cleanDedupKey}`] = {
+      freshDisk[`zenivora:notify:${dmDedupKey}`] = {
         sentAt: Date.now(),
         messageId: tgData.result?.message_id || null
       };
       writeDiskStore(freshDisk);
     } catch (e) {}
 
-    return {
-      sent: true,
-      messageId: tgData.result?.message_id || null
-    };
+    return { sent: true, messageId: tgData.result?.message_id || null };
   } catch (err) {
-    const safeMsg = redactTelegramSecrets(err?.message || 'Network error');
-    console.warn('[Telegram Withdraw Photo Error]:', JSON.stringify({
-      withdrawalId: updatedRecord.id,
-      reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR',
-      error: safeMsg
-    }));
-    return {
-      sent: false,
-      reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR'
-    };
+    return { sent: false, reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR' };
   } finally {
-    telegramNotifyInFlight.delete(cleanDedupKey);
+    telegramNotifyInFlight.delete(dmDedupKey);
   }
+}
+
+async function sendWithdrawalSuccessPhotoNotification(updatedRecord, state) {
+  if (!updatedRecord || updatedRecord.status !== 'Paid') {
+    return { sent: false, reason: 'NOT_PAID_STATUS', dmSent: false };
+  }
+
+  const cleanTxid = updatedRecord.txHash ? String(updatedRecord.txHash).trim() : '';
+  if (!/^0x[a-fA-F0-9]{64}$/.test(cleanTxid)) {
+    return { sent: false, reason: 'MISSING_TXHASH', dmSent: false };
+  }
+
+  const paidAmount = resolveWithdrawalPaidAmount(updatedRecord);
+  if (!Number.isFinite(paidAmount) || paidAmount <= 0) {
+    return { sent: false, reason: 'INVALID_PAID_AMOUNT', dmSent: false };
+  }
+
+  const botToken = resolveTelegramBotToken();
+  const cfg = getAppConfig();
+
+  const dmPromise = sendPrivateUserTransactionNotification({
+    type: 'withdrawal_paid',
+    record: updatedRecord,
+    state,
+    amount: paidAmount,
+    botToken
+  }).catch(() => ({ sent: false, reason: 'DM_EXCEPTION' }));
+
+  let channelResult = { sent: false, reason: 'NOT_ATTEMPTED' };
+  if (cfg.telegramNotifications?.withdrawals === false) {
+    channelResult = { sent: false, reason: 'DISABLED_BY_SETTINGS' };
+  } else {
+    const chatId = resolveNotificationChatId();
+    if (!botToken || !chatId) {
+      const missingReason = !botToken ? 'MISSING_BOT_TOKEN' : 'MISSING_NOTIFICATION_CHAT_ID';
+      console.warn('[Telegram Withdraw Photo Skipped]:', missingReason);
+      channelResult = { sent: false, reason: missingReason };
+    } else {
+      const cleanDedupKey = `withdrawal_paid:${String(updatedRecord.id).trim()}`;
+      const disk = loadDiskStore();
+      if (telegramNotifyInFlight.has(cleanDedupKey) || sentTelegramNotifyKeys.has(cleanDedupKey) || disk[`zenivora:notify:${cleanDedupKey}`]) {
+        sentTelegramNotifyKeys.add(cleanDedupKey);
+        channelResult = { sent: false, duplicate: true, reason: 'ALREADY_SENT' };
+      } else {
+        const caption = buildWithdrawChannelCaption({
+          state,
+          record: updatedRecord,
+          amount: paidAmount,
+          wallet: updatedRecord.wallet,
+          txHash: cleanTxid
+        });
+        if (!caption) {
+          channelResult = { sent: false, reason: 'INVALID_CAPTION_PARAMS' };
+        } else {
+          telegramNotifyInFlight.add(cleanDedupKey);
+          try {
+            const imageBuffer = await renderWithdrawSuccessBannerPng(paidAmount);
+            if (!imageBuffer || imageBuffer.length === 0) {
+              channelResult = { sent: false, reason: 'MISSING_BANNER_ASSET' };
+            } else {
+              const form = new FormData();
+              form.append('chat_id', chatId);
+              form.append('photo', new Blob([imageBuffer], { type: 'image/png' }), 'withdraw-success-banner.png');
+              form.append('caption', caption);
+              form.append('parse_mode', 'HTML');
+
+              const controller = new AbortController();
+              const timer = setTimeout(() => controller.abort(), 6000);
+              const res = await fetch(`https://api.telegram.org/bot${botToken}/sendPhoto`, {
+                method: 'POST',
+                body: form,
+                signal: controller.signal
+              });
+              clearTimeout(timer);
+
+              const tgData = await res.json().catch(() => null);
+              if (!res.ok || !tgData || tgData.ok !== true) {
+                const safeDesc = redactTelegramSecrets(tgData?.description || `HTTP ${res.status}`);
+                console.warn('[Telegram Withdraw Photo Failed]:', JSON.stringify({
+                  withdrawalId: updatedRecord.id,
+                  statusCode: res.status,
+                  error: safeDesc
+                }));
+                channelResult = {
+                  sent: false,
+                  reason: 'TELEGRAM_API_ERROR',
+                  statusCode: res.status,
+                  error: safeDesc
+                };
+              } else {
+                sentTelegramNotifyKeys.add(cleanDedupKey);
+                try {
+                  const freshDisk = loadDiskStore();
+                  freshDisk[`zenivora:notify:${cleanDedupKey}`] = {
+                    sentAt: Date.now(),
+                    messageId: tgData.result?.message_id || null
+                  };
+                  writeDiskStore(freshDisk);
+                } catch (e) {}
+
+                channelResult = {
+                  sent: true,
+                  messageId: tgData.result?.message_id || null
+                };
+              }
+            }
+          } catch (err) {
+            const safeMsg = redactTelegramSecrets(err?.message || 'Network error');
+            console.warn('[Telegram Withdraw Photo Error]:', JSON.stringify({
+              withdrawalId: updatedRecord.id,
+              reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR',
+              error: safeMsg
+            }));
+            channelResult = {
+              sent: false,
+              reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR'
+            };
+          } finally {
+            telegramNotifyInFlight.delete(cleanDedupKey);
+          }
+        }
+      }
+    }
+  }
+
+  const dmResult = await dmPromise;
+  return {
+    ...channelResult,
+    dmSent: Boolean(dmResult?.sent),
+    dmDuplicate: Boolean(dmResult?.duplicate),
+    dmReason: dmResult?.sent ? null : (dmResult?.reason || null)
+  };
 }
 
 async function sendDepositSuccessNotification(updatedRecord, state) {
   if (!updatedRecord || updatedRecord.credited !== true) {
-    return { sent: false, reason: 'NOT_CREDITED' };
+    return { sent: false, reason: 'NOT_CREDITED', dmSent: false };
   }
   if (updatedRecord.status !== 'Locked (120h)' && updatedRecord.status !== 'Completed') {
-    return { sent: false, reason: 'INVALID_DEPOSIT_STATUS' };
+    return { sent: false, reason: 'INVALID_DEPOSIT_STATUS', dmSent: false };
   }
 
   const cleanTxid = updatedRecord.txid ? String(updatedRecord.txid).trim() : '';
   if (!/^0x[a-fA-F0-9]{64}$/.test(cleanTxid)) {
-    return { sent: false, reason: 'MISSING_TXID' };
+    return { sent: false, reason: 'MISSING_TXID', dmSent: false };
   }
 
   const creditedAmount = resolveDepositCreditedAmount(updatedRecord);
   if (!Number.isFinite(creditedAmount) || creditedAmount <= 0) {
-    return { sent: false, reason: 'INVALID_CREDITED_AMOUNT' };
-  }
-
-  const cfg = getAppConfig();
-  if (cfg.telegramNotifications?.deposits === false) {
-    return { sent: false, reason: 'DISABLED_BY_SETTINGS' };
+    return { sent: false, reason: 'INVALID_CREDITED_AMOUNT', dmSent: false };
   }
 
   const botToken = resolveTelegramBotToken();
-  const chatId = resolveNotificationChatId();
-  if (!botToken || !chatId) {
-    const missingReason = !botToken ? 'MISSING_BOT_TOKEN' : 'MISSING_NOTIFICATION_CHAT_ID';
-    console.warn('[Telegram Deposit Success Skipped]:', missingReason);
-    return { sent: false, reason: missingReason };
-  }
+  const cfg = getAppConfig();
 
-  const cleanIdKey = `deposit_approved:${String(updatedRecord.id).trim()}`;
-  const cleanTxKey = `deposit_approved_tx:${cleanTxid.toLowerCase()}`;
-  const dedupKeys = [cleanIdKey, cleanTxKey];
-  const disk = loadDiskStore();
+  const dmPromise = sendPrivateUserTransactionNotification({
+    type: 'deposit_approved',
+    record: updatedRecord,
+    state,
+    amount: creditedAmount,
+    botToken
+  }).catch(() => ({ sent: false, reason: 'DM_EXCEPTION' }));
 
-  for (const key of dedupKeys) {
-    if (telegramNotifyInFlight.has(key) || sentTelegramNotifyKeys.has(key) || disk[`zenivora:notify:${key}`]) {
-      sentTelegramNotifyKeys.add(key);
-      return { sent: false, duplicate: true, reason: 'ALREADY_SENT' };
-    }
-  }
-  dedupKeys.forEach(k => telegramNotifyInFlight.add(k));
+  let channelResult = { sent: false, reason: 'NOT_ATTEMPTED' };
+  if (cfg.telegramNotifications?.deposits === false) {
+    channelResult = { sent: false, reason: 'DISABLED_BY_SETTINGS' };
+  } else {
+    const chatId = resolveNotificationChatId();
+    if (!botToken || !chatId) {
+      const missingReason = !botToken ? 'MISSING_BOT_TOKEN' : 'MISSING_NOTIFICATION_CHAT_ID';
+      console.warn('[Telegram Deposit Success Skipped]:', missingReason);
+      channelResult = { sent: false, reason: missingReason };
+    } else {
+      const cleanIdKey = `deposit_approved:${String(updatedRecord.id).trim()}`;
+      const cleanTxKey = `deposit_approved_tx:${cleanTxid.toLowerCase()}`;
+      const dedupKeys = [cleanIdKey, cleanTxKey];
+      const disk = loadDiskStore();
 
-  const cleanUsername = state?.username ? String(state.username).replace(/^@/, '').trim() : '';
-  const rawFirstName = state?.firstName ? String(state.firstName).trim() : '';
-  const cleanFirstName = rawFirstName && !/^\d+$/.test(rawFirstName) ? rawFirstName : '';
-  const userDisplay = cleanUsername
-    ? `@${escapeTelegramHtml(cleanUsername)}`
-    : (cleanFirstName ? escapeTelegramHtml(cleanFirstName) : 'Zenivora User');
-  const amountStr = creditedAmount.toFixed(2);
-  const txidDisplay = escapeTelegramHtml(cleanTxid);
-
-  const caption = [
-    '<b>🎉 Deposit Successful</b>',
-    '',
-    `👤 User: ${userDisplay}`,
-    `💰 Amount: $${amountStr} USDT`,
-    `🔗 TXID: ${txidDisplay}`,
-    '',
-    '━━━━━━━━━━━━━━━━━━',
-    '',
-    '✅ Deposit has been completed successfully.'
-  ].join('\n');
-
-  try {
-    const imageBuffer = await renderDepositSuccessBannerPng(creditedAmount);
-    if (!imageBuffer || imageBuffer.length === 0) {
-      return { sent: false, reason: 'MISSING_BANNER_ASSET' };
-    }
-
-    const form = new FormData();
-    form.append('chat_id', chatId);
-    form.append('photo', new Blob([imageBuffer], { type: 'image/png' }), 'deposit-success-banner.png');
-    form.append('caption', caption);
-    form.append('parse_mode', 'HTML');
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6000);
-    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendPhoto`, {
-      method: 'POST',
-      body: form,
-      signal: controller.signal
-    });
-    clearTimeout(timer);
-
-    const tgData = await res.json().catch(() => null);
-    if (!res.ok || !tgData || tgData.ok !== true) {
-      const safeDesc = redactTelegramSecrets(tgData?.description || `HTTP ${res.status}`);
-      console.warn('[Telegram Deposit Photo Failed]:', JSON.stringify({
-        depositId: updatedRecord.id,
-        statusCode: res.status,
-        error: safeDesc
-      }));
-      return {
-        sent: false,
-        reason: 'TELEGRAM_API_ERROR',
-        statusCode: res.status,
-        error: safeDesc
-      };
-    }
-
-    const receiptPayload = {
-      sentAt: Date.now(),
-      messageId: tgData.result?.message_id || null
-    };
-    try {
-      const freshDisk = loadDiskStore();
+      let isDup = false;
       for (const key of dedupKeys) {
-        sentTelegramNotifyKeys.add(key);
-        freshDisk[`zenivora:notify:${key}`] = receiptPayload;
+        if (telegramNotifyInFlight.has(key) || sentTelegramNotifyKeys.has(key) || disk[`zenivora:notify:${key}`]) {
+          sentTelegramNotifyKeys.add(key);
+          isDup = true;
+          break;
+        }
       }
-      writeDiskStore(freshDisk);
-    } catch (e) {
-      dedupKeys.forEach(key => sentTelegramNotifyKeys.add(key));
-    }
 
-    return {
-      sent: true,
-      messageId: tgData.result?.message_id || null
-    };
-  } catch (err) {
-    const safeMsg = redactTelegramSecrets(err?.message || 'Network error');
-    console.warn('[Telegram Deposit Photo Error]:', JSON.stringify({
-      depositId: updatedRecord.id,
-      reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR',
-      error: safeMsg
-    }));
-    return {
-      sent: false,
-      reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR'
-    };
-  } finally {
-    dedupKeys.forEach(k => telegramNotifyInFlight.delete(k));
+      if (isDup) {
+        channelResult = { sent: false, duplicate: true, reason: 'ALREADY_SENT' };
+      } else {
+        const caption = buildDepositChannelCaption({
+          state,
+          record: updatedRecord,
+          amount: creditedAmount,
+          fromAddress: updatedRecord.fromAddress,
+          txHash: cleanTxid
+        });
+        if (!caption) {
+          channelResult = { sent: false, reason: 'INVALID_CAPTION_PARAMS' };
+        } else {
+          dedupKeys.forEach(k => telegramNotifyInFlight.add(k));
+          try {
+            const imageBuffer = await renderDepositSuccessBannerPng(creditedAmount);
+            if (!imageBuffer || imageBuffer.length === 0) {
+              channelResult = { sent: false, reason: 'MISSING_BANNER_ASSET' };
+            } else {
+              const form = new FormData();
+              form.append('chat_id', chatId);
+              form.append('photo', new Blob([imageBuffer], { type: 'image/png' }), 'deposit-success-banner.png');
+              form.append('caption', caption);
+              form.append('parse_mode', 'HTML');
+
+              const controller = new AbortController();
+              const timer = setTimeout(() => controller.abort(), 6000);
+              const res = await fetch(`https://api.telegram.org/bot${botToken}/sendPhoto`, {
+                method: 'POST',
+                body: form,
+                signal: controller.signal
+              });
+              clearTimeout(timer);
+
+              const tgData = await res.json().catch(() => null);
+              if (!res.ok || !tgData || tgData.ok !== true) {
+                const safeDesc = redactTelegramSecrets(tgData?.description || `HTTP ${res.status}`);
+                console.warn('[Telegram Deposit Photo Failed]:', JSON.stringify({
+                  depositId: updatedRecord.id,
+                  statusCode: res.status,
+                  error: safeDesc
+                }));
+                channelResult = {
+                  sent: false,
+                  reason: 'TELEGRAM_API_ERROR',
+                  statusCode: res.status,
+                  error: safeDesc
+                };
+              } else {
+                const receiptPayload = {
+                  sentAt: Date.now(),
+                  messageId: tgData.result?.message_id || null
+                };
+                try {
+                  const freshDisk = loadDiskStore();
+                  for (const key of dedupKeys) {
+                    sentTelegramNotifyKeys.add(key);
+                    freshDisk[`zenivora:notify:${key}`] = receiptPayload;
+                  }
+                  writeDiskStore(freshDisk);
+                } catch (e) {
+                  dedupKeys.forEach(key => sentTelegramNotifyKeys.add(key));
+                }
+
+                channelResult = {
+                  sent: true,
+                  messageId: tgData.result?.message_id || null
+                };
+              }
+            }
+          } catch (err) {
+            const safeMsg = redactTelegramSecrets(err?.message || 'Network error');
+            console.warn('[Telegram Deposit Photo Error]:', JSON.stringify({
+              depositId: updatedRecord.id,
+              reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR',
+              error: safeMsg
+            }));
+            channelResult = {
+              sent: false,
+              reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR'
+            };
+          } finally {
+            dedupKeys.forEach(k => telegramNotifyInFlight.delete(k));
+          }
+        }
+      }
+    }
   }
+
+  const dmResult = await dmPromise;
+  return {
+    ...channelResult,
+    dmSent: Boolean(dmResult?.sent),
+    dmDuplicate: Boolean(dmResult?.duplicate),
+    dmReason: dmResult?.sent ? null : (dmResult?.reason || null)
+  };
 }
 
 async function verifyBscUsdtDepositOnChain(txid, expectedAmount, expectedDepositAddress = SHARED_DEPOSIT_ADDRESS) {
@@ -2627,6 +2733,7 @@ function buildPublicAppConfigPayload() {
   const cfg = getAppConfig();
   const tasks = getTasksConfig().filter(t => t.enabled);
   const announcement = getActiveAnnouncement(cfg);
+  const specialEvents = getActiveSpecialEvents(cfg, Date.now());
   const ts = resolveTurnstileConfig();
   return {
     ok: true,
@@ -2644,6 +2751,7 @@ function buildPublicAppConfigPayload() {
     miningTiers: cfg.miningTiers.filter(t => t.enabled),
     referralRates: cfg.referralRates,
     announcement,
+    specialEvents,
     tasks,
     turnstile: {
       enabled: ts.enabled,
@@ -2674,6 +2782,7 @@ app.get('/api/tasks/status', (req, res) => {
     syncUserProfileFromHeaders(req, state);
     const now = Date.now();
     unlockMatureDepositsForUser(state, now);
+    const rawCfg = getAppConfig();
     const appPayload = buildPublicAppConfigPayload();
     const miningSync = syncDepositMiningForUser(state, appPayload, now, { accrueOnly: true });
     const freeMining = getFreeMiningTiming(state, now);
@@ -2713,7 +2822,7 @@ app.get('/api/tasks/status', (req, res) => {
       createdAt: state.createdAt || null,
       claimedTasks: state.claimedTasks || [],
       redeemedGiftCodes: state.redeemedGiftCodes || [],
-      giftPacks: getGiftPackStatus(state, now),
+      giftPacks: getGiftPackStatus(state, now, rawCfg.giftPackConfig),
       referralVerification,
       appConfig: appPayload,
       ...freeMining
@@ -3114,7 +3223,7 @@ app.get('/api/gifts/packs/status', (req, res) => {
       totalBalance: balances.totalBalance,
       totalEarned: state.totalEarned,
       serverTime: now,
-      giftPacks: getGiftPackStatus(state, now)
+      giftPacks: getGiftPackStatus(state, now, cfg.giftPackConfig)
     });
   } catch (err) {
     res.status(500).json({
@@ -3165,7 +3274,7 @@ app.post('/api/gifts/packs/open', (req, res) => {
     syncUserProfileFromHeaders(req, state);
     const now = Date.now();
     unlockMatureDepositsForUser(state, now);
-    const result = openUserGiftPack(state, { now });
+    const result = openUserGiftPack(state, { now, giftPackConfig: cfg.giftPackConfig });
 
     if (!result.ok) {
       return res.status(result.statusCode || 400).json({
@@ -3175,7 +3284,7 @@ app.post('/api/gifts/packs/open', (req, res) => {
         error: result.error,
         message: result.message,
         serverTime: now,
-        giftPacks: result.giftPacks || getGiftPackStatus(state, now)
+        giftPacks: result.giftPacks || getGiftPackStatus(state, now, cfg.giftPackConfig)
       });
     }
 
@@ -3255,7 +3364,7 @@ app.post('/api/gifts/packs/claim', (req, res) => {
     const now = Date.now();
     unlockMatureDepositsForUser(state, now);
     const openingId = req.body && req.body.openingId ? String(req.body.openingId).trim() : '';
-    const result = claimUserGiftPackReward(state, { openingId, now });
+    const result = claimUserGiftPackReward(state, { openingId, now, giftPackConfig: cfg.giftPackConfig });
 
     if (!result.ok) {
       return res.status(result.statusCode || 400).json({
@@ -3265,7 +3374,7 @@ app.post('/api/gifts/packs/claim', (req, res) => {
         error: result.error,
         message: result.message,
         serverTime: now,
-        giftPacks: result.giftPacks || getGiftPackStatus(state, now)
+        giftPacks: result.giftPacks || getGiftPackStatus(state, now, cfg.giftPackConfig)
       });
     }
 
@@ -4095,7 +4204,7 @@ app.post('/api/referrals/verify-membership', async (req, res) => {
       ...outcome,
       success: outcome.ok,
       tasks: referredState.tasks,
-      giftPacks: getGiftPackStatus(referredState, now),
+      giftPacks: getGiftPackStatus(referredState, now, cfg.giftPackConfig),
       referralVerification,
       serverTime: now
     });
@@ -4431,7 +4540,8 @@ app.post('/api/withdrawals/request', async (req, res) => {
     syncDepositMiningForUser(state, cfg, now, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
 
     const netAmount = roundUsd(amount - withdrawalFee);
-    const rand = Math.random().toString(36).slice(2, 8).toUpperCase();
+    const existingWithdrawalIds = new Set(getGlobalWithdrawals().map(w => w.referenceId || w.id));
+    const withdrawalRefId = generateTransactionReferenceId('withdraw', now, existingWithdrawalIds);
     state.balance = roundBalanceUsd(state.balance - amount);
     state.reservedBalance = roundUsd((state.reservedBalance || 0) + amount);
 
@@ -4446,7 +4556,8 @@ app.post('/api/withdrawals/request', async (req, res) => {
     });
 
     const withdrawal = {
-      id: `WD-${now}-${rand}`,
+      id: withdrawalRefId,
+      referenceId: withdrawalRefId,
       requestId: cleanRequestId,
       userId: state.userId,
       amount,
@@ -4688,8 +4799,8 @@ app.post('/api/deposits/request', async (req, res) => {
 
     const freshState = getUserState(cleanId);
     const now = Date.now();
-    const rand = Math.random().toString(36).slice(2, 8).toUpperCase();
-    const depositId = `DEP-${now}-${rand}`;
+    const existingDepositIds = new Set(raceDeposits.map(d => d.referenceId || d.id));
+    const depositId = generateTransactionReferenceId('deposit', now, existingDepositIds);
 
     if (chainCheck.ok && roundUsd(chainCheck.verifiedAmount) >= minDeposit) {
       const verifiedAmt = roundUsd(chainCheck.verifiedAmount);
@@ -4697,6 +4808,7 @@ app.post('/api/deposits/request', async (req, res) => {
       const unlockAt = now + DEPOSIT_LOCK_MS;
       const deposit = {
         id: depositId,
+        referenceId: depositId,
         userId: freshState.userId,
         amount: verifiedAmt,
         txid: trimmedTxid,
@@ -4804,6 +4916,7 @@ app.post('/api/deposits/request', async (req, res) => {
     // Safe fallback to manual Admin review whenever automatic verification cannot confirm safely
     const deposit = {
       id: depositId,
+      referenceId: depositId,
       userId: freshState.userId,
       amount,
       txid: trimmedTxid,
@@ -5700,7 +5813,8 @@ app.get('/api/admin/deposits', (req, res) => {
       list = list.filter(d =>
         String(d.userId || '').toLowerCase().includes(search) ||
         String(d.txid || '').toLowerCase().includes(search) ||
-        String(d.id || '').toLowerCase().includes(search)
+        String(d.id || '').toLowerCase().includes(search) ||
+        String(d.referenceId || '').toLowerCase().includes(search)
       );
     }
 
@@ -5758,7 +5872,7 @@ app.post('/api/admin/deposits/approve', async (req, res) => {
   adminDepositLocks.add(cleanDepositId);
   try {
     const allDeposits = getGlobalDeposits();
-    const record = allDeposits.find(d => d.id === cleanDepositId);
+    const record = allDeposits.find(d => d.id === cleanDepositId || d.referenceId === cleanDepositId);
     if (!record) {
       return res.status(404).json({
         ok: false,
@@ -5928,7 +6042,7 @@ app.post('/api/admin/deposits/reject', (req, res) => {
     }
 
     const allDeposits = getGlobalDeposits();
-    const record = allDeposits.find(d => d.id === cleanDepositId);
+    const record = allDeposits.find(d => d.id === cleanDepositId || d.referenceId === cleanDepositId);
     if (!record) {
       return res.status(404).json({
         ok: false,
@@ -6034,6 +6148,7 @@ app.get('/api/admin/withdrawals', (req, res) => {
         String(w.userId || '').toLowerCase().includes(search) ||
         String(w.wallet || '').toLowerCase().includes(search) ||
         String(w.id || '').toLowerCase().includes(search) ||
+        String(w.referenceId || '').toLowerCase().includes(search) ||
         String(w.txHash || '').toLowerCase().includes(search)
       );
     }
@@ -6120,7 +6235,7 @@ app.post('/api/admin/withdrawals/status', async (req, res) => {
     adminWithdrawalLocks.add(cleanWithdrawalId);
     try {
       const allWithdrawals = getGlobalWithdrawals();
-      const record = allWithdrawals.find(w => w.id === cleanWithdrawalId);
+      const record = allWithdrawals.find(w => w.id === cleanWithdrawalId || w.referenceId === cleanWithdrawalId);
       if (!record) {
         return res.status(404).json({
           ok: false,
@@ -6261,7 +6376,7 @@ app.post('/api/admin/withdrawals/txhash', async (req, res) => {
     adminWithdrawalLocks.add(cleanId);
     try {
       const allWithdrawals = getGlobalWithdrawals();
-      const record = allWithdrawals.find(w => w.id === cleanId);
+      const record = allWithdrawals.find(w => w.id === cleanId || w.referenceId === cleanId);
       if (!record) {
         return res.status(404).json({ ok: false, success: false, error: 'WITHDRAWAL_NOT_FOUND', message: 'Withdrawal not found.' });
       }
@@ -6704,9 +6819,157 @@ app.get('/api/admin/gifts', (req, res) => {
 
   try {
     const gifts = getGiftsConfig();
-    res.json({ ok: true, success: true, gifts });
+    const cfg = getAppConfig();
+    res.json({
+      ok: true,
+      success: true,
+      gifts,
+      giftPackConfig: normalizeGiftPackConfig(cfg.giftPackConfig)
+    });
   } catch (err) {
     res.status(500).json({ ok: false, success: false, error: 'SERVER_ERROR', message: 'Failed to load gift codes.' });
+  }
+});
+
+app.post('/api/admin/gifts/pack-settings', (req, res) => {
+  const auth = verifyAdminRequest(req);
+  if (!auth.ok) return sendAuthFail(res, auth);
+
+  try {
+    const validation = validateGiftPackConfig(req.body || {});
+    if (!validation.ok) {
+      return res.status(400).json({
+        ok: false,
+        success: false,
+        error: validation.error,
+        message: validation.message
+      });
+    }
+
+    const cfg = getAppConfig();
+    const prevPackConfig = normalizeGiftPackConfig(cfg.giftPackConfig);
+    const updated = saveAppConfig({
+      ...cfg,
+      giftPackConfig: validation.config
+    });
+
+    appendAuditLog({
+      adminId: auth.adminId,
+      authMethod: auth.authMethod,
+      action: 'GIFT_PACK_SETTINGS_UPDATE',
+      target: 'config:giftPacks',
+      previousValue: prevPackConfig,
+      newValue: updated.giftPackConfig,
+      reason: 'Updated Mystery Pack daily limit and hidden reward probabilities'
+    });
+
+    res.json({
+      ok: true,
+      success: true,
+      giftPackConfig: updated.giftPackConfig
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, success: false, error: 'SERVER_ERROR', message: 'Failed to save Gift Pack probability settings.' });
+  }
+});
+
+// 9b. Admin Special Event Management
+app.get('/api/admin/events', (req, res) => {
+  const auth = verifyAdminRequest(req);
+  if (!auth.ok) return sendAuthFail(res, auth);
+
+  try {
+    const cfg = getAppConfig();
+    res.json({
+      ok: true,
+      success: true,
+      events: normalizeSpecialEventsList(cfg.specialEvents),
+      serverTime: Date.now()
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, success: false, error: 'SERVER_ERROR', message: 'Failed to load special events.' });
+  }
+});
+
+app.post('/api/admin/events/save', (req, res) => {
+  const auth = verifyAdminRequest(req);
+  if (!auth.ok) return sendAuthFail(res, auth);
+
+  try {
+    const body = req.body || {};
+    const cfg = getAppConfig();
+    const events = normalizeSpecialEventsList(cfg.specialEvents);
+    const cleanId = body.id ? String(body.id).trim() : '';
+    const existing = cleanId ? events.find(e => e.id === cleanId) || null : null;
+    const now = Date.now();
+    const checked = validateSpecialEventPayload(body, existing, now);
+    if (!checked.ok) {
+      return res.status(400).json({
+        ok: false,
+        success: false,
+        error: checked.error,
+        message: checked.message
+      });
+    }
+
+    const nextList = existing
+      ? events.map(e => (e.id === existing.id ? checked.event : e))
+      : [checked.event, ...events];
+    const normalized = normalizeSpecialEventsList(nextList);
+    saveAppConfig({ ...cfg, specialEvents: normalized });
+
+    appendAuditLog({
+      adminId: auth.adminId,
+      authMethod: auth.authMethod,
+      action: existing ? 'SPECIAL_EVENT_UPDATE' : 'SPECIAL_EVENT_CREATE',
+      target: `event:${checked.event.id}`,
+      previousValue: existing ? { id: existing.id, title: existing.title, enabled: existing.enabled } : null,
+      newValue: { id: checked.event.id, title: checked.event.title, enabled: checked.event.enabled, startDate: checked.event.startDate, endDate: checked.event.endDate },
+      reason: existing ? `Updated special event "${checked.event.title}"` : `Created special event "${checked.event.title}"`
+    });
+
+    res.json({
+      ok: true,
+      success: true,
+      event: checked.event,
+      events: normalized
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, success: false, error: 'SERVER_ERROR', message: 'Failed to save special event.' });
+  }
+});
+
+app.post('/api/admin/events/delete', (req, res) => {
+  const auth = verifyAdminRequest(req);
+  if (!auth.ok) return sendAuthFail(res, auth);
+
+  try {
+    const cleanId = String(req.body?.id || '').trim();
+    if (!cleanId) {
+      return res.status(400).json({ ok: false, success: false, error: 'MISSING_EVENT_ID', message: 'Event id is required.' });
+    }
+    const cfg = getAppConfig();
+    const events = normalizeSpecialEventsList(cfg.specialEvents);
+    const existing = events.find(e => e.id === cleanId);
+    if (!existing) {
+      return res.status(404).json({ ok: false, success: false, error: 'EVENT_NOT_FOUND', message: 'Special event not found.' });
+    }
+    const remaining = events.filter(e => e.id !== cleanId);
+    saveAppConfig({ ...cfg, specialEvents: remaining });
+
+    appendAuditLog({
+      adminId: auth.adminId,
+      authMethod: auth.authMethod,
+      action: 'SPECIAL_EVENT_DELETE',
+      target: `event:${cleanId}`,
+      previousValue: { id: existing.id, title: existing.title },
+      newValue: null,
+      reason: `Deleted special event "${existing.title}"`
+    });
+
+    res.json({ ok: true, success: true, events: remaining });
+  } catch (err) {
+    res.status(500).json({ ok: false, success: false, error: 'SERVER_ERROR', message: 'Failed to delete special event.' });
   }
 });
 

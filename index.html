@@ -4554,6 +4554,162 @@ button:active {
   line-height: 1.4;
 }
 
+.zenivora-special-events-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.zenivora-event-card {
+  background: var(--bg-card);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: var(--blue-neon-glow-subtle);
+  display: flex;
+  flex-direction: column;
+}
+
+.zenivora-event-banner {
+  width: 100%;
+  max-height: 152px;
+  object-fit: cover;
+  display: block;
+  background: rgba(8, 15, 32, 0.72);
+}
+
+.zenivora-event-body {
+  padding: 11px 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.zenivora-event-title {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #ffffff;
+  line-height: 1.28;
+}
+
+.zenivora-event-desc {
+  font-size: 11.8px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  line-height: 1.42;
+  white-space: pre-line;
+  word-break: break-word;
+}
+
+.zenivora-event-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 7px 14px;
+  border-radius: 9999px;
+  background: #FAE506;
+  color: #0b0f17;
+  font-size: 12px;
+  font-weight: 800;
+  text-decoration: none;
+  border: 1px solid rgba(250, 229, 6, 0.85);
+  transition: transform 0.14s ease, opacity 0.14s ease;
+}
+
+.zenivora-event-cta:active {
+  transform: scale(0.97);
+  opacity: 0.92;
+}
+
+.withdraw-copy-addr-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 7px;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  background: rgba(14, 165, 233, 0.10);
+  color: #7dd3fc;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  vertical-align: middle;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
+}
+
+.withdraw-copy-addr-btn:active {
+  transform: scale(0.96);
+}
+
+.withdraw-copy-addr-btn.is-copied {
+  background: rgba(16, 185, 129, 0.20);
+  border-color: rgba(52, 211, 153, 0.52);
+  color: #6ee7b7;
+}
+
+.tx-bscscan-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #38bdf8;
+  font-size: 11px;
+  font-weight: 700;
+  text-decoration: none;
+  margin-top: 1px;
+  width: fit-content;
+}
+
+.tx-bscscan-link:active {
+  opacity: 0.8;
+}
+
+.admin-prob-total-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 800;
+  margin-top: 10px;
+}
+
+.admin-prob-total-bar.is-valid {
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.42);
+  color: #6ee7b7;
+}
+
+.admin-prob-total-bar.is-invalid {
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  color: #fca5a5;
+}
+
+.admin-event-thumb {
+  width: 100%;
+  max-height: 140px;
+  object-fit: cover;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  margin-top: 6px;
+  display: block;
+}
+
+.admin-file-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
 .zenivora-maintenance-overlay {
   position: fixed;
   inset: 0;
@@ -4659,6 +4815,28 @@ button:active {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+}
+
+@media (max-width: 520px) {
+  .admin-topbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+
+  .admin-topbar-title {
+    font-size: 15px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .admin-topbar-actions {
+    width: 100%;
+    justify-content: flex-end;
+    gap: 6px;
+  }
 }
 
 .admin-top-pill-btn {
@@ -4912,6 +5090,11 @@ button:active {
 
 .admin-input:focus, .admin-select:focus, .admin-textarea:focus {
   border-color: #22d3ee;
+}
+
+html[data-theme="night"] #evStartInp,
+html[data-theme="night"] #evEndInp {
+  color-scheme: dark;
 }
 
 .admin-textarea {
@@ -7234,6 +7417,7 @@ html[data-theme="day"] .deposit-history-card.is-light,
 html[data-theme="day"] .calc-white-card,
 html[data-theme="day"] .language-modal-box,
 html[data-theme="day"] .zenivora-announcement-banner,
+html[data-theme="day"] .zenivora-event-card,
 html[data-theme="day"] .zenivora-maintenance-card,
 html[data-theme="day"] .admin-kpi-card,
 html[data-theme="day"] .admin-panel-card,
@@ -7272,6 +7456,14 @@ html[data-theme="day"] .free-card::before {
 html[data-theme="day"] .wallet-modal-dialog,
 html[data-theme="day"] .deposit-modal-dialog {
   background: linear-gradient(172deg, rgba(255, 255, 255, 0.94) 0%, rgba(243, 248, 255, 0.88) 100%);
+}
+
+html[data-theme="day"] #withdrawHistoryModal .wallet-modal-dialog {
+  background: linear-gradient(172deg, rgba(255, 255, 255, 0.985) 0%, rgba(243, 248, 255, 0.975) 100%);
+}
+
+html[data-theme="day"] #withdrawHistoryModal .withdraw-history-card {
+  background: rgba(255, 255, 255, 0.98);
 }
 
 html[data-theme="day"] .balance-card,
@@ -7397,9 +7589,40 @@ html[data-theme="day"] .withdraw-summary-row.is-net,
 html[data-theme="day"] .withdraw-history-link,
 html[data-theme="day"] .admin-kpi-sub,
 html[data-theme="day"] .admin-bscscan-link,
+html[data-theme="day"] .tx-bscscan-link,
+html[data-theme="day"] .withdraw-copy-addr-btn,
 html[data-theme="day"] .admin-link-id,
 html[data-theme="day"] .admin-auto-msg {
   color: #0062e6;
+}
+
+html[data-theme="day"] .zenivora-event-title {
+  color: #0f172a;
+}
+
+html[data-theme="day"] .zenivora-event-desc {
+  color: #334155;
+}
+
+html[data-theme="day"] .withdraw-copy-addr-btn {
+  background: rgba(0, 98, 230, 0.08);
+  border-color: rgba(0, 98, 230, 0.28);
+}
+
+html[data-theme="day"] .withdraw-copy-addr-btn.is-copied {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #047857;
+}
+
+html[data-theme="day"] .admin-prob-total-bar.is-valid {
+  background: rgba(16, 185, 129, 0.12);
+  color: #047857;
+}
+
+html[data-theme="day"] .admin-prob-total-bar.is-invalid {
+  background: rgba(239, 68, 68, 0.12);
+  color: #b91c1c;
 }
 
 html[data-theme="day"] .claim-box {
@@ -10073,6 +10296,9 @@ html[data-theme="day"] .admin-fraud-reasons {
       <div id="zenivoraAnnouncementBody" class="zenivora-announcement-text"></div>
     </div>
   </div>
+
+  <!-- ACTIVE ADMIN SPECIAL EVENTS -->
+  <div id="zenivoraSpecialEventsSlot" class="zenivora-special-events-slot" style="display:none;"></div>
 
   <!-- MANDATORY REFERRAL VERIFICATION (SHOWN FOR REFERRED USERS UNTIL VERIFIED) -->
   <div id="farmReferralVerifySlot" style="display:none;"></div>
@@ -13726,6 +13952,45 @@ function updateWithdrawNetPreview() {
   netEl.textContent = "$" + net.toFixed(2) + " USDT";
 }
 
+function maskWalletAddressDisplay(address) {
+  const clean = String(address || "").trim();
+  if (!clean) return "";
+  if (clean.length < 6) return clean;
+  if (/^0x[a-fA-F0-9]{4,}$/.test(clean)) {
+    return "0x**********" + clean.slice(-2);
+  }
+  return clean.slice(0, 2) + "**********" + clean.slice(-2);
+}
+
+function buildBscScanUrlClient(txHash) {
+  const clean = String(txHash || "").trim();
+  if (!/^0x[a-fA-F0-9]{64}$/.test(clean)) return "";
+  return "https://bscscan.com/tx/" + clean;
+}
+
+function copyWithdrawalAddressById(refOrId, btnEl) {
+  const list = Array.isArray(withdrawalClientState.withdrawals) ? withdrawalClientState.withdrawals : [];
+  const target = list.find(w => String(w.referenceId || w.id || "") === String(refOrId || "") || String(w.id || "") === String(refOrId || ""));
+  const fullWallet = target && target.wallet ? String(target.wallet).trim() : "";
+  if (!fullWallet) {
+    if (typeof showZenivoraToast === "function") showZenivoraToast("Wallet address unavailable", "error");
+    return;
+  }
+  zenivoraCopyTextSafe(fullWallet, "✓ Full wallet address copied!");
+  if (btnEl) {
+    const labelSpan = btnEl.querySelector(".withdraw-copy-addr-label");
+    const origText = btnEl.getAttribute("data-orig-label") || (labelSpan ? labelSpan.textContent : maskWalletAddressDisplay(fullWallet));
+    btnEl.setAttribute("data-orig-label", origText);
+    btnEl.classList.add("is-copied");
+    if (labelSpan) labelSpan.textContent = "Copied!";
+    if (btnEl._copyResetTimer) clearTimeout(btnEl._copyResetTimer);
+    btnEl._copyResetTimer = setTimeout(() => {
+      btnEl.classList.remove("is-copied");
+      if (labelSpan) labelSpan.textContent = origText;
+    }, 1800);
+  }
+}
+
 function buildWithdrawalCardHtml(item) {
   const status = String(item.status || "Pending");
   const statusSlug = status.toLowerCase();
@@ -13735,12 +14000,17 @@ function buildWithdrawalCardHtml(item) {
   const amount = (Number(item.amount) || 0).toFixed(2);
   const fee = (Number(item.fee) || 0).toFixed(2);
   const net = (Number(item.netAmount !== undefined ? item.netAmount : item.amount) || 0).toFixed(2);
-  const wallet = escapeWithdrawHtml(item.wallet || "");
-  const shortWallet = wallet.length > 16 ? (wallet.slice(0, 8) + "..." + wallet.slice(-6)) : wallet;
+  const rawWallet = String(item.wallet || "").trim();
+  const maskedWallet = escapeWithdrawHtml(maskWalletAddressDisplay(rawWallet));
+  const refKey = String(item.referenceId || item.id || "");
   const dateStr = escapeWithdrawHtml(formatWithdrawTimestamp(item.createdAt));
-  const idStr = escapeWithdrawHtml(item.id || "");
-  const txHtml = item.txHash
-    ? `<div class="withdraw-history-meta">Tx: <span class="withdraw-history-id">${escapeWithdrawHtml(item.txHash)}</span></div>`
+  const idStr = escapeWithdrawHtml(refKey);
+  const bscUrl = buildBscScanUrlClient(item.txHash);
+  const walletHtml = rawWallet
+    ? `<div class="withdraw-history-meta">Address: <button type="button" class="withdraw-copy-addr-btn" data-ref-id="${escapeWithdrawHtml(refKey)}" data-orig-label="${maskedWallet}" onclick="copyWithdrawalAddressById(this.getAttribute('data-ref-id'), this)" title="Tap to copy full address"><span class="withdraw-copy-addr-label">${maskedWallet}</span><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></button></div>`
+    : "";
+  const txHtml = bscUrl
+    ? `<div class="withdraw-history-meta"><a class="tx-bscscan-link" href="${escapeWithdrawHtml(bscUrl)}" target="_blank" rel="noopener noreferrer">🔗 Open on BscScan ↗</a></div>`
     : "";
   const noteHtml = item.adminNote
     ? `<div class="withdraw-history-meta">Note: ${escapeWithdrawHtml(item.adminNote)}</div>`
@@ -13753,7 +14023,7 @@ function buildWithdrawalCardHtml(item) {
         <span class="withdraw-status-badge ${badgeClass}">${escapeWithdrawHtml(status)}</span>
       </div>
       <div class="withdraw-history-meta">Receive: <strong>$${net} USDT</strong> · Fee: $${fee}</div>
-      <div class="withdraw-history-meta" title="${wallet}">BEP20: <span class="withdraw-history-id">${shortWallet}</span></div>
+      ${walletHtml}
       <div class="withdraw-history-meta">${idStr}${dateStr ? " · " + dateStr : ""}</div>
       ${txHtml}
       ${noteHtml}
@@ -14440,6 +14710,65 @@ function renderTaskCardsFromConfig(tasksArray) {
   enabledList.forEach(task => renderTaskUI(task.id));
 }
 
+function sanitizeClientEventUrl(url) {
+  const clean = String(url || "").trim();
+  if (!clean) return "";
+  if (/^https?:\/\/[^\s"'<>]+$/i.test(clean)) return clean;
+  return "";
+}
+
+function sanitizeClientEventBanner(url) {
+  const clean = String(url || "").trim();
+  if (!clean) return "";
+  if (/^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(clean)) return clean;
+  if (/^https:\/\/[^\s"'<>]+$/i.test(clean)) return clean;
+  return "";
+}
+
+function renderSpecialEventsOnHome(events, serverTime) {
+  const slot = document.getElementById("zenivoraSpecialEventsSlot");
+  if (!slot) return;
+  const now = Number.isFinite(Number(serverTime)) ? Number(serverTime) : Date.now();
+  const list = (Array.isArray(events) ? events : []).filter(ev => {
+    if (!ev || ev.enabled === false || !ev.title) return false;
+    if (ev.startDate !== null && ev.startDate !== undefined && ev.startDate !== "" && now < Number(ev.startDate)) return false;
+    if (ev.endDate !== null && ev.endDate !== undefined && ev.endDate !== "" && now > Number(ev.endDate)) return false;
+    return true;
+  });
+
+  if (list.length === 0) {
+    slot.innerHTML = "";
+    slot.style.display = "none";
+    return;
+  }
+
+  slot.innerHTML = list.map(ev => {
+    const banner = sanitizeClientEventBanner(ev.bannerUrl);
+    const ctaUrl = sanitizeClientEventUrl(ev.ctaUrl);
+    const ctaText = String(ev.ctaText || "").trim() || "Learn More";
+    const bannerHtml = banner
+      ? `<img class="zenivora-event-banner" src="${escapeHtml(banner)}" alt="${escapeHtml(ev.title)}" loading="lazy" onerror="this.style.display='none'">`
+      : "";
+    const descHtml = ev.description
+      ? `<div class="zenivora-event-desc">${escapeHtml(ev.description)}</div>`
+      : "";
+    const ctaHtml = ctaUrl
+      ? `<a class="zenivora-event-cta" href="${escapeHtml(ctaUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(ctaText)} ↗</a>`
+      : "";
+    return `
+      <div class="zenivora-event-card" data-event-id="${escapeHtml(ev.id || "")}">
+        ${bannerHtml}
+        <div class="zenivora-event-body">
+          <div class="zenivora-event-title">${escapeHtml(ev.title)}</div>
+          ${descHtml}
+          ${ctaHtml}
+        </div>
+      </div>
+    `;
+  }).join("");
+  slot.style.display = "flex";
+}
+
 function applyPublicAppConfig(cfg) {
   if (!cfg || typeof cfg !== "object") return;
   const prevTurnstile = (liveAppConfig && liveAppConfig.turnstile) || {
@@ -14507,6 +14836,11 @@ function applyPublicAppConfig(cfg) {
     } else {
       annBanner.style.display = "none";
     }
+  }
+
+  // Active special events
+  if (typeof renderSpecialEventsOnHome === "function") {
+    renderSpecialEventsOnHome(cfg.specialEvents, cfg.serverTime);
   }
 
   // Total daily mining display sync
@@ -16917,7 +17251,9 @@ function renderDepositHistoryList() {
   listEl.innerHTML = list.map(dep => {
     const amountStr = (Number(dep.amount) || 0).toFixed(2);
     const txid = String(dep.txid || "");
+    const refId = String(dep.referenceId || dep.id || "");
     const shortTxid = txid.length > 18 ? (txid.slice(0, 10) + "..." + txid.slice(-8)) : txid;
+    const bscUrl = typeof buildBscScanUrlClient === "function" ? buildBscScanUrlClient(txid) : "";
     const status = String(dep.status || "Pending Review");
     const badgeClass = getDepositStatusBadgeClass(status);
     const dateStr = formatDepositDate(dep.createdAt);
@@ -16927,6 +17263,9 @@ function renderDepositHistoryList() {
     const noteHtml = dep.adminNote
       ? `<div class="deposit-history-meta">Note: ${escapeHtml(dep.adminNote)}</div>`
       : "";
+    const txRowHtml = bscUrl
+      ? `<div class="deposit-history-meta"><a class="tx-bscscan-link" href="${escapeHtml(bscUrl)}" target="_blank" rel="noopener noreferrer">🔗 Open on BscScan ↗</a></div>`
+      : (txid ? `<div class="deposit-history-meta" title="${escapeHtml(txid)}">TXID: <span style="font-family:monospace;">${escapeHtml(shortTxid)}</span></div>` : "");
 
     return `
       <div class="deposit-history-card">
@@ -16934,8 +17273,8 @@ function renderDepositHistoryList() {
           <span class="deposit-history-amount">$${escapeHtml(amountStr)} USDT</span>
           <span class="deposit-status-badge ${badgeClass}">${escapeHtml(status)}</span>
         </div>
-        <div class="deposit-history-meta" title="${escapeHtml(txid)}">TXID: <span style="font-family:monospace;">${escapeHtml(shortTxid)}</span></div>
-        <div class="deposit-history-meta">${escapeHtml(dep.id || "")}${dateStr ? " · " + escapeHtml(dateStr) : ""}</div>
+        ${txRowHtml}
+        <div class="deposit-history-meta">${escapeHtml(refId)}${dateStr ? " · " + escapeHtml(dateStr) : ""}</div>
         ${lockHtml}
         ${noteHtml}
       </div>
@@ -17236,7 +17575,8 @@ const ADMIN_NAV_ITEMS = [
   { id: "mining", label: "Mining & Tiers" },
   { id: "tasks", label: "Tasks" },
   { id: "referrals", label: "Referrals" },
-  { id: "gifts", label: "Gift Codes" },
+  { id: "gifts", label: "Gifts & Packs" },
+  { id: "events", label: "Special Events" },
   { id: "settings", label: "App Settings" },
   { id: "announcements", label: "Announcements" },
   { id: "audit", label: "Audit Log" }
@@ -17658,6 +17998,7 @@ async function refreshActiveAdminTab() {
   if (activeAdminTab === "tasks") return loadAdminTasks();
   if (activeAdminTab === "referrals") return loadAdminReferrals();
   if (activeAdminTab === "gifts") return loadAdminGifts();
+  if (activeAdminTab === "events") return loadAdminEvents();
   if (activeAdminTab === "settings") return loadAdminSettings();
   if (activeAdminTab === "announcements") return loadAdminAnnouncements();
   if (activeAdminTab === "audit") return loadAdminAuditLogs();
@@ -17871,13 +18212,23 @@ async function loadAdminUserDetail(userId) {
     const isSusp = u.status === "suspended";
     const isMiningOff = Boolean(u.miningDisabled);
 
-    const depRows = (u.deposits || []).slice(0, 15).map(d =>
-      `<div class="admin-switch-row"><div><strong>${fmtUsd(d.amount)}</strong> · <span style="font-family:monospace;font-size:11px;">${escapeHtml((d.txid || "").slice(0, 14))}...</span><div class="admin-muted-text is-xs">${escapeHtml(d.id)} · ${escapeHtml(formatDepositDate(d.createdAt))}</div></div><span class="admin-badge ${d.status === "Rejected" ? "is-red" : (d.status === "Pending Review" ? "is-amber" : "is-green")}">${escapeHtml(d.status)}</span></div>`
-    ).join("") || `<div class="admin-muted-text is-sm">No deposits.</div>`;
+    const depRows = (u.deposits || []).slice(0, 15).map(d => {
+      const ref = String(d.referenceId || d.id || "");
+      const url = typeof buildBscScanUrlClient === "function" ? buildBscScanUrlClient(d.txid) : "";
+      const txEl = url
+        ? `<a class="admin-bscscan-link" style="margin-top:0;font-size:10.5px;" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">BscScan ↗</a>`
+        : (d.txid ? `<span style="font-family:monospace;font-size:11px;">${escapeHtml(String(d.txid).slice(0, 14))}...</span>` : "");
+      return `<div class="admin-switch-row"><div><strong>${fmtUsd(d.amount)}</strong>${txEl ? ` · ${txEl}` : ""}<div class="admin-muted-text is-xs">${escapeHtml(ref)} · ${escapeHtml(formatDepositDate(d.createdAt))}</div></div><span class="admin-badge ${d.status === "Rejected" ? "is-red" : (d.status === "Pending Review" ? "is-amber" : "is-green")}">${escapeHtml(d.status)}</span></div>`;
+    }).join("") || `<div class="admin-muted-text is-sm">No deposits.</div>`;
 
-    const wdRows = (u.withdrawals || []).slice(0, 15).map(w =>
-      `<div class="admin-switch-row"><div><strong>${fmtUsd(w.amount)}</strong> · <span style="font-family:monospace;font-size:11px;">${escapeHtml((w.wallet || "").slice(0, 14))}...</span><div class="admin-muted-text is-xs">${escapeHtml(w.id)} · ${escapeHtml(formatDepositDate(w.createdAt))}</div></div><span class="admin-badge ${w.status === "Rejected" ? "is-red" : (w.status === "Paid" ? "is-green" : "is-amber")}">${escapeHtml(w.status)}</span></div>`
-    ).join("") || `<div class="admin-muted-text is-sm">No withdrawals.</div>`;
+    const wdRows = (u.withdrawals || []).slice(0, 15).map(w => {
+      const ref = String(w.referenceId || w.id || "");
+      const url = typeof buildBscScanUrlClient === "function" ? buildBscScanUrlClient(w.txHash) : "";
+      const txEl = url
+        ? ` · <a class="admin-bscscan-link" style="margin-top:0;font-size:10.5px;" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">BscScan ↗</a>`
+        : "";
+      return `<div class="admin-switch-row"><div><strong>${fmtUsd(w.amount)}</strong> · <span style="font-family:monospace;font-size:11px;">${escapeHtml(maskWalletAddressDisplay(w.wallet || "") || (w.wallet || "").slice(0, 14))}</span>${txEl}<div class="admin-muted-text is-xs">${escapeHtml(ref)} · ${escapeHtml(formatDepositDate(w.createdAt))}</div></div><span class="admin-badge ${w.status === "Rejected" ? "is-red" : (w.status === "Paid" ? "is-green" : "is-amber")}">${escapeHtml(w.status)}</span></div>`;
+    }).join("") || `<div class="admin-muted-text is-sm">No withdrawals.</div>`;
 
     const adjRows = (u.balanceAdjustments || []).slice(0, 15).map(a =>
       `<div class="admin-switch-row"><div><strong>${escapeHtml(a.balanceType)} ${escapeHtml(a.operation)} ${fmtUsd(a.amount)}</strong> (${fmtUsd(a.previousBalance)} → ${fmtUsd(a.newBalance)})<div class="admin-muted-text is-xs">${escapeHtml(a.reason)} · ${escapeHtml(formatDepositDate(a.createdAt))}</div></div></div>`
@@ -18052,8 +18403,9 @@ async function loadAdminDeposits(pageOverride) {
           const isPending = status === "Pending Review";
           const badgeCls = status === "Completed" || status === "Locked (120h)" ? "is-green" : (status === "Rejected" ? "is-red" : "is-amber");
           const safeId = escapeHtml(dep.id || "");
+          const safeRefId = escapeHtml(dep.referenceId || dep.id || "");
           const txid = String(dep.txid || "");
-          const bscUrl = `https://bscscan.com/tx/${encodeURIComponent(txid)}`;
+          const bscUrl = typeof buildBscScanUrlClient === "function" ? buildBscScanUrlClient(txid) : "";
           return `
             <div class="admin-record-card">
               <div class="admin-record-top">
@@ -18061,12 +18413,12 @@ async function loadAdminDeposits(pageOverride) {
                 <span class="admin-badge ${badgeCls}">${escapeHtml(status)}</span>
               </div>
               <div class="admin-record-meta">
-                User ID: <strong class="admin-link-id" onclick="openAdminUserFromAnywhere('${escapeHtml(dep.userId)}')">${escapeHtml(dep.userId || "")}</strong> · ${safeId} · ${escapeHtml(formatDepositDate(dep.createdAt))}
+                User ID: <strong class="admin-link-id" onclick="openAdminUserFromAnywhere('${escapeHtml(dep.userId)}')">${escapeHtml(dep.userId || "")}</strong> · <span style="font-family:monospace;">${safeRefId}</span> · ${escapeHtml(formatDepositDate(dep.createdAt))}
               </div>
-              <div class="admin-record-meta">TXID: <span style="font-family:monospace;">${escapeHtml(txid)}</span></div>
+              ${txid ? `<div class="admin-record-meta">TXID: <span style="font-family:monospace;">${escapeHtml(txid)}</span></div>` : ""}
               ${dep.autoVerifyReason && isPending ? `<div class="admin-record-meta admin-warning-note">Auto-verify fallback: ${escapeHtml(dep.autoVerifyReason)}</div>` : ""}
               ${dep.adminNote ? `<div class="admin-record-meta">Note: ${escapeHtml(dep.adminNote)}</div>` : ""}
-              <a class="admin-bscscan-link" href="${bscUrl}" target="_blank" rel="noopener noreferrer">Open on BscScan Explorer ↗</a>
+              ${bscUrl ? `<a class="admin-bscscan-link" href="${escapeHtml(bscUrl)}" target="_blank" rel="noopener noreferrer">Open on BscScan Explorer ↗</a>` : ""}
               ${isPending ? `
                 <div class="admin-action-row">
                   <button type="button" class="admin-btn-sm admin-btn-green" onclick="promptApproveAdminDeposit('${safeId}', ${Number(dep.amount) || 0})">Approve (Verify BSC)</button>
@@ -18175,9 +18527,11 @@ async function loadAdminWithdrawals(pageOverride) {
       ? adminUiState.withdrawals.map(wd => {
           const status = String(wd.status || "Pending");
           const safeId = escapeHtml(wd.id || "");
+          const safeRefId = escapeHtml(wd.referenceId || wd.id || "");
           const badgeCls = status === "Paid" ? "is-green" : (status === "Rejected" ? "is-red" : (status === "Approved" ? "is-blue" : "is-amber"));
-          const txLink = wd.txHash
-            ? `<a class="admin-bscscan-link" href="https://bscscan.com/tx/${encodeURIComponent(wd.txHash)}" target="_blank" rel="noopener noreferrer">Tx: ${escapeHtml(wd.txHash.slice(0, 14))}... ↗</a>`
+          const wdBscUrl = typeof buildBscScanUrlClient === "function" ? buildBscScanUrlClient(wd.txHash) : "";
+          const txLink = wdBscUrl
+            ? `<a class="admin-bscscan-link" href="${escapeHtml(wdBscUrl)}" target="_blank" rel="noopener noreferrer">Tx: ${escapeHtml(String(wd.txHash).slice(0, 14))}... ↗</a>`
             : "";
 
           let btns = "";
@@ -18196,7 +18550,7 @@ async function loadAdminWithdrawals(pageOverride) {
                 <strong class="admin-title-strong is-xl">${fmtUsd(wd.amount)} USDT <span class="admin-muted-text" style="font-size:11.5px;font-weight:600;">(Net ${fmtUsd(wd.netAmount !== undefined ? wd.netAmount : wd.amount)})</span></strong>
                 <span class="admin-badge ${badgeCls}">${escapeHtml(status)}</span>
               </div>
-              <div class="admin-record-meta">User ID: <strong class="admin-link-id" onclick="openAdminUserFromAnywhere('${escapeHtml(wd.userId)}')">${escapeHtml(wd.userId || "")}</strong> · ${safeId} · ${escapeHtml(formatDepositDate(wd.createdAt))}</div>
+              <div class="admin-record-meta">User ID: <strong class="admin-link-id" onclick="openAdminUserFromAnywhere('${escapeHtml(wd.userId)}')">${escapeHtml(wd.userId || "")}</strong> · <span style="font-family:monospace;">${safeRefId}</span> · ${escapeHtml(formatDepositDate(wd.createdAt))}</div>
               <div class="admin-record-meta">BEP20: <span style="font-family:monospace;">${escapeHtml(wd.wallet || "")}</span></div>
               ${wd.adminNote ? `<div class="admin-record-meta">Note: ${escapeHtml(wd.adminNote)}</div>` : ""}
               ${txLink}
@@ -18704,13 +19058,69 @@ async function saveAdminReferralSettings() {
 async function loadAdminGifts() {
   const body = document.getElementById("adminWorkspaceBody");
   if (!body) return;
-  body.innerHTML = `<div class="withdraw-empty-state">Loading gift codes...</div>`;
+  body.innerHTML = `<div class="withdraw-empty-state">Loading gift settings &amp; promo codes...</div>`;
   try {
     const data = await adminApiFetch("/api/admin/gifts");
     adminUiState.gifts = data.gifts || [];
+    adminUiState.giftPackConfig = data.giftPackConfig || {
+      dailyLimit: 5,
+      probabilities: { betterLuckPct: 60, reward001Pct: 30, reward002Pct: 10 }
+    };
     renderAdminGifts();
   } catch (err) {
     body.innerHTML = `<div class="withdraw-empty-state">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+function updateAdminGiftPackProbTotal() {
+  const luck = Number(document.getElementById("packProbLuckInp")?.value);
+  const r001 = Number(document.getElementById("packProb001Inp")?.value);
+  const r002 = Number(document.getElementById("packProb002Inp")?.value);
+  const bar = document.getElementById("adminPackProbTotalBar");
+  const valEl = document.getElementById("adminPackProbTotalVal");
+  const btn = document.getElementById("adminPackSaveBtn");
+  const validNums = Number.isFinite(luck) && Number.isFinite(r001) && Number.isFinite(r002) && luck >= 0 && r001 >= 0 && r002 >= 0;
+  const totalBps = validNums ? (Math.round(luck * 100) + Math.round(r001 * 100) + Math.round(r002 * 100)) : -1;
+  const sumStr = totalBps >= 0 ? (totalBps / 100).toFixed(2).replace(/\.00$/, "") : "—";
+  const isOk = totalBps === 10000;
+  if (valEl) valEl.textContent = sumStr + "%";
+  if (bar) {
+    bar.classList.toggle("is-valid", isOk);
+    bar.classList.toggle("is-invalid", !isOk);
+    const noteEl = document.getElementById("adminPackProbTotalNote");
+    if (noteEl) noteEl.textContent = isOk ? "Ready to save" : "Must equal exactly 100%";
+  }
+  if (btn) btn.disabled = !isOk;
+}
+
+function resetAdminGiftPackDefaults() {
+  const l = document.getElementById("packProbLuckInp");
+  const r1 = document.getElementById("packProb001Inp");
+  const r2 = document.getElementById("packProb002Inp");
+  const dl = document.getElementById("packDailyLimitInp");
+  if (l) l.value = "60";
+  if (r1) r1.value = "30";
+  if (r2) r2.value = "10";
+  if (dl) dl.value = "5";
+  updateAdminGiftPackProbTotal();
+}
+
+async function saveAdminGiftPackSettings() {
+  const payload = {
+    dailyLimit: parseInt(document.getElementById("packDailyLimitInp")?.value, 10),
+    probabilities: {
+      betterLuckPct: Number(document.getElementById("packProbLuckInp")?.value),
+      reward001Pct: Number(document.getElementById("packProb001Inp")?.value),
+      reward002Pct: Number(document.getElementById("packProb002Inp")?.value)
+    }
+  };
+  try {
+    const res = await adminApiFetch("/api/admin/gifts/pack-settings", { method: "POST", body: payload });
+    adminUiState.giftPackConfig = res.giftPackConfig || payload;
+    showAdminFeedback("success", "✓ Mystery Pack probabilities & daily limit saved.");
+    renderAdminGifts();
+  } catch (err) {
+    showAdminFeedback("error", err.message);
   }
 }
 
@@ -18718,19 +19128,39 @@ function renderAdminGifts() {
   const body = document.getElementById("adminWorkspaceBody");
   if (!body) return;
   const gifts = adminUiState.gifts || [];
+  const gp = adminUiState.giftPackConfig || { dailyLimit: 5, probabilities: { betterLuckPct: 60, reward001Pct: 30, reward002Pct: 10 } };
+  const probs = gp.probabilities || { betterLuckPct: 60, reward001Pct: 30, reward002Pct: 10 };
   const editing = adminUiState.editingGiftId ? gifts.find(g => g.id === adminUiState.editingGiftId) : null;
   const expLocal = editing && editing.expiresAt ? new Date(editing.expiresAt).toISOString().slice(0, 16) : "";
 
   body.innerHTML = `
     <div class="admin-section-header">
       <div>
-        <h2 class="admin-section-title">Gift &amp; Promo Codes (${gifts.length})</h2>
-        <p class="admin-section-sub">Users redeem active codes inside the Gift tab</p>
+        <h2 class="admin-section-title">Gifts &amp; Mystery Pack Settings</h2>
+        <p class="admin-section-sub">Configure hidden server-side Mystery Pack odds and promo codes</p>
       </div>
     </div>
 
     <div class="admin-panel-card">
-      <div class="admin-panel-card-title">${editing ? `Edit Code: ${escapeHtml(editing.code)}` : "Create Gift Code"} ${editing ? `<button type="button" class="admin-btn-sm admin-btn-soft" onclick="adminUiState.editingGiftId=null;renderAdminGifts()">Cancel</button>` : ""}</div>
+      <div class="admin-panel-card-title">Mystery Pack Probability Controls (Hidden from Users)</div>
+      <div class="admin-form-grid">
+        <div class="admin-field"><label>Better Luck Next Time (%)</label><input id="packProbLuckInp" type="number" step="0.01" min="0" max="100" class="admin-input" value="${Number(probs.betterLuckPct)}" oninput="updateAdminGiftPackProbTotal()"></div>
+        <div class="admin-field"><label>$0.01 USDT Reward (%)</label><input id="packProb001Inp" type="number" step="0.01" min="0" max="100" class="admin-input" value="${Number(probs.reward001Pct)}" oninput="updateAdminGiftPackProbTotal()"></div>
+        <div class="admin-field"><label>$0.02 USDT Reward (%)</label><input id="packProb002Inp" type="number" step="0.01" min="0" max="100" class="admin-input" value="${Number(probs.reward002Pct)}" oninput="updateAdminGiftPackProbTotal()"></div>
+        <div class="admin-field"><label>Daily Open Limit (1–50)</label><input id="packDailyLimitInp" type="number" step="1" min="1" max="50" class="admin-input" value="${Number(gp.dailyLimit || 5)}"></div>
+      </div>
+      <div id="adminPackProbTotalBar" class="admin-prob-total-bar is-valid">
+        <span>Total Probability: <strong id="adminPackProbTotalVal">100%</strong></span>
+        <span id="adminPackProbTotalNote">Ready to save</span>
+      </div>
+      <div class="admin-action-row" style="margin-top:10px;">
+        <button id="adminPackSaveBtn" type="button" class="admin-btn-sm admin-btn-blue" onclick="saveAdminGiftPackSettings()">Save Pack Settings</button>
+        <button type="button" class="admin-btn-sm admin-btn-soft" onclick="resetAdminGiftPackDefaults()">Reset Defaults (60/30/10)</button>
+      </div>
+    </div>
+
+    <div class="admin-panel-card">
+      <div class="admin-panel-card-title">${editing ? `Edit Code: ${escapeHtml(editing.code)}` : `Create Gift Code (${gifts.length} total)`} ${editing ? `<button type="button" class="admin-btn-sm admin-btn-soft" onclick="adminUiState.editingGiftId=null;renderAdminGifts()">Cancel</button>` : ""}</div>
       <div class="admin-form-grid">
         <div class="admin-field"><label>Code (A-Z, 0-9)</label><input id="giftCodeInp" type="text" class="admin-input" style="text-transform:uppercase;" value="${escapeHtml(editing ? editing.code : "")}" placeholder="ZENIVORA5"></div>
         <div class="admin-field"><label>Reward (USDT)</label><input id="giftRewardInp" type="number" step="0.01" min="0.01" class="admin-input" value="${editing ? Number(editing.reward) : "1.00"}"></div>
@@ -18817,6 +19247,261 @@ function promptDeleteAdminGift(id, code) {
       adminUiState.gifts = res.gifts || [];
       showAdminFeedback("success", `Gift code ${code} deleted.`);
       renderAdminGifts();
+    }
+  });
+}
+
+// 8b. SPECIAL EVENTS MANAGEMENT
+async function loadAdminEvents() {
+  const body = document.getElementById("adminWorkspaceBody");
+  if (!body) return;
+  body.innerHTML = `<div class="withdraw-empty-state">Loading special events...</div>`;
+  try {
+    const data = await adminApiFetch("/api/admin/events");
+    adminUiState.events = data.events || [];
+    adminUiState.eventsServerTime = Number(data.serverTime) || Date.now();
+    renderAdminEvents();
+  } catch (err) {
+    body.innerHTML = `<div class="withdraw-empty-state">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+function getAdminEventStatusInfo(ev, serverTime) {
+  const now = Number.isFinite(Number(serverTime)) ? Number(serverTime) : Date.now();
+  if (!ev || ev.enabled === false) return { label: "Disabled", cls: "is-gray" };
+  if (ev.startDate !== null && ev.startDate !== undefined && now < Number(ev.startDate)) return { label: "Scheduled", cls: "is-amber" };
+  if (ev.endDate !== null && ev.endDate !== undefined && now > Number(ev.endDate)) return { label: "Expired", cls: "is-red" };
+  return { label: "Active", cls: "is-green" };
+}
+
+function toAdminDatetimeLocalValue(ts) {
+  if (!ts && ts !== 0) return "";
+  const d = new Date(Number(ts));
+  if (isNaN(d.getTime())) return "";
+  const pad = n => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function renderAdminEvents() {
+  const body = document.getElementById("adminWorkspaceBody");
+  if (!body) return;
+  const events = Array.isArray(adminUiState.events) ? adminUiState.events : [];
+  const editing = adminUiState.editingEventId ? events.find(e => e.id === adminUiState.editingEventId) : null;
+  const currentBanner = adminUiState.draftEventBannerDataUrl !== undefined
+    ? adminUiState.draftEventBannerDataUrl
+    : (editing ? (editing.bannerUrl || "") : "");
+  const startLocal = editing && editing.startDate ? toAdminDatetimeLocalValue(editing.startDate) : "";
+  const endLocal = editing && editing.endDate ? toAdminDatetimeLocalValue(editing.endDate) : "";
+  const isEnabled = editing ? editing.enabled !== false : true;
+
+  body.innerHTML = `
+    <div class="admin-section-header">
+      <div>
+        <h2 class="admin-section-title">Special Events (${events.length})</h2>
+        <p class="admin-section-sub">Active events appear on the Home page with optional banner &amp; clickable CTA</p>
+      </div>
+    </div>
+
+    <div class="admin-panel-card">
+      <div class="admin-panel-card-title">${editing ? `Edit Event: ${escapeHtml(editing.title)}` : "Create Special Event"} ${editing ? `<button type="button" class="admin-btn-sm admin-btn-soft" onclick="adminUiState.editingEventId=null;adminUiState.draftEventBannerDataUrl=undefined;renderAdminEvents()">Cancel</button>` : ""}</div>
+      <div class="admin-form-grid">
+        <div class="admin-field"><label>Event Title (2–120 chars)</label><input id="evTitleInp" type="text" class="admin-input" maxlength="120" value="${escapeHtml(editing ? editing.title : "")}" placeholder="e.g. Weekend Bonus Campaign"></div>
+        <div class="admin-field"><label>CTA Button Text (Optional)</label><input id="evCtaTextInp" type="text" class="admin-input" maxlength="40" value="${escapeHtml(editing ? (editing.ctaText || "") : "")}" placeholder="e.g. Join Event"></div>
+        <div class="admin-field"><label>CTA Link URL (https:// or http://)</label><input id="evCtaUrlInp" type="url" class="admin-input" value="${escapeHtml(editing ? (editing.ctaUrl || "") : "")}" placeholder="https://t.me/ZenivoraBot"></div>
+        <div class="admin-field"><label>Banner Image URL (https://) or upload below</label><input id="evBannerUrlInp" type="text" class="admin-input" value="${escapeHtml(/^https:\/\//i.test(currentBanner) ? currentBanner : "")}" placeholder="https://example.com/banner.jpg" oninput="previewAdminEventBannerInput()"></div>
+        <div class="admin-field"><label>Start Date/Time (Optional)</label><input id="evStartInp" type="datetime-local" class="admin-input" value="${escapeHtml(startLocal)}"></div>
+        <div class="admin-field"><label>End Date/Time (Optional)</label><input id="evEndInp" type="datetime-local" class="admin-input" value="${escapeHtml(endLocal)}"></div>
+      </div>
+      <div class="admin-field" style="margin-top:10px;">
+        <label>Description</label>
+        <textarea id="evDescInp" class="admin-textarea" maxlength="600" placeholder="Short description shown on the Home page...">${escapeHtml(editing ? (editing.description || "") : "")}</textarea>
+      </div>
+      <div class="admin-file-row">
+        <label class="admin-btn-sm admin-btn-soft" style="cursor:pointer;">
+          Upload Banner Image (PNG/JPG/WEBP)
+          <input id="evBannerFileInp" type="file" accept="image/png,image/jpeg,image/webp" style="display:none;" onchange="handleAdminEventBannerUpload(this)">
+        </label>
+        <button type="button" class="admin-btn-sm admin-btn-soft" onclick="clearAdminEventBanner()">Clear Banner</button>
+      </div>
+      <div id="adminEventBannerPreviewWrap">
+        ${currentBanner ? `<img class="admin-event-thumb" src="${escapeHtml(currentBanner)}" alt="Event banner preview" onerror="this.style.display='none'">` : ""}
+      </div>
+      <div class="admin-switch-row" style="margin-top:8px;">
+        <label style="font-size:12.5px;font-weight:700;">Enabled (Show on Home when within schedule)</label>
+        <input id="evEnabledInp" type="checkbox" ${isEnabled ? "checked" : ""}>
+      </div>
+      <div class="admin-action-row" style="margin-top:10px;">
+        <button type="button" class="admin-btn-sm admin-btn-blue" onclick="saveAdminEvent()">${editing ? "Save Event Changes" : "Create Event"}</button>
+      </div>
+    </div>
+
+    <div class="admin-record-list">
+      ${events.length ? events.map(ev => {
+        const st = getAdminEventStatusInfo(ev, adminUiState.eventsServerTime);
+        const sched = [];
+        if (ev.startDate) sched.push("From: " + formatDepositDate(ev.startDate));
+        if (ev.endDate) sched.push("Until: " + formatDepositDate(ev.endDate));
+        const safeEvId = escapeHtml(ev.id || "");
+        const ctaSafe = sanitizeClientEventUrl(ev.ctaUrl);
+        return `
+          <div class="admin-record-card">
+            <div class="admin-record-top">
+              <strong class="admin-title-strong">${escapeHtml(ev.title)}</strong>
+              <span class="admin-badge ${st.cls}">${escapeHtml(st.label)}</span>
+            </div>
+            ${ev.bannerUrl ? `<img class="admin-event-thumb" src="${escapeHtml(sanitizeClientEventBanner(ev.bannerUrl))}" alt="${escapeHtml(ev.title)}" onerror="this.style.display='none'">` : ""}
+            ${ev.description ? `<div class="admin-record-meta">${escapeHtml(ev.description)}</div>` : ""}
+            ${sched.length ? `<div class="admin-record-meta">${escapeHtml(sched.join(" · "))}</div>` : `<div class="admin-record-meta">Schedule: Always active while enabled</div>`}
+            ${ctaSafe ? `<div class="admin-record-meta">CTA: <a class="admin-bscscan-link" style="margin-top:0;" href="${escapeHtml(ctaSafe)}" target="_blank" rel="noopener noreferrer">${escapeHtml(ev.ctaText || "Learn More")} ↗</a></div>` : ""}
+            <div class="admin-action-row">
+              <button type="button" class="admin-btn-sm admin-btn-soft" onclick="adminUiState.editingEventId='${safeEvId}';adminUiState.draftEventBannerDataUrl=undefined;renderAdminEvents()">Edit</button>
+              <button type="button" class="admin-btn-sm ${ev.enabled ? "admin-btn-amber" : "admin-btn-green"}" onclick="toggleAdminEventEnabled('${safeEvId}', ${!ev.enabled})">${ev.enabled ? "Disable" : "Enable"}</button>
+              <button type="button" class="admin-btn-sm admin-btn-red" onclick="promptDeleteAdminEvent('${safeEvId}')">Delete</button>
+            </div>
+          </div>`;
+      }).join("") : `<div class="withdraw-empty-state">No special events created yet.</div>`}
+    </div>
+  `;
+}
+
+function previewAdminEventBannerInput() {
+  const urlVal = (document.getElementById("evBannerUrlInp")?.value || "").trim();
+  const wrap = document.getElementById("adminEventBannerPreviewWrap");
+  if (!wrap) return;
+  if (/^https:\/\//i.test(urlVal)) {
+    adminUiState.draftEventBannerDataUrl = urlVal;
+    wrap.innerHTML = `<img class="admin-event-thumb" src="${escapeHtml(urlVal)}" alt="Event banner preview" onerror="this.style.display='none'">`;
+  } else if (!urlVal) {
+    adminUiState.draftEventBannerDataUrl = "";
+    wrap.innerHTML = "";
+  }
+}
+
+function handleAdminEventBannerUpload(inputEl) {
+  const file = inputEl && inputEl.files && inputEl.files[0];
+  if (!file) return;
+  if (!/^image\/(png|jpeg|jpg|webp)$/i.test(file.type)) {
+    showAdminFeedback("error", "Please select a PNG, JPEG, or WEBP image.");
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const maxW = 900;
+      const scale = img.width > maxW ? (maxW / img.width) : 1;
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0, w, h);
+      let dataUrl = canvas.toDataURL("image/webp", 0.80);
+      if (dataUrl.length > 260000) dataUrl = canvas.toDataURL("image/jpeg", 0.72);
+      if (dataUrl.length > 260000) {
+        const s2 = 640 / Math.max(w, h);
+        canvas.width = Math.max(1, Math.round(w * Math.min(1, s2)));
+        canvas.height = Math.max(1, Math.round(h * Math.min(1, s2)));
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        dataUrl = canvas.toDataURL("image/jpeg", 0.68);
+      }
+      if (dataUrl.length > 360000) {
+        showAdminFeedback("error", "Image is still too large after compression. Choose a smaller image.");
+        return;
+      }
+      adminUiState.draftEventBannerDataUrl = dataUrl;
+      const urlInp = document.getElementById("evBannerUrlInp");
+      if (urlInp) urlInp.value = "";
+      const wrap = document.getElementById("adminEventBannerPreviewWrap");
+      if (wrap) wrap.innerHTML = `<img class="admin-event-thumb" src="${escapeHtml(dataUrl)}" alt="Uploaded banner preview">`;
+      showAdminFeedback("success", "✓ Banner image ready — click Save/Create Event to publish.");
+    };
+    img.onerror = () => showAdminFeedback("error", "Could not read image file.");
+    img.src = String(reader.result || "");
+  };
+  reader.onerror = () => showAdminFeedback("error", "Failed to load selected image.");
+  reader.readAsDataURL(file);
+}
+
+function clearAdminEventBanner() {
+  adminUiState.draftEventBannerDataUrl = "";
+  const urlInp = document.getElementById("evBannerUrlInp");
+  if (urlInp) urlInp.value = "";
+  const fileInp = document.getElementById("evBannerFileInp");
+  if (fileInp) fileInp.value = "";
+  const wrap = document.getElementById("adminEventBannerPreviewWrap");
+  if (wrap) wrap.innerHTML = "";
+}
+
+async function saveAdminEvent() {
+  const startStr = document.getElementById("evStartInp")?.value || "";
+  const endStr = document.getElementById("evEndInp")?.value || "";
+  const startDate = startStr ? Date.parse(startStr) : null;
+  const endDate = endStr ? Date.parse(endStr) : null;
+  const editing = adminUiState.editingEventId ? (adminUiState.events || []).find(e => e.id === adminUiState.editingEventId) : null;
+  const typedBanner = (document.getElementById("evBannerUrlInp")?.value || "").trim();
+  const bannerUrl = typedBanner
+    ? typedBanner
+    : (adminUiState.draftEventBannerDataUrl !== undefined
+      ? adminUiState.draftEventBannerDataUrl
+      : (editing ? (editing.bannerUrl || "") : ""));
+
+  const payload = {
+    id: adminUiState.editingEventId || undefined,
+    title: (document.getElementById("evTitleInp")?.value || "").trim(),
+    description: (document.getElementById("evDescInp")?.value || "").trim(),
+    bannerUrl,
+    ctaText: (document.getElementById("evCtaTextInp")?.value || "").trim(),
+    ctaUrl: (document.getElementById("evCtaUrlInp")?.value || "").trim(),
+    startDate: Number.isFinite(startDate) ? startDate : null,
+    endDate: Number.isFinite(endDate) ? endDate : null,
+    enabled: Boolean(document.getElementById("evEnabledInp")?.checked)
+  };
+  try {
+    const res = await adminApiFetch("/api/admin/events/save", { method: "POST", body: payload });
+    adminUiState.events = res.events || [];
+    adminUiState.eventsServerTime = Date.now();
+    adminUiState.editingEventId = null;
+    adminUiState.draftEventBannerDataUrl = undefined;
+    showAdminFeedback("success", "✓ Special event saved.");
+    fetchPublicAppConfig();
+    renderAdminEvents();
+  } catch (err) {
+    showAdminFeedback("error", err.message);
+  }
+}
+
+async function toggleAdminEventEnabled(id, enabled) {
+  const ev = (adminUiState.events || []).find(x => x.id === id);
+  if (!ev) return;
+  try {
+    const res = await adminApiFetch("/api/admin/events/save", { method: "POST", body: { ...ev, enabled } });
+    adminUiState.events = res.events || [];
+    adminUiState.eventsServerTime = Date.now();
+    showAdminFeedback("success", `Event "${ev.title}" ${enabled ? "enabled" : "disabled"}.`);
+    fetchPublicAppConfig();
+    renderAdminEvents();
+  } catch (err) {
+    showAdminFeedback("error", err.message);
+  }
+}
+
+function promptDeleteAdminEvent(id) {
+  const ev = (adminUiState.events || []).find(x => x.id === id);
+  const title = ev && ev.title ? ev.title : id;
+  openAdminConfirm({
+    title: "Delete Special Event",
+    message: `Permanently delete special event "${title}"?`,
+    confirmText: "Delete Event",
+    danger: true,
+    onConfirm: async () => {
+      const res = await adminApiFetch("/api/admin/events/delete", { method: "POST", body: { id } });
+      adminUiState.events = res.events || [];
+      adminUiState.eventsServerTime = Date.now();
+      showAdminFeedback("success", `Special event deleted.`);
+      fetchPublicAppConfig();
+      renderAdminEvents();
     }
   });
 }

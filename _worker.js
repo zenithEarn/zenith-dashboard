@@ -156,11 +156,73 @@ function getPackColorForSequence(index = 0) {
   return MYSTERY_PACK_COLORS[((idx % len) + len) % len];
 }
 
-const HIDDEN_REWARD_TABLE = Object.freeze([
-  { min: 0, max: 29, outcome: 'reward', amount: 0.01, label: '+$0.01 USDT' },
-  { min: 30, max: 39, outcome: 'reward', amount: 0.02, label: '+$0.02 USDT' },
-  { min: 40, max: 99, outcome: 'better_luck', amount: 0, label: 'Better Luck Next Time' }
-]);
+const DEFAULT_GIFT_PACK_PROBABILITIES = Object.freeze({
+  betterLuckPct: 60,
+  reward001Pct: 30,
+  reward002Pct: 10
+});
+
+const DEFAULT_GIFT_PACK_CONFIG = Object.freeze({
+  dailyLimit: DAILY_GIFT_PACK_LIMIT,
+  probabilities: DEFAULT_GIFT_PACK_PROBABILITIES
+});
+
+function roundPct(val) {
+  return Math.round((Number(val) + Number.EPSILON) * 100) / 100;
+}
+
+function validateGiftPackConfig(input = {}) {
+  const src = input && typeof input === 'object' ? input : {};
+  const rawProbs = src.probabilities && typeof src.probabilities === 'object' ? src.probabilities : src;
+  const betterLuckPct = Number(rawProbs.betterLuckPct ?? rawProbs.betterLuck ?? DEFAULT_GIFT_PACK_PROBABILITIES.betterLuckPct);
+  const reward001Pct = Number(rawProbs.reward001Pct ?? rawProbs.reward001 ?? DEFAULT_GIFT_PACK_PROBABILITIES.reward001Pct);
+  const reward002Pct = Number(rawProbs.reward002Pct ?? rawProbs.reward002 ?? DEFAULT_GIFT_PACK_PROBABILITIES.reward002Pct);
+  const dailyLimit = src.dailyLimit !== undefined ? parseInt(src.dailyLimit, 10) : DAILY_GIFT_PACK_LIMIT;
+
+  if (!Number.isFinite(dailyLimit) || dailyLimit < 1 || dailyLimit > 50) {
+    return { ok: false, error: 'INVALID_DAILY_LIMIT', message: 'Daily gift pack limit must be an integer between 1 and 50.' };
+  }
+
+  for (const val of [betterLuckPct, reward001Pct, reward002Pct]) {
+    if (!Number.isFinite(val) || val < 0 || val > 100) {
+      return { ok: false, error: 'INVALID_PROBABILITY', message: 'Each gift reward probability must be between 0% and 100%.' };
+    }
+  }
+
+  const rLuck = roundPct(betterLuckPct);
+  const r001 = roundPct(reward001Pct);
+  const r002 = roundPct(reward002Pct);
+  const totalBps = Math.round(rLuck * 100) + Math.round(r001 * 100) + Math.round(r002 * 100);
+  if (totalBps !== 10000) {
+    const sumDisplay = (totalBps / 100).toFixed(2).replace(/\.00$/, '');
+    return {
+      ok: false,
+      error: 'INVALID_PROBABILITY_SUM',
+      message: `Gift reward probabilities must total exactly 100% (currently ${sumDisplay}%).`
+    };
+  }
+
+  return {
+    ok: true,
+    config: {
+      dailyLimit,
+      probabilities: {
+        betterLuckPct: rLuck,
+        reward001Pct: r001,
+        reward002Pct: r002
+      }
+    }
+  };
+}
+
+function normalizeGiftPackConfig(raw = null) {
+  const checked = validateGiftPackConfig(raw || {});
+  if (checked.ok) return checked.config;
+  return {
+    dailyLimit: DAILY_GIFT_PACK_LIMIT,
+    probabilities: { ...DEFAULT_GIFT_PACK_PROBABILITIES }
+  };
+}
 
 function cleanGiftUserId(userId) {
   return String(userId || '').trim().replace(/^tg_/, '').replace(/_tg$/, '');
@@ -208,19 +270,41 @@ function secureRandomInt(maxExclusive) {
   return val % max;
 }
 
-function rollHiddenGiftOutcome(rngFn = secureRandomInt) {
-  const roll = rngFn(100);
-  if (!Number.isInteger(roll) || roll < 0 || roll >= 100) {
+function rollHiddenGiftOutcome(rngFn = secureRandomInt, giftPackConfig = null) {
+  const activeCfg = normalizeGiftPackConfig(giftPackConfig);
+  const probs = activeCfg.probabilities;
+  const intOnly =
+    Number.isInteger(probs.reward001Pct) &&
+    Number.isInteger(probs.reward002Pct) &&
+    Number.isInteger(probs.betterLuckPct);
+
+  if (intOnly) {
+    const roll = rngFn(100);
+    if (!Number.isInteger(roll) || roll < 0 || roll >= 100) {
+      throw new Error('INVALID_RNG_ROLL');
+    }
+    const cut1 = probs.reward001Pct;
+    const cut2 = cut1 + probs.reward002Pct;
+    if (roll < cut1) {
+      return { outcome: 'reward', amount: 0.01, label: '+$0.01 USDT' };
+    }
+    if (roll < cut2) {
+      return { outcome: 'reward', amount: 0.02, label: '+$0.02 USDT' };
+    }
+    return { outcome: 'better_luck', amount: 0, label: 'Better Luck Next Time' };
+  }
+
+  const rollBps = rngFn(10000);
+  if (!Number.isInteger(rollBps) || rollBps < 0 || rollBps >= 10000) {
     throw new Error('INVALID_RNG_ROLL');
   }
-  for (const entry of HIDDEN_REWARD_TABLE) {
-    if (roll >= entry.min && roll <= entry.max) {
-      return {
-        outcome: entry.outcome,
-        amount: entry.amount,
-        label: entry.label
-      };
-    }
+  const cut1Bps = Math.round(probs.reward001Pct * 100);
+  const cut2Bps = cut1Bps + Math.round(probs.reward002Pct * 100);
+  if (rollBps < cut1Bps) {
+    return { outcome: 'reward', amount: 0.01, label: '+$0.01 USDT' };
+  }
+  if (rollBps < cut2Bps) {
+    return { outcome: 'reward', amount: 0.02, label: '+$0.02 USDT' };
   }
   return { outcome: 'better_luck', amount: 0, label: 'Better Luck Next Time' };
 }
@@ -396,15 +480,17 @@ function ensureWelcomePackGranted(state, options = {}) {
   };
 }
 
-function getGiftPackStatus(state, nowMs = Date.now()) {
+function getGiftPackStatus(state, nowMs = Date.now(), giftPackConfig = null) {
   const normalized = normalizeGiftPackState(state);
+  const activeCfg = normalizeGiftPackConfig(giftPackConfig);
+  const dailyLimit = activeCfg.dailyLimit;
   const dhakaDate = getDhakaDateKey(nowMs);
   const nextResetAt = getNextDhakaMidnightMs(nowMs);
   const isSameDay = normalized.giftPackStats.dailyOpenDate === dhakaDate;
   const openedToday = isSameDay
-    ? Math.min(DAILY_GIFT_PACK_LIMIT, Math.max(0, normalized.giftPackStats.dailyOpenCount))
+    ? Math.min(dailyLimit, Math.max(0, normalized.giftPackStats.dailyOpenCount))
     : 0;
-  const remainingToday = Math.max(0, DAILY_GIFT_PACK_LIMIT - openedToday);
+  const remainingToday = Math.max(0, dailyLimit - openedToday);
   const availablePacks = normalized.giftPacksAvailable;
   const pendingReward = normalized.giftPackStats.pendingReward;
   const canOpen = availablePacks > 0 && remainingToday > 0 && !pendingReward;
@@ -415,7 +501,7 @@ function getGiftPackStatus(state, nowMs = Date.now()) {
   return {
     availablePacks,
     openedToday,
-    dailyLimit: DAILY_GIFT_PACK_LIMIT,
+    dailyLimit,
     remainingToday,
     canOpen,
     limitReached,
@@ -967,6 +1053,8 @@ function adminResolveFlaggedReferral(referrerState, referredState, decision, opt
 function openUserGiftPack(state, options = {}) {
   const now = Number.isFinite(Number(options.now)) ? Number(options.now) : Date.now();
   const rngFn = typeof options.rngFn === 'function' ? options.rngFn : secureRandomInt;
+  const giftPackConfig = normalizeGiftPackConfig(options.giftPackConfig || options.appConfig?.giftPackConfig || null);
+  const dailyLimit = giftPackConfig.dailyLimit;
 
   if (!state || typeof state !== 'object') {
     return { ok: false, statusCode: 404, error: 'USER_NOT_FOUND', message: 'User account not found.' };
@@ -990,7 +1078,7 @@ function openUserGiftPack(state, options = {}) {
       error: 'PENDING_REWARD_UNCLAIMED',
       message: 'Please claim your unlocked Mystery Pack reward first!',
       pendingReward: state.giftPackStats.pendingReward,
-      giftPacks: getGiftPackStatus(state, now)
+      giftPacks: getGiftPackStatus(state, now, giftPackConfig)
     };
   }
 
@@ -1000,17 +1088,17 @@ function openUserGiftPack(state, options = {}) {
       statusCode: 400,
       error: 'NO_GIFT_PACKS',
       message: 'You have no available Mystery Packs. Invite a verified friend to earn 1 Mystery Pack!',
-      giftPacks: getGiftPackStatus(state, now)
+      giftPacks: getGiftPackStatus(state, now, giftPackConfig)
     };
   }
 
-  if (state.giftPackStats.dailyOpenCount >= DAILY_GIFT_PACK_LIMIT) {
+  if (state.giftPackStats.dailyOpenCount >= dailyLimit) {
     return {
       ok: false,
       statusCode: 429,
       error: 'DAILY_LIMIT_REACHED',
       message: 'Daily limit reached. Come back tomorrow!',
-      giftPacks: getGiftPackStatus(state, now)
+      giftPacks: getGiftPackStatus(state, now, giftPackConfig)
     };
   }
 
@@ -1022,7 +1110,7 @@ function openUserGiftPack(state, options = {}) {
   state.giftPackStats.totalOpened += 1;
   state.giftPackStats.lastOpenedAt = now;
 
-  const rollResult = rollHiddenGiftOutcome(rngFn);
+  const rollResult = rollHiddenGiftOutcome(rngFn, giftPackConfig);
   const reward = roundUsd(rollResult.amount);
   const openingId = `GP-${now}-${secureRandomInt(100000).toString().padStart(5, '0')}`;
   const isWinningReward = rollResult.outcome === 'reward' && reward > 0;
@@ -1097,13 +1185,14 @@ function openUserGiftPack(state, options = {}) {
     lockedBalance: balances.lockedBalance,
     totalBalance: balances.totalBalance,
     totalEarned: state.totalEarned,
-    giftPacks: getGiftPackStatus(state, now)
+    giftPacks: getGiftPackStatus(state, now, giftPackConfig)
   };
 }
 
 function claimUserGiftPackReward(state, options = {}) {
   const now = Number.isFinite(Number(options.now)) ? Number(options.now) : Date.now();
   const requestedOpeningId = String(options.openingId || '').trim();
+  const giftPackConfig = normalizeGiftPackConfig(options.giftPackConfig || options.appConfig?.giftPackConfig || null);
 
   if (!state || typeof state !== 'object') {
     return { ok: false, statusCode: 404, error: 'USER_NOT_FOUND', message: 'User account not found.' };
@@ -1130,7 +1219,7 @@ function claimUserGiftPackReward(state, options = {}) {
       statusCode: 409,
       error: 'ALREADY_CLAIMED',
       message: 'This Mystery Pack reward has already been claimed.',
-      giftPacks: getGiftPackStatus(state, now)
+      giftPacks: getGiftPackStatus(state, now, giftPackConfig)
     };
   }
 
@@ -1141,7 +1230,7 @@ function claimUserGiftPackReward(state, options = {}) {
       statusCode: 404,
       error: 'NO_PENDING_REWARD',
       message: 'No pending Mystery Pack reward found to claim.',
-      giftPacks: getGiftPackStatus(state, now)
+      giftPacks: getGiftPackStatus(state, now, giftPackConfig)
     };
   }
 
@@ -1151,7 +1240,7 @@ function claimUserGiftPackReward(state, options = {}) {
       statusCode: 409,
       error: 'REWARD_ID_MISMATCH',
       message: 'Pending reward does not match this Mystery Pack opening.',
-      giftPacks: getGiftPackStatus(state, now)
+      giftPacks: getGiftPackStatus(state, now, giftPackConfig)
     };
   }
 
@@ -1166,7 +1255,7 @@ function claimUserGiftPackReward(state, options = {}) {
       statusCode: 409,
       error: 'ALREADY_CLAIMED',
       message: 'This Mystery Pack reward has already been claimed.',
-      giftPacks: getGiftPackStatus(state, now)
+      giftPacks: getGiftPackStatus(state, now, giftPackConfig)
     };
   }
 
@@ -1227,7 +1316,7 @@ function claimUserGiftPackReward(state, options = {}) {
     lockedBalance: balances.lockedBalance,
     totalBalance: balances.totalBalance,
     totalEarned: state.totalEarned,
-    giftPacks: getGiftPackStatus(state, now)
+    giftPacks: getGiftPackStatus(state, now, giftPackConfig)
   };
 }
 
@@ -2123,6 +2212,8 @@ function getDefaultAppConfig(env) {
     freeMiningReward: FREE_MINING_REWARD,
     miningTiers: DEFAULT_MINING_TIERS.map(t => ({ ...t })),
     referralRates: { ...DEFAULT_REFERRAL_RATES },
+    giftPackConfig: normalizeGiftPackConfig(DEFAULT_GIFT_PACK_CONFIG),
+    specialEvents: [],
     announcement: {
       title: '',
       text: '',
@@ -2182,6 +2273,8 @@ async function getAppConfig(env) {
         withdrawals: saved.telegramNotifications?.withdrawals !== false,
         adminActions: saved.telegramNotifications?.adminActions !== false
       },
+      giftPackConfig: normalizeGiftPackConfig(saved.giftPackConfig),
+      specialEvents: normalizeSpecialEventsListKV(saved.specialEvents),
       announcement: {
         title: String(saved.announcement?.title || ''),
         text: String(saved.announcement?.text || ''),
@@ -2341,6 +2434,7 @@ function normalizeDeposits(list, depositAddressFallback = SHARED_DEPOSIT_ADDRESS
     .filter(item => item && typeof item === 'object' && item.id)
     .map(item => ({
       id: String(item.id),
+      referenceId: item.referenceId ? String(item.referenceId) : String(item.id),
       userId: String(item.userId || ''),
       amount: roundUsd(item.amount),
       txid: String(item.txid || '').toLowerCase(),
@@ -2414,6 +2508,7 @@ function normalizeWithdrawals(list) {
     .filter(item => item && typeof item === 'object' && item.id)
     .map(item => ({
       id: String(item.id),
+      referenceId: item.referenceId ? String(item.referenceId) : String(item.id),
       requestId: item.requestId ? String(item.requestId) : null,
       userId: String(item.userId || ''),
       amount: roundUsd(item.amount),
@@ -2474,7 +2569,292 @@ function escapeTelegramHtml(value) {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+const BSC_TX_HASH_RE_KV = /^0x[a-fA-F0-9]{64}$/;
+const BSC_ADDRESS_RE_KV = /^0x[a-fA-F0-9]{40}$/;
+const SAFE_HTTP_URL_RE_KV = /^https?:\/\/[^\s"'<>]+$/i;
+const SAFE_HTTPS_URL_RE_KV = /^https:\/\/[^\s"'<>]+$/i;
+const SAFE_IMAGE_DATA_URL_RE_KV = /^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i;
+const REF_ID_ALPHABET_KV = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function buildBscScanTxUrlKV(txHash) {
+  const clean = String(txHash || '').trim();
+  if (!BSC_TX_HASH_RE_KV.test(clean)) return null;
+  return `https://bscscan.com/tx/${clean}`;
+}
+
+function maskWalletAddressKV(address) {
+  const clean = String(address || '').trim();
+  if (!clean || clean.length < 6) return null;
+  if (/^0x[a-fA-F0-9]{4,}$/.test(clean)) {
+    return `0x**********${clean.slice(-2)}`;
+  }
+  return `${clean.slice(0, 2)}**********${clean.slice(-2)}`;
+}
+
+function isInvalidProfileTokenKV(value) {
+  const s = String(value || '').trim();
+  if (!s) return true;
+  if (/^\d+$/.test(s)) return true;
+  if (/^(anonymous|undefined|null|unknown|user|member|zenivora[\s_-]*(user|member))$/i.test(s)) return true;
+  return false;
+}
+
+function maskTelegramProfileNameKV(userOrState = {}) {
+  const firstRaw = typeof (userOrState?.firstName ?? userOrState?.first_name) === 'string'
+    ? String(userOrState.firstName ?? userOrState.first_name).trim()
+    : '';
+  const lastRaw = typeof (userOrState?.lastName ?? userOrState?.last_name) === 'string'
+    ? String(userOrState.lastName ?? userOrState.last_name).trim()
+    : '';
+  const firstClean = !isInvalidProfileTokenKV(firstRaw) ? firstRaw : '';
+  const lastClean = !isInvalidProfileTokenKV(lastRaw) ? lastRaw : '';
+  const source = firstClean || lastClean;
+  if (!source) return 'Me**r';
+  const chars = Array.from(source.replace(/\s+/g, ' ').trim());
+  if (chars.length <= 2) return `${chars[0]}*`;
+  if (chars.length === 3) return `${chars[0]}*${chars[2]}`;
+  if (chars.length === 4) return `${chars[0]}**${chars[3]}`;
+  const starCount = Math.min(6, Math.max(2, chars.length - 3));
+  return `${chars[0]}${chars[1]}${'*'.repeat(starCount)}${chars[chars.length - 1]}`;
+}
+
+function cryptoRandomTokenKV(length = 8) {
+  const cryptoApi = globalThis.crypto;
+  const alphabetLen = REF_ID_ALPHABET_KV.length;
+  const maxValid = Math.floor(256 / alphabetLen) * alphabetLen;
+  const buf = new Uint8Array(1);
+  let out = '';
+  while (out.length < length) {
+    cryptoApi.getRandomValues(buf);
+    if (buf[0] < maxValid) {
+      out += REF_ID_ALPHABET_KV[buf[0] % alphabetLen];
+    }
+  }
+  return out;
+}
+
+function generateTransactionReferenceIdKV(kind = 'withdraw', nowMs = Date.now(), existingIds = null) {
+  const ts = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const d = new Date(ts);
+  const yy = String(d.getUTCFullYear()).slice(-2);
+  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(d.getUTCDate()).padStart(2, '0');
+  const prefix = kind === 'deposit' ? 'ZNV-D' : 'ZNV-W';
+  const lookup = existingIds instanceof Set
+    ? existingIds
+    : (Array.isArray(existingIds) ? new Set(existingIds.map(x => String(x || ''))) : null);
+  for (let i = 0; i < 12; i++) {
+    const candidate = `${prefix}-${yy}${mm}${dd}-${cryptoRandomTokenKV(8)}`;
+    if (!lookup || !lookup.has(candidate)) return candidate;
+  }
+  return `${prefix}-${yy}${mm}${dd}-${cryptoRandomTokenKV(10)}`;
+}
+
+function buildWithdrawChannelCaptionKV({ state, record, amount, wallet, txHash }) {
+  const txUrl = buildBscScanTxUrlKV(txHash ?? record?.txHash);
+  if (!txUrl) return null;
+  const numericAmount = Number(amount);
+  if (!Number.isFinite(numericAmount) || numericAmount <= 0) return null;
+  const maskedUser = escapeTelegramHtml(maskTelegramProfileNameKV(state));
+  const maskedAddr = maskWalletAddressKV(wallet ?? record?.wallet);
+  const lines = [
+    '<b>🎉 Withdraw Successful</b>',
+    `User: ${maskedUser}`,
+    `Amount: $${numericAmount.toFixed(2)} USDT`
+  ];
+  if (maskedAddr) lines.push(`Address: ${escapeTelegramHtml(maskedAddr)}`);
+  lines.push(
+    `🔗 TXID: <a href="${escapeTelegramHtml(txUrl)}">BSC Scan with tx</a>`,
+    '━━━━━━━━━━━━━━━━━━',
+    '✅ Payment has been completed successfully.',
+    'Join Now: @ZenivoraBot'
+  );
+  return lines.join('\n');
+}
+
+function buildDepositChannelCaptionKV({ state, record, amount, fromAddress, txHash }) {
+  const txUrl = buildBscScanTxUrlKV(txHash ?? record?.txid);
+  if (!txUrl) return null;
+  const numericAmount = Number(amount);
+  if (!Number.isFinite(numericAmount) || numericAmount <= 0) return null;
+  const maskedUser = escapeTelegramHtml(maskTelegramProfileNameKV(state));
+  const rawSender = String(fromAddress ?? record?.fromAddress ?? '').trim();
+  const maskedAddr = BSC_ADDRESS_RE_KV.test(rawSender) ? maskWalletAddressKV(rawSender) : null;
+  const lines = [
+    '<b>🎉 Deposit Successful</b>',
+    `User: ${maskedUser}`,
+    `Amount: $${numericAmount.toFixed(2)} USDT`
+  ];
+  if (maskedAddr) lines.push(`Address: ${escapeTelegramHtml(maskedAddr)}`);
+  lines.push(
+    `🔗 TXID: <a href="${escapeTelegramHtml(txUrl)}">BSC Scan with tx</a>`,
+    '━━━━━━━━━━━━━━━━━━',
+    '✅ Deposit has been completed successfully.',
+    'Join Now: @ZenivoraBot'
+  );
+  return lines.join('\n');
+}
+
+function buildPrivateWithdrawDmMessageKV({ record, amount }) {
+  const txUrl = buildBscScanTxUrlKV(record?.txHash);
+  if (!txUrl) return null;
+  const numericAmount = Number(amount);
+  if (!Number.isFinite(numericAmount) || numericAmount <= 0) return null;
+  const refId = escapeTelegramHtml(String(record?.referenceId || record?.id || ''));
+  const maskedAddr = maskWalletAddressKV(record?.wallet);
+  const lines = [
+    '<b>🎉 Withdraw Successful</b>',
+    `Status: ✅ ${escapeTelegramHtml(String(record?.status || 'Paid'))}`
+  ];
+  if (refId) lines.push(`Reference ID: <code>${refId}</code>`);
+  lines.push(`Amount: $${numericAmount.toFixed(2)} USDT`);
+  if (maskedAddr) lines.push(`Address: ${escapeTelegramHtml(maskedAddr)}`);
+  lines.push(
+    `🔗 TXID: <a href="${escapeTelegramHtml(txUrl)}">BSC Scan with tx</a>`,
+    '━━━━━━━━━━━━━━━━━━',
+    '✅ Payment has been completed successfully.'
+  );
+  return lines.join('\n');
+}
+
+function buildPrivateDepositDmMessageKV({ record, amount }) {
+  const txUrl = buildBscScanTxUrlKV(record?.txid);
+  if (!txUrl) return null;
+  const numericAmount = Number(amount);
+  if (!Number.isFinite(numericAmount) || numericAmount <= 0) return null;
+  const refId = escapeTelegramHtml(String(record?.referenceId || record?.id || ''));
+  const rawSender = String(record?.fromAddress || '').trim();
+  const maskedAddr = BSC_ADDRESS_RE_KV.test(rawSender) ? maskWalletAddressKV(rawSender) : null;
+  const lines = [
+    '<b>🎉 Deposit Successful</b>',
+    `Status: ✅ ${escapeTelegramHtml(String(record?.status || 'Locked (120h)'))}`
+  ];
+  if (refId) lines.push(`Reference ID: <code>${refId}</code>`);
+  lines.push(`Amount: $${numericAmount.toFixed(2)} USDT`);
+  if (maskedAddr) lines.push(`Address: ${escapeTelegramHtml(maskedAddr)}`);
+  lines.push(
+    `🔗 TXID: <a href="${escapeTelegramHtml(txUrl)}">BSC Scan with tx</a>`,
+    '━━━━━━━━━━━━━━━━━━',
+    '✅ Deposit has been completed successfully.'
+  );
+  return lines.join('\n');
+}
+
+function validateSafeSpecialEventUrlKV(url, { allowDataImage = false } = {}) {
+  const clean = String(url || '').trim();
+  if (!clean) return { ok: true, value: '' };
+  if (allowDataImage && SAFE_IMAGE_DATA_URL_RE_KV.test(clean)) {
+    if (clean.length > 380000) {
+      return { ok: false, error: 'IMAGE_TOO_LARGE', message: 'Uploaded banner image is too large (max ~280KB).' };
+    }
+    return { ok: true, value: clean };
+  }
+  if (allowDataImage) {
+    if (SAFE_HTTPS_URL_RE_KV.test(clean) && clean.length <= 512) return { ok: true, value: clean };
+    return { ok: false, error: 'INVALID_BANNER_URL', message: 'Banner image must be an https:// URL or PNG/JPEG/WEBP image.' };
+  }
+  if (SAFE_HTTP_URL_RE_KV.test(clean) && clean.length <= 512) return { ok: true, value: clean };
+  return { ok: false, error: 'INVALID_CTA_URL', message: 'Event link must start with https:// or http://.' };
+}
+
+function normalizeSpecialEventKV(raw = {}) {
+  if (!raw || typeof raw !== 'object' || !raw.id || !raw.title) return null;
+  const bannerRes = validateSafeSpecialEventUrlKV(raw.bannerUrl || '', { allowDataImage: true });
+  const ctaRes = validateSafeSpecialEventUrlKV(raw.ctaUrl || '', { allowDataImage: false });
+  const startDate = raw.startDate !== null && raw.startDate !== undefined && raw.startDate !== '' && Number.isFinite(Number(raw.startDate))
+    ? Number(raw.startDate) : null;
+  const endDate = raw.endDate !== null && raw.endDate !== undefined && raw.endDate !== '' && Number.isFinite(Number(raw.endDate))
+    ? Number(raw.endDate) : null;
+  return {
+    id: String(raw.id).trim(),
+    title: String(raw.title).trim().slice(0, 120),
+    description: String(raw.description || '').trim().slice(0, 600),
+    bannerUrl: bannerRes.ok ? bannerRes.value : '',
+    ctaText: String(raw.ctaText || '').trim().slice(0, 40),
+    ctaUrl: ctaRes.ok ? ctaRes.value : '',
+    startDate,
+    endDate,
+    enabled: raw.enabled !== false,
+    createdAt: Number(raw.createdAt) || Date.now(),
+    updatedAt: Number(raw.updatedAt) || Number(raw.createdAt) || Date.now()
+  };
+}
+
+function normalizeSpecialEventsListKV(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .map(normalizeSpecialEventKV)
+    .filter(Boolean)
+    .slice(0, 30)
+    .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+}
+
+function validateSpecialEventPayloadKV(body = {}, existing = null, nowMs = Date.now()) {
+  const title = String(body.title || '').trim();
+  if (title.length < 2 || title.length > 120) {
+    return { ok: false, error: 'INVALID_EVENT_TITLE', message: 'Event title must be 2–120 characters.' };
+  }
+  const description = String(body.description || '').trim();
+  if (description.length > 600) {
+    return { ok: false, error: 'INVALID_EVENT_DESCRIPTION', message: 'Event description cannot exceed 600 characters.' };
+  }
+  const bannerCheck = validateSafeSpecialEventUrlKV(body.bannerUrl || '', { allowDataImage: true });
+  if (!bannerCheck.ok) return bannerCheck;
+  const ctaCheck = validateSafeSpecialEventUrlKV(body.ctaUrl || '', { allowDataImage: false });
+  if (!ctaCheck.ok) return ctaCheck;
+  const ctaText = String(body.ctaText || '').trim().slice(0, 40);
+
+  let startDate = null;
+  if (body.startDate !== null && body.startDate !== undefined && body.startDate !== '') {
+    const parsedStart = typeof body.startDate === 'number' ? body.startDate : Date.parse(String(body.startDate));
+    if (!Number.isFinite(parsedStart)) return { ok: false, error: 'INVALID_START_DATE', message: 'Invalid event start date.' };
+    startDate = parsedStart;
+  }
+
+  let endDate = null;
+  if (body.endDate !== null && body.endDate !== undefined && body.endDate !== '') {
+    const parsedEnd = typeof body.endDate === 'number' ? body.endDate : Date.parse(String(body.endDate));
+    if (!Number.isFinite(parsedEnd)) return { ok: false, error: 'INVALID_END_DATE', message: 'Invalid event end date.' };
+    endDate = parsedEnd;
+  }
+
+  if (startDate !== null && endDate !== null && endDate < startDate) {
+    return { ok: false, error: 'INVALID_DATE_RANGE', message: 'Event end date must be after start date.' };
+  }
+
+  const eventId = existing?.id || `EVT-${nowMs.toString(36).toUpperCase()}-${cryptoRandomTokenKV(4)}`;
+  return {
+    ok: true,
+    event: {
+      id: eventId,
+      title,
+      description,
+      bannerUrl: bannerCheck.value,
+      ctaText: ctaText || (ctaCheck.value ? 'Learn More' : ''),
+      ctaUrl: ctaCheck.value,
+      startDate,
+      endDate,
+      enabled: body.enabled !== false,
+      createdAt: existing?.createdAt || nowMs,
+      updatedAt: nowMs
+    }
+  };
+}
+
+function getActiveSpecialEventsKV(appConfig, nowMs = Date.now()) {
+  const events = normalizeSpecialEventsListKV(appConfig?.specialEvents);
+  const ts = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  return events.filter(ev => {
+    if (!ev || ev.enabled !== true) return false;
+    if (ev.startDate !== null && ts < ev.startDate) return false;
+    if (ev.endDate !== null && ts > ev.endDate) return false;
+    return true;
+  });
 }
 
 function redactTelegramSecrets(text) {
@@ -3052,279 +3432,380 @@ async function renderDepositSuccessBannerPng(creditedAmount) {
   return renderDynamicBannerFromAssets(await getDepositBannerTemplateAssets(), creditedAmount);
 }
 
-async function sendWithdrawalSuccessPhotoNotification(updatedRecord, state, env) {
-  if (!updatedRecord || updatedRecord.status !== 'Paid') {
-    return { sent: false, reason: 'NOT_PAID_STATUS' };
+async function sendPrivateUserTransactionNotificationKV({ type, record, state, amount, botToken, env }) {
+  const token = botToken || resolveTelegramBotToken(env);
+  if (!token) {
+    return { sent: false, reason: 'MISSING_BOT_TOKEN' };
+  }
+  const targetUserId = cleanUserIdStr(state?.userId || record?.userId || '');
+  if (!targetUserId || !/^\d+$/.test(targetUserId)) {
+    return { sent: false, reason: 'INVALID_USER_ID' };
   }
 
-  const cleanTxid = updatedRecord.txHash ? String(updatedRecord.txHash).trim() : '';
-  if (!/^0x[a-fA-F0-9]{64}$/.test(cleanTxid)) {
-    return { sent: false, reason: 'MISSING_TXHASH' };
-  }
-
-  const paidAmount = resolveWithdrawalPaidAmount(updatedRecord);
-  if (!Number.isFinite(paidAmount) || paidAmount <= 0) {
-    return { sent: false, reason: 'INVALID_PAID_AMOUNT' };
-  }
-
-  const cfg = await getAppConfig(env);
-  if (cfg.telegramNotifications?.withdrawals === false) {
-    return { sent: false, reason: 'DISABLED_BY_SETTINGS' };
-  }
-
-  const botToken = resolveTelegramBotToken(env);
-  const chatId = resolveNotificationChatId(env);
-  if (!botToken || !chatId) {
-    const missingReason = !botToken ? 'MISSING_BOT_TOKEN' : 'MISSING_NOTIFICATION_CHAT_ID';
-    console.warn('[Telegram Withdraw Photo Skipped]:', missingReason);
-    return { sent: false, reason: missingReason };
-  }
-
-  const cleanDedupKey = `withdrawal_paid:${String(updatedRecord.id).trim()}`;
+  const dmDedupKey = `dm:${type}:${String(record?.id || '').trim()}`;
   const kv = getKV(env);
-  if (activeTelegramNotifyInFlight.has(cleanDedupKey) || sentTelegramNotifyKeys.has(cleanDedupKey)) {
+  if (activeTelegramNotifyInFlight.has(dmDedupKey) || sentTelegramNotifyKeys.has(dmDedupKey)) {
     return { sent: false, duplicate: true, reason: 'ALREADY_SENT' };
   }
   if (kv) {
     try {
-      const alreadySent = await kv.get(`zenivora:notify:${cleanDedupKey}`);
+      const alreadySent = await kv.get(`zenivora:notify:${dmDedupKey}`);
       if (alreadySent) {
-        sentTelegramNotifyKeys.add(cleanDedupKey);
+        sentTelegramNotifyKeys.add(dmDedupKey);
         return { sent: false, duplicate: true, reason: 'ALREADY_SENT' };
       }
     } catch (e) {}
   }
-  activeTelegramNotifyInFlight.add(cleanDedupKey);
 
-  const cleanUsername = state?.username ? String(state.username).replace(/^@/, '').trim() : '';
-  const rawFirstName = state?.firstName ? String(state.firstName).trim() : '';
-  const cleanFirstName = rawFirstName && !/^\d+$/.test(rawFirstName) ? rawFirstName : '';
-  const userDisplay = cleanUsername
-    ? `@${escapeTelegramHtml(cleanUsername)}`
-    : (cleanFirstName ? escapeTelegramHtml(cleanFirstName) : 'Zenivora User');
-  const amountStr = paidAmount.toFixed(2);
-  const txidDisplay = escapeTelegramHtml(cleanTxid);
+  const text = type === 'deposit_approved'
+    ? buildPrivateDepositDmMessageKV({ record, amount })
+    : buildPrivateWithdrawDmMessageKV({ record, amount });
+  if (!text) {
+    return { sent: false, reason: 'INVALID_DM_PAYLOAD' };
+  }
 
-  const caption = [
-    '<b>🎉 Withdraw Successful</b>',
-    '',
-    `👤 User: ${userDisplay}`,
-    `💰 Amount: $${amountStr} USDT`,
-    `🔗 TXID: ${txidDisplay}`,
-    '',
-    '━━━━━━━━━━━━━━━━━━',
-    '',
-    '✅ Payment has been completed successfully.'
-  ].join('\n');
-
+  activeTelegramNotifyInFlight.add(dmDedupKey);
   try {
-    const imageBytes = await renderWithdrawSuccessBannerPng(paidAmount);
-    if (!imageBytes || imageBytes.length === 0) {
-      return { sent: false, reason: 'MISSING_BANNER_ASSET' };
-    }
-
-    const form = new FormData();
-    form.append('chat_id', chatId);
-    form.append('photo', new Blob([imageBytes], { type: 'image/png' }), 'withdraw-success-banner.png');
-    form.append('caption', caption);
-    form.append('parse_mode', 'HTML');
-
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6000);
-    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendPhoto`, {
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: 'POST',
-      body: form,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: targetUserId,
+        text,
+        parse_mode: 'HTML',
+        disable_web_page_preview: true
+      }),
       signal: controller.signal
     });
     clearTimeout(timer);
 
     const tgData = await res.json().catch(() => null);
     if (!res.ok || !tgData || tgData.ok !== true) {
-      const safeDesc = redactTelegramSecrets(tgData?.description || `HTTP ${res.status}`);
-      console.warn('[Telegram Withdraw Photo Failed]:', JSON.stringify({
-        withdrawalId: updatedRecord.id,
-        statusCode: res.status,
-        error: safeDesc
-      }));
-      return {
-        sent: false,
-        reason: 'TELEGRAM_API_ERROR',
-        statusCode: res.status,
-        error: safeDesc
-      };
+      return { sent: false, reason: 'TELEGRAM_DM_ERROR', statusCode: res.status };
     }
 
-    sentTelegramNotifyKeys.add(cleanDedupKey);
+    sentTelegramNotifyKeys.add(dmDedupKey);
     if (kv) {
       try {
-        await kv.put(`zenivora:notify:${cleanDedupKey}`, JSON.stringify({
+        await kv.put(`zenivora:notify:${dmDedupKey}`, JSON.stringify({
           sentAt: Date.now(),
           messageId: tgData.result?.message_id || null
         }));
       } catch (e) {}
     }
 
-    return {
-      sent: true,
-      messageId: tgData.result?.message_id || null
-    };
+    return { sent: true, messageId: tgData.result?.message_id || null };
   } catch (err) {
-    const safeMsg = redactTelegramSecrets(err?.message || 'Network error');
-    console.warn('[Telegram Withdraw Photo Error]:', JSON.stringify({
-      withdrawalId: updatedRecord.id,
-      reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR',
-      error: safeMsg
-    }));
-    return {
-      sent: false,
-      reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR'
-    };
+    return { sent: false, reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR' };
   } finally {
-    activeTelegramNotifyInFlight.delete(cleanDedupKey);
+    activeTelegramNotifyInFlight.delete(dmDedupKey);
   }
+}
+
+async function sendWithdrawalSuccessPhotoNotification(updatedRecord, state, env) {
+  if (!updatedRecord || updatedRecord.status !== 'Paid') {
+    return { sent: false, reason: 'NOT_PAID_STATUS', dmSent: false };
+  }
+
+  const cleanTxid = updatedRecord.txHash ? String(updatedRecord.txHash).trim() : '';
+  if (!/^0x[a-fA-F0-9]{64}$/.test(cleanTxid)) {
+    return { sent: false, reason: 'MISSING_TXHASH', dmSent: false };
+  }
+
+  const paidAmount = resolveWithdrawalPaidAmount(updatedRecord);
+  if (!Number.isFinite(paidAmount) || paidAmount <= 0) {
+    return { sent: false, reason: 'INVALID_PAID_AMOUNT', dmSent: false };
+  }
+
+  const botToken = resolveTelegramBotToken(env);
+  const cfg = await getAppConfig(env);
+
+  const dmPromise = sendPrivateUserTransactionNotificationKV({
+    type: 'withdrawal_paid',
+    record: updatedRecord,
+    state,
+    amount: paidAmount,
+    botToken,
+    env
+  }).catch(() => ({ sent: false, reason: 'DM_EXCEPTION' }));
+
+  let channelResult = { sent: false, reason: 'NOT_ATTEMPTED' };
+  if (cfg.telegramNotifications?.withdrawals === false) {
+    channelResult = { sent: false, reason: 'DISABLED_BY_SETTINGS' };
+  } else {
+    const chatId = resolveNotificationChatId(env);
+    if (!botToken || !chatId) {
+      const missingReason = !botToken ? 'MISSING_BOT_TOKEN' : 'MISSING_NOTIFICATION_CHAT_ID';
+      console.warn('[Telegram Withdraw Photo Skipped]:', missingReason);
+      channelResult = { sent: false, reason: missingReason };
+    } else {
+      const cleanDedupKey = `withdrawal_paid:${String(updatedRecord.id).trim()}`;
+      const kv = getKV(env);
+      let isDup = false;
+      if (activeTelegramNotifyInFlight.has(cleanDedupKey) || sentTelegramNotifyKeys.has(cleanDedupKey)) {
+        isDup = true;
+      } else if (kv) {
+        try {
+          const alreadySent = await kv.get(`zenivora:notify:${cleanDedupKey}`);
+          if (alreadySent) {
+            sentTelegramNotifyKeys.add(cleanDedupKey);
+            isDup = true;
+          }
+        } catch (e) {}
+      }
+
+      if (isDup) {
+        channelResult = { sent: false, duplicate: true, reason: 'ALREADY_SENT' };
+      } else {
+        const caption = buildWithdrawChannelCaptionKV({
+          state,
+          record: updatedRecord,
+          amount: paidAmount,
+          wallet: updatedRecord.wallet,
+          txHash: cleanTxid
+        });
+        if (!caption) {
+          channelResult = { sent: false, reason: 'INVALID_CAPTION_PARAMS' };
+        } else {
+          activeTelegramNotifyInFlight.add(cleanDedupKey);
+          try {
+            const imageBytes = await renderWithdrawSuccessBannerPng(paidAmount);
+            if (!imageBytes || imageBytes.length === 0) {
+              channelResult = { sent: false, reason: 'MISSING_BANNER_ASSET' };
+            } else {
+              const form = new FormData();
+              form.append('chat_id', chatId);
+              form.append('photo', new Blob([imageBytes], { type: 'image/png' }), 'withdraw-success-banner.png');
+              form.append('caption', caption);
+              form.append('parse_mode', 'HTML');
+
+              const controller = new AbortController();
+              const timer = setTimeout(() => controller.abort(), 6000);
+              const res = await fetch(`https://api.telegram.org/bot${botToken}/sendPhoto`, {
+                method: 'POST',
+                body: form,
+                signal: controller.signal
+              });
+              clearTimeout(timer);
+
+              const tgData = await res.json().catch(() => null);
+              if (!res.ok || !tgData || tgData.ok !== true) {
+                const safeDesc = redactTelegramSecrets(tgData?.description || `HTTP ${res.status}`);
+                console.warn('[Telegram Withdraw Photo Failed]:', JSON.stringify({
+                  withdrawalId: updatedRecord.id,
+                  statusCode: res.status,
+                  error: safeDesc
+                }));
+                channelResult = {
+                  sent: false,
+                  reason: 'TELEGRAM_API_ERROR',
+                  statusCode: res.status,
+                  error: safeDesc
+                };
+              } else {
+                sentTelegramNotifyKeys.add(cleanDedupKey);
+                if (kv) {
+                  try {
+                    await kv.put(`zenivora:notify:${cleanDedupKey}`, JSON.stringify({
+                      sentAt: Date.now(),
+                      messageId: tgData.result?.message_id || null
+                    }));
+                  } catch (e) {}
+                }
+
+                channelResult = {
+                  sent: true,
+                  messageId: tgData.result?.message_id || null
+                };
+              }
+            }
+          } catch (err) {
+            const safeMsg = redactTelegramSecrets(err?.message || 'Network error');
+            console.warn('[Telegram Withdraw Photo Error]:', JSON.stringify({
+              withdrawalId: updatedRecord.id,
+              reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR',
+              error: safeMsg
+            }));
+            channelResult = {
+              sent: false,
+              reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR'
+            };
+          } finally {
+            activeTelegramNotifyInFlight.delete(cleanDedupKey);
+          }
+        }
+      }
+    }
+  }
+
+  const dmResult = await dmPromise;
+  return {
+    ...channelResult,
+    dmSent: Boolean(dmResult?.sent),
+    dmDuplicate: Boolean(dmResult?.duplicate),
+    dmReason: dmResult?.sent ? null : (dmResult?.reason || null)
+  };
 }
 
 async function sendDepositSuccessNotification(updatedRecord, state, env) {
   if (!updatedRecord || updatedRecord.credited !== true) {
-    return { sent: false, reason: 'NOT_CREDITED' };
+    return { sent: false, reason: 'NOT_CREDITED', dmSent: false };
   }
   if (updatedRecord.status !== 'Locked (120h)' && updatedRecord.status !== 'Completed') {
-    return { sent: false, reason: 'INVALID_DEPOSIT_STATUS' };
+    return { sent: false, reason: 'INVALID_DEPOSIT_STATUS', dmSent: false };
   }
 
   const cleanTxid = updatedRecord.txid ? String(updatedRecord.txid).trim() : '';
   if (!/^0x[a-fA-F0-9]{64}$/.test(cleanTxid)) {
-    return { sent: false, reason: 'MISSING_TXID' };
+    return { sent: false, reason: 'MISSING_TXID', dmSent: false };
   }
 
   const creditedAmount = resolveDepositCreditedAmount(updatedRecord);
   if (!Number.isFinite(creditedAmount) || creditedAmount <= 0) {
-    return { sent: false, reason: 'INVALID_CREDITED_AMOUNT' };
-  }
-
-  const cfg = await getAppConfig(env);
-  if (cfg.telegramNotifications?.deposits === false) {
-    return { sent: false, reason: 'DISABLED_BY_SETTINGS' };
+    return { sent: false, reason: 'INVALID_CREDITED_AMOUNT', dmSent: false };
   }
 
   const botToken = resolveTelegramBotToken(env);
-  const chatId = resolveNotificationChatId(env);
-  if (!botToken || !chatId) {
-    const missingReason = !botToken ? 'MISSING_BOT_TOKEN' : 'MISSING_NOTIFICATION_CHAT_ID';
-    console.warn('[Telegram Deposit Success Skipped]:', missingReason);
-    return { sent: false, reason: missingReason };
-  }
+  const cfg = await getAppConfig(env);
 
-  const cleanIdKey = `deposit_approved:${String(updatedRecord.id).trim()}`;
-  const cleanTxKey = `deposit_approved_tx:${cleanTxid.toLowerCase()}`;
-  const dedupKeys = [cleanIdKey, cleanTxKey];
-  const kv = getKV(env);
+  const dmPromise = sendPrivateUserTransactionNotificationKV({
+    type: 'deposit_approved',
+    record: updatedRecord,
+    state,
+    amount: creditedAmount,
+    botToken,
+    env
+  }).catch(() => ({ sent: false, reason: 'DM_EXCEPTION' }));
 
-  for (const key of dedupKeys) {
-    if (activeTelegramNotifyInFlight.has(key) || sentTelegramNotifyKeys.has(key)) {
-      return { sent: false, duplicate: true, reason: 'ALREADY_SENT' };
-    }
-    if (kv) {
-      try {
-        const alreadySent = await kv.get(`zenivora:notify:${key}`);
-        if (alreadySent) {
-          sentTelegramNotifyKeys.add(key);
-          return { sent: false, duplicate: true, reason: 'ALREADY_SENT' };
+  let channelResult = { sent: false, reason: 'NOT_ATTEMPTED' };
+  if (cfg.telegramNotifications?.deposits === false) {
+    channelResult = { sent: false, reason: 'DISABLED_BY_SETTINGS' };
+  } else {
+    const chatId = resolveNotificationChatId(env);
+    if (!botToken || !chatId) {
+      const missingReason = !botToken ? 'MISSING_BOT_TOKEN' : 'MISSING_NOTIFICATION_CHAT_ID';
+      console.warn('[Telegram Deposit Success Skipped]:', missingReason);
+      channelResult = { sent: false, reason: missingReason };
+    } else {
+      const cleanIdKey = `deposit_approved:${String(updatedRecord.id).trim()}`;
+      const cleanTxKey = `deposit_approved_tx:${cleanTxid.toLowerCase()}`;
+      const dedupKeys = [cleanIdKey, cleanTxKey];
+      const kv = getKV(env);
+
+      let isDup = false;
+      for (const key of dedupKeys) {
+        if (activeTelegramNotifyInFlight.has(key) || sentTelegramNotifyKeys.has(key)) {
+          isDup = true;
+          break;
         }
-      } catch (e) {}
-    }
-  }
-  dedupKeys.forEach(k => activeTelegramNotifyInFlight.add(k));
+        if (kv) {
+          try {
+            const alreadySent = await kv.get(`zenivora:notify:${key}`);
+            if (alreadySent) {
+              sentTelegramNotifyKeys.add(key);
+              isDup = true;
+              break;
+            }
+          } catch (e) {}
+        }
+      }
 
-  const cleanUsername = state?.username ? String(state.username).replace(/^@/, '').trim() : '';
-  const rawFirstName = state?.firstName ? String(state.firstName).trim() : '';
-  const cleanFirstName = rawFirstName && !/^\d+$/.test(rawFirstName) ? rawFirstName : '';
-  const userDisplay = cleanUsername
-    ? `@${escapeTelegramHtml(cleanUsername)}`
-    : (cleanFirstName ? escapeTelegramHtml(cleanFirstName) : 'Zenivora User');
-  const amountStr = creditedAmount.toFixed(2);
-  const txidDisplay = escapeTelegramHtml(cleanTxid);
+      if (isDup) {
+        channelResult = { sent: false, duplicate: true, reason: 'ALREADY_SENT' };
+      } else {
+        const caption = buildDepositChannelCaptionKV({
+          state,
+          record: updatedRecord,
+          amount: creditedAmount,
+          fromAddress: updatedRecord.fromAddress,
+          txHash: cleanTxid
+        });
+        if (!caption) {
+          channelResult = { sent: false, reason: 'INVALID_CAPTION_PARAMS' };
+        } else {
+          dedupKeys.forEach(k => activeTelegramNotifyInFlight.add(k));
+          try {
+            const imageBytes = await renderDepositSuccessBannerPng(creditedAmount);
+            if (!imageBytes || imageBytes.length === 0) {
+              channelResult = { sent: false, reason: 'MISSING_BANNER_ASSET' };
+            } else {
+              const form = new FormData();
+              form.append('chat_id', chatId);
+              form.append('photo', new Blob([imageBytes], { type: 'image/png' }), 'deposit-success-banner.png');
+              form.append('caption', caption);
+              form.append('parse_mode', 'HTML');
 
-  const caption = [
-    '<b>🎉 Deposit Successful</b>',
-    '',
-    `👤 User: ${userDisplay}`,
-    `💰 Amount: $${amountStr} USDT`,
-    `🔗 TXID: ${txidDisplay}`,
-    '',
-    '━━━━━━━━━━━━━━━━━━',
-    '',
-    '✅ Deposit has been completed successfully.'
-  ].join('\n');
+              const controller = new AbortController();
+              const timer = setTimeout(() => controller.abort(), 6000);
+              const res = await fetch(`https://api.telegram.org/bot${botToken}/sendPhoto`, {
+                method: 'POST',
+                body: form,
+                signal: controller.signal
+              });
+              clearTimeout(timer);
 
-  try {
-    const imageBytes = await renderDepositSuccessBannerPng(creditedAmount);
-    if (!imageBytes || imageBytes.length === 0) {
-      return { sent: false, reason: 'MISSING_BANNER_ASSET' };
-    }
+              const tgData = await res.json().catch(() => null);
+              if (!res.ok || !tgData || tgData.ok !== true) {
+                const safeDesc = redactTelegramSecrets(tgData?.description || `HTTP ${res.status}`);
+                console.warn('[Telegram Deposit Photo Failed]:', JSON.stringify({
+                  depositId: updatedRecord.id,
+                  statusCode: res.status,
+                  error: safeDesc
+                }));
+                channelResult = {
+                  sent: false,
+                  reason: 'TELEGRAM_API_ERROR',
+                  statusCode: res.status,
+                  error: safeDesc
+                };
+              } else {
+                const receiptPayload = JSON.stringify({
+                  sentAt: Date.now(),
+                  messageId: tgData.result?.message_id || null
+                });
+                for (const key of dedupKeys) {
+                  sentTelegramNotifyKeys.add(key);
+                  if (kv) {
+                    try {
+                      await kv.put(`zenivora:notify:${key}`, receiptPayload);
+                    } catch (e) {}
+                  }
+                }
 
-    const form = new FormData();
-    form.append('chat_id', chatId);
-    form.append('photo', new Blob([imageBytes], { type: 'image/png' }), 'deposit-success-banner.png');
-    form.append('caption', caption);
-    form.append('parse_mode', 'HTML');
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6000);
-    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendPhoto`, {
-      method: 'POST',
-      body: form,
-      signal: controller.signal
-    });
-    clearTimeout(timer);
-
-    const tgData = await res.json().catch(() => null);
-    if (!res.ok || !tgData || tgData.ok !== true) {
-      const safeDesc = redactTelegramSecrets(tgData?.description || `HTTP ${res.status}`);
-      console.warn('[Telegram Deposit Photo Failed]:', JSON.stringify({
-        depositId: updatedRecord.id,
-        statusCode: res.status,
-        error: safeDesc
-      }));
-      return {
-        sent: false,
-        reason: 'TELEGRAM_API_ERROR',
-        statusCode: res.status,
-        error: safeDesc
-      };
-    }
-
-    const receiptPayload = JSON.stringify({
-      sentAt: Date.now(),
-      messageId: tgData.result?.message_id || null
-    });
-    for (const key of dedupKeys) {
-      sentTelegramNotifyKeys.add(key);
-      if (kv) {
-        try {
-          await kv.put(`zenivora:notify:${key}`, receiptPayload);
-        } catch (e) {}
+                channelResult = {
+                  sent: true,
+                  messageId: tgData.result?.message_id || null
+                };
+              }
+            }
+          } catch (err) {
+            const safeMsg = redactTelegramSecrets(err?.message || 'Network error');
+            console.warn('[Telegram Deposit Photo Error]:', JSON.stringify({
+              depositId: updatedRecord.id,
+              reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR',
+              error: safeMsg
+            }));
+            channelResult = {
+              sent: false,
+              reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR'
+            };
+          } finally {
+            dedupKeys.forEach(k => activeTelegramNotifyInFlight.delete(k));
+          }
+        }
       }
     }
-
-    return {
-      sent: true,
-      messageId: tgData.result?.message_id || null
-    };
-  } catch (err) {
-    const safeMsg = redactTelegramSecrets(err?.message || 'Network error');
-    console.warn('[Telegram Deposit Photo Error]:', JSON.stringify({
-      depositId: updatedRecord.id,
-      reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR',
-      error: safeMsg
-    }));
-    return {
-      sent: false,
-      reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR'
-    };
-  } finally {
-    dedupKeys.forEach(k => activeTelegramNotifyInFlight.delete(k));
   }
+
+  const dmResult = await dmPromise;
+  return {
+    ...channelResult,
+    dmSent: Boolean(dmResult?.sent),
+    dmDuplicate: Boolean(dmResult?.duplicate),
+    dmReason: dmResult?.sent ? null : (dmResult?.reason || null)
+  };
 }
 
 async function verifyBscUsdtDepositOnChain(txid, expectedAmount, env, expectedDepositAddress = SHARED_DEPOSIT_ADDRESS) {
@@ -5933,6 +6414,7 @@ async function buildPublicAppConfigPayload(env) {
   const cfg = await getAppConfig(env);
   const tasks = (await getTasksConfig(env)).filter(t => t.enabled);
   const announcement = getActiveAnnouncement(cfg);
+  const specialEvents = getActiveSpecialEventsKV(cfg, Date.now());
   const ts = resolveTurnstileConfig(env);
   return {
     ok: true,
@@ -5950,6 +6432,7 @@ async function buildPublicAppConfigPayload(env) {
     miningTiers: cfg.miningTiers.filter(t => t.enabled),
     referralRates: cfg.referralRates,
     announcement,
+    specialEvents,
     tasks,
     turnstile: {
       enabled: ts.enabled,
@@ -6038,7 +6521,10 @@ export default {
         const now = Date.now();
         await unlockMatureDepositsForUser(state, env, now);
 
-        const appConfig = await buildPublicAppConfigPayload(env);
+        const [rawCfg, appConfig] = await Promise.all([
+          getAppConfig(env),
+          buildPublicAppConfigPayload(env)
+        ]);
         const miningSync = await syncDepositMiningForUser(state, env, appConfig, now, { accrueOnly: true });
         const freeMining = getFreeMiningTiming(state, now);
         const balances = calculateUserBalances(state);
@@ -6079,7 +6565,7 @@ export default {
           createdAt: state.createdAt || null,
           claimedTasks: state.claimedTasks || [],
           redeemedGiftCodes: state.redeemedGiftCodes || [],
-          giftPacks: getGiftPackStatus(state, now),
+          giftPacks: getGiftPackStatus(state, now, rawCfg.giftPackConfig),
           referralVerification,
           appConfig,
           ...freeMining
@@ -6526,7 +7012,7 @@ export default {
           totalBalance: balances.totalBalance,
           totalEarned: state.totalEarned,
           serverTime: now,
-          giftPacks: getGiftPackStatus(state, now)
+          giftPacks: getGiftPackStatus(state, now, cfg.giftPackConfig)
         }, 200);
       }
 
@@ -6552,7 +7038,7 @@ export default {
           await syncUserProfileFromRequest(request, state, env, body.initData);
           const now = Date.now();
           await unlockMatureDepositsForUser(state, env, now);
-          const result = openUserGiftPack(state, { now });
+          const result = openUserGiftPack(state, { now, giftPackConfig: cfg.giftPackConfig });
           if (!result.ok) {
             return jsonResponse({
               ok: false,
@@ -6561,7 +7047,7 @@ export default {
               error: result.error,
               message: result.message,
               serverTime: now,
-              giftPacks: result.giftPacks || getGiftPackStatus(state, now)
+              giftPacks: result.giftPacks || getGiftPackStatus(state, now, cfg.giftPackConfig)
             }, result.statusCode || 400);
           }
 
@@ -6615,7 +7101,7 @@ export default {
           const now = Date.now();
           await unlockMatureDepositsForUser(state, env, now);
           const openingId = body.openingId ? String(body.openingId).trim() : '';
-          const result = claimUserGiftPackReward(state, { openingId, now });
+          const result = claimUserGiftPackReward(state, { openingId, now, giftPackConfig: cfg.giftPackConfig });
           if (!result.ok) {
             return jsonResponse({
               ok: false,
@@ -6624,7 +7110,7 @@ export default {
               error: result.error,
               message: result.message,
               serverTime: now,
-              giftPacks: result.giftPacks || getGiftPackStatus(state, now)
+              giftPacks: result.giftPacks || getGiftPackStatus(state, now, cfg.giftPackConfig)
             }, result.statusCode || 400);
           }
 
@@ -7110,9 +7596,10 @@ export default {
             return jsonResponse({ ok: false, success: false, verified: false, error: 'RATE_LIMITED', retryAfterSec: rateLimit.retryAfterSec, message: 'Too many verification attempts. Please wait a moment.' }, 429);
           }
 
-          const [referredState, tasksConfig] = await Promise.all([
+          const [referredState, tasksConfig, cfg] = await Promise.all([
             getUserState(cleanId, env, true),
-            getTasksConfig(env)
+            getTasksConfig(env),
+            getAppConfig(env)
           ]);
           await syncUserProfileFromRequest(request, referredState, env, body.initData);
           if (!referredState.security || typeof referredState.security !== 'object') referredState.security = {};
@@ -7276,7 +7763,7 @@ export default {
             ...outcome,
             success: outcome.ok,
             tasks: referredState.tasks,
-            giftPacks: getGiftPackStatus(referredState, now),
+            giftPacks: getGiftPackStatus(referredState, now, cfg.giftPackConfig),
             referralVerification,
             serverTime: now
           }, outcome.statusCode || 200);
@@ -7578,7 +8065,8 @@ export default {
           await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
 
           const netAmount = roundUsd(amount - withdrawalFee);
-          const rand = Math.random().toString(36).slice(2, 8).toUpperCase();
+          const existingWithdrawalIds = new Set((await getGlobalWithdrawals(env)).map(w => w.referenceId || w.id));
+          const withdrawalRefId = generateTransactionReferenceIdKV('withdraw', now, existingWithdrawalIds);
           state.balance = roundBalanceUsd(state.balance - amount);
           state.reservedBalance = roundUsd((state.reservedBalance || 0) + amount);
 
@@ -7590,7 +8078,8 @@ export default {
           });
 
           const withdrawal = {
-            id: `WD-${now}-${rand}`,
+            id: withdrawalRefId,
+            referenceId: withdrawalRefId,
             requestId: cleanRequestId,
             userId: state.userId,
             amount,
@@ -7758,8 +8247,8 @@ export default {
 
           const freshState = await getUserState(cleanId, env);
           const now = Date.now();
-          const rand = Math.random().toString(36).slice(2, 8).toUpperCase();
-          const depositId = `DEP-${now}-${rand}`;
+          const existingDepositIds = new Set(raceDeposits.map(d => d.referenceId || d.id));
+          const depositId = generateTransactionReferenceIdKV('deposit', now, existingDepositIds);
 
           if (chainCheck.ok && roundUsd(chainCheck.verifiedAmount) >= minDeposit) {
             const verifiedAmt = roundUsd(chainCheck.verifiedAmount);
@@ -7767,6 +8256,7 @@ export default {
             const unlockAt = now + DEPOSIT_LOCK_MS;
             const deposit = {
               id: depositId,
+              referenceId: depositId,
               userId: freshState.userId,
               amount: verifiedAmt,
               txid: trimmedTxid,
@@ -7867,6 +8357,7 @@ export default {
           // Safe fallback to manual Admin review whenever automatic verification cannot confirm safely
           const deposit = {
             id: depositId,
+            referenceId: depositId,
             userId: freshState.userId,
             amount,
             txid: trimmedTxid,
@@ -8572,7 +9063,8 @@ export default {
           list = list.filter(d =>
             String(d.userId || '').toLowerCase().includes(search) ||
             String(d.txid || '').toLowerCase().includes(search) ||
-            String(d.id || '').toLowerCase().includes(search)
+            String(d.id || '').toLowerCase().includes(search) ||
+            String(d.referenceId || '').toLowerCase().includes(search)
           );
         }
 
@@ -8621,7 +9113,7 @@ export default {
             record = typeof directRaw === 'string' ? JSON.parse(directRaw) : directRaw;
           } else {
             const allDeposits = await getGlobalDeposits(env);
-            record = allDeposits.find(d => d.id === cleanDepositId) || null;
+            record = allDeposits.find(d => d.id === cleanDepositId || d.referenceId === cleanDepositId) || null;
           }
           if (!record) {
             return jsonResponse({ ok: false, success: false, error: 'DEPOSIT_NOT_FOUND', message: 'Deposit request not found.' }, 404);
@@ -8753,7 +9245,7 @@ export default {
             record = typeof directRaw === 'string' ? JSON.parse(directRaw) : directRaw;
           } else {
             const allDeposits = await getGlobalDeposits(env);
-            record = allDeposits.find(d => d.id === cleanDepositId) || null;
+            record = allDeposits.find(d => d.id === cleanDepositId || d.referenceId === cleanDepositId) || null;
           }
           if (!record) {
             return jsonResponse({ ok: false, success: false, error: 'DEPOSIT_NOT_FOUND', message: 'Deposit request not found.' }, 404);
@@ -8833,6 +9325,7 @@ export default {
             String(w.userId || '').toLowerCase().includes(search) ||
             String(w.wallet || '').toLowerCase().includes(search) ||
             String(w.id || '').toLowerCase().includes(search) ||
+            String(w.referenceId || '').toLowerCase().includes(search) ||
             String(w.txHash || '').toLowerCase().includes(search)
           );
         }
@@ -8877,7 +9370,7 @@ export default {
           let record = null;
           const directRaw = await kv.get(`zenivora:withdrawal:${cleanWithdrawalId}`);
           if (directRaw) record = typeof directRaw === 'string' ? JSON.parse(directRaw) : directRaw;
-          else record = (await getGlobalWithdrawals(env)).find(w => w.id === cleanWithdrawalId) || null;
+          else record = (await getGlobalWithdrawals(env)).find(w => w.id === cleanWithdrawalId || w.referenceId === cleanWithdrawalId) || null;
 
           if (!record) {
             return jsonResponse({ ok: false, success: false, error: 'WITHDRAWAL_NOT_FOUND', message: 'Withdrawal request not found.' }, 404);
@@ -8988,7 +9481,7 @@ export default {
           let record = null;
           const directRaw = await kv.get(`zenivora:withdrawal:${cleanId}`);
           if (directRaw) record = typeof directRaw === 'string' ? JSON.parse(directRaw) : directRaw;
-          else record = (await getGlobalWithdrawals(env)).find(w => w.id === cleanId) || null;
+          else record = (await getGlobalWithdrawals(env)).find(w => w.id === cleanId || w.referenceId === cleanId) || null;
           if (!record) {
             return jsonResponse({ ok: false, success: false, error: 'WITHDRAWAL_NOT_FOUND', message: 'Withdrawal not found.' }, 404);
           }
@@ -9329,8 +9822,117 @@ export default {
       if (pathname === '/api/admin/gifts' && request.method === 'GET') {
         const auth = await verifyAdminRequest(request, env);
         if (!auth.ok) return authFailResponse(auth);
-        const gifts = await getGiftsConfig(env);
-        return jsonResponse({ ok: true, success: true, gifts }, 200);
+        const [gifts, cfg] = await Promise.all([getGiftsConfig(env), getAppConfig(env)]);
+        return jsonResponse({
+          ok: true,
+          success: true,
+          gifts,
+          giftPackConfig: normalizeGiftPackConfig(cfg.giftPackConfig)
+        }, 200);
+      }
+
+      if (pathname === '/api/admin/gifts/pack-settings' && request.method === 'POST') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+
+        const body = await request.json().catch(() => ({}));
+        const validation = validateGiftPackConfig(body);
+        if (!validation.ok) {
+          return jsonResponse({ ok: false, success: false, error: validation.error, message: validation.message }, 400);
+        }
+
+        const cfg = await getAppConfig(env);
+        const prevPackConfig = normalizeGiftPackConfig(cfg.giftPackConfig);
+        const updated = await saveAppConfig({ ...cfg, giftPackConfig: validation.config }, env);
+
+        await appendAuditLog({
+          adminId: auth.adminId,
+          authMethod: auth.authMethod,
+          action: 'GIFT_PACK_SETTINGS_UPDATE',
+          target: 'config:giftPacks',
+          previousValue: prevPackConfig,
+          newValue: updated.giftPackConfig,
+          reason: 'Updated Mystery Pack daily limit and hidden reward probabilities'
+        }, env);
+
+        return jsonResponse({ ok: true, success: true, giftPackConfig: updated.giftPackConfig }, 200);
+      }
+
+      if (pathname === '/api/admin/events' && request.method === 'GET') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+        const cfg = await getAppConfig(env);
+        return jsonResponse({
+          ok: true,
+          success: true,
+          events: normalizeSpecialEventsListKV(cfg.specialEvents),
+          serverTime: Date.now()
+        }, 200);
+      }
+
+      if (pathname === '/api/admin/events/save' && request.method === 'POST') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+
+        const body = await request.json().catch(() => ({}));
+        const cfg = await getAppConfig(env);
+        const events = normalizeSpecialEventsListKV(cfg.specialEvents);
+        const cleanId = body.id ? String(body.id).trim() : '';
+        const existing = cleanId ? events.find(e => e.id === cleanId) || null : null;
+        const now = Date.now();
+        const checked = validateSpecialEventPayloadKV(body, existing, now);
+        if (!checked.ok) {
+          return jsonResponse({ ok: false, success: false, error: checked.error, message: checked.message }, 400);
+        }
+
+        const nextList = existing
+          ? events.map(e => (e.id === existing.id ? checked.event : e))
+          : [checked.event, ...events];
+        const normalized = normalizeSpecialEventsListKV(nextList);
+        await saveAppConfig({ ...cfg, specialEvents: normalized }, env);
+
+        await appendAuditLog({
+          adminId: auth.adminId,
+          authMethod: auth.authMethod,
+          action: existing ? 'SPECIAL_EVENT_UPDATE' : 'SPECIAL_EVENT_CREATE',
+          target: `event:${checked.event.id}`,
+          previousValue: existing ? { id: existing.id, title: existing.title, enabled: existing.enabled } : null,
+          newValue: { id: checked.event.id, title: checked.event.title, enabled: checked.event.enabled, startDate: checked.event.startDate, endDate: checked.event.endDate },
+          reason: existing ? `Updated special event "${checked.event.title}"` : `Created special event "${checked.event.title}"`
+        }, env);
+
+        return jsonResponse({ ok: true, success: true, event: checked.event, events: normalized }, 200);
+      }
+
+      if (pathname === '/api/admin/events/delete' && request.method === 'POST') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+
+        const body = await request.json().catch(() => ({}));
+        const cleanId = String(body.id || '').trim();
+        if (!cleanId) {
+          return jsonResponse({ ok: false, success: false, error: 'MISSING_EVENT_ID', message: 'Event id is required.' }, 400);
+        }
+        const cfg = await getAppConfig(env);
+        const events = normalizeSpecialEventsListKV(cfg.specialEvents);
+        const existing = events.find(e => e.id === cleanId);
+        if (!existing) {
+          return jsonResponse({ ok: false, success: false, error: 'EVENT_NOT_FOUND', message: 'Special event not found.' }, 404);
+        }
+        const remaining = events.filter(e => e.id !== cleanId);
+        await saveAppConfig({ ...cfg, specialEvents: remaining }, env);
+
+        await appendAuditLog({
+          adminId: auth.adminId,
+          authMethod: auth.authMethod,
+          action: 'SPECIAL_EVENT_DELETE',
+          target: `event:${cleanId}`,
+          previousValue: { id: existing.id, title: existing.title },
+          newValue: null,
+          reason: `Deleted special event "${existing.title}"`
+        }, env);
+
+        return jsonResponse({ ok: true, success: true, events: remaining }, 200);
       }
 
       if (pathname === '/api/admin/gifts/save' && request.method === 'POST') {
