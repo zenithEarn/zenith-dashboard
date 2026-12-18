@@ -142,6 +142,8 @@
   --gold-glow: 0 14px 32px rgba(0, 0, 0, 0.54), 0 4px 12px rgba(245, 196, 81, 0.08), inset 0 1px 0 rgba(253, 230, 138, 0.16);
   --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --cta-bright-yellow: #FAE506;
+  --cta-bright-yellow-text: #0a0c10;
 }
 
 * {
@@ -994,8 +996,8 @@ button:active {
   min-height: 44px;
   padding: 10px 14px;
   border-radius: 9999px;
-  background: #ffffff;
-  color: #0b0f17;
+  background: var(--cta-bright-yellow);
+  color: var(--cta-bright-yellow-text);
   font-size: 13px;
   font-weight: 800;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
@@ -1003,13 +1005,13 @@ button:active {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.92);
+  border: 1px solid var(--cta-bright-yellow);
 }
 
 .free-claim-btn svg {
   width: 16px;
   height: 16px;
-  color: #0b0f17;
+  color: var(--cta-bright-yellow-text);
 }
 
 .free-withdraw-btn {
@@ -1305,32 +1307,28 @@ button:active {
 @keyframes topUpPressPulse {
   0%, 100% {
     transform: scale(1);
-    box-shadow:
-      0 6px 18px rgba(0, 0, 0, 0.42),
-      0 0 0 1px rgba(255, 255, 255, 0.14);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34);
   }
   50% {
     transform: scale(0.975);
-    box-shadow:
-      0 3px 10px rgba(0, 0, 0, 0.30),
-      0 0 0 1px rgba(255, 255, 255, 0.08);
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.24);
   }
 }
 
 .deposit-btn {
   flex: 1;
   position: relative;
-  background: #ffffff;
-  color: #0b0f17;
-  border: 1px solid rgba(255, 255, 255, 0.92);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
+  background: var(--cta-bright-yellow);
+  color: var(--cta-bright-yellow-text);
+  border: 1px solid var(--cta-bright-yellow);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34);
   transform-origin: center center;
   animation: topUpPressPulse 2.4s ease-in-out infinite;
   will-change: transform, box-shadow;
 }
 
 .deposit-btn svg {
-  color: #0b0f17;
+  color: var(--cta-bright-yellow-text);
 }
 
 .deposit-btn:active {
@@ -7196,7 +7194,6 @@ html[data-theme="day"] .claim-time {
 }
 
 /* Primary Glossy Blue Buttons */
-html[data-theme="day"] .free-claim-btn,
 html[data-theme="day"] .ref-invite-btn,
 html[data-theme="day"] .task-btn-verify,
 html[data-theme="day"] .task-action-btn,
@@ -7210,20 +7207,27 @@ html[data-theme="day"] .calc-submit-btn {
   box-shadow: 0 6px 16px rgba(0, 98, 230, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.35);
 }
 
+html[data-theme="day"] .free-claim-btn {
+  background: var(--cta-bright-yellow);
+  color: var(--cta-bright-yellow-text);
+  border: 1px solid var(--cta-bright-yellow);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.14);
+}
+
 html[data-theme="day"] .deposit-btn {
-  background: linear-gradient(135deg, #2ca3ff 0%, #0ea5e9 45%, #0062e6 100%);
-  color: #ffffff;
-  border: 1px solid rgba(147, 213, 255, 0.85);
-  box-shadow:
-    0 6px 18px rgba(0, 98, 230, 0.34),
-    0 0 16px rgba(34, 211, 238, 0.42),
-    inset 0 1px 0 rgba(255, 255, 255, 0.42);
+  background: var(--cta-bright-yellow);
+  color: var(--cta-bright-yellow-text);
+  border: 1px solid var(--cta-bright-yellow);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.14);
   transform-origin: center center;
-  animation: topUpPressPulse 2s ease-in-out infinite;
+  animation: topUpPressPulse 2.4s ease-in-out infinite;
 }
 
 html[data-theme="day"] .free-claim-btn svg,
-html[data-theme="day"] .deposit-btn svg,
+html[data-theme="day"] .deposit-btn svg {
+  color: var(--cta-bright-yellow-text);
+}
+
 html[data-theme="day"] .ref-invite-btn svg {
   color: #ffffff;
 }
@@ -9992,7 +9996,7 @@ html[data-theme="day"] .admin-fraud-reasons {
           <path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"></path>
           <path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"></path>
         </svg>
-        <span id="freeClaimBtnLabel">Claim</span>
+        <span id="freeClaimBtnLabel">Claim Now</span>
         <svg class="chevron-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
           <polyline points="9 18 15 12 9 6"></polyline>
         </svg>
@@ -13017,8 +13021,8 @@ function updateTimer() {
       claimBtn.style.cursor = "not-allowed";
     }
     if (claimLabel) {
-      claimLabel.dataset.i18nKey = "Claim";
-      claimLabel.textContent = (typeof window.zvT === "function") ? window.zvT("Claim") : "Claim";
+      claimLabel.dataset.i18nKey = "Claim Now";
+      claimLabel.textContent = (typeof window.zvT === "function") ? window.zvT("Claim Now") : "Claim Now";
     }
     return;
   }
@@ -13054,8 +13058,8 @@ function updateTimer() {
       claimBtn.style.opacity = "1";
       claimBtn.style.cursor = "pointer";
       if (claimLabel) {
-        claimLabel.dataset.i18nKey = "Claim";
-        claimLabel.textContent = (typeof window.zvT === "function") ? window.zvT("Claim") : "Claim";
+        claimLabel.dataset.i18nKey = "Claim Now";
+        claimLabel.textContent = (typeof window.zvT === "function") ? window.zvT("Claim Now") : "Claim Now";
       }
     }
   }
@@ -18988,6 +18992,7 @@ const translations = {
             "Claim once every 24 hours": "Получайте раз в 24 часа",
             "24H REWARD": "НАГРАДА 24Ч",
             "Claim": "Получить",
+            "Claim Now": "Получить",
             "Claimed": "Получено",
             "Withdraw": "Вывести",
             "Deposit Mining": "Депозитный майнинг",
