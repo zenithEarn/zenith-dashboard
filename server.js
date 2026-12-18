@@ -81,7 +81,9 @@ import {
   buildPrivateDepositDmMessage,
   normalizeSpecialEventsList,
   validateSpecialEventPayload,
-  getActiveSpecialEvents
+  getActiveSpecialEvents,
+  WELCOME_START_CAPTION,
+  buildStartWelcomeReplyMarkup
 } from './lib/notifications.js';
 
 // Load .env file automatically in Node.js 22 if present
@@ -188,6 +190,16 @@ app.get('/assets/deposit-success-banner.jpg', (req, res) => {
   if (!fs.existsSync(publicBannerPath)) {
     return res.status(404).json({ ok: false, error: 'ASSET_NOT_FOUND' });
   }
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.sendFile(publicBannerPath);
+});
+
+app.get('/assets/welcome-banner.jpg', (req, res) => {
+  const publicBannerPath = path.join(__dirname, 'public', 'assets', 'welcome-banner.jpg');
+  if (!fs.existsSync(publicBannerPath)) {
+    return res.status(404).json({ ok: false, error: 'ASSET_NOT_FOUND' });
+  }
+  res.setHeader('Content-Type', 'image/jpeg');
   res.setHeader('Cache-Control', 'public, max-age=86400');
   res.sendFile(publicBannerPath);
 });
@@ -1540,6 +1552,95 @@ function getDepositSuccessBannerBytes() {
     return fs.readFileSync(publicBannerPath);
   }
   return null;
+}
+
+let cachedWelcomeBannerBytes = null;
+function getWelcomeBannerBytes() {
+  if (cachedWelcomeBannerBytes) return cachedWelcomeBannerBytes;
+  const welcomePath = path.join(__dirname, 'public', 'assets', 'welcome-banner.jpg');
+  if (fs.existsSync(welcomePath)) {
+    cachedWelcomeBannerBytes = fs.readFileSync(welcomePath);
+    return cachedWelcomeBannerBytes;
+  }
+  return null;
+}
+
+async function sendTelegramStartWelcomePhoto({ botToken, chatId, miniAppUrl, updateId, messageId }) {
+  if (!botToken || !chatId) {
+    return { sent: false, reason: !botToken ? 'MISSING_BOT_TOKEN' : 'MISSING_CHAT_ID' };
+  }
+  const dedupKeys = [];
+  if (updateId !== undefined && updateId !== null && String(updateId).trim() !== '') {
+    dedupKeys.push(`tg_start:u:${String(updateId).trim()}`);
+  }
+  if (messageId !== undefined && messageId !== null && String(messageId).trim() !== '') {
+    dedupKeys.push(`tg_start:m:${String(chatId).trim()}:${String(messageId).trim()}`);
+  }
+  const disk = loadDiskStore();
+  for (const key of dedupKeys) {
+    if (telegramNotifyInFlight.has(key) || sentTelegramNotifyKeys.has(key) || disk[`zenivora:notify:${key}`]) {
+      sentTelegramNotifyKeys.add(key);
+      return { sent: false, duplicate: true, reason: 'ALREADY_SENT' };
+    }
+  }
+  const imageBuffer = getWelcomeBannerBytes();
+  if (!imageBuffer || imageBuffer.length === 0) {
+    console.warn('[Telegram Welcome Photo Skipped]: MISSING_BANNER_ASSET');
+    return { sent: false, reason: 'MISSING_BANNER_ASSET' };
+  }
+
+  dedupKeys.forEach(k => telegramNotifyInFlight.add(k));
+  try {
+    const form = new FormData();
+    form.append('chat_id', String(chatId));
+    form.append('photo', new Blob([imageBuffer], { type: 'image/jpeg' }), 'zenivora-welcome-banner.jpg');
+    form.append('caption', WELCOME_START_CAPTION);
+    const replyMarkup = buildStartWelcomeReplyMarkup(miniAppUrl);
+    if (replyMarkup) {
+      form.append('reply_markup', JSON.stringify(replyMarkup));
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendPhoto`, {
+      method: 'POST',
+      body: form,
+      signal: controller.signal
+    });
+    clearTimeout(timer);
+
+    const tgData = await res.json().catch(() => null);
+    if (!res.ok || !tgData || tgData.ok !== true) {
+      const safeDesc = redactTelegramSecrets(tgData?.description || `HTTP ${res.status}`);
+      console.warn('[Telegram Welcome Photo Failed]:', JSON.stringify({
+        statusCode: res.status,
+        error: safeDesc
+      }));
+      return { sent: false, reason: 'TELEGRAM_API_ERROR', statusCode: res.status, error: safeDesc };
+    }
+
+    dedupKeys.forEach(k => sentTelegramNotifyKeys.add(k));
+    try {
+      const freshDisk = loadDiskStore();
+      const now = Date.now();
+      const msgId = tgData.result?.message_id || null;
+      dedupKeys.forEach(k => {
+        freshDisk[`zenivora:notify:${k}`] = { sentAt: now, messageId: msgId };
+      });
+      writeDiskStore(freshDisk);
+    } catch (e) {}
+
+    return { sent: true, messageId: tgData.result?.message_id || null };
+  } catch (err) {
+    const safeMsg = redactTelegramSecrets(err?.message || 'Network error');
+    console.warn('[Telegram Welcome Photo Error]:', JSON.stringify({
+      reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR',
+      error: safeMsg
+    }));
+    return { sent: false, reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR' };
+  } finally {
+    dedupKeys.forEach(k => telegramNotifyInFlight.delete(k));
+  }
 }
 
 async function sendPrivateUserTransactionNotification({ type, record, state, amount, botToken }) {
@@ -4334,27 +4435,18 @@ async function handleTelegramBotWebhook(req, res) {
 
       const botToken = resolveTelegramBotToken();
       const chatId = msg.chat?.id;
-      const miniAppUrl = (process.env.WEBAPP_URL || process.env.APP_URL || '').trim();
-      if (botToken && chatId) {
-        try {
-          const payload = {
-            chat_id: chatId,
-            text: referralResult?.pending
-              ? 'Welcome to Zenivora Mining! Open the Mini App, join our official Telegram Channel & Group, and tap Verify Membership to activate your referral and start earning daily USDT.'
-              : 'Welcome to Zenivora Mining! Tap below to open the Mini App and start earning daily USDT.'
-          };
-          if (miniAppUrl) {
-            payload.reply_markup = {
-              inline_keyboard: [[{ text: 'Open Zenivora', web_app: { url: miniAppUrl } }]]
-            };
-          }
-          await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-          });
-        } catch (e) {}
+      const miniAppUrl = (process.env.WEBAPP_URL || process.env.APP_URL || 'https://zenithearn.github.io/zenith-dashboard/').trim();
+      let welcomeNotification = null;
+      if (botToken && chatId && !update.edited_message) {
+        welcomeNotification = await sendTelegramStartWelcomePhoto({
+          botToken,
+          chatId,
+          miniAppUrl,
+          updateId: update.update_id,
+          messageId: msg.message_id
+        });
       }
+      return res.json({ ok: true, referralResult, welcomeNotification });
     }
   }
 
