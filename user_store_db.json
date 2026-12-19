@@ -1058,8 +1058,8 @@
       "hourlyReward": 0.003125,
       "monthlyReward": 2.25,
       "activatedAt": 1796985301762,
-      "lastAccruedAt": 1797639680344,
-      "pendingAccrued": 0.500582,
+      "lastAccruedAt": 1797686152431,
+      "pendingAccrued": 0.540923,
       "totalEarned": 0.14,
       "activatedDepositIds": [
         "DEP-STARTER-UI-1"
@@ -2146,8 +2146,8 @@
       "hourlyReward": 0.003125,
       "monthlyReward": 2.25,
       "activatedAt": 1796985301762,
-      "lastAccruedAt": 1797639680344,
-      "pendingAccrued": 0.500582,
+      "lastAccruedAt": 1797686152431,
+      "pendingAccrued": 0.540923,
       "totalEarned": 0.14,
       "activatedDepositIds": [
         "DEP-STARTER-UI-1"

@@ -10021,6 +10021,185 @@ html[data-theme="day"] .ref-turnstile-wrap {
 html[data-theme="day"] .ref-turnstile-label {
   color: #0c1e3e;
 }
+
+/* Compact Zenivora Cloudflare Turnstile Gate Modal */
+.zv-turnstile-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 99980;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: radial-gradient(ellipse 85% 65% at 50% 35%, rgba(14, 165, 233, 0.16) 0%, rgba(4, 9, 20, 0.90) 68%, rgba(2, 5, 12, 0.96) 100%);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  opacity: 1;
+  transition: opacity 0.24s ease;
+}
+.zv-turnstile-overlay.is-closing {
+  opacity: 0;
+  pointer-events: none;
+}
+.zv-turnstile-modal {
+  position: relative;
+  width: 100%;
+  max-width: 356px;
+  border-radius: 18px;
+  padding: 22px 20px 20px;
+  background: linear-gradient(168deg, rgba(13, 27, 54, 0.97) 0%, rgba(7, 15, 34, 0.98) 100%);
+  border: 1px solid rgba(56, 189, 248, 0.36);
+  box-shadow:
+    0 24px 60px rgba(0, 0, 0, 0.65),
+    0 0 0 1px rgba(14, 165, 233, 0.12),
+    0 0 36px rgba(56, 189, 248, 0.14),
+    inset 0 1px 0 rgba(186, 230, 253, 0.18);
+  text-align: center;
+  color: #f1f5f9;
+  transform: translateY(0) scale(1);
+  transition: transform 0.24s ease, opacity 0.24s ease;
+}
+.zv-turnstile-overlay.is-closing .zv-turnstile-modal {
+  transform: translateY(8px) scale(0.97);
+}
+.zv-turnstile-brand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  margin: 0 auto 10px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.24) 0%, rgba(2, 132, 199, 0.12) 100%);
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  color: #38bdf8;
+  box-shadow: 0 0 18px rgba(56, 189, 248, 0.22);
+}
+.zv-turnstile-title {
+  margin: 0;
+  font-size: 16.5px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: #f8fafc;
+  line-height: 1.3;
+}
+.zv-turnstile-sub {
+  margin: 5px 0 14px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #94a3b8;
+}
+.zv-turnstile-box {
+  min-height: 68px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  padding: 6px;
+  background: rgba(5, 11, 24, 0.65);
+  border: 1px solid rgba(56, 189, 248, 0.18);
+  overflow: hidden;
+}
+.zv-turnstile-widget-mount {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 65px;
+}
+.zv-turnstile-status {
+  margin-top: 10px;
+  min-height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #7dd3fc;
+}
+.zv-turnstile-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  border: 2px solid rgba(56, 189, 248, 0.26);
+  border-top-color: #38bdf8;
+  animation: zvTurnstileSpin 0.72s linear infinite;
+  flex-shrink: 0;
+}
+@keyframes zvTurnstileSpin {
+  to { transform: rotate(360deg); }
+}
+.zv-turnstile-status.is-success {
+  color: #34d399;
+}
+.zv-turnstile-error {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(248, 113, 113, 0.38);
+  color: #fecaca;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+.zv-turnstile-retry-btn {
+  margin-top: 12px;
+  width: 100%;
+  padding: 10px 14px;
+  border-radius: 11px;
+  border: 1px solid rgba(125, 211, 252, 0.55);
+  background: linear-gradient(135deg, #0ea5e9 0%, #0284c7 100%);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 8px 20px rgba(2, 132, 199, 0.34);
+  transition: transform 0.15s ease, filter 0.15s ease;
+}
+.zv-turnstile-retry-btn:active {
+  transform: scale(0.985);
+}
+html[data-theme="day"] .zv-turnstile-overlay {
+  background: radial-gradient(ellipse 85% 65% at 50% 35%, rgba(56, 189, 248, 0.20) 0%, rgba(226, 238, 252, 0.88) 70%, rgba(214, 230, 248, 0.94) 100%);
+}
+html[data-theme="day"] .zv-turnstile-modal {
+  background: linear-gradient(168deg, #ffffff 0%, #f3f9ff 100%);
+  border-color: rgba(14, 165, 233, 0.38);
+  color: #0c1e3e;
+  box-shadow: 0 22px 54px rgba(15, 23, 42, 0.18), 0 0 0 1px rgba(14, 165, 233, 0.10);
+}
+html[data-theme="day"] .zv-turnstile-title {
+  color: #0c1e3e;
+}
+html[data-theme="day"] .zv-turnstile-sub {
+  color: #475569;
+}
+html[data-theme="day"] .zv-turnstile-box {
+  background: #f8fbff;
+  border-color: rgba(14, 165, 233, 0.24);
+}
+html[data-theme="day"] .zv-turnstile-status {
+  color: #0369a1;
+}
+html[data-theme="day"] .zv-turnstile-error {
+  background: #fef2f2;
+  border-color: rgba(239, 68, 68, 0.35);
+  color: #b91c1c;
+}
+.zv-turnstile-locked {
+  overflow: hidden !important;
+}
+@media (max-width: 390px) {
+  .zv-turnstile-modal {
+    padding: 18px 14px 16px;
+    border-radius: 16px;
+  }
+  .zv-turnstile-title {
+    font-size: 15.5px;
+  }
+}
 .admin-fraud-summary-bar {
   display: flex;
   flex-wrap: wrap;
@@ -10353,6 +10532,29 @@ html[data-theme="day"] .profile-stat-card > .zv-wm {
   </div>
 </div>
 
+<!-- COMPACT CLOUDFLARE TURNSTILE SECURITY GATE -->
+<div id="zenivoraTurnstileGate" class="zv-turnstile-overlay" role="dialog" aria-modal="true" aria-labelledby="zvTurnstileGateTitle" style="display:none;">
+  <div class="zv-turnstile-modal">
+    <div class="zv-turnstile-brand" aria-hidden="true">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+        <path d="M9 12l2 2 4-4"></path>
+      </svg>
+    </div>
+    <h2 id="zvTurnstileGateTitle" class="zv-turnstile-title">Confirm that you are not a robot</h2>
+    <p class="zv-turnstile-sub">Complete the quick Cloudflare security check to continue to Zenivora.</p>
+    <div class="zv-turnstile-box">
+      <div id="zvTurnstileGateMount" class="zv-turnstile-widget-mount"></div>
+    </div>
+    <div id="zvTurnstileGateStatus" class="zv-turnstile-status" style="display:none;">
+      <span class="zv-turnstile-spinner" id="zvTurnstileGateSpinner" aria-hidden="true"></span>
+      <span id="zvTurnstileGateStatusText">Loading security check...</span>
+    </div>
+    <div id="zvTurnstileGateError" class="zv-turnstile-error" style="display:none;"></div>
+    <button type="button" id="zvTurnstileGateRetryBtn" class="zv-turnstile-retry-btn" style="display:none;" onclick="retryTurnstileGate()">Retry Verification</button>
+  </div>
+</div>
+
 <div class="container page-view" id="mainApp">
 
   <!-- HEADER -->
@@ -10424,9 +10626,6 @@ html[data-theme="day"] .profile-stat-card > .zv-wm {
 
   <!-- ACTIVE ADMIN SPECIAL EVENTS -->
   <div id="zenivoraSpecialEventsSlot" class="zenivora-special-events-slot" style="display:none;"></div>
-
-  <!-- MANDATORY REFERRAL VERIFICATION (SHOWN FOR REFERRED USERS UNTIL VERIFIED) -->
-  <div id="farmReferralVerifySlot" style="display:none;"></div>
 
   <!-- BALANCE CARD -->
   <div class="balance-card">
@@ -13378,17 +13577,35 @@ function zenivoraReferralHistory() {
 // External static deployments (GitHub Pages / custom domains) automatically route to production Cloudflare Worker;
 // Localhost, AI Studio Preview (*.run.app), and Cloudflare Pages/Workers same-origin stay on relative origin unless overridden.
 const WORKER_PROD_URL = "https://zenith-backend.hamidalipq.workers.dev";
+function isPreviewBrowserHost(hostname) {
+  const host = String(hostname || "").trim().toLowerCase();
+  if (!host) return false;
+  return (
+    host === "localhost" ||
+    host === "127.0.0.1" ||
+    host === "[::1]" ||
+    host.endsWith(".run.app")
+  );
+}
 const API_BASE = (() => {
+  const host = (typeof window !== "undefined" && window.location)
+    ? String(window.location.hostname || "").toLowerCase()
+    : "";
+  const storedOverride = (typeof localStorage !== "undefined" ? (localStorage.getItem("zenivora_api_base") || "") : "").trim();
   const explicit = (
     window.ZENIVORA_API_BASE ||
     window.API_BASE ||
     (typeof window !== "undefined" && window.location ? new URLSearchParams(window.location.search).get("api") : "") ||
-    (typeof localStorage !== "undefined" ? localStorage.getItem("zenivora_api_base") : "") ||
+    storedOverride ||
     ""
   ).trim();
-  if (explicit) return explicit.replace(/\/$/, "");
+  if (explicit) {
+    if (storedOverride && isPreviewBrowserHost(host) && !window.ZENIVORA_API_BASE && !window.API_BASE && !new URLSearchParams(window.location.search).get("api")) {
+      try { console.warn("[Zenivora] localStorage.zenivora_api_base is overriding preview backend:", storedOverride); } catch (e) {}
+    }
+    return explicit.replace(/\/$/, "");
+  }
   if (typeof window === "undefined" || !window.location) return "";
-  const host = String(window.location.hostname || "").toLowerCase();
   if (!host || host === "localhost" || host === "127.0.0.1" || host.endsWith(".run.app") || host.endsWith(".pages.dev") || host.endsWith(".workers.dev")) {
     return host === "" ? WORKER_PROD_URL : "";
   }
@@ -14683,7 +14900,7 @@ var liveAppConfig = {
   referralRates: { level1: 10, level2: 3, level3: 2, level4: 1, level5: 1 },
   announcement: null,
   tasks: [],
-  turnstile: { enabled: true, siteKey: "0x4AAAAAAGxS__8eFD3_1xEE", mode: "managed" }
+  turnstile: { enabled: false, siteKey: "", mode: "managed", loadedFromServer: false }
 };
 const PUBLIC_TURNSTILE_SITE_KEY = "0x4AAAAAAGxS__8eFD3_1xEE";
 
@@ -14892,29 +15109,44 @@ function renderSpecialEventsOnHome(events, serverTime) {
 
 function applyPublicAppConfig(cfg) {
   if (!cfg || typeof cfg !== "object") return;
+  const host = (typeof window !== "undefined" && window.location) ? String(window.location.hostname || "").toLowerCase() : "";
+  const onPreviewHost = typeof isPreviewBrowserHost === "function" && isPreviewBrowserHost(host);
+  const fallbackKey = onPreviewHost ? "" : PUBLIC_TURNSTILE_SITE_KEY;
   const prevTurnstile = (liveAppConfig && liveAppConfig.turnstile) || {
-    enabled: true,
-    siteKey: PUBLIC_TURNSTILE_SITE_KEY,
+    enabled: false,
+    siteKey: fallbackKey,
     mode: "managed"
   };
   const prevKey = (typeof prevTurnstile.siteKey === "string" && prevTurnstile.siteKey.trim() && !/^(null|undefined)$/i.test(prevTurnstile.siteKey.trim()))
     ? prevTurnstile.siteKey.trim()
-    : PUBLIC_TURNSTILE_SITE_KEY;
+    : fallbackKey;
   liveAppConfig = { ...liveAppConfig, ...cfg };
   if (cfg.turnstile && typeof cfg.turnstile === "object") {
     const incomingKey = typeof cfg.turnstile.siteKey === "string" ? cfg.turnstile.siteKey.trim() : "";
     const nextSiteKey = (incomingKey && !/^(null|undefined)$/i.test(incomingKey)) ? incomingKey : prevKey;
     const secretExplicitlyMissing = cfg.turnstile.configuredSecret === false;
     liveAppConfig.turnstile = {
-      enabled: secretExplicitlyMissing ? false : Boolean((cfg.turnstile.enabled || prevTurnstile.enabled) && nextSiteKey),
+      enabled: secretExplicitlyMissing ? false : Boolean(cfg.turnstile.enabled && nextSiteKey),
       siteKey: nextSiteKey,
-      mode: cfg.turnstile.mode || prevTurnstile.mode || "managed"
+      mode: cfg.turnstile.mode || prevTurnstile.mode || "managed",
+      configuredSecret: typeof cfg.turnstile.configuredSecret === "boolean" ? cfg.turnstile.configuredSecret : prevTurnstile.configuredSecret,
+      environment: cfg.turnstile.environment || prevTurnstile.environment || "",
+      isTestKey: Boolean(cfg.turnstile.isTestKey),
+      keySource: cfg.turnstile.keySource || prevTurnstile.keySource || "",
+      activeHostname: cfg.turnstile.activeHostname || prevTurnstile.activeHostname || "",
+      loadedFromServer: true
     };
   } else {
     liveAppConfig.turnstile = {
       enabled: Boolean(prevTurnstile.enabled && prevKey),
       siteKey: prevKey,
-      mode: prevTurnstile.mode || "managed"
+      mode: prevTurnstile.mode || "managed",
+      configuredSecret: prevTurnstile.configuredSecret,
+      environment: prevTurnstile.environment || "",
+      isTestKey: Boolean(prevTurnstile.isTestKey),
+      keySource: prevTurnstile.keySource || "",
+      activeHostname: prevTurnstile.activeHostname || "",
+      loadedFromServer: Boolean(prevTurnstile.loadedFromServer)
     };
   }
 
@@ -15001,14 +15233,22 @@ function applyPublicAppConfig(cfg) {
 
 async function fetchPublicAppConfig() {
   try {
-    const res = await fetch(`${API_BASE}/api/app/config`, { cache: "no-store" });
-    if (res.ok) {
-      const data = await res.json();
-      if (data && data.ok) {
-        applyPublicAppConfig(data);
-      }
+    const res = await fetch(`${API_BASE}/api/app/config`, {
+      cache: "no-store",
+      headers: { "Cache-Control": "no-cache", "Pragma": "no-cache" }
+    });
+    if (!res.ok) {
+      return { ok: false, status: res.status };
     }
-  } catch (e) {}
+    const data = await res.json();
+    if (data && data.ok) {
+      applyPublicAppConfig(data);
+      return { ok: true, data };
+    }
+    return { ok: false, status: res.status };
+  } catch (e) {
+    return { ok: false, error: e && e.message ? e.message : "NETWORK_ERROR" };
+  }
 }
 
 let lockedDepositsFallbackFetchTriggered = false;
@@ -15765,12 +16005,462 @@ async function claimTaskReward(taskId) {
   }
 }
 
-fetchPublicAppConfig();
-if (typeof registerPendingReferral === "function") {
-  registerPendingReferral().finally(() => fetchTaskStatuses());
-} else {
-  fetchTaskStatuses();
+// =======================================================
+// IN-MEMORY TURNSTILE SESSION & STARTUP SECURITY GATE
+// =======================================================
+const CAPTCHA_SESSION_HEADER = "X-Zenivora-Captcha-Session";
+let zenivoraCaptchaSession = { token: "", userId: "", expiresAt: 0 };
+let zenivoraTurnstileGateWidgetId = null;
+let zenivoraTurnstileGateInFlight = false;
+let zenivoraTurnstileGateRenderSeq = 0;
+let zenivoraTurnstileLastErrorCode = "";
+let zenivoraTurnstileGateRetryLocked = false;
+let zenivoraInitialBootComplete = false;
+let zenivoraPendingBootWaiters = [];
+
+function getActiveCaptchaSessionToken() {
+  const activeUid = typeof getActiveTelegramUserId === "function" ? String(getActiveTelegramUserId() || "").trim() : "";
+  if (!zenivoraCaptchaSession || !zenivoraCaptchaSession.token) return "";
+  if (zenivoraCaptchaSession.expiresAt && Date.now() >= zenivoraCaptchaSession.expiresAt) {
+    zenivoraCaptchaSession = { token: "", userId: "", expiresAt: 0 };
+    return "";
+  }
+  if (activeUid && activeUid !== "anonymous" && zenivoraCaptchaSession.userId && zenivoraCaptchaSession.userId !== activeUid) {
+    return "";
+  }
+  return zenivoraCaptchaSession.token;
 }
+
+function setActiveCaptchaSession(token, userId, expiresAt) {
+  if (!token) {
+    zenivoraCaptchaSession = { token: "", userId: "", expiresAt: 0 };
+    return;
+  }
+  zenivoraCaptchaSession = {
+    token: String(token),
+    userId: String(userId || "").trim(),
+    expiresAt: Number(expiresAt) || (Date.now() + 2 * 60 * 60 * 1000)
+  };
+}
+
+function getZenivoraApiPath(rawUrl) {
+  if (!rawUrl) return "";
+  const s = String(rawUrl).trim();
+  const base = typeof API_BASE === "string" ? API_BASE.replace(/\/$/, "") : "";
+  let pathPart = "";
+  if (base && s.startsWith(`${base}/api/`)) {
+    pathPart = s.slice(base.length).split("?")[0];
+  } else if (s.startsWith("/api/")) {
+    pathPart = s.split("?")[0];
+  } else if (typeof window !== "undefined" && window.location && window.location.origin && s.startsWith(`${window.location.origin}/api/`)) {
+    pathPart = s.slice(window.location.origin.length).split("?")[0];
+  } else {
+    return "";
+  }
+  return pathPart.toLowerCase().replace(/\/$/, "");
+}
+
+function isTelegramAuthApiUrl(rawUrl) {
+  const pathPart = getZenivoraApiPath(rawUrl);
+  return (
+    pathPart === "/api/captcha/verify" ||
+    pathPart === "/api/captcha/status" ||
+    pathPart === "/api/referrals/captcha/verify"
+  );
+}
+
+function isProtectedUserApiUrl(rawUrl) {
+  const pathPart = getZenivoraApiPath(rawUrl);
+  if (!pathPart) return false;
+  if (pathPart.startsWith("/api/admin/")) return false;
+  return !(
+    pathPart === "/api/app/config" ||
+    pathPart === "/api/captcha/verify" ||
+    pathPart === "/api/captcha/status" ||
+    pathPart === "/api/referrals/captcha/verify" ||
+    pathPart === "/api/gifts/activity" ||
+    pathPart === "/api/telegram/webhook"
+  );
+}
+
+function hasGenuineTelegramInitData() {
+  if (typeof getTelegramInitData !== "function") return false;
+  return String(getTelegramInitData() || "").trim().length > 0;
+}
+
+// Wrap fetch for Zenivora backend API calls so every protected request carries
+// the in-memory server-verified Turnstile session token & Telegram initData automatically,
+// and CAPTCHA status/verify endpoints always carry X-Telegram-Init-Data when available.
+(function installZenivoraCaptchaFetchGuard() {
+  if (typeof window.fetch !== "function" || window.__zvCaptchaFetchWrapped) return;
+  const nativeFetch = window.fetch.bind(window);
+  window.__zvCaptchaFetchWrapped = true;
+  window.fetch = async function (input, init) {
+    const rawUrl = typeof input === "string" ? input : (input && input.url ? input.url : "");
+    const isProtected = isProtectedUserApiUrl(rawUrl);
+    const isAuthCaptcha = !isProtected && isTelegramAuthApiUrl(rawUrl);
+    if (!isProtected && !isAuthCaptcha) {
+      return nativeFetch(input, init);
+    }
+    const nextInit = init ? { ...init } : {};
+    const headers = new Headers(nextInit.headers || (input && input.headers ? input.headers : undefined));
+    if (isProtected) {
+      const sessionToken = getActiveCaptchaSessionToken();
+      if (sessionToken && !headers.has(CAPTCHA_SESSION_HEADER)) {
+        headers.set(CAPTCHA_SESSION_HEADER, sessionToken);
+      }
+    }
+    if (!headers.has("X-Telegram-Init-Data") && typeof getTelegramInitData === "function") {
+      const initData = getTelegramInitData();
+      if (initData) headers.set("X-Telegram-Init-Data", initData);
+    }
+    nextInit.headers = headers;
+
+    const res = await nativeFetch(input, nextInit);
+    if (isProtected && res && res.status === 403 && typeof res.clone === "function") {
+      try {
+        const errBody = await res.clone().json().catch(() => null);
+        if (errBody && ["CAPTCHA_REQUIRED", "CAPTCHA_SESSION_INVALID", "CAPTCHA_SESSION_EXPIRED", "CAPTCHA_SESSION_USER_MISMATCH"].includes(errBody.error)) {
+          setActiveCaptchaSession("", "", 0);
+          if (typeof openZenivoraTurnstileGate === "function") {
+            openZenivoraTurnstileGate(errBody.message || "Your security check expired. Please verify again.");
+          }
+        }
+      } catch (e) {}
+    }
+    return res;
+  };
+})();
+
+function setTurnstileGateUI({ loadingText = "", showSpinner = false, isSuccess = false, errorText = "", showRetry = false } = {}) {
+  const statusEl = document.getElementById("zvTurnstileGateStatus");
+  const statusTextEl = document.getElementById("zvTurnstileGateStatusText");
+  const spinnerEl = document.getElementById("zvTurnstileGateSpinner");
+  const errEl = document.getElementById("zvTurnstileGateError");
+  const retryBtn = document.getElementById("zvTurnstileGateRetryBtn");
+  if (statusEl && statusTextEl) {
+    if (loadingText) {
+      statusEl.style.display = "inline-flex";
+      statusEl.classList.toggle("is-success", Boolean(isSuccess));
+      statusTextEl.textContent = loadingText;
+      if (spinnerEl) spinnerEl.style.display = showSpinner ? "inline-block" : "none";
+    } else {
+      statusEl.style.display = "none";
+    }
+  }
+  if (errEl) {
+    if (errorText) {
+      errEl.style.display = "block";
+      errEl.textContent = errorText;
+    } else {
+      errEl.style.display = "none";
+      errEl.textContent = "";
+    }
+  }
+  if (retryBtn) {
+    retryBtn.style.display = showRetry ? "block" : "none";
+  }
+}
+
+function closeZenivoraTurnstileGate() {
+  const gate = document.getElementById("zenivoraTurnstileGate");
+  if (zenivoraTurnstileGateWidgetId !== null && window.turnstile && typeof window.turnstile.remove === "function") {
+    try { window.turnstile.remove(zenivoraTurnstileGateWidgetId); } catch (e) {}
+  }
+  zenivoraTurnstileGateWidgetId = null;
+  if (document.body) document.body.classList.remove("zv-turnstile-locked");
+  if (gate && gate.style.display !== "none") {
+    gate.classList.add("is-closing");
+    setTimeout(() => {
+      gate.style.display = "none";
+      gate.classList.remove("is-closing");
+    }, 220);
+  }
+  const waiters = zenivoraPendingBootWaiters.splice(0);
+  waiters.forEach((fn) => {
+    try { fn(); } catch (e) {}
+  });
+}
+
+function describeTurnstileError(errorCode, context = {}) {
+  const code = String(errorCode || "").trim();
+  const host = (typeof window !== "undefined" && window.location && window.location.hostname)
+    ? String(window.location.hostname).toLowerCase()
+    : "";
+  const isPreview =
+    host === "localhost" ||
+    host === "127.0.0.1" ||
+    host === "[::1]" ||
+    host.endsWith(".run.app");
+  if (code === "110200") {
+    const tsDiag = typeof getTurnstilePublicConfig === "function" ? getTurnstilePublicConfig() : {};
+    const activeKeyInfo = tsDiag && tsDiag.siteKey ? ` [key=${tsDiag.siteKey}, source=${tsDiag.keySource || "unknown"}, api=${API_BASE || "same-origin"}]` : "";
+    if (isPreview) {
+      return `This preview domain (${host}) is not authorized for the active Turnstile site key (Code 110200).${activeKeyInfo} Ensure /api/app/config returns your dev test key (hard-refresh if cached) or authorize this host in Cloudflare Dashboard → Turnstile → Hostname Management.`;
+    }
+    return `Domain "${host || "current host"}" is not authorized for this Cloudflare Turnstile widget (Code 110200). Add it in Cloudflare Dashboard → Turnstile → Hostname Management.`;
+  }
+  if (code === "110100" || code === "110110" || code === "400020" || code === "400070") {
+    return `Turnstile site key is invalid, missing, or disabled (Code ${code}). Check TURNSTILE_SITE_KEY in your configuration.`;
+  }
+  if (code === "110600" || code === "110620") {
+    return `Security challenge timed out (Code ${code}). Please retry verification.`;
+  }
+  if (code === "200100") {
+    return "Security check failed due to device clock or caching mismatch (Code 200100). Check your device time and retry.";
+  }
+  if (code === "200500") {
+    return "Cloudflare verification frame could not load (Code 200500). Check your network, firewall, or browser blocker and retry.";
+  }
+  if (/^300/.test(code) || /^600/.test(code)) {
+    return `Cloudflare could not complete the verification challenge (Code ${code}). Disable strict blockers/VPN if active and retry.`;
+  }
+  if (code === "SCRIPT_TIMEOUT") {
+    return "Cloudflare security service took too long to respond. Check your connection and retry.";
+  }
+  if (code === "SCRIPT_LOAD_ERROR") {
+    return "Unable to reach Cloudflare Turnstile (challenges.cloudflare.com). Check your internet connection or browser blockers and retry.";
+  }
+  if (context && context.phase === "verify_network") {
+    return "Network error while contacting the verification server. Check your connection and retry.";
+  }
+  if (code) {
+    return `Cloudflare security check failed (Code ${code}). Please retry verification.`;
+  }
+  return "Could not complete Cloudflare security check. Please retry.";
+}
+
+async function submitTurnstileGateToken(token) {
+  if (zenivoraTurnstileGateInFlight || !token) return;
+  zenivoraTurnstileGateInFlight = true;
+  setTurnstileGateUI({ loadingText: "Verifying security check...", showSpinner: true, errorText: "", showRetry: false });
+  try {
+    const userId = typeof getActiveTelegramUserId === "function" ? getActiveTelegramUserId() : "";
+    const initData = typeof getTelegramInitData === "function" ? getTelegramInitData() : "";
+    const headers = {
+      ...(typeof buildReferralRequestHeaders === "function" ? buildReferralRequestHeaders() : {}),
+      "Content-Type": "application/json"
+    };
+    const res = await fetch(`${API_BASE}/api/captcha/verify`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        userId,
+        initData,
+        turnstileToken: token,
+        action: "zenivora_access",
+        interactive: true
+      })
+    });
+    const data = await res.json().catch(() => null);
+    if (res.ok && data && data.ok && data.captchaVerified && data.captchaSessionToken) {
+      zenivoraTurnstileLastErrorCode = "";
+      setActiveCaptchaSession(data.captchaSessionToken, userId, data.captchaSessionExpiresAt);
+      if (data.referralVerification && typeof applyReferralVerificationUI === "function") {
+        applyReferralVerificationUI(data.referralVerification);
+      }
+      setTurnstileGateUI({ loadingText: "Verified! Opening Zenivora...", showSpinner: false, isSuccess: true });
+      setTimeout(() => {
+        closeZenivoraTurnstileGate();
+        if (!zenivoraInitialBootComplete) {
+          runProtectedInitialDataLoads();
+        }
+      }, 360);
+    } else {
+      zenivoraTurnstileLastErrorCode = (data && data.error) ? String(data.error) : `HTTP_${res.status}`;
+      const isTgAuthError = res.status === 401 && data && data.error === "TELEGRAM_VERIFICATION_REQUIRED";
+      if (!isTgAuthError && zenivoraTurnstileGateWidgetId !== null && window.turnstile && typeof window.turnstile.reset === "function") {
+        try { window.turnstile.reset(zenivoraTurnstileGateWidgetId); } catch (e) {}
+      }
+      let msg = (data && data.message) ? data.message : "Security verification failed. Please try again.";
+      if (isTgAuthError) {
+        if (!hasGenuineTelegramInitData()) {
+          msg = "Cloudflare Turnstile passed, but this page is open outside Telegram so no signed Telegram session (initData) is available. Open Zenivora from your Telegram Bot Mini App to continue.";
+        } else {
+          msg = "Your Telegram session could not be verified or has expired. Please close and reopen Zenivora from your Telegram Bot.";
+        }
+      } else if (res.status === 502) {
+        msg = (data && data.message) || "Cloudflare Turnstile verification service is temporarily unavailable. Please retry.";
+      } else if (res.status === 503 && data && data.error === "CAPTCHA_NOT_CONFIGURED") {
+        msg = data.message || "Server Turnstile configuration is incomplete or mismatched.";
+      }
+      setTurnstileGateUI({
+        loadingText: "",
+        showSpinner: false,
+        errorText: msg,
+        showRetry: true
+      });
+    }
+  } catch (err) {
+    zenivoraTurnstileLastErrorCode = "VERIFY_NETWORK_ERROR";
+    if (zenivoraTurnstileGateWidgetId !== null && window.turnstile && typeof window.turnstile.reset === "function") {
+      try { window.turnstile.reset(zenivoraTurnstileGateWidgetId); } catch (e) {}
+    }
+    setTurnstileGateUI({
+      loadingText: "",
+      showSpinner: false,
+      errorText: describeTurnstileError("", { phase: "verify_network" }),
+      showRetry: true
+    });
+  } finally {
+    zenivoraTurnstileGateInFlight = false;
+  }
+}
+
+async function renderTurnstileGateWidget(initialErrorMsg = "") {
+  const mountEl = document.getElementById("zvTurnstileGateMount");
+  if (!mountEl) return;
+  const ts = typeof getTurnstilePublicConfig === "function" ? getTurnstilePublicConfig() : { enabled: false, siteKey: "" };
+  if (!ts.enabled || !ts.siteKey) {
+    closeZenivoraTurnstileGate();
+    return;
+  }
+  const renderSeq = ++zenivoraTurnstileGateRenderSeq;
+  setTurnstileGateUI({ loadingText: "Loading security check...", showSpinner: true, errorText: initialErrorMsg || "", showRetry: Boolean(initialErrorMsg) });
+  try {
+    const turnstileApi = await loadTurnstileScript();
+    if (renderSeq !== zenivoraTurnstileGateRenderSeq) return;
+    if (!turnstileApi || typeof turnstileApi.render !== "function") {
+      const e = new Error("Turnstile widget unavailable");
+      e.code = "SCRIPT_LOAD_ERROR";
+      throw e;
+    }
+    if (zenivoraTurnstileGateWidgetId !== null && typeof turnstileApi.remove === "function") {
+      try { turnstileApi.remove(zenivoraTurnstileGateWidgetId); } catch (e) {}
+      zenivoraTurnstileGateWidgetId = null;
+    }
+    const latestMount = document.getElementById("zvTurnstileGateMount");
+    if (!latestMount || renderSeq !== zenivoraTurnstileGateRenderSeq) return;
+    latestMount.innerHTML = "";
+    const theme = typeof getZenivoraTheme === "function" && getZenivoraTheme() === "day" ? "light" : "dark";
+    zenivoraTurnstileGateWidgetId = turnstileApi.render(latestMount, {
+      sitekey: ts.siteKey,
+      theme,
+      appearance: "always",
+      execution: "render",
+      action: "zenivora_access",
+      callback: (token) => {
+        zenivoraTurnstileLastErrorCode = "";
+        submitTurnstileGateToken(token);
+      },
+      "expired-callback": () => {
+        zenivoraTurnstileLastErrorCode = "TOKEN_EXPIRED";
+        setTurnstileGateUI({
+          loadingText: "",
+          showSpinner: false,
+          errorText: "Security challenge expired. Please verify again.",
+          showRetry: true
+        });
+      },
+      "error-callback": (errorCode) => {
+        zenivoraTurnstileLastErrorCode = String(errorCode || "WIDGET_ERROR");
+        setTurnstileGateUI({
+          loadingText: "",
+          showSpinner: false,
+          errorText: describeTurnstileError(errorCode, { phase: "widget" }),
+          showRetry: true
+        });
+        return true;
+      }
+    });
+    if (renderSeq === zenivoraTurnstileGateRenderSeq && !zenivoraTurnstileLastErrorCode) {
+      setTurnstileGateUI({ loadingText: "", showSpinner: false, errorText: initialErrorMsg || "", showRetry: Boolean(initialErrorMsg) });
+    }
+  } catch (err) {
+    if (renderSeq !== zenivoraTurnstileGateRenderSeq) return;
+    const errCode = (err && err.code) ? String(err.code) : "SCRIPT_LOAD_ERROR";
+    zenivoraTurnstileLastErrorCode = errCode;
+    setTurnstileGateUI({
+      loadingText: "",
+      showSpinner: false,
+      errorText: describeTurnstileError(errCode, { phase: "script" }),
+      showRetry: true
+    });
+  }
+}
+
+function openZenivoraTurnstileGate(initialErrorMsg = "") {
+  const gate = document.getElementById("zenivoraTurnstileGate");
+  if (!gate) return;
+  const ts = typeof getTurnstilePublicConfig === "function" ? getTurnstilePublicConfig() : { enabled: false };
+  if (!ts.enabled) return;
+  gate.classList.remove("is-closing");
+  gate.style.display = "flex";
+  if (document.body) document.body.classList.add("zv-turnstile-locked");
+  zenivoraTurnstileLastErrorCode = "";
+  renderTurnstileGateWidget(initialErrorMsg);
+}
+
+async function retryTurnstileGate() {
+  if (zenivoraTurnstileGateRetryLocked || zenivoraTurnstileGateInFlight) return;
+  zenivoraTurnstileGateRetryLocked = true;
+  const retryBtn = document.getElementById("zvTurnstileGateRetryBtn");
+  if (retryBtn) retryBtn.disabled = true;
+  try {
+    zenivoraTurnstileLastErrorCode = "";
+    if (zenivoraTurnstileGateWidgetId !== null && window.turnstile && typeof window.turnstile.remove === "function") {
+      try { window.turnstile.remove(zenivoraTurnstileGateWidgetId); } catch (e) {}
+    }
+    zenivoraTurnstileGateWidgetId = null;
+    const mountEl = document.getElementById("zvTurnstileGateMount");
+    if (mountEl) mountEl.innerHTML = "";
+    setTurnstileGateUI({ loadingText: "Refreshing security configuration...", showSpinner: true, errorText: "", showRetry: false });
+    const cfgRes = await fetchPublicAppConfig();
+    if (!cfgRes || !cfgRes.ok) {
+      const host = (typeof window !== "undefined" && window.location) ? String(window.location.hostname || "").toLowerCase() : "";
+      if (typeof isPreviewBrowserHost === "function" && isPreviewBrowserHost(host)) {
+        setTurnstileGateUI({
+          loadingText: "",
+          showSpinner: false,
+          errorText: "Unable to reach /api/app/config on the preview server. Please retry.",
+          showRetry: true
+        });
+        return;
+      }
+    }
+    await renderTurnstileGateWidget("");
+  } finally {
+    zenivoraTurnstileGateRetryLocked = false;
+    if (retryBtn) retryBtn.disabled = false;
+  }
+}
+
+function runProtectedInitialDataLoads() {
+  if (zenivoraInitialBootComplete) return;
+  zenivoraInitialBootComplete = true;
+  if (typeof registerPendingReferral === "function") {
+    registerPendingReferral().finally(() => fetchTaskStatuses());
+  } else {
+    fetchTaskStatuses();
+  }
+}
+
+(async function bootZenivoraWithSecurityGate() {
+  const cfgRes = await fetchPublicAppConfig();
+  const host = (typeof window !== "undefined" && window.location) ? String(window.location.hostname || "").toLowerCase() : "";
+  const onPreviewHost = typeof isPreviewBrowserHost === "function" && isPreviewBrowserHost(host);
+  if ((!cfgRes || !cfgRes.ok) && onPreviewHost) {
+    const gate = document.getElementById("zenivoraTurnstileGate");
+    if (gate) {
+      gate.classList.remove("is-closing");
+      gate.style.display = "flex";
+      if (document.body) document.body.classList.add("zv-turnstile-locked");
+      setTurnstileGateUI({
+        loadingText: "",
+        showSpinner: false,
+        errorText: "Unable to load preview security configuration (/api/app/config). Please retry.",
+        showRetry: true
+      });
+    }
+    return;
+  }
+  const ts = typeof getTurnstilePublicConfig === "function" ? getTurnstilePublicConfig() : { enabled: false };
+  if (ts.enabled && !getActiveCaptchaSessionToken()) {
+    openZenivoraTurnstileGate();
+    return;
+  }
+  runProtectedInitialDataLoads();
+})();
 
 // =======================================================
 // UNIFIED PAGE NAVIGATION & BROWSER/TELEGRAM HISTORY
@@ -20790,6 +21480,8 @@ function buildReferralRequestHeaders() {
   if (initData) headers["X-Telegram-Init-Data"] = initData;
   if (uid && uid !== "anonymous") headers["X-Zenivora-User-Id"] = uid;
   if (deviceId) headers["X-Zenivora-Device-Id"] = deviceId;
+  const sessionToken = typeof getActiveCaptchaSessionToken === "function" ? getActiveCaptchaSessionToken() : "";
+  if (sessionToken) headers["X-Zenivora-Captcha-Session"] = sessionToken;
   return headers;
 }
 
@@ -21113,17 +21805,28 @@ let turnstileMountedMode = null;
 let turnstileVerifyInFlight = false;
 
 function getActiveReferralSlotId() {
-  if (currentNavTab === "task") return "taskReferralVerifySlot";
+  // Keep main dashboard/opening screen completely free of referral verification cards;
+  // referral verification status stays accessible inside the Friends/Referral section.
   if (currentNavTab === "friends") return "friendsReferralVerifySlot";
-  return "farmReferralVerifySlot";
+  return null;
 }
 
 function getTurnstilePublicConfig() {
   const ts = liveAppConfig && liveAppConfig.turnstile ? liveAppConfig.turnstile : null;
   const rawKey = ts && typeof ts.siteKey === "string" ? ts.siteKey.trim() : "";
-  const siteKey = (rawKey && !/^(null|undefined)$/i.test(rawKey)) ? rawKey : PUBLIC_TURNSTILE_SITE_KEY;
+  const host = (typeof window !== "undefined" && window.location) ? String(window.location.hostname || "").toLowerCase() : "";
+  const onPreviewHost = typeof isPreviewBrowserHost === "function" && isPreviewBrowserHost(host);
+  const siteKey = (rawKey && !/^(null|undefined)$/i.test(rawKey)) ? rawKey : (onPreviewHost ? "" : PUBLIC_TURNSTILE_SITE_KEY);
   const enabled = Boolean(ts && ts.enabled && siteKey);
-  return { enabled, siteKey, mode: (ts && ts.mode) || "managed" };
+  return {
+    enabled,
+    siteKey,
+    mode: (ts && ts.mode) || "managed",
+    environment: (ts && ts.environment) || "",
+    isTestKey: Boolean(ts && ts.isTestKey),
+    keySource: (ts && ts.keySource) || "",
+    activeHostname: (ts && ts.activeHostname) || ""
+  };
 }
 
 function shouldRenderTurnstileChallenge(rv) {
@@ -21133,26 +21836,72 @@ function shouldRenderTurnstileChallenge(rv) {
   return Boolean(!rv.captchaVerified || rv.requiresAdditionalCaptcha);
 }
 
-function loadTurnstileScript() {
+function loadTurnstileScript(timeoutMs = 12000) {
   if (window.turnstile && typeof window.turnstile.render === "function") {
     return Promise.resolve(window.turnstile);
   }
   if (turnstileScriptPromise) return turnstileScriptPromise;
   turnstileScriptPromise = new Promise((resolve, reject) => {
+    let settled = false;
+    let timer = null;
+    const finishOk = (api) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      if (api && typeof api.render === "function") {
+        resolve(api);
+      } else {
+        turnstileScriptPromise = null;
+        const err = new Error("Turnstile script loaded without widget API.");
+        err.code = "SCRIPT_LOAD_ERROR";
+        reject(err);
+      }
+    };
+    const finishErr = (code, msg, removeEl) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      if (removeEl && removeEl.parentNode) {
+        try { removeEl.parentNode.removeChild(removeEl); } catch (e) {}
+      }
+      turnstileScriptPromise = null;
+      const err = new Error(msg);
+      err.code = code;
+      reject(err);
+    };
+
     const existing = document.querySelector('script[src*="challenges.cloudflare.com/turnstile"]');
     if (existing) {
-      existing.addEventListener("load", () => resolve(window.turnstile), { once: true });
-      existing.addEventListener("error", () => reject(new Error("Turnstile script failed to load")), { once: true });
-      return;
+      const state = existing.dataset ? existing.dataset.zvLoadState : "";
+      if (state === "error" || (state === "loaded" && !window.turnstile)) {
+        try { existing.parentNode && existing.parentNode.removeChild(existing); } catch (e) {}
+      } else {
+        timer = setTimeout(() => finishErr("SCRIPT_TIMEOUT", "Cloudflare security script timed out.", existing), timeoutMs);
+        existing.addEventListener("load", () => {
+          if (existing.dataset) existing.dataset.zvLoadState = "loaded";
+          finishOk(window.turnstile);
+        }, { once: true });
+        existing.addEventListener("error", () => {
+          if (existing.dataset) existing.dataset.zvLoadState = "error";
+          finishErr("SCRIPT_LOAD_ERROR", "Turnstile script failed to load.", existing);
+        }, { once: true });
+        return;
+      }
     }
+
     const script = document.createElement("script");
     script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
     script.async = true;
     script.defer = true;
-    script.onload = () => resolve(window.turnstile);
+    if (script.dataset) script.dataset.zvLoadState = "loading";
+    timer = setTimeout(() => finishErr("SCRIPT_TIMEOUT", "Cloudflare security script timed out.", script), timeoutMs);
+    script.onload = () => {
+      if (script.dataset) script.dataset.zvLoadState = "loaded";
+      finishOk(window.turnstile);
+    };
     script.onerror = () => {
-      turnstileScriptPromise = null;
-      reject(new Error("Could not load Cloudflare security challenge."));
+      if (script.dataset) script.dataset.zvLoadState = "error";
+      finishErr("SCRIPT_LOAD_ERROR", "Could not load Cloudflare security challenge.", script);
     };
     document.head.appendChild(script);
   });
@@ -21216,6 +21965,9 @@ async function submitTurnstileTokenToBackend(token, interactiveChallenge) {
     const data = await res.json().catch(() => null);
 
     if (res.ok && data && data.ok && data.captchaVerified) {
+      if (data.captchaSessionToken && typeof setActiveCaptchaSession === "function") {
+        setActiveCaptchaSession(data.captchaSessionToken, userId, data.captchaSessionExpiresAt);
+      }
       if (data.referralAutoVerified) {
         markReferralAutoVerifiedUI(data.referralVerification, data.message);
       } else {
@@ -21225,12 +21977,18 @@ async function submitTurnstileTokenToBackend(token, interactiveChallenge) {
         });
       }
     } else {
-      if (turnstileWidgetId !== null && window.turnstile && typeof window.turnstile.reset === "function") {
+      const isTgAuthError = res.status === 401 && data && data.error === "TELEGRAM_VERIFICATION_REQUIRED";
+      if (!isTgAuthError && turnstileWidgetId !== null && window.turnstile && typeof window.turnstile.reset === "function") {
         try { window.turnstile.reset(turnstileWidgetId); } catch (e) {}
       }
+      const msg = isTgAuthError
+        ? (!hasGenuineTelegramInitData()
+            ? "Turnstile passed, but a signed Telegram session (initData) is required. Open Zenivora inside your Telegram Bot Mini App."
+            : "Your Telegram session could not be verified or has expired. Reopen Zenivora from your Telegram Bot.")
+        : (data?.message || "Security check could not be completed. Please try again.");
       applyReferralVerificationUI(data?.referralVerification || referralVerificationState, {
         type: "error",
-        text: data?.message || "Security check could not be completed. Please try again."
+        text: msg
       });
     }
   } catch (err) {
@@ -21286,17 +22044,23 @@ async function mountTurnstileInActiveSlot(slotId, rv) {
           try { window.turnstile.reset(turnstileWidgetId); } catch (e) {}
         }
       },
-      "error-callback": () => {
+      "error-callback": (errorCode) => {
         applyReferralVerificationUI(referralVerificationState, {
           type: "error",
-          text: "Cloudflare security check encountered an issue. Please reload or retry."
+          text: typeof describeTurnstileError === "function"
+            ? describeTurnstileError(errorCode, { phase: "widget" })
+            : "Cloudflare security check encountered an issue. Please reload or retry."
         });
+        return true;
       }
     });
   } catch (err) {
+    const errCode = (err && err.code) ? String(err.code) : "SCRIPT_LOAD_ERROR";
     applyReferralVerificationUI(referralVerificationState, {
       type: "error",
-      text: "Unable to load Cloudflare security check. Please check your connection."
+      text: typeof describeTurnstileError === "function"
+        ? describeTurnstileError(errCode, { phase: "script" })
+        : "Unable to load Cloudflare security check. Please check your connection."
     });
   }
 }
@@ -21428,10 +22192,11 @@ function applyReferralVerificationUI(rv, feedbackOpts = null) {
     referralVerificationFeedback = feedbackOpts;
   }
 
-  const slotIds = ["farmReferralVerifySlot", "taskReferralVerifySlot", "friendsReferralVerifySlot"];
+  const slotIds = ["taskReferralVerifySlot", "friendsReferralVerifySlot"];
   const activeSlotId = getActiveReferralSlotId();
   const activeRv = referralVerificationState;
   const shouldShow = Boolean(
+    activeSlotId &&
     activeRv &&
     activeRv.hasReferrer &&
     (!activeRv.verified || activeRv.reverificationRequired || referralVerificationJustCompleted)

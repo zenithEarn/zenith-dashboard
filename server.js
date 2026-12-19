@@ -60,6 +60,7 @@ import {
 } from './lib/referrals.js';
 import {
   SECURITY_STATE_KEY,
+  CAPTCHA_SESSION_HEADER,
   DEFAULT_ANTI_FRAUD_CONFIG,
   isValidInitDataTimestamp,
   extractTrustedClientIp,
@@ -72,8 +73,13 @@ import {
   incrementFailedCaptchaCounters,
   appendSecurityAuditEvent,
   verifyTurnstileServerSide,
+  createCaptchaSession,
+  verifyCaptchaSession,
   assessReferralRisk,
-  buildAdminAntiFraudSummary
+  buildAdminAntiFraudSummary,
+  isPreviewHostname,
+  isKnownTurnstileTestSiteKey,
+  isKnownTurnstileTestSecretKey
 } from './lib/security.js';
 import {
   escapeTelegramHtml,
@@ -110,7 +116,7 @@ app.use((req, res, next) => {
   res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
   res.header(
     'Access-Control-Allow-Headers',
-    'Content-Type, Authorization, X-Requested-With, X-Admin-Secret, X-Telegram-Init-Data, X-Zenivora-User-Id, X-Zenivora-Device-Id'
+    'Content-Type, Authorization, X-Requested-With, X-Admin-Secret, X-Telegram-Init-Data, X-Zenivora-User-Id, X-Zenivora-Device-Id, X-Zenivora-Captcha-Session'
   );
   if (req.method === 'OPTIONS') {
     return res.sendStatus(204);
@@ -2659,16 +2665,50 @@ function processAllMatureDeposits(now = Date.now()) {
 
 const DEFAULT_PUBLIC_TURNSTILE_SITE_KEY = '0x4AAAAAAGxS__8eFD3_1xEE';
 
-function resolveTurnstileConfig() {
+function getRequestHostname(req) {
+  if (!req || !req.headers) return '';
+  const forwarded = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
+  const host = forwarded || String(req.headers.host || '').trim();
+  return host.toLowerCase().replace(/:\d+$/, '');
+}
+
+function resolveTurnstileConfig(reqHost = '') {
+  const cleanHost = String(reqHost || '').trim().toLowerCase().replace(/:\d+$/, '');
+  const isPreviewHost = isPreviewHostname(cleanHost);
+  const devSiteKey = String(process.env.TURNSTILE_DEV_SITE_KEY || '').trim();
+  const devSecretKey = String(process.env.TURNSTILE_DEV_SECRET_KEY || '').trim();
+
+  if (isPreviewHost && devSiteKey && devSecretKey) {
+    const isTestKey =
+      isKnownTurnstileTestSiteKey(devSiteKey) || isKnownTurnstileTestSecretKey(devSecretKey);
+    return {
+      siteKey: devSiteKey,
+      secretKey: devSecretKey,
+      enabled: true,
+      configuredSecret: true,
+      mode: 'managed',
+      environment: 'preview',
+      isTestKey,
+      keySource: 'dev_override',
+      hostname: cleanHost
+    };
+  }
+
   const envSiteKey = String(process.env.TURNSTILE_SITE_KEY || '').trim();
   const siteKey = envSiteKey || DEFAULT_PUBLIC_TURNSTILE_SITE_KEY;
   const secretKey = String(process.env.TURNSTILE_SECRET_KEY || '').trim();
+  const isTestKey =
+    isKnownTurnstileTestSiteKey(siteKey) || isKnownTurnstileTestSecretKey(secretKey);
   return {
     siteKey: siteKey || null,
     secretKey: secretKey || null,
     enabled: Boolean(siteKey && secretKey),
     configuredSecret: Boolean(secretKey),
-    mode: 'managed'
+    mode: 'managed',
+    environment: isPreviewHost ? 'preview' : 'production',
+    isTestKey,
+    keySource: envSiteKey ? 'env' : 'default',
+    hostname: cleanHost
   };
 }
 
@@ -2849,12 +2889,12 @@ function tryAutoVerifyPendingReferral(referredState, {
   };
 }
 
-function buildPublicAppConfigPayload() {
+function buildPublicAppConfigPayload(reqHost = '') {
   const cfg = getAppConfig();
   const tasks = getTasksConfig().filter(t => t.enabled);
   const announcement = getActiveAnnouncement(cfg);
   const specialEvents = getActiveSpecialEvents(cfg, Date.now());
-  const ts = resolveTurnstileConfig();
+  const ts = resolveTurnstileConfig(reqHost);
   return {
     ok: true,
     success: true,
@@ -2877,10 +2917,34 @@ function buildPublicAppConfigPayload() {
       enabled: ts.enabled,
       siteKey: ts.siteKey,
       configuredSecret: ts.configuredSecret,
-      mode: ts.mode
+      mode: ts.mode,
+      environment: ts.environment,
+      isTestKey: ts.isTestKey,
+      keySource: ts.keySource,
+      activeHostname: ts.hostname || null,
+      sessionTtlSec: Math.floor(DEFAULT_ANTI_FRAUD_CONFIG.captchaSessionTtlMs / 1000)
     },
     serverTime: Date.now()
   };
+}
+
+function setNoStoreHeaders(res) {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+}
+
+function isCaptchaExemptApiPath(reqPath) {
+  const pathname = String(reqPath || '').toLowerCase().replace(/\/$/, '') || '/';
+  if (pathname.startsWith('/admin/')) return true;
+  return (
+    pathname === '/app/config' ||
+    pathname === '/captcha/verify' ||
+    pathname === '/captcha/status' ||
+    pathname === '/referrals/captcha/verify' ||
+    pathname === '/gifts/activity' ||
+    pathname === '/telegram/webhook'
+  );
 }
 
 // =====================================================
@@ -2888,10 +2952,103 @@ function buildPublicAppConfigPayload() {
 // =====================================================
 app.get('/api/app/config', (req, res) => {
   try {
-    res.json(buildPublicAppConfigPayload());
+    setNoStoreHeaders(res);
+    res.json(buildPublicAppConfigPayload(getRequestHostname(req)));
   } catch (err) {
     res.status(500).json({ ok: false, success: false, error: 'CONFIG_ERROR', message: 'Failed to load app config.' });
   }
+});
+
+app.get('/api/captcha/status', (req, res) => {
+  setNoStoreHeaders(res);
+  const tsCfg = resolveTurnstileConfig(getRequestHostname(req));
+  if (!tsCfg.enabled) {
+    return res.json({
+      ok: true,
+      success: true,
+      turnstileEnabled: false,
+      configuredSecret: false,
+      verified: true,
+      captchaVerified: true,
+      expiresAt: null
+    });
+  }
+  const auth = authenticateReferralRequest(req);
+  if (!auth.ok) {
+    return res.status(auth.statusCode || 401).json({
+      ok: false,
+      success: false,
+      turnstileEnabled: true,
+      verified: false,
+      captchaVerified: false,
+      error: auth.error,
+      message: auth.message
+    });
+  }
+  const now = Date.now();
+  const secStore = loadSecurityState(now);
+  const sessionToken = req.headers[CAPTCHA_SESSION_HEADER.toLowerCase()] || '';
+  const sessionCheck = verifyCaptchaSession({
+    sessionToken,
+    userId: auth.userId,
+    secStore,
+    nowMs: now
+  });
+  return res.json({
+    ok: true,
+    success: true,
+    turnstileEnabled: true,
+    configuredSecret: true,
+    verified: sessionCheck.ok,
+    captchaVerified: sessionCheck.ok,
+    expiresAt: sessionCheck.ok ? sessionCheck.expiresAt : null,
+    error: sessionCheck.ok ? null : sessionCheck.error
+  });
+});
+
+// Enforce verified Telegram identity (when TELEGRAM_BOT_TOKEN set) and short-lived CAPTCHA session (when TURNSTILE_SECRET_KEY set) across protected user API routes
+app.use('/api', (req, res, next) => {
+  if (req.method === 'OPTIONS' || isCaptchaExemptApiPath(req.path)) {
+    return next();
+  }
+  const tsCfg = resolveTurnstileConfig(getRequestHostname(req));
+  const botConfigured = Boolean(resolveTelegramBotToken());
+  if (!tsCfg.enabled && !botConfigured) {
+    return next();
+  }
+  const auth = authenticateReferralRequest(req);
+  if (!auth.ok) {
+    return res.status(auth.statusCode || 401).json({
+      ok: false,
+      success: false,
+      error: auth.error,
+      message: auth.message
+    });
+  }
+  if (tsCfg.enabled) {
+    const now = Date.now();
+    const secStore = loadSecurityState(now);
+    const sessionToken = req.headers[CAPTCHA_SESSION_HEADER.toLowerCase()] || '';
+    const sessionCheck = verifyCaptchaSession({
+      sessionToken,
+      userId: auth.userId,
+      secStore,
+      nowMs: now
+    });
+    if (!sessionCheck.ok) {
+      if (sessionCheck.error === 'CAPTCHA_SESSION_EXPIRED') {
+        saveSecurityState(secStore, now);
+      }
+      return res.status(sessionCheck.statusCode || 403).json({
+        ok: false,
+        success: false,
+        captchaRequired: true,
+        error: sessionCheck.error,
+        message: sessionCheck.message
+      });
+    }
+  }
+  next();
 });
 
 // Task Status Route
@@ -2903,7 +3060,7 @@ app.get('/api/tasks/status', (req, res) => {
     const now = Date.now();
     unlockMatureDepositsForUser(state, now);
     const rawCfg = getAppConfig();
-    const appPayload = buildPublicAppConfigPayload();
+    const appPayload = buildPublicAppConfigPayload(getRequestHostname(req));
     const miningSync = syncDepositMiningForUser(state, appPayload, now, { accrueOnly: true });
     const freeMining = getFreeMiningTiming(state, now);
     const balances = calculateUserBalances(state);
@@ -2912,7 +3069,7 @@ app.get('/api/tasks/status', (req, res) => {
     const tasksConfigList = getTasksConfig();
     const referralVerification = getReferralVerificationStatusPayload(state, tasksConfigList, {
       botConfigured: Boolean(resolveTelegramBotToken()),
-      turnstileEnabled: resolveTurnstileConfig().enabled
+      turnstileEnabled: resolveTurnstileConfig(getRequestHostname(req)).enabled
     });
     res.json({
       ok: true,
@@ -3805,7 +3962,7 @@ app.post('/api/referrals/register', async (req, res) => {
       if (secCtx.ipHash && secCtx.ipHash !== 'unknown') referredState.security.ipHash = secCtx.ipHash;
       if (secCtx.deviceHash) referredState.security.deviceHash = secCtx.deviceHash;
 
-      const tsCfg = resolveTurnstileConfig();
+      const tsCfg = resolveTurnstileConfig(getRequestHostname(req));
       if (turnstileToken && tsCfg.configuredSecret) {
         const capRes = await verifyTurnstileServerSide({
           token: turnstileToken,
@@ -3813,6 +3970,7 @@ app.post('/api/referrals/register', async (req, res) => {
           remoteIp: secCtx.rawIp,
           userId: cleanReferredId,
           replayStore: secStore.usedTokens,
+          rejectTestKeyResult: !tsCfg.isTestKey && tsCfg.environment === 'production',
           nowMs: now
         });
         if (capRes.ok) {
@@ -3883,7 +4041,7 @@ app.post('/api/referrals/register', async (req, res) => {
   }
 });
 
-app.post('/api/referrals/captcha/verify', async (req, res) => {
+async function handleTurnstileVerifyRequest(req, res) {
   const cfg = getAppConfig();
   if (cfg.maintenanceMode) {
     return res.status(503).json({
@@ -3920,7 +4078,7 @@ app.post('/api/referrals/captcha/verify', async (req, res) => {
     });
   }
 
-  const tsCfg = resolveTurnstileConfig();
+  const tsCfg = resolveTurnstileConfig(getRequestHostname(req));
   const state = getUserState(cleanId);
   syncUserProfileFromHeaders(req, state);
   if (!state.security || typeof state.security !== 'object') state.security = {};
@@ -3938,8 +4096,20 @@ app.post('/api/referrals/captcha/verify', async (req, res) => {
 
   const token = req.body?.turnstileToken || req.body?.token || req.body?.['cf-turnstile-response'] || '';
   const interactive = Boolean(req.body?.interactive);
-  const expectedHost = process.env.TURNSTILE_EXPECTED_HOSTNAME
-    ? process.env.TURNSTILE_EXPECTED_HOSTNAME.split(',').map(s => s.trim()).filter(Boolean)
+  const expectedHostEnv = tsCfg.keySource === 'dev_override'
+    ? process.env.TURNSTILE_DEV_EXPECTED_HOSTNAME
+    : process.env.TURNSTILE_EXPECTED_HOSTNAME;
+  let expectedHost = expectedHostEnv
+    ? expectedHostEnv.split(',').map(s => s.trim()).filter(Boolean)
+    : undefined;
+  // Cloudflare's official Turnstile test secret always returns hostname "example.com" in Siteverify.
+  if (tsCfg.keySource === 'dev_override' && tsCfg.isTestKey && expectedHost && expectedHost.length > 0) {
+    if (!expectedHost.some(h => h.toLowerCase() === 'example.com')) {
+      expectedHost = [...expectedHost, 'example.com'];
+    }
+  }
+  const expectedAction = process.env.TURNSTILE_EXPECTED_ACTION
+    ? process.env.TURNSTILE_EXPECTED_ACTION.split(',').map(s => s.trim()).filter(Boolean)
     : undefined;
 
   const verifyRes = await verifyTurnstileServerSide({
@@ -3947,8 +4117,10 @@ app.post('/api/referrals/captcha/verify', async (req, res) => {
     secretKey: tsCfg.secretKey,
     remoteIp: secCtx.rawIp,
     expectedHostname: expectedHost,
+    expectedAction,
     userId: cleanId,
     replayStore: secStore.usedTokens,
+    rejectTestKeyResult: !tsCfg.isTestKey && tsCfg.environment === 'production',
     nowMs: now
   });
 
@@ -4014,6 +4186,13 @@ app.post('/api/referrals/captcha/verify', async (req, res) => {
     freshInteractiveChallenge: interactive,
     nowMs: now
   });
+  const captchaSession = createCaptchaSession({
+    userId: cleanId,
+    tokenHash: verifyRes.tokenHash,
+    secStore,
+    nowMs: now
+  });
+
   applyRiskAssessmentToUserState(state, risk, secCtx, now);
   saveUserState(cleanId, state);
   saveSecurityState(secStore, now);
@@ -4034,7 +4213,11 @@ app.post('/api/referrals/captcha/verify', async (req, res) => {
   return res.json({
     ok: true,
     success: true,
+    verified: true,
     captchaVerified: true,
+    captchaSessionToken: captchaSession.sessionToken,
+    captchaSessionExpiresAt: captchaSession.expiresAt,
+    captchaSessionTtlSec: captchaSession.ttlSec,
     referralAutoVerified: Boolean(autoResult.autoVerified),
     blockedByRisk: Boolean(autoResult.blockedByRisk || freshState.security?.blockedByRisk),
     requiresAdditionalCaptcha: Boolean(autoResult.requiresAdditionalCaptcha || freshState.security?.requiresAdditionalCaptcha),
@@ -4049,14 +4232,18 @@ app.post('/api/referrals/captcha/verify', async (req, res) => {
     }),
     serverTime: now
   });
-});
+}
+
+app.post('/api/captcha/verify', handleTurnstileVerifyRequest);
+app.post('/api/referrals/captcha/verify', handleTurnstileVerifyRequest);
 
 function authenticateReferralRequest(req) {
   const botToken = resolveTelegramBotToken();
   const initDataHeader = req.headers['x-telegram-init-data'] || req.query?.initData || req.body?.initData || '';
   const tgCheck = botToken ? verifyTelegramInitData(initDataHeader, botToken) : null;
   return authorizeReferralCaller({
-    queryUserId: req.query?.userId || req.body?.userId,
+    queryUserId: req.query?.userId,
+    bodyUserId: req.body?.userId,
     targetUserId: req.query?.targetUserId || req.query?.target || req.query?.memberUserId,
     headerUserId: req.headers['x-zenivora-user-id'],
     initDataRaw: initDataHeader,
@@ -4174,7 +4361,7 @@ app.post('/api/referrals/verify-membership', async (req, res) => {
       });
     }
 
-    const tsCfg = resolveTurnstileConfig();
+    const tsCfg = resolveTurnstileConfig(getRequestHostname(req));
     if (req.body?.turnstileToken && tsCfg.configuredSecret) {
       const capRes = await verifyTurnstileServerSide({
         token: req.body.turnstileToken,
@@ -4182,6 +4369,7 @@ app.post('/api/referrals/verify-membership', async (req, res) => {
         remoteIp: secCtx.rawIp,
         userId: cleanId,
         replayStore: secStore.usedTokens,
+        rejectTestKeyResult: !tsCfg.isTestKey && tsCfg.environment === 'production',
         nowMs: now
       });
       if (capRes.ok) {

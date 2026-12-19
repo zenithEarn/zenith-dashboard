@@ -5048,7 +5048,7 @@ async function syncUserProfileFromRequest(request, state, env, bodyInitData) {
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, X-Admin-Secret, X-Telegram-Init-Data, X-Zenivora-User-Id, X-Zenivora-Device-Id',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, X-Admin-Secret, X-Telegram-Init-Data, X-Zenivora-User-Id, X-Zenivora-Device-Id, X-Zenivora-Captcha-Session',
   'Content-Type': 'application/json'
 };
 
@@ -5919,6 +5919,7 @@ function parseInitDataUserIdUnsafe(initDataRaw) {
 
 function authorizeReferralCaller({
   queryUserId = null,
+  bodyUserId = null,
   targetUserId = null,
   headerUserId = null,
   initDataRaw = '',
@@ -5926,6 +5927,7 @@ function authorizeReferralCaller({
   botConfigured = false
 } = {}) {
   const cleanQuery = cleanReferralUserId(queryUserId);
+  const cleanBody = cleanReferralUserId(bodyUserId);
   const cleanTarget = cleanReferralUserId(targetUserId);
   const cleanHeader = cleanReferralUserId(headerUserId);
 
@@ -5934,27 +5936,30 @@ function authorizeReferralCaller({
       return { ok: false, statusCode: 401, error: 'TELEGRAM_VERIFICATION_REQUIRED', message: 'Valid Telegram session verification is required.' };
     }
     const authUid = cleanReferralUserId(tgCheck.userId);
-    if ((cleanTarget && cleanTarget !== authUid) || (cleanQuery && cleanQuery !== authUid) || (cleanHeader && cleanHeader !== authUid)) {
-      return { ok: false, statusCode: 403, error: 'FORBIDDEN_CROSS_USER_ACCESS', message: 'You can only access your own referral network.' };
+    if ((cleanTarget && cleanTarget !== authUid) || (cleanQuery && cleanQuery !== authUid) || (cleanBody && cleanBody !== authUid) || (cleanHeader && cleanHeader !== authUid)) {
+      return { ok: false, statusCode: 403, error: 'FORBIDDEN_CROSS_USER_ACCESS', message: 'You can only access your own account data.' };
     }
     return { ok: true, userId: authUid, verifiedTelegram: true };
   }
 
   const initUser = parseInitDataUserIdUnsafe(initDataRaw);
   if (initUser && cleanHeader && initUser !== cleanHeader) {
-    return { ok: false, statusCode: 403, error: 'FORBIDDEN_CROSS_USER_ACCESS', message: 'You can only access your own referral network.' };
+    return { ok: false, statusCode: 403, error: 'FORBIDDEN_CROSS_USER_ACCESS', message: 'You can only access your own account data.' };
+  }
+  if (cleanQuery && cleanBody && cleanQuery !== cleanBody) {
+    return { ok: false, statusCode: 403, error: 'FORBIDDEN_CROSS_USER_ACCESS', message: 'You can only access your own account data.' };
   }
 
   const callerIdentity = initUser || (isValidNumericUserId(cleanHeader) ? cleanHeader : null);
-  const requestedId = cleanQuery || callerIdentity || '';
+  const requestedId = cleanQuery || cleanBody || callerIdentity || '';
 
-  if (callerIdentity && cleanQuery && callerIdentity !== cleanQuery) {
-    return { ok: false, statusCode: 403, error: 'FORBIDDEN_CROSS_USER_ACCESS', message: 'You can only access your own referral network.' };
+  if ((callerIdentity && cleanQuery && callerIdentity !== cleanQuery) || (callerIdentity && cleanBody && callerIdentity !== cleanBody)) {
+    return { ok: false, statusCode: 403, error: 'FORBIDDEN_CROSS_USER_ACCESS', message: 'You can only access your own account data.' };
   }
 
   const effectiveOwner = callerIdentity || requestedId;
   if (cleanTarget && effectiveOwner && cleanTarget !== effectiveOwner) {
-    return { ok: false, statusCode: 403, error: 'FORBIDDEN_CROSS_USER_ACCESS', message: 'You can only access your own referral network.' };
+    return { ok: false, statusCode: 403, error: 'FORBIDDEN_CROSS_USER_ACCESS', message: 'You can only access your own account data.' };
   }
 
   if (!isValidNumericUserId(requestedId)) {
@@ -5974,7 +5979,8 @@ async function authenticateReferralRequest(request, env, url, body = null) {
     '';
   const tgCheck = botToken ? await verifyTelegramInitData(initDataHeader, botToken) : null;
   return authorizeReferralCaller({
-    queryUserId: url.searchParams.get('userId') || body?.userId,
+    queryUserId: url.searchParams.get('userId'),
+    bodyUserId: body?.userId,
     targetUserId: url.searchParams.get('targetUserId') || url.searchParams.get('target') || url.searchParams.get('memberUserId'),
     headerUserId: request.headers.get('X-Zenivora-User-Id') || request.headers.get('x-zenivora-user-id'),
     initDataRaw: initDataHeader,
@@ -5987,6 +5993,18 @@ function jsonResponse(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
     headers: corsHeaders
+  });
+}
+
+function jsonNoStoreResponse(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      ...corsHeaders,
+      'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+      'Pragma': 'no-cache',
+      'Expires': '0'
+    }
   });
 }
 
@@ -6129,9 +6147,12 @@ async function verifyBothMandatoryTelegramMembershipsKV(tasksConfig, userId, env
 // CLOUDFLARE TURNSTILE & ANTI-FRAUD RISK ENGINE (KV)
 // =====================================================
 const SECURITY_STATE_KEY = 'zenivora:security:state';
+const CAPTCHA_SESSION_HEADER = 'X-Zenivora-Captcha-Session';
 const DEFAULT_ANTI_FRAUD_CONFIG = {
   turnstileVerifyUrl: 'https://challenges.cloudflare.com/turnstile/v0/siteverify',
   turnstileReplayTtlMs: 24 * 60 * 60 * 1000,
+  captchaSessionTtlMs: 2 * 60 * 60 * 1000,
+  maxCaptchaSessions: 2000,
   securityEventTtlMs: 30 * 24 * 60 * 60 * 1000,
   ipRateLimitWindowMs: 15 * 60 * 1000,
   ipRateLimitMaxActions: 12,
@@ -6147,17 +6168,35 @@ const DEFAULT_ANTI_FRAUD_CONFIG = {
 };
 
 const DEFAULT_PUBLIC_TURNSTILE_SITE_KEY = '0x4AAAAAAGxS__8eFD3_1xEE';
+const KNOWN_TURNSTILE_TEST_SITE_KEYS_KV = new Set([
+  '1x00000000000000000000AA',
+  '2x00000000000000000000AB',
+  '1x00000000000000000000BB',
+  '2x00000000000000000000BB',
+  '3x00000000000000000000FF'
+]);
+const KNOWN_TURNSTILE_TEST_SECRET_KEYS_KV = new Set([
+  '1x0000000000000000000000000000000AA',
+  '2x0000000000000000000000000000000AA',
+  '3x0000000000000000000000000000000AA'
+]);
 
 function resolveTurnstileConfig(env) {
   const envSiteKey = String(env?.TURNSTILE_SITE_KEY || '').trim();
   const siteKey = envSiteKey || DEFAULT_PUBLIC_TURNSTILE_SITE_KEY;
   const secretKey = String(env?.TURNSTILE_SECRET_KEY || '').trim();
+  const isTestKey =
+    KNOWN_TURNSTILE_TEST_SITE_KEYS_KV.has(siteKey) ||
+    KNOWN_TURNSTILE_TEST_SECRET_KEYS_KV.has(secretKey);
   return {
     siteKey: siteKey || null,
     secretKey: secretKey || null,
     enabled: Boolean(siteKey && secretKey),
     configuredSecret: Boolean(secretKey),
-    mode: 'managed'
+    mode: 'managed',
+    environment: 'production',
+    isTestKey,
+    keySource: envSiteKey ? 'env' : 'default'
   };
 }
 
@@ -6208,6 +6247,7 @@ function normalizeSecurityStoreKV(rawStore = {}, nowMs = Date.now()) {
   const store = {
     salt: typeof src.salt === 'string' && src.salt.length >= 16 ? src.salt : generateRandomHexKV(32),
     usedTokens: src.usedTokens && typeof src.usedTokens === 'object' ? { ...src.usedTokens } : {},
+    captchaSessions: src.captchaSessions && typeof src.captchaSessions === 'object' ? { ...src.captchaSessions } : {},
     ipBuckets: src.ipBuckets && typeof src.ipBuckets === 'object' ? { ...src.ipBuckets } : {},
     deviceBuckets: src.deviceBuckets && typeof src.deviceBuckets === 'object' ? { ...src.deviceBuckets } : {},
     events: Array.isArray(src.events) ? src.events.slice(-cfg.maxEventsStored) : []
@@ -6216,6 +6256,12 @@ function normalizeSecurityStoreKV(rawStore = {}, nowMs = Date.now()) {
   for (const [hash, meta] of Object.entries(store.usedTokens)) {
     if (!meta || Number(meta.expiresAt) <= nowMs) delete store.usedTokens[hash];
   }
+
+  const validSessions = Object.entries(store.captchaSessions || {})
+    .filter(([, s]) => s && typeof s === 'object' && isValidNumericUserId(s.userId) && Number(s.expiresAt) > nowMs)
+    .sort((a, b) => (Number(b[1].issuedAt) || 0) - (Number(a[1].issuedAt) || 0))
+    .slice(0, cfg.maxCaptchaSessions || 2000);
+  store.captchaSessions = Object.fromEntries(validSessions);
 
   const pruneBuckets = (bucketsObj) => {
     const entries = Object.entries(bucketsObj || {})
@@ -6388,6 +6434,9 @@ async function verifyTurnstileServerSideKV({
       signal: controller.signal
     });
     clearTimeout(timeout);
+    if (!resp || resp.ok === false) {
+      return { ok: false, statusCode: 502, error: 'CAPTCHA_SERVICE_ERROR', message: 'Cloudflare Turnstile verification service returned an error. Please try again.' };
+    }
     data = await resp.json().catch(() => null);
   } catch (err) {
     return { ok: false, statusCode: 502, error: 'CAPTCHA_SERVICE_ERROR', message: 'Could not verify Cloudflare Turnstile challenge. Please try again.' };
@@ -6395,6 +6444,17 @@ async function verifyTurnstileServerSideKV({
 
   if (!data || data.success !== true) {
     const errorCodes = Array.isArray(data?.['error-codes']) ? data['error-codes'] : [];
+    const secretMisconfigured =
+      errorCodes.includes('invalid-input-secret') || errorCodes.includes('missing-input-secret');
+    if (secretMisconfigured) {
+      return {
+        ok: false,
+        statusCode: 503,
+        error: 'CAPTCHA_NOT_CONFIGURED',
+        errorCodes,
+        message: 'Server Turnstile secret key is missing or does not match the configured site key.'
+      };
+    }
     const expired = errorCodes.includes('timeout-or-duplicate');
     return {
       ok: false,
@@ -6407,15 +6467,33 @@ async function verifyTurnstileServerSideKV({
     };
   }
 
-  if (expectedHostname && data.hostname) {
-    const actualHost = String(data.hostname).trim().toLowerCase();
+  const isTestKeyResult = Boolean(data?.metadata?.result_with_testing_key);
+  if (!KNOWN_TURNSTILE_TEST_SECRET_KEYS_KV.has(cleanSecret) && isTestKeyResult) {
+    return {
+      ok: false,
+      statusCode: 403,
+      error: 'CAPTCHA_TEST_KEY_REJECTED',
+      message: 'Turnstile test keys are not permitted in production.'
+    };
+  }
+
+  if (expectedHostname) {
     const expectedList = (Array.isArray(expectedHostname) ? expectedHostname : [expectedHostname]).map(h => String(h || '').trim().toLowerCase()).filter(Boolean);
-    if (expectedList.length > 0 && !expectedList.includes(actualHost)) {
-      return { ok: false, statusCode: 403, error: 'CAPTCHA_HOSTNAME_MISMATCH', message: 'Security verification hostname mismatch.' };
+    if (expectedList.length > 0) {
+      const actualHost = String(data.hostname || '').trim().toLowerCase();
+      if (!actualHost || !expectedList.includes(actualHost)) {
+        return { ok: false, statusCode: 403, error: 'CAPTCHA_HOSTNAME_MISMATCH', message: 'Security verification hostname mismatch.' };
+      }
     }
   }
-  if (expectedAction && data.action && String(data.action).trim() !== String(expectedAction).trim()) {
-    return { ok: false, statusCode: 403, error: 'CAPTCHA_ACTION_MISMATCH', message: 'Security verification action mismatch.' };
+  if (expectedAction) {
+    const expectedActions = (Array.isArray(expectedAction) ? expectedAction : [expectedAction]).map(a => String(a || '').trim()).filter(Boolean);
+    if (expectedActions.length > 0) {
+      const actualAction = String(data.action || '').trim();
+      if (!actualAction || !expectedActions.includes(actualAction)) {
+        return { ok: false, statusCode: 403, error: 'CAPTCHA_ACTION_MISMATCH', message: 'Security verification action mismatch.' };
+      }
+    }
   }
 
   if (replayStore) {
@@ -6425,7 +6503,97 @@ async function verifyTurnstileServerSideKV({
       userId: userId ? cleanReferralUserId(userId) : null
     };
   }
-  return { ok: true, verified: true, tokenHash, challengeTs: data.challenge_ts || null, hostname: data.hostname || null, action: data.action || null };
+  return { ok: true, verified: true, tokenHash, challengeTs: data.challenge_ts || null, hostname: data.hostname || null, action: data.action || null, isTestKeyResult };
+}
+
+async function createCaptchaSessionKV({
+  userId,
+  tokenHash = null,
+  secStore = null,
+  nowMs = Date.now(),
+  ttlMs = DEFAULT_ANTI_FRAUD_CONFIG.captchaSessionTtlMs
+} = {}) {
+  const cleanUid = cleanReferralUserId(userId);
+  if (!isValidNumericUserId(cleanUid)) {
+    throw new Error('Valid numeric userId is required to create a CAPTCHA session.');
+  }
+  const safeTtl = Math.max(60 * 1000, Math.min(24 * 60 * 60 * 1000, Number(ttlMs) || DEFAULT_ANTI_FRAUD_CONFIG.captchaSessionTtlMs));
+  const sessionToken = `zvcs_${generateRandomHexKV(32)}`;
+  const sessionHash = await sha256HexKV(sessionToken);
+  const expiresAt = nowMs + safeTtl;
+  if (secStore && typeof secStore === 'object') {
+    if (!secStore.captchaSessions || typeof secStore.captchaSessions !== 'object') {
+      secStore.captchaSessions = {};
+    }
+    secStore.captchaSessions[sessionHash] = {
+      userId: cleanUid,
+      tokenHash: tokenHash || null,
+      issuedAt: nowMs,
+      expiresAt
+    };
+  }
+  return {
+    sessionToken,
+    sessionHash,
+    userId: cleanUid,
+    issuedAt: nowMs,
+    expiresAt,
+    ttlSec: Math.floor(safeTtl / 1000)
+  };
+}
+
+async function verifyCaptchaSessionKV({
+  sessionToken,
+  userId,
+  secStore = null,
+  nowMs = Date.now()
+} = {}) {
+  const cleanToken = String(sessionToken || '').trim();
+  if (!cleanToken) {
+    return { ok: false, statusCode: 403, error: 'CAPTCHA_REQUIRED', message: 'Please complete the security check before continuing.' };
+  }
+  if (!/^zvcs_[a-f0-9]{64}$/i.test(cleanToken)) {
+    return { ok: false, statusCode: 403, error: 'CAPTCHA_SESSION_INVALID', message: 'Invalid security verification session. Please verify again.' };
+  }
+  const cleanUid = cleanReferralUserId(userId);
+  if (!isValidNumericUserId(cleanUid)) {
+    return { ok: false, statusCode: 400, error: 'INVALID_USER_ID', message: 'Valid Telegram user ID is required.' };
+  }
+  const sessions = secStore && typeof secStore === 'object' && secStore.captchaSessions && typeof secStore.captchaSessions === 'object'
+    ? secStore.captchaSessions
+    : null;
+  const sessionHash = await sha256HexKV(cleanToken);
+  const record = sessions ? sessions[sessionHash] : null;
+  if (!record || typeof record !== 'object') {
+    return { ok: false, statusCode: 403, error: 'CAPTCHA_SESSION_INVALID', message: 'Security verification session not found. Please verify again.' };
+  }
+  if (Number(record.expiresAt) <= nowMs) {
+    if (sessions) delete sessions[sessionHash];
+    return { ok: false, statusCode: 403, error: 'CAPTCHA_SESSION_EXPIRED', message: 'Your security verification expired. Please complete the check again.' };
+  }
+  if (cleanReferralUserId(record.userId) !== cleanUid) {
+    return { ok: false, statusCode: 403, error: 'CAPTCHA_SESSION_USER_MISMATCH', message: 'Security verification session does not match this account. Please verify again.' };
+  }
+  return {
+    ok: true,
+    verified: true,
+    userId: cleanUid,
+    issuedAt: Number(record.issuedAt) || nowMs,
+    expiresAt: Number(record.expiresAt)
+  };
+}
+
+function isCaptchaExemptApiPath(pathname) {
+  if (!pathname.startsWith('/api/')) return true;
+  if (pathname.startsWith('/api/admin/')) return true;
+  return (
+    pathname === '/api/app/config' ||
+    pathname === '/api/captcha/verify' ||
+    pathname === '/api/captcha/status' ||
+    pathname === '/api/referrals/captcha/verify' ||
+    pathname === '/api/gifts/activity' ||
+    pathname === '/api/telegram/webhook'
+  );
 }
 
 function assessReferralRiskKV({
@@ -6744,7 +6912,7 @@ function buildAdminAntiFraudSummaryKV(allUsers = [], store = {}, nowMs = Date.no
   };
 }
 
-async function buildPublicAppConfigPayload(env) {
+async function buildPublicAppConfigPayload(env, activeHostname = null) {
   const cfg = await getAppConfig(env);
   const tasks = (await getTasksConfig(env)).filter(t => t.enabled);
   const announcement = getActiveAnnouncement(cfg);
@@ -6772,7 +6940,12 @@ async function buildPublicAppConfigPayload(env) {
       enabled: ts.enabled,
       siteKey: ts.siteKey,
       configuredSecret: ts.configuredSecret,
-      mode: ts.mode
+      mode: ts.mode,
+      environment: ts.environment,
+      isTestKey: ts.isTestKey,
+      keySource: ts.keySource,
+      activeHostname: activeHostname ? String(activeHostname).trim().toLowerCase() : null,
+      sessionTtlSec: Math.floor(DEFAULT_ANTI_FRAUD_CONFIG.captchaSessionTtlMs / 1000)
     },
     serverTime: Date.now()
   };
@@ -6850,8 +7023,104 @@ export default {
 
       // 1. GET /api/app/config
       if (pathname === '/api/app/config' && request.method === 'GET') {
-        const payload = await buildPublicAppConfigPayload(env);
-        return jsonResponse(payload, 200);
+        const reqHost = (request.headers.get('x-forwarded-host') || request.headers.get('host') || url.hostname || '').split(',')[0].trim().toLowerCase().replace(/:\d+$/, '');
+        const payload = await buildPublicAppConfigPayload(env, reqHost);
+        return jsonNoStoreResponse(payload, 200);
+      }
+
+      // 1a. GET /api/captcha/status (checks short-lived server-verified Turnstile session)
+      if (pathname === '/api/captcha/status' && request.method === 'GET') {
+        const tsCfg = resolveTurnstileConfig(env);
+        if (!tsCfg.enabled) {
+          return jsonNoStoreResponse({
+            ok: true,
+            success: true,
+            turnstileEnabled: false,
+            configuredSecret: false,
+            verified: true,
+            captchaVerified: true,
+            expiresAt: null
+          }, 200);
+        }
+        const auth = await authenticateReferralRequest(request, env, url);
+        if (!auth.ok) {
+          return jsonNoStoreResponse({
+            ok: false,
+            success: false,
+            turnstileEnabled: true,
+            verified: false,
+            captchaVerified: false,
+            error: auth.error,
+            message: auth.message
+          }, auth.statusCode || 401);
+        }
+        const now = Date.now();
+        const secStore = await loadSecurityStateKV(env, now);
+        const sessionToken = request.headers.get(CAPTCHA_SESSION_HEADER) || request.headers.get(CAPTCHA_SESSION_HEADER.toLowerCase()) || '';
+        const sessionCheck = await verifyCaptchaSessionKV({
+          sessionToken,
+          userId: auth.userId,
+          secStore,
+          nowMs: now
+        });
+        return jsonNoStoreResponse({
+          ok: true,
+          success: true,
+          turnstileEnabled: true,
+          configuredSecret: true,
+          verified: sessionCheck.ok,
+          captchaVerified: sessionCheck.ok,
+          expiresAt: sessionCheck.ok ? sessionCheck.expiresAt : null,
+          error: sessionCheck.ok ? null : sessionCheck.error
+        }, 200);
+      }
+
+      // 1b. Enforce verified Telegram identity (when TELEGRAM_BOT_TOKEN set) and short-lived CAPTCHA session (when TURNSTILE_SECRET_KEY set) across protected user API routes
+      if (pathname.startsWith('/api/') && !isCaptchaExemptApiPath(pathname)) {
+        const tsCfg = resolveTurnstileConfig(env);
+        const botConfigured = Boolean(resolveTelegramBotToken(env));
+        if (tsCfg.enabled || botConfigured) {
+          let guardBody = null;
+          if (request.method !== 'GET' && request.method !== 'HEAD') {
+            try {
+              guardBody = await request.clone().json().catch(() => null);
+            } catch (e) {
+              guardBody = null;
+            }
+          }
+          const guardAuth = await authenticateReferralRequest(request, env, url, guardBody);
+          if (!guardAuth.ok) {
+            return jsonResponse({
+              ok: false,
+              success: false,
+              error: guardAuth.error,
+              message: guardAuth.message
+            }, guardAuth.statusCode || 401);
+          }
+          if (tsCfg.enabled) {
+            const guardNow = Date.now();
+            const guardStore = await loadSecurityStateKV(env, guardNow);
+            const sessionToken = request.headers.get(CAPTCHA_SESSION_HEADER) || request.headers.get(CAPTCHA_SESSION_HEADER.toLowerCase()) || '';
+            const sessionCheck = await verifyCaptchaSessionKV({
+              sessionToken,
+              userId: guardAuth.userId,
+              secStore: guardStore,
+              nowMs: guardNow
+            });
+            if (!sessionCheck.ok) {
+              if (sessionCheck.error === 'CAPTCHA_SESSION_EXPIRED') {
+                await saveSecurityStateKV(guardStore, env, guardNow);
+              }
+              return jsonResponse({
+                ok: false,
+                success: false,
+                captchaRequired: true,
+                error: sessionCheck.error,
+                message: sessionCheck.message
+              }, sessionCheck.statusCode || 403);
+            }
+          }
+        }
       }
 
       // 2. GET /api/tasks/status
@@ -7766,8 +8035,8 @@ export default {
         }
       }
 
-      // 2c-5-cap. POST /api/referrals/captcha/verify (server-side Cloudflare Turnstile check + auto-referral qualification)
-      if (pathname === '/api/referrals/captcha/verify' && request.method === 'POST') {
+      // 2c-5-cap. POST /api/captcha/verify & POST /api/referrals/captcha/verify (server-side Cloudflare Turnstile check + short-lived session + auto-referral qualification)
+      if ((pathname === '/api/captcha/verify' || pathname === '/api/referrals/captcha/verify') && request.method === 'POST') {
         const cfg = await getAppConfig(env);
         if (cfg.maintenanceMode) {
           return jsonResponse({ ok: false, success: false, error: 'MAINTENANCE_MODE', message: cfg.maintenanceMessage }, 503);
@@ -7808,12 +8077,16 @@ export default {
         const expectedHost = env?.TURNSTILE_EXPECTED_HOSTNAME
           ? String(env.TURNSTILE_EXPECTED_HOSTNAME).split(',').map(s => s.trim()).filter(Boolean)
           : undefined;
+        const expectedAction = env?.TURNSTILE_EXPECTED_ACTION
+          ? String(env.TURNSTILE_EXPECTED_ACTION).split(',').map(s => s.trim()).filter(Boolean)
+          : undefined;
 
         const verifyRes = await verifyTurnstileServerSideKV({
           token,
           secretKey: tsCfg.secretKey,
           remoteIp: secCtx.rawIp,
           expectedHostname: expectedHost,
+          expectedAction,
           userId: cleanId,
           replayStore: secStore.usedTokens,
           nowMs: now
@@ -7868,6 +8141,13 @@ export default {
           freshInteractiveChallenge: interactive,
           nowMs: now
         });
+        const captchaSession = await createCaptchaSessionKV({
+          userId: cleanId,
+          tokenHash: verifyRes.tokenHash,
+          secStore,
+          nowMs: now
+        });
+
         applyRiskAssessmentToUserStateKV(state, risk, secCtx, now);
         await saveUserState(cleanId, state, env);
         await saveSecurityStateKV(secStore, env, now);
@@ -7888,7 +8168,11 @@ export default {
         return jsonResponse({
           ok: true,
           success: true,
+          verified: true,
           captchaVerified: true,
+          captchaSessionToken: captchaSession.sessionToken,
+          captchaSessionExpiresAt: captchaSession.expiresAt,
+          captchaSessionTtlSec: captchaSession.ttlSec,
           referralAutoVerified: Boolean(autoResult.autoVerified),
           blockedByRisk: Boolean(autoResult.blockedByRisk || freshState.security?.blockedByRisk),
           requiresAdditionalCaptcha: Boolean(autoResult.requiresAdditionalCaptcha || freshState.security?.requiresAdditionalCaptcha),
