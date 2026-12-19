@@ -11925,12 +11925,7 @@ html[data-theme="day"] .profile-stat-card > .zv-wm {
         </div>
       </div>
 
-      <div id="withdrawLockedSection" class="withdraw-locked-section">
-        <div class="withdraw-locked-header">
-          <span class="withdraw-locked-title">🔒 Locked Balance</span>
-          <span class="withdraw-locked-total">$0.00 USDT</span>
-        </div>
-      </div>
+      <div id="withdrawLockedSection" class="withdraw-locked-section" style="display:none;"></div>
 
       <div class="withdraw-field-group">
         <label for="withdrawAmountInput" class="wallet-modal-label">Withdrawal Amount (USDT)</label>
@@ -13913,6 +13908,8 @@ function topUpTier(tierName) {
 
 const withdrawalClientState = {
   balance: 0,
+  lockedBalance: 0,
+  hasBackendLockedBalance: false,
   reservedBalance: 0,
   minWithdrawal: 0.10,
   withdrawalFee: 0.00,
@@ -13969,18 +13966,27 @@ function renderWithdrawLockedSection() {
   const sectionEl = document.getElementById("withdrawLockedSection");
   if (!sectionEl) return;
 
+  const hasBackendLocked = withdrawalClientState.hasBackendLockedBalance === true;
+  const rawLocked = hasBackendLocked ? withdrawalClientState.lockedBalance : null;
+  const parsedLocked = (rawLocked !== null && rawLocked !== undefined && rawLocked !== "")
+    ? Number(rawLocked)
+    : 0;
+  const numericLocked = Number.isFinite(parsedLocked) && parsedLocked > 0
+    ? (typeof roundClientUsd === "function" ? roundClientUsd(parsedLocked) : Math.round((parsedLocked + Number.EPSILON) * 100) / 100)
+    : 0;
+
+  if (!(numericLocked > 0)) {
+    sectionEl.innerHTML = "";
+    sectionEl.style.display = "none";
+    return;
+  }
+
   const active = typeof getActiveLockedDepositsClient === "function" ? getActiveLockedDepositsClient() : [];
-  const stateLocked = Number(withdrawalClientState.lockedBalance);
-  const fallbackLocked = typeof depositClientState !== "undefined" ? Number(depositClientState.lockedBalance) : 0;
-  const numericLocked = Number.isFinite(stateLocked) && stateLocked > 0
-    ? stateLocked
-    : (Number.isFinite(fallbackLocked) && fallbackLocked > 0 ? fallbackLocked : 0);
+  const lockedLabel = typeof formatClientUsdValue === "function"
+    ? formatClientUsdValue(numericLocked)
+    : numericLocked.toFixed(2);
 
   if (active.length > 0) {
-    const activeTotal = active.reduce((sum, item) => sum + item.amount, 0);
-    const totalLabel = typeof formatClientUsdValue === "function"
-      ? formatClientUsdValue(activeTotal)
-      : activeTotal.toFixed(2);
     const rowsHtml = active.map(dep => {
       const amtStr = dep.amount.toFixed(2);
       const countdownText = typeof formatRemainingLockTime === "function"
@@ -13997,7 +14003,7 @@ function renderWithdrawLockedSection() {
     sectionEl.innerHTML = `
       <div class="withdraw-locked-header">
         <span class="withdraw-locked-title">🔒 Locked Balance (120h Hold)</span>
-        <span class="withdraw-locked-total" id="withdrawLockedTotalVal">$${escapeWithdrawHtml(totalLabel)} USDT</span>
+        <span class="withdraw-locked-total" id="withdrawLockedTotalVal">$${escapeWithdrawHtml(lockedLabel)} USDT</span>
       </div>
       <div class="withdraw-locked-list">${rowsHtml}</div>
     `;
@@ -14008,28 +14014,14 @@ function renderWithdrawLockedSection() {
     return;
   }
 
-  if (numericLocked > 0) {
-    const lockedLabel = typeof formatClientUsdValue === "function"
-      ? formatClientUsdValue(numericLocked)
-      : numericLocked.toFixed(2);
-    sectionEl.innerHTML = `
-      <div class="withdraw-locked-header">
-        <span class="withdraw-locked-title">🔒 Locked Balance (120h Hold)</span>
-        <span class="withdraw-locked-total" id="withdrawLockedTotalVal">$${escapeWithdrawHtml(lockedLabel)} USDT</span>
-      </div>
-      <div class="withdraw-locked-row">
-        <span class="withdraw-locked-amt">🔒 $${escapeWithdrawHtml(lockedLabel)} USDT</span>
-        <span class="withdraw-locked-timer">Syncing unlock timer...</span>
-      </div>
-    `;
-    sectionEl.style.display = "flex";
-    return;
-  }
-
   sectionEl.innerHTML = `
     <div class="withdraw-locked-header">
-      <span class="withdraw-locked-title">🔒 Locked Balance</span>
-      <span class="withdraw-locked-total" id="withdrawLockedTotalVal">$0.00 USDT</span>
+      <span class="withdraw-locked-title">🔒 Locked Balance (120h Hold)</span>
+      <span class="withdraw-locked-total" id="withdrawLockedTotalVal">$${escapeWithdrawHtml(lockedLabel)} USDT</span>
+    </div>
+    <div class="withdraw-locked-row">
+      <span class="withdraw-locked-amt">🔒 $${escapeWithdrawHtml(lockedLabel)} USDT</span>
+      <span class="withdraw-locked-timer">Syncing unlock timer...</span>
     </div>
   `;
   sectionEl.style.display = "flex";
@@ -14193,8 +14185,13 @@ async function loadWithdrawalData() {
       throw new Error((data && data.message) || "Failed to fetch withdrawal details from server.");
     }
 
+    const rawBackendLocked = data.lockedBalance;
+    const parsedBackendLocked = (rawBackendLocked !== null && rawBackendLocked !== undefined && rawBackendLocked !== "")
+      ? Number(rawBackendLocked)
+      : 0;
     withdrawalClientState.balance = Number(data.balance) || 0;
-    withdrawalClientState.lockedBalance = Number(data.lockedBalance) || 0;
+    withdrawalClientState.lockedBalance = Number.isFinite(parsedBackendLocked) ? Math.max(0, parsedBackendLocked) : 0;
+    withdrawalClientState.hasBackendLockedBalance = true;
     withdrawalClientState.reservedBalance = Number(data.reservedBalance) || 0;
     withdrawalClientState.minWithdrawal = Number(data.minWithdrawal) || 0.10;
     withdrawalClientState.withdrawalFee = Number(data.withdrawalFee) || 0.00;
@@ -14238,9 +14235,8 @@ async function openWithdrawModal() {
   if (Number.isFinite(cachedBalance)) {
     withdrawalClientState.balance = cachedBalance;
   }
-  const cachedLocked = parseFloat(currentLockedBalanceVal);
-  if (Number.isFinite(cachedLocked)) {
-    withdrawalClientState.lockedBalance = Math.max(0, cachedLocked);
+  if (withdrawalClientState.hasBackendLockedBalance !== true) {
+    withdrawalClientState.lockedBalance = 0;
   }
   const cachedWallet = localStorage.getItem("zenivora_wallet") || withdrawalClientState.wallet || "";
   if (walletEl && cachedWallet) {
@@ -15100,6 +15096,11 @@ function updateDisplayedLockedBalance(newLocked, lockedDeposits, serverTime) {
     }
   }
 
+  if (typeof withdrawalClientState !== "undefined") {
+    withdrawalClientState.lockedBalance = num;
+    withdrawalClientState.hasBackendLockedBalance = true;
+  }
+
   try {
     const uid = (typeof getActiveTelegramUserId === "function") ? getActiveTelegramUserId() : (localStorage.getItem("zenivora_uid") || "anonymous");
     localStorage.setItem("zenivora_locked_balance_" + uid, formattedLocked);
@@ -15107,6 +15108,9 @@ function updateDisplayedLockedBalance(newLocked, lockedDeposits, serverTime) {
   } catch (e) {}
 
   renderLockedBalanceSection();
+  if (typeof renderWithdrawLockedSection === "function") {
+    renderWithdrawLockedSection();
+  }
   renderTotalBalanceUI();
 }
 
