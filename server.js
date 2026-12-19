@@ -4538,7 +4538,9 @@ app.get('/api/withdrawals', (req, res) => {
     const { minWithdrawal, withdrawalFee } = getWithdrawalConfig(cfg);
     const balances = calculateUserBalances(state);
     const globalWithdrawals = getGlobalWithdrawals();
-    const eligibility = getWithdrawalEligibility(state, globalWithdrawals, MIN_DEPOSIT_AMOUNT);
+    const eligibility = getWithdrawalEligibility(state, globalWithdrawals, MIN_DEPOSIT_AMOUNT, {
+      lookupUser: (id) => (userExistsInDisk(id) ? getUserState(id) : null)
+    });
     res.json({
       ok: true,
       success: true,
@@ -4559,6 +4561,9 @@ app.get('/api/withdrawals', (req, res) => {
       minWithdrawal,
       withdrawalFee,
       hasQualifiedDeposit: eligibility.hasQualifiedDeposit,
+      hasQualifiedDirectReferralDeposit: eligibility.hasQualifiedDirectReferralDeposit,
+      withdrawalUnlocked: eligibility.withdrawalUnlocked,
+      withdrawalUnlockSource: eligibility.withdrawalUnlockSource,
       withdrawalLimit: eligibility.withdrawalLimit,
       usedLifetimeWithdrawals: eligibility.usedLifetimeWithdrawals,
       remainingFreeWithdrawals: eligibility.remainingFreeWithdrawals,
@@ -4625,8 +4630,10 @@ app.post('/api/withdrawals/request', async (req, res) => {
     const { minWithdrawal, withdrawalFee } = getWithdrawalConfig(cfg);
     const cleanRequestId = requestId ? String(requestId).trim().slice(0, 80) : null;
 
+    const globalWithdrawals = getGlobalWithdrawals();
     if (cleanRequestId) {
-      const existingByReq = state.withdrawals.find(w => w.requestId && w.requestId === cleanRequestId);
+      const existingByReq = state.withdrawals.find(w => w.requestId && w.requestId === cleanRequestId)
+        || globalWithdrawals.find(w => w.requestId && w.requestId === cleanRequestId && cleanUserIdStr(w.userId) === cleanId);
       if (existingByReq) {
         const balances = calculateUserBalances(state);
         const dupMining = calculateDepositMiningSnapshot(state, cfg, nowPre);
@@ -4653,15 +4660,19 @@ app.post('/api/withdrawals/request', async (req, res) => {
       }
     }
 
-    const globalWithdrawals = getGlobalWithdrawals();
-    const eligibility = getWithdrawalEligibility(state, globalWithdrawals, MIN_DEPOSIT_AMOUNT);
+    const eligibility = getWithdrawalEligibility(state, globalWithdrawals, MIN_DEPOSIT_AMOUNT, {
+      lookupUser: (id) => (userExistsInDisk(id) ? getUserState(id) : null)
+    });
     if (!eligibility.canWithdraw) {
       return res.status(403).json({
         ok: false,
         success: false,
         error: 'FREE_WITHDRAWAL_LIMIT_REACHED',
-        message: `Free accounts can withdraw only once in their lifetime. Complete a successful deposit of at least $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT to unlock unlimited withdrawals.`,
+        message: `Free accounts can withdraw only once in their lifetime. Complete a successful deposit of at least $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT or have a direct Level-1 referral complete a successful deposit of at least $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT to unlock unlimited withdrawals.`,
         hasQualifiedDeposit: false,
+        hasQualifiedDirectReferralDeposit: false,
+        withdrawalUnlocked: false,
+        withdrawalUnlockSource: null,
         withdrawalLimit: 1,
         usedLifetimeWithdrawals: eligibility.usedLifetimeWithdrawals,
         remainingFreeWithdrawals: 0,
@@ -4760,11 +4771,16 @@ app.post('/api/withdrawals/request', async (req, res) => {
     saveUserState(cleanId, state);
     upsertGlobalWithdrawal(withdrawal);
     const balances = calculateUserBalances(state);
-    const postEligibility = getWithdrawalEligibility(state, [...globalWithdrawals, withdrawal], MIN_DEPOSIT_AMOUNT);
+    const postEligibility = getWithdrawalEligibility(state, [...globalWithdrawals, withdrawal], MIN_DEPOSIT_AMOUNT, {
+      hasQualifiedDirectReferralDeposit: eligibility.hasQualifiedDirectReferralDeposit
+    });
 
     res.status(201).json({
       ok: true,
       hasQualifiedDeposit: postEligibility.hasQualifiedDeposit,
+      hasQualifiedDirectReferralDeposit: postEligibility.hasQualifiedDirectReferralDeposit,
+      withdrawalUnlocked: postEligibility.withdrawalUnlocked,
+      withdrawalUnlockSource: postEligibility.withdrawalUnlockSource,
       withdrawalLimit: postEligibility.withdrawalLimit,
       usedLifetimeWithdrawals: postEligibility.usedLifetimeWithdrawals,
       remainingFreeWithdrawals: postEligibility.remainingFreeWithdrawals,
@@ -6485,7 +6501,11 @@ app.post('/api/admin/withdrawals/status', async (req, res) => {
         state.reservedBalance = roundUsd(Math.max(0, (state.reservedBalance || 0) - updatedRecord.amount));
       }
 
-      const userIdx = state.withdrawals.findIndex(w => w.id === cleanWithdrawalId);
+      const userIdx = state.withdrawals.findIndex(w =>
+        w.id === record.id ||
+        w.id === cleanWithdrawalId ||
+        (record.referenceId && w.referenceId === record.referenceId)
+      );
       if (userIdx >= 0) {
         state.withdrawals[userIdx] = updatedRecord;
       } else {

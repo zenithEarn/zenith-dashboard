@@ -131,9 +131,14 @@ function hasQualifyingDeposit(userState, minAmount = MIN_DEPOSIT_AMOUNT) {
   const threshold = Number.isFinite(Number(minAmount)) && Number(minAmount) > 0
     ? roundUsd(Number(minAmount))
     : MIN_DEPOSIT_AMOUNT;
+  const ownerId = cleanUserIdStr(userState?.userId);
   const deposits = Array.isArray(userState?.deposits) ? userState.deposits : [];
   return deposits.some((dep) => {
     if (!dep || typeof dep !== 'object') return false;
+    if (ownerId) {
+      const depUid = cleanUserIdStr(dep.userId);
+      if (depUid && depUid !== ownerId) return false;
+    }
     if (dep.credited !== true) return false;
     const status = typeof dep.status === 'string' ? dep.status.trim() : '';
     if (!QUALIFIED_DEPOSIT_STATUSES.includes(status)) return false;
@@ -146,11 +151,17 @@ function countActiveLifetimeWithdrawals(userState, globalWithdrawals = null) {
   const userId = cleanUserIdStr(userState?.userId);
   const byId = new Map();
 
-  const registerRecord = (rec, overwrite) => {
+  const registerRecord = (rec, overwrite, requireUserIdMatch) => {
     if (!rec || typeof rec !== 'object') return;
     if (userId) {
       const recUid = cleanUserIdStr(rec.userId);
-      if (recUid && recUid !== userId) return;
+      if (requireUserIdMatch) {
+        if (!recUid || recUid !== userId) return;
+      } else if (recUid && recUid !== userId) {
+        return;
+      }
+    } else if (requireUserIdMatch) {
+      return;
     }
     const key = String(rec.id || rec.referenceId || rec.requestId || '').trim();
     if (!key) return;
@@ -160,12 +171,12 @@ function countActiveLifetimeWithdrawals(userState, globalWithdrawals = null) {
 
   if (Array.isArray(userState?.withdrawals)) {
     for (const w of userState.withdrawals) {
-      registerRecord(w, true);
+      registerRecord(w, true, false);
     }
   }
   if (Array.isArray(globalWithdrawals)) {
     for (const w of globalWithdrawals) {
-      registerRecord(w, false);
+      registerRecord(w, false, true);
     }
   }
 
@@ -179,12 +190,15 @@ function countActiveLifetimeWithdrawals(userState, globalWithdrawals = null) {
   return count;
 }
 
-function getWithdrawalEligibility(userState, globalWithdrawals = null, minDeposit = MIN_DEPOSIT_AMOUNT) {
+function getWithdrawalEligibility(userState, globalWithdrawals = null, minDeposit = MIN_DEPOSIT_AMOUNT, options = {}) {
   const qualified = hasQualifyingDeposit(userState, minDeposit);
   const usedLifetimeWithdrawals = countActiveLifetimeWithdrawals(userState, globalWithdrawals);
   if (qualified) {
     return {
       hasQualifiedDeposit: true,
+      hasQualifiedDirectReferralDeposit: Boolean(options?.hasQualifiedDirectReferralDeposit),
+      withdrawalUnlocked: true,
+      withdrawalUnlockSource: 'personal_deposit',
       withdrawalLimit: null,
       usedLifetimeWithdrawals,
       remainingFreeWithdrawals: null,
@@ -192,16 +206,73 @@ function getWithdrawalEligibility(userState, globalWithdrawals = null, minDeposi
       reason: 'UNLIMITED_DEPOSITED_USER'
     };
   }
+
+  const directRefQualified = Boolean(options?.hasQualifiedDirectReferralDeposit);
+  if (directRefQualified) {
+    return {
+      hasQualifiedDeposit: false,
+      hasQualifiedDirectReferralDeposit: true,
+      withdrawalUnlocked: true,
+      withdrawalUnlockSource: 'direct_referral_deposit',
+      withdrawalLimit: null,
+      usedLifetimeWithdrawals,
+      remainingFreeWithdrawals: null,
+      canWithdraw: true,
+      reason: 'UNLIMITED_DIRECT_REFERRAL_DEPOSIT'
+    };
+  }
+
   const remainingFreeWithdrawals = Math.max(0, 1 - usedLifetimeWithdrawals);
   const canWithdraw = usedLifetimeWithdrawals < 1;
   return {
     hasQualifiedDeposit: false,
+    hasQualifiedDirectReferralDeposit: false,
+    withdrawalUnlocked: false,
+    withdrawalUnlockSource: null,
     withdrawalLimit: 1,
     usedLifetimeWithdrawals,
     remainingFreeWithdrawals,
     canWithdraw,
     reason: canWithdraw ? 'FREE_LIFETIME_WITHDRAWAL_AVAILABLE' : 'FREE_WITHDRAWAL_LIMIT_REACHED'
   };
+}
+
+async function hasDirectReferralQualifyingDepositKV(userState, env, minAmount = MIN_DEPOSIT_AMOUNT) {
+  const cleanParentId = cleanUserIdStr(userState?.userId);
+  if (!/^\d+$/.test(cleanParentId)) return false;
+  const entries = Array.isArray(userState?.referralData?.referrals) ? userState.referralData.referrals : [];
+  if (entries.length === 0) return false;
+  const kv = getKV(env);
+  if (!kv) return false;
+
+  const seen = new Set([cleanParentId]);
+  for (const rawEntry of entries) {
+    if (!rawEntry) continue;
+    const entryMeta = typeof rawEntry === 'object' ? rawEntry : null;
+    const childId = entryMeta
+      ? cleanUserIdStr(entryMeta.userId)
+      : cleanUserIdStr(rawEntry);
+    if (!/^\d+$/.test(childId) || seen.has(childId)) continue;
+    seen.add(childId);
+
+    const raw = await kv.get(getCanonicalUserKey(childId));
+    if (!raw) continue;
+    const childUser = await getUserState(childId, env, false);
+    if (!childUser || typeof childUser !== 'object') continue;
+    if (!isReferralVerified(cleanParentId, childUser, entryMeta)) continue;
+    if (hasQualifyingDeposit(childUser, minAmount)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function getWithdrawalEligibilityKV(userState, globalWithdrawals, env, minDeposit = MIN_DEPOSIT_AMOUNT) {
+  if (hasQualifyingDeposit(userState, minDeposit)) {
+    return getWithdrawalEligibility(userState, globalWithdrawals, minDeposit);
+  }
+  const hasQualifiedDirectReferralDeposit = await hasDirectReferralQualifyingDepositKV(userState, env, minDeposit);
+  return getWithdrawalEligibility(userState, globalWithdrawals, minDeposit, { hasQualifiedDirectReferralDeposit });
 }
 
 function isFreeCommissionSource(sourceTxId, sourceType = '') {
@@ -8239,7 +8310,7 @@ export default {
         const miningSync = await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true });
         const balances = calculateUserBalances(state);
         const globalWithdrawals = await getGlobalWithdrawals(env);
-        const eligibility = getWithdrawalEligibility(state, globalWithdrawals, MIN_DEPOSIT_AMOUNT);
+        const eligibility = await getWithdrawalEligibilityKV(state, globalWithdrawals, env, MIN_DEPOSIT_AMOUNT);
         return jsonResponse({
           ok: true,
           success: true,
@@ -8260,6 +8331,9 @@ export default {
           minWithdrawal: cfg.minWithdrawal,
           withdrawalFee: cfg.withdrawalFee,
           hasQualifiedDeposit: eligibility.hasQualifiedDeposit,
+          hasQualifiedDirectReferralDeposit: eligibility.hasQualifiedDirectReferralDeposit,
+          withdrawalUnlocked: eligibility.withdrawalUnlocked,
+          withdrawalUnlockSource: eligibility.withdrawalUnlockSource,
           withdrawalLimit: eligibility.withdrawalLimit,
           usedLifetimeWithdrawals: eligibility.usedLifetimeWithdrawals,
           remainingFreeWithdrawals: eligibility.remainingFreeWithdrawals,
@@ -8301,8 +8375,10 @@ export default {
           const withdrawalFee = cfg.withdrawalFee;
           const cleanRequestId = requestId ? String(requestId).trim().slice(0, 80) : null;
 
+          const globalWithdrawals = await getGlobalWithdrawals(env);
           if (cleanRequestId) {
-            const existingByReq = state.withdrawals.find(w => w.requestId && w.requestId === cleanRequestId);
+            const existingByReq = state.withdrawals.find(w => w.requestId && w.requestId === cleanRequestId)
+              || globalWithdrawals.find(w => w.requestId && w.requestId === cleanRequestId && cleanUserIdStr(w.userId) === cleanId);
             if (existingByReq) {
               const balances = calculateUserBalances(state);
               const snapDup = calculateDepositMiningSnapshot(state, cfg, nowPre);
@@ -8329,15 +8405,17 @@ export default {
             }
           }
 
-          const globalWithdrawals = await getGlobalWithdrawals(env);
-          const eligibility = getWithdrawalEligibility(state, globalWithdrawals, MIN_DEPOSIT_AMOUNT);
+          const eligibility = await getWithdrawalEligibilityKV(state, globalWithdrawals, env, MIN_DEPOSIT_AMOUNT);
           if (!eligibility.canWithdraw) {
             return jsonResponse({
               ok: false,
               success: false,
               error: 'FREE_WITHDRAWAL_LIMIT_REACHED',
-              message: `Free accounts can withdraw only once in their lifetime. Complete a successful deposit of at least $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT to unlock unlimited withdrawals.`,
+              message: `Free accounts can withdraw only once in their lifetime. Complete a successful deposit of at least $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT or have a direct Level-1 referral complete a successful deposit of at least $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT to unlock unlimited withdrawals.`,
               hasQualifiedDeposit: false,
+              hasQualifiedDirectReferralDeposit: false,
+              withdrawalUnlocked: false,
+              withdrawalUnlockSource: null,
               withdrawalLimit: 1,
               usedLifetimeWithdrawals: eligibility.usedLifetimeWithdrawals,
               remainingFreeWithdrawals: 0,
@@ -8433,7 +8511,9 @@ export default {
           await saveUserState(cleanId, state, env);
           await saveWithdrawalRecord(withdrawal, env);
           const balances = calculateUserBalances(state);
-          const postEligibility = getWithdrawalEligibility(state, [...globalWithdrawals, withdrawal], MIN_DEPOSIT_AMOUNT);
+          const postEligibility = getWithdrawalEligibility(state, [...globalWithdrawals, withdrawal], MIN_DEPOSIT_AMOUNT, {
+            hasQualifiedDirectReferralDeposit: eligibility.hasQualifiedDirectReferralDeposit
+          });
 
           return jsonResponse({
             ok: true,
@@ -8453,6 +8533,9 @@ export default {
             minWithdrawal,
             withdrawalFee,
             hasQualifiedDeposit: postEligibility.hasQualifiedDeposit,
+            hasQualifiedDirectReferralDeposit: postEligibility.hasQualifiedDirectReferralDeposit,
+            withdrawalUnlocked: postEligibility.withdrawalUnlocked,
+            withdrawalUnlockSource: postEligibility.withdrawalUnlockSource,
             withdrawalLimit: postEligibility.withdrawalLimit,
             usedLifetimeWithdrawals: postEligibility.usedLifetimeWithdrawals,
             remainingFreeWithdrawals: postEligibility.remainingFreeWithdrawals,
@@ -9765,7 +9848,11 @@ export default {
             state.reservedBalance = roundUsd(Math.max(0, (state.reservedBalance || 0) - roundUsd(updatedRecord.amount)));
           }
 
-          const userIdx = state.withdrawals.findIndex(w => w.id === cleanWithdrawalId);
+          const userIdx = state.withdrawals.findIndex(w =>
+            w.id === record.id ||
+            w.id === cleanWithdrawalId ||
+            (record.referenceId && w.referenceId === record.referenceId)
+          );
           if (userIdx >= 0) state.withdrawals[userIdx] = updatedRecord;
           else state.withdrawals.unshift(updatedRecord);
 
