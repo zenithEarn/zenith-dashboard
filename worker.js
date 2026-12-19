@@ -111,6 +111,107 @@ const DEFAULT_BSC_MIN_CONFIRMATIONS = 3;
 const DEPOSIT_INDEX_KEY = 'zenivora:deposits:index';
 const DEPOSIT_LOCKED_INDEX_KEY = 'zenivora:deposits:locked';
 const ALLOWED_DEPOSIT_STATUSES = ['Pending Review', 'Locked (120h)', 'Completed', 'Rejected'];
+const QUALIFIED_DEPOSIT_STATUSES = Object.freeze(['Locked (120h)', 'Completed']);
+const LIFETIME_WITHDRAWAL_COUNTED_STATUSES = Object.freeze(['Pending', 'Approved', 'Paid']);
+const FREE_COMMISSION_SOURCE_TYPES = new Set([
+  'free',
+  'free_mining',
+  'free_package',
+  'free_daily',
+  'free_reward',
+  'daily_free',
+  'gift',
+  'welcome_gift',
+  'mystery_gift',
+  'task',
+  'tasks'
+]);
+
+function hasQualifyingDeposit(userState, minAmount = MIN_DEPOSIT_AMOUNT) {
+  const threshold = Number.isFinite(Number(minAmount)) && Number(minAmount) > 0
+    ? roundUsd(Number(minAmount))
+    : MIN_DEPOSIT_AMOUNT;
+  const deposits = Array.isArray(userState?.deposits) ? userState.deposits : [];
+  return deposits.some((dep) => {
+    if (!dep || typeof dep !== 'object') return false;
+    if (dep.credited !== true) return false;
+    const status = typeof dep.status === 'string' ? dep.status.trim() : '';
+    if (!QUALIFIED_DEPOSIT_STATUSES.includes(status)) return false;
+    const verifiedAmt = roundUsd(dep.verifiedAmount ?? dep.amount);
+    return verifiedAmt >= threshold;
+  });
+}
+
+function countActiveLifetimeWithdrawals(userState, globalWithdrawals = null) {
+  const userId = cleanUserIdStr(userState?.userId);
+  const byId = new Map();
+
+  const registerRecord = (rec, overwrite) => {
+    if (!rec || typeof rec !== 'object') return;
+    if (userId) {
+      const recUid = cleanUserIdStr(rec.userId);
+      if (recUid && recUid !== userId) return;
+    }
+    const key = String(rec.id || rec.referenceId || rec.requestId || '').trim();
+    if (!key) return;
+    if (!overwrite && byId.has(key)) return;
+    byId.set(key, rec);
+  };
+
+  if (Array.isArray(userState?.withdrawals)) {
+    for (const w of userState.withdrawals) {
+      registerRecord(w, true);
+    }
+  }
+  if (Array.isArray(globalWithdrawals)) {
+    for (const w of globalWithdrawals) {
+      registerRecord(w, false);
+    }
+  }
+
+  let count = 0;
+  for (const w of byId.values()) {
+    const status = typeof w.status === 'string' ? w.status.trim() : '';
+    if (LIFETIME_WITHDRAWAL_COUNTED_STATUSES.includes(status)) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+function getWithdrawalEligibility(userState, globalWithdrawals = null, minDeposit = MIN_DEPOSIT_AMOUNT) {
+  const qualified = hasQualifyingDeposit(userState, minDeposit);
+  const usedLifetimeWithdrawals = countActiveLifetimeWithdrawals(userState, globalWithdrawals);
+  if (qualified) {
+    return {
+      hasQualifiedDeposit: true,
+      withdrawalLimit: null,
+      usedLifetimeWithdrawals,
+      remainingFreeWithdrawals: null,
+      canWithdraw: true,
+      reason: 'UNLIMITED_DEPOSITED_USER'
+    };
+  }
+  const remainingFreeWithdrawals = Math.max(0, 1 - usedLifetimeWithdrawals);
+  const canWithdraw = usedLifetimeWithdrawals < 1;
+  return {
+    hasQualifiedDeposit: false,
+    withdrawalLimit: 1,
+    usedLifetimeWithdrawals,
+    remainingFreeWithdrawals,
+    canWithdraw,
+    reason: canWithdraw ? 'FREE_LIFETIME_WITHDRAWAL_AVAILABLE' : 'FREE_WITHDRAWAL_LIMIT_REACHED'
+  };
+}
+
+function isFreeCommissionSource(sourceTxId, sourceType = '') {
+  const normType = String(sourceType || '').trim().toLowerCase();
+  if (normType && FREE_COMMISSION_SOURCE_TYPES.has(normType)) return true;
+  const tx = String(sourceTxId || '').trim();
+  if (/^(FREE|GIFT|TASK)[-_]/i.test(tx)) return true;
+  if (/^MINING-/i.test(tx) && !(/^MINING-DEP-/i.test(tx) && normType === 'deposit_mining')) return true;
+  return false;
+}
 const activeDepositTxLocks = new Set();
 const activeDepositUnlockLocks = new Set();
 const activeAdminDepositLocks = new Set();
@@ -5449,6 +5550,22 @@ function creditReferralCommissionsForTransaction(sourceUserId, baseAmount, sourc
   if (!sourceUser) return { ok: false, credits: [], totalCredited: 0, error: 'SOURCE_USER_NOT_FOUND' };
   if (sourceUser.status === 'suspended') return { ok: false, credits: [], totalCredited: 0, error: 'SOURCE_USER_SUSPENDED' };
 
+  const sourceType = String(options.sourceType || '').trim().toLowerCase();
+  if (isFreeCommissionSource(cleanTxId, sourceType)) {
+    return { ok: true, sourceTxId: cleanTxId, credits: [], totalCredited: 0, skipped: true, reason: 'FREE_SOURCE_NOT_COMMISSIONABLE' };
+  }
+
+  const minQualifyingDeposit = Number.isFinite(Number(options.minDeposit)) && Number(options.minDeposit) >= MIN_DEPOSIT_AMOUNT
+    ? roundUsd(Number(options.minDeposit))
+    : MIN_DEPOSIT_AMOUNT;
+  if (!hasQualifyingDeposit(sourceUser, minQualifyingDeposit)) {
+    return { ok: true, sourceTxId: cleanTxId, credits: [], totalCredited: 0, skipped: true, reason: 'SOURCE_USER_NO_QUALIFIED_DEPOSIT' };
+  }
+
+  if ((sourceType === 'deposit' || /^DEP-/i.test(cleanTxId)) && roundUsd(base) < minQualifyingDeposit) {
+    return { ok: true, sourceTxId: cleanTxId, credits: [], totalCredited: 0, skipped: true, reason: 'DEPOSIT_BELOW_MINIMUM' };
+  }
+
   const rates = normalizeReferralRates(config?.referralRates);
   const visited = new Set([cleanSourceId]);
   const credits = [];
@@ -5512,10 +5629,14 @@ function creditReferralCommissionsForTransaction(sourceUserId, baseAmount, sourc
   return { ok: true, sourceTxId: cleanTxId, credits, totalCredited };
 }
 
-async function distributeReferralCommissionsForUserEventKV(sourceUserId, baseAmount, sourceTxId, env, cfg = null, now = Date.now()) {
+async function distributeReferralCommissionsForUserEventKV(sourceUserId, baseAmount, sourceTxId, env, cfg = null, now = Date.now(), options = {}) {
   const cleanSourceId = cleanUserIdStr(sourceUserId);
   if (!/^\d+$/.test(cleanSourceId) || !(Number(baseAmount) > 0) || !sourceTxId) {
     return { ok: false, credits: [], totalCredited: 0 };
+  }
+  const sourceType = String(options?.sourceType || '').trim().toLowerCase();
+  if (isFreeCommissionSource(sourceTxId, sourceType)) {
+    return { ok: true, sourceTxId: String(sourceTxId).trim(), credits: [], totalCredited: 0, skipped: true, reason: 'FREE_SOURCE_NOT_COMMISSIONABLE' };
   }
   const kv = getKV(env);
   if (!kv) return { ok: false, credits: [], totalCredited: 0 };
@@ -5540,7 +5661,11 @@ async function distributeReferralCommissionsForUserEventKV(sourceUserId, baseAmo
     sourceTxId,
     usersMap,
     activeCfg,
-    { now }
+    {
+      now,
+      sourceType,
+      minDeposit: Number.isFinite(Number(options?.minDeposit)) ? Number(options.minDeposit) : MIN_DEPOSIT_AMOUNT
+    }
   );
 
   if (outcome.ok && Array.isArray(outcome.credits)) {
@@ -6974,7 +7099,17 @@ export default {
             state.lastFreeMiningClaimAt = now;
             state.nextFreeMiningClaimAt = now + FREE_MINING_COOLDOWN_MS;
             await saveUserState(cleanId, state, env);
-            await distributeReferralCommissionsForUserEventKV(cleanId, totalClaimed, `MINING-${cleanId}-${now}`, env, cfg, now);
+            if (depositClaimed > 0 && hasQualifyingDeposit(state, MIN_DEPOSIT_AMOUNT)) {
+              await distributeReferralCommissionsForUserEventKV(
+                cleanId,
+                depositClaimed,
+                `MINING-DEP-${cleanId}-${now}`,
+                env,
+                cfg,
+                now,
+                { sourceType: 'deposit_mining', minDeposit: MIN_DEPOSIT_AMOUNT }
+              );
+            }
 
             const timing = getFreeMiningTiming(state, now, cfg);
             const balances = calculateUserBalances(state);
@@ -8103,6 +8238,8 @@ export default {
         const cfg = await getAppConfig(env);
         const miningSync = await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true });
         const balances = calculateUserBalances(state);
+        const globalWithdrawals = await getGlobalWithdrawals(env);
+        const eligibility = getWithdrawalEligibility(state, globalWithdrawals, MIN_DEPOSIT_AMOUNT);
         return jsonResponse({
           ok: true,
           success: true,
@@ -8122,6 +8259,12 @@ export default {
           wallet: state.wallet || null,
           minWithdrawal: cfg.minWithdrawal,
           withdrawalFee: cfg.withdrawalFee,
+          hasQualifiedDeposit: eligibility.hasQualifiedDeposit,
+          withdrawalLimit: eligibility.withdrawalLimit,
+          usedLifetimeWithdrawals: eligibility.usedLifetimeWithdrawals,
+          remainingFreeWithdrawals: eligibility.remainingFreeWithdrawals,
+          canWithdraw: eligibility.canWithdraw,
+          withdrawalEligibilityReason: eligibility.reason,
           withdrawals: normalizeWithdrawals(state.withdrawals)
         }, 200);
       }
@@ -8186,6 +8329,22 @@ export default {
             }
           }
 
+          const globalWithdrawals = await getGlobalWithdrawals(env);
+          const eligibility = getWithdrawalEligibility(state, globalWithdrawals, MIN_DEPOSIT_AMOUNT);
+          if (!eligibility.canWithdraw) {
+            return jsonResponse({
+              ok: false,
+              success: false,
+              error: 'FREE_WITHDRAWAL_LIMIT_REACHED',
+              message: `Free accounts can withdraw only once in their lifetime. Complete a successful deposit of at least $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT to unlock unlimited withdrawals.`,
+              hasQualifiedDeposit: false,
+              withdrawalLimit: 1,
+              usedLifetimeWithdrawals: eligibility.usedLifetimeWithdrawals,
+              remainingFreeWithdrawals: 0,
+              canWithdraw: false
+            }, 403);
+          }
+
           const trimmedWallet = typeof rawWallet === 'string' ? rawWallet.trim() : '';
           if (!/^0x[a-fA-F0-9]{40}$/.test(trimmedWallet)) {
             return jsonResponse({ ok: false, success: false, error: 'INVALID_WALLET', message: 'Invalid BEP20 wallet address. Must start with 0x and be 42 characters long.' }, 400);
@@ -8236,7 +8395,7 @@ export default {
           await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
 
           const netAmount = roundUsd(amount - withdrawalFee);
-          const existingWithdrawalIds = new Set((await getGlobalWithdrawals(env)).map(w => w.referenceId || w.id));
+          const existingWithdrawalIds = new Set(globalWithdrawals.map(w => w.referenceId || w.id));
           const withdrawalRefId = generateTransactionReferenceIdKV('withdraw', now, existingWithdrawalIds);
           state.balance = roundBalanceUsd(state.balance - amount);
           state.reservedBalance = roundUsd((state.reservedBalance || 0) + amount);
@@ -8274,6 +8433,7 @@ export default {
           await saveUserState(cleanId, state, env);
           await saveWithdrawalRecord(withdrawal, env);
           const balances = calculateUserBalances(state);
+          const postEligibility = getWithdrawalEligibility(state, [...globalWithdrawals, withdrawal], MIN_DEPOSIT_AMOUNT);
 
           return jsonResponse({
             ok: true,
@@ -8292,6 +8452,12 @@ export default {
             wallet: state.wallet,
             minWithdrawal,
             withdrawalFee,
+            hasQualifiedDeposit: postEligibility.hasQualifiedDeposit,
+            withdrawalLimit: postEligibility.withdrawalLimit,
+            usedLifetimeWithdrawals: postEligibility.usedLifetimeWithdrawals,
+            remainingFreeWithdrawals: postEligibility.remainingFreeWithdrawals,
+            canWithdraw: postEligibility.canWithdraw,
+            withdrawalEligibilityReason: postEligibility.reason,
             withdrawal,
             withdrawals: state.withdrawals,
             notification: {
@@ -8484,7 +8650,17 @@ export default {
             });
             await saveUserState(cleanId, freshState, env);
             await saveDepositRecord(deposit, env);
-            await distributeReferralCommissionsForUserEventKV(cleanId, verifiedAmt, `DEP-${depositId}`, env, cfg, now);
+            if (roundUsd(verifiedAmt) >= MIN_DEPOSIT_AMOUNT) {
+              await distributeReferralCommissionsForUserEventKV(
+                cleanId,
+                verifiedAmt,
+                `DEP-${depositId}`,
+                env,
+                cfg,
+                now,
+                { sourceType: 'deposit', minDeposit: MIN_DEPOSIT_AMOUNT }
+              );
+            }
 
             await appendAuditLog({
               adminId: 'system:bsc_auto_verify',
@@ -9348,7 +9524,17 @@ export default {
           await kv.put(creditGuardKey, JSON.stringify({ depositId: cleanDepositId, userId: record.userId, amount: chainCheck.verifiedAmount, creditedAt: now }));
           await saveUserState(record.userId, state, env);
           await saveDepositRecord(finalDepositRecord, env);
-          await distributeReferralCommissionsForUserEventKV(record.userId, chainCheck.verifiedAmount, `DEP-${cleanDepositId}`, env, cfg, now);
+          if (roundUsd(chainCheck.verifiedAmount) >= MIN_DEPOSIT_AMOUNT) {
+            await distributeReferralCommissionsForUserEventKV(
+              record.userId,
+              chainCheck.verifiedAmount,
+              `DEP-${cleanDepositId}`,
+              env,
+              cfg,
+              now,
+              { sourceType: 'deposit', minDeposit: MIN_DEPOSIT_AMOUNT }
+            );
+          }
 
           await appendAuditLog({
             adminId: auth.adminId,

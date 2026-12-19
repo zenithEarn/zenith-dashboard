@@ -53,7 +53,10 @@ import {
   buildReferralMembersPagePayload,
   creditReferralCommissionsForTransaction,
   authorizeReferralCaller,
-  hasCircularReferralAncestor
+  hasCircularReferralAncestor,
+  hasQualifyingDeposit,
+  getWithdrawalEligibility,
+  isFreeCommissionSource
 } from './lib/referrals.js';
 import {
   SECURITY_STATE_KEY,
@@ -3080,8 +3083,18 @@ function handleUnifiedMiningClaimRequest(req, res) {
       });
     }
 
-    const miningTxId = `MINING-${cleanId}-${claimResult.lastFreeMiningClaimAt || now}`;
-    distributeReferralCommissionsForUserEvent(cleanId, claimResult.reward, miningTxId, cfg, now);
+    const depositClaimed = Number(claimResult.depositClaimed) || 0;
+    if (depositClaimed > 0 && hasQualifyingDeposit(state, MIN_DEPOSIT_AMOUNT)) {
+      const miningTxId = `MINING-DEP-${cleanId}-${claimResult.lastFreeMiningClaimAt || now}`;
+      distributeReferralCommissionsForUserEvent(
+        cleanId,
+        depositClaimed,
+        miningTxId,
+        cfg,
+        now,
+        { sourceType: 'deposit_mining', minDeposit: MIN_DEPOSIT_AMOUNT }
+      );
+    }
 
     return res.status(200).json({
       ...claimResult,
@@ -3556,10 +3569,14 @@ app.get('/api/gifts/activity', (req, res) => {
   }
 });
 
-function distributeReferralCommissionsForUserEvent(sourceUserId, baseAmount, sourceTxId, cfg = null, now = Date.now()) {
+function distributeReferralCommissionsForUserEvent(sourceUserId, baseAmount, sourceTxId, cfg = null, now = Date.now(), options = {}) {
   const cleanSourceId = cleanUserIdStr(sourceUserId);
   if (!/^\d+$/.test(cleanSourceId) || !(Number(baseAmount) > 0) || !sourceTxId) {
     return { ok: false, credits: [], totalCredited: 0 };
+  }
+  const sourceType = String(options?.sourceType || '').trim().toLowerCase();
+  if (isFreeCommissionSource(sourceTxId, sourceType)) {
+    return { ok: true, sourceTxId: String(sourceTxId).trim(), credits: [], totalCredited: 0, skipped: true, reason: 'FREE_SOURCE_NOT_COMMISSIONABLE' };
   }
 
   const usersMap = new Map();
@@ -3580,7 +3597,11 @@ function distributeReferralCommissionsForUserEvent(sourceUserId, baseAmount, sou
     sourceTxId,
     usersMap,
     cfg || getAppConfig(),
-    { now }
+    {
+      now,
+      sourceType,
+      minDeposit: Number.isFinite(Number(options?.minDeposit)) ? Number(options.minDeposit) : MIN_DEPOSIT_AMOUNT
+    }
   );
 
   if (outcome.ok && Array.isArray(outcome.credits)) {
@@ -4516,6 +4537,8 @@ app.get('/api/withdrawals', (req, res) => {
     const miningSync = syncDepositMiningForUser(state, cfg, now, { accrueOnly: true });
     const { minWithdrawal, withdrawalFee } = getWithdrawalConfig(cfg);
     const balances = calculateUserBalances(state);
+    const globalWithdrawals = getGlobalWithdrawals();
+    const eligibility = getWithdrawalEligibility(state, globalWithdrawals, MIN_DEPOSIT_AMOUNT);
     res.json({
       ok: true,
       success: true,
@@ -4535,6 +4558,12 @@ app.get('/api/withdrawals', (req, res) => {
       wallet: state.wallet || null,
       minWithdrawal,
       withdrawalFee,
+      hasQualifiedDeposit: eligibility.hasQualifiedDeposit,
+      withdrawalLimit: eligibility.withdrawalLimit,
+      usedLifetimeWithdrawals: eligibility.usedLifetimeWithdrawals,
+      remainingFreeWithdrawals: eligibility.remainingFreeWithdrawals,
+      canWithdraw: eligibility.canWithdraw,
+      withdrawalEligibilityReason: eligibility.reason,
       withdrawals: normalizeWithdrawals(state.withdrawals)
     });
   } catch (err) {
@@ -4624,6 +4653,22 @@ app.post('/api/withdrawals/request', async (req, res) => {
       }
     }
 
+    const globalWithdrawals = getGlobalWithdrawals();
+    const eligibility = getWithdrawalEligibility(state, globalWithdrawals, MIN_DEPOSIT_AMOUNT);
+    if (!eligibility.canWithdraw) {
+      return res.status(403).json({
+        ok: false,
+        success: false,
+        error: 'FREE_WITHDRAWAL_LIMIT_REACHED',
+        message: `Free accounts can withdraw only once in their lifetime. Complete a successful deposit of at least $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT to unlock unlimited withdrawals.`,
+        hasQualifiedDeposit: false,
+        withdrawalLimit: 1,
+        usedLifetimeWithdrawals: eligibility.usedLifetimeWithdrawals,
+        remainingFreeWithdrawals: 0,
+        canWithdraw: false
+      });
+    }
+
     const trimmedWallet = typeof rawWallet === 'string' ? rawWallet.trim() : '';
     if (!/^0x[a-fA-F0-9]{40}$/.test(trimmedWallet)) {
       return res.status(400).json({
@@ -4672,7 +4717,7 @@ app.post('/api/withdrawals/request', async (req, res) => {
     syncDepositMiningForUser(state, cfg, now, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
 
     const netAmount = roundUsd(amount - withdrawalFee);
-    const existingWithdrawalIds = new Set(getGlobalWithdrawals().map(w => w.referenceId || w.id));
+    const existingWithdrawalIds = new Set(globalWithdrawals.map(w => w.referenceId || w.id));
     const withdrawalRefId = generateTransactionReferenceId('withdraw', now, existingWithdrawalIds);
     state.balance = roundBalanceUsd(state.balance - amount);
     state.reservedBalance = roundUsd((state.reservedBalance || 0) + amount);
@@ -4715,9 +4760,16 @@ app.post('/api/withdrawals/request', async (req, res) => {
     saveUserState(cleanId, state);
     upsertGlobalWithdrawal(withdrawal);
     const balances = calculateUserBalances(state);
+    const postEligibility = getWithdrawalEligibility(state, [...globalWithdrawals, withdrawal], MIN_DEPOSIT_AMOUNT);
 
     res.status(201).json({
       ok: true,
+      hasQualifiedDeposit: postEligibility.hasQualifiedDeposit,
+      withdrawalLimit: postEligibility.withdrawalLimit,
+      usedLifetimeWithdrawals: postEligibility.usedLifetimeWithdrawals,
+      remainingFreeWithdrawals: postEligibility.remainingFreeWithdrawals,
+      canWithdraw: postEligibility.canWithdraw,
+      withdrawalEligibilityReason: postEligibility.reason,
       success: true,
       message: 'Withdrawal request submitted and pending review.',
       balance: balances.withdrawableBalance,
@@ -5004,7 +5056,16 @@ app.post('/api/deposits/request', async (req, res) => {
       });
       saveUserState(cleanId, freshState);
       upsertGlobalDeposit(deposit);
-      distributeReferralCommissionsForUserEvent(cleanId, verifiedAmt, `DEP-${depositId}`, cfg, now);
+      if (roundUsd(verifiedAmt) >= MIN_DEPOSIT_AMOUNT) {
+        distributeReferralCommissionsForUserEvent(
+          cleanId,
+          verifiedAmt,
+          `DEP-${depositId}`,
+          cfg,
+          now,
+          { sourceType: 'deposit', minDeposit: MIN_DEPOSIT_AMOUNT }
+        );
+      }
 
       appendAuditLog({
         adminId: 'system:bsc_auto_verify',
@@ -6101,7 +6162,16 @@ app.post('/api/admin/deposits/approve', async (req, res) => {
 
     saveUserState(record.userId, state);
     upsertGlobalDeposit(finalDepositRecord);
-    distributeReferralCommissionsForUserEvent(record.userId, chainCheck.verifiedAmount, `DEP-${cleanDepositId}`, cfg, now);
+    if (roundUsd(chainCheck.verifiedAmount) >= MIN_DEPOSIT_AMOUNT) {
+      distributeReferralCommissionsForUserEvent(
+        record.userId,
+        chainCheck.verifiedAmount,
+        `DEP-${cleanDepositId}`,
+        cfg,
+        now,
+        { sourceType: 'deposit', minDeposit: MIN_DEPOSIT_AMOUNT }
+      );
+    }
 
     appendAuditLog({
       adminId: auth.adminId,
