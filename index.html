@@ -21958,11 +21958,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
   function applyAllZenivoraWatermarks() {
     // Home / Farm Page
-    injectWm(document.querySelector(".balance-card"), "vault", "#7dd3fc", "is-lg", "is-tilt-17 is-on-dark-day");
-    const profitBoxes = document.querySelectorAll(".profit-grid .profit-box");
-    injectWm(profitBoxes[0], "clock", "#34d399", "is-xs", "is-tilt-15 is-on-dark-day");
-    injectWm(profitBoxes[1], "calendar", "#38bdf8", "is-xs", "is-tilt-19 is-on-dark-day");
-    injectWm(profitBoxes[2], "chart", "#2dd4bf", "is-xs", "is-tilt-17 is-on-dark-day");
+    // (Excluded per user request: .balance-card and its inner .profit-box sub-boxes stay clean)
     injectWm(document.querySelector(".free-card"), "pickaxe", "#38bdf8", "is-lg", "is-tilt-21");
     injectWm(document.querySelector(".claim-box"), "hourglass", "#38bdf8", "is-xs", "is-tilt-15");
     injectWm(document.querySelector(".deposit-card"), "diamond", "#f59e0b", "is-lg", "is-tilt-17");
@@ -21975,7 +21971,7 @@ document.addEventListener("DOMContentLoaded", function () {
     applyTaskWatermarks();
 
     // Friends Page
-    injectWm(document.querySelector(".friends-promo-banner"), "network", "#fde047", "is-lg", "is-tilt-19 is-on-dark-day");
+    // (Excluded per user request: .friends-promo-banner stays original without watermark)
     injectWm(document.querySelector(".friends-stat-card.is-blue"), "users", "#38bdf8", "is-sm", "is-tilt-17");
     injectWm(document.querySelector(".friends-stat-card.is-emerald"), "shieldCheck", "#34d399", "is-sm", "is-tilt-21");
     injectWm(document.querySelector(".friends-stat-card.is-purple"), "coins", "#c084fc", "is-sm", "is-tilt-17");
@@ -21994,7 +21990,7 @@ document.addEventListener("DOMContentLoaded", function () {
     injectWm(document.getElementById("giftRecentHistoryCard"), "history", "#fbbf24", "is-md", "is-tilt-17");
 
     // Profile Page
-    injectWm(document.querySelector(".profile-user-card"), "fingerprint", "#38bdf8", "is-lg", "is-tilt-17");
+    // (Excluded per user request: .profile-user-card stays clean without watermark)
     injectWm(document.querySelector(".profile-stat-card.stat-withdraw"), "wallet", "#38bdf8", "is-sm", "is-tilt-17");
     injectWm(document.querySelector(".profile-stat-card.stat-earned"), "bars", "#34d399", "is-sm", "is-tilt-21");
     injectWm(document.querySelector(".profile-stat-card.stat-referrals"), "users", "#c084fc", "is-sm", "is-tilt-17");
