@@ -17,7 +17,21 @@
     "referralEarnings": 0,
     "totalReferrals": 0,
     "miningPower": 0,
-    "depositMining": null,
+    "depositMining": {
+      "active": false,
+      "tierId": null,
+      "tierName": null,
+      "dailyRate": 0,
+      "activePrincipal": 0,
+      "dailyReward": 0,
+      "hourlyReward": 0,
+      "monthlyReward": 0,
+      "activatedAt": null,
+      "lastAccruedAt": null,
+      "pendingAccrued": 0,
+      "totalEarned": 0,
+      "activatedDepositIds": []
+    },
     "wallet": null,
     "createdAt": 1797635192124,
     "nextFreeMiningClaimAt": null,
@@ -49,7 +63,13 @@
       "lastOpenedAt": null,
       "recentHistory": []
     },
-    "miningPackageMigrationV1": null,
+    "miningPackageMigrationV1": {
+      "migratedAt": 1797639599764,
+      "previousTierId": null,
+      "nextTierId": null,
+      "activePrincipal": 0,
+      "hadLegacyMultiTier": false
+    },
     "security": {},
     "tasks": {
       "task_channel": {
@@ -1038,8 +1058,8 @@
       "hourlyReward": 0.003125,
       "monthlyReward": 2.25,
       "activatedAt": 1796985301762,
-      "lastAccruedAt": 1797635191937,
-      "pendingAccrued": 0.496686,
+      "lastAccruedAt": 1797639680344,
+      "pendingAccrued": 0.500582,
       "totalEarned": 0.14,
       "activatedDepositIds": [
         "DEP-STARTER-UI-1"
@@ -2126,8 +2146,8 @@
       "hourlyReward": 0.003125,
       "monthlyReward": 2.25,
       "activatedAt": 1796985301762,
-      "lastAccruedAt": 1797635191937,
-      "pendingAccrued": 0.496686,
+      "lastAccruedAt": 1797639680344,
+      "pendingAccrued": 0.500582,
       "totalEarned": 0.14,
       "activatedDepositIds": [
         "DEP-STARTER-UI-1"
@@ -3288,7 +3308,21 @@
     "referralEarnings": 0,
     "totalReferrals": 0,
     "miningPower": 0,
-    "depositMining": null,
+    "depositMining": {
+      "active": false,
+      "tierId": null,
+      "tierName": null,
+      "dailyRate": 0,
+      "activePrincipal": 0,
+      "dailyReward": 0,
+      "hourlyReward": 0,
+      "monthlyReward": 0,
+      "activatedAt": null,
+      "lastAccruedAt": null,
+      "pendingAccrued": 0,
+      "totalEarned": 0,
+      "activatedDepositIds": []
+    },
     "wallet": null,
     "createdAt": 1797635192124,
     "nextFreeMiningClaimAt": null,
@@ -3320,7 +3354,13 @@
       "lastOpenedAt": null,
       "recentHistory": []
     },
-    "miningPackageMigrationV1": null,
+    "miningPackageMigrationV1": {
+      "migratedAt": 1797639599764,
+      "previousTierId": null,
+      "nextTierId": null,
+      "activePrincipal": 0,
+      "hadLegacyMultiTier": false
+    },
     "security": {},
     "tasks": {
       "task_channel": {
