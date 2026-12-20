@@ -9119,7 +9119,7 @@ html[data-theme="day"] .deposit-empty-state {
   color: #fde68a;
 }
 
-/* Scoped premium floating popup & behind-box USDT/dollar animation for the exact referral reward box */
+/* Scoped steady neon card, continuous four-corner light-tracing border, and behind-box floating USDT/USD coins */
 .gift-pack-status-note.is-referral-cta {
   z-index: 0;
   background: transparent;
@@ -9127,9 +9127,8 @@ html[data-theme="day"] .deposit-empty-state {
   box-shadow: none;
   color: #e6f2ff;
   overflow: visible;
-  transform-origin: center center;
-  animation: giftRefPopupFloat 3.4s ease-in-out infinite;
-  will-change: transform;
+  transform: translate3d(0, 0, 0);
+  transition: transform 0.16s ease, opacity 0.16s ease;
 }
 
 .gift-pack-status-note.is-referral-cta::before {
@@ -9140,62 +9139,99 @@ html[data-theme="day"] .deposit-empty-state {
   z-index: 1;
   pointer-events: none;
   background:
-    radial-gradient(120% 140% at 15% 0%, rgba(34, 211, 238, 0.14) 0%, transparent 50%),
-    radial-gradient(110% 140% at 88% 100%, rgba(129, 140, 248, 0.16) 0%, transparent 52%),
+    radial-gradient(120% 140% at 15% 0%, rgba(34, 211, 238, 0.11) 0%, transparent 50%),
+    radial-gradient(110% 140% at 88% 100%, rgba(129, 140, 248, 0.12) 0%, transparent 52%),
     linear-gradient(158deg, rgba(13, 24, 48, 0.96) 0%, rgba(10, 17, 34, 0.98) 54%, rgba(18, 20, 44, 0.97) 100%);
-  border: 1px solid rgba(56, 189, 248, 0.48);
+  border: 1px solid rgba(56, 189, 248, 0.32);
   box-shadow:
-    0 10px 26px rgba(2, 8, 24, 0.56),
-    0 3px 10px rgba(0, 0, 0, 0.34),
-    0 0 18px rgba(56, 189, 248, 0.18),
-    inset 0 1px 0 rgba(186, 230, 253, 0.32),
-    inset 0 0 16px rgba(34, 211, 238, 0.10),
-    inset 0 -10px 22px rgba(129, 140, 248, 0.10);
-  animation: giftRefBorderBreathe 3.4s ease-in-out infinite;
+    0 10px 24px rgba(2, 8, 24, 0.54),
+    0 3px 10px rgba(0, 0, 0, 0.32),
+    0 0 14px rgba(56, 189, 248, 0.12),
+    inset 0 1px 0 rgba(186, 230, 253, 0.24),
+    inset 0 0 12px rgba(34, 211, 238, 0.06);
   transition: border-color 0.18s ease, box-shadow 0.18s ease;
 }
 
 .gift-pack-status-note.is-referral-cta::after {
   content: "";
   position: absolute;
-  inset: -4px;
-  border-radius: calc(var(--radius-subcard) + 4px);
+  inset: -3px;
+  border-radius: calc(var(--radius-subcard) + 3px);
   z-index: -1;
   pointer-events: none;
-  background: radial-gradient(75% 110% at 50% 50%, rgba(56, 189, 248, 0.28) 0%, rgba(129, 140, 248, 0.16) 45%, rgba(34, 211, 238, 0.08) 70%, transparent 100%);
-  filter: blur(8px);
+  background: radial-gradient(75% 110% at 50% 50%, rgba(56, 189, 248, 0.18) 0%, rgba(129, 140, 248, 0.10) 48%, rgba(34, 211, 238, 0.04) 72%, transparent 100%);
+  filter: blur(7px);
   opacity: 0.72;
-  animation: giftRefAuraBreathe 3.4s ease-in-out infinite;
+}
+
+.gift-ref-border-trace {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  z-index: 2;
+  pointer-events: none;
+  overflow: hidden;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+
+.gift-ref-border-trace::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 170%;
+  aspect-ratio: 1 / 1;
+  transform: translate(-50%, -50%) rotate(0deg);
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    rgba(56, 189, 248, 0) 14deg,
+    rgba(56, 189, 248, 0.42) 34deg,
+    rgba(34, 211, 238, 0.96) 56deg,
+    rgba(167, 139, 250, 0.86) 72deg,
+    transparent 94deg,
+    transparent 194deg,
+    rgba(129, 140, 248, 0.40) 216deg,
+    rgba(34, 211, 238, 0.96) 238deg,
+    rgba(56, 189, 248, 0.78) 256deg,
+    transparent 276deg,
+    transparent 360deg
+  );
+  animation: giftRefBorderTrace 5.2s linear infinite;
+  will-change: transform;
 }
 
 .gift-pack-status-note.is-referral-cta:hover::before {
-  border-color: rgba(125, 211, 252, 0.72);
+  border-color: rgba(125, 211, 252, 0.48);
   box-shadow:
-    0 12px 30px rgba(2, 8, 24, 0.60),
-    0 0 24px rgba(56, 189, 248, 0.28),
-    inset 0 1px 0 rgba(224, 242, 254, 0.42),
-    inset 0 0 20px rgba(34, 211, 238, 0.14),
-    inset 0 -10px 22px rgba(129, 140, 248, 0.14);
+    0 12px 28px rgba(2, 8, 24, 0.58),
+    0 0 18px rgba(56, 189, 248, 0.18),
+    inset 0 1px 0 rgba(224, 242, 254, 0.34),
+    inset 0 0 16px rgba(34, 211, 238, 0.09);
 }
 
 .gift-pack-status-note.is-referral-cta:active {
-  transform: scale(0.982);
+  transform: scale(0.985);
   border-color: transparent;
   box-shadow: none;
   opacity: 0.96;
 }
 
 .gift-pack-status-note.is-referral-cta:active::before {
-  border-color: rgba(125, 211, 252, 0.74);
+  border-color: rgba(125, 211, 252, 0.54);
   box-shadow:
-    0 4px 14px rgba(2, 8, 24, 0.54),
-    0 0 16px rgba(56, 189, 248, 0.24),
-    inset 0 1px 0 rgba(186, 230, 253, 0.28);
+    0 4px 14px rgba(2, 8, 24, 0.52),
+    0 0 12px rgba(56, 189, 248, 0.16),
+    inset 0 1px 0 rgba(186, 230, 253, 0.24);
 }
 
 .gift-ref-note-text {
   position: relative;
-  z-index: 2;
+  z-index: 3;
   display: block;
 }
 
@@ -9219,9 +9255,9 @@ html[data-theme="day"] .deposit-empty-state {
   justify-content: center;
   border-radius: 50%;
   opacity: 0;
-  transform: translate3d(0, 0, 0) scale(0.5);
-  filter: blur(0.4px);
-  animation: giftRefCoinDrift var(--dur, 4.8s) cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
+  transform: translate3d(0, 0, 0) scale(0.46) rotate(0deg);
+  filter: blur(0.25px);
+  animation: giftRefCoinDrift var(--dur, 5.8s) cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
   animation-delay: var(--del, 0s);
   will-change: transform, opacity;
 }
@@ -9233,77 +9269,61 @@ html[data-theme="day"] .deposit-empty-state {
 }
 
 .gift-ref-coin.is-usdt {
-  background: radial-gradient(circle at 35% 30%, rgba(52, 211, 153, 0.85) 0%, rgba(16, 185, 129, 0.65) 58%, rgba(6, 95, 70, 0.55) 100%);
-  border: 1px solid rgba(110, 231, 183, 0.55);
-  color: rgba(236, 253, 245, 0.92);
-  box-shadow: 0 0 8px rgba(16, 185, 129, 0.32);
+  background: radial-gradient(circle at 35% 30%, rgba(52, 211, 153, 0.90) 0%, rgba(16, 185, 129, 0.68) 58%, rgba(6, 95, 70, 0.56) 100%);
+  border: 1px solid rgba(110, 231, 183, 0.58);
+  color: rgba(236, 253, 245, 0.95);
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.34);
 }
 
 .gift-ref-coin.is-usd {
-  background: radial-gradient(circle at 35% 30%, rgba(125, 211, 252, 0.80) 0%, rgba(56, 189, 248, 0.58) 58%, rgba(79, 70, 229, 0.48) 100%);
-  border: 1px solid rgba(186, 230, 253, 0.52);
-  color: rgba(240, 249, 255, 0.92);
-  box-shadow: 0 0 8px rgba(56, 189, 248, 0.28);
+  background: radial-gradient(circle at 35% 30%, rgba(125, 211, 252, 0.86) 0%, rgba(56, 189, 248, 0.60) 58%, rgba(79, 70, 229, 0.50) 100%);
+  border: 1px solid rgba(186, 230, 253, 0.54);
+  color: rgba(240, 249, 255, 0.95);
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.30);
 }
 
-.gift-ref-coin.c1 { --x: 16%; --y: 12%; --sz: 13px; --dx: -16px; --dy: -10px; --rot: -18deg; --peak: 0.64; --dur: 4.9s; --del: 0s; }
-.gift-ref-coin.c2 { --x: 84%; --y: 14%; --sz: 11px; --dx: 16px;  --dy: -9px;  --rot: 22deg;  --peak: 0.52; --dur: 5.4s; --del: 0.8s; }
-.gift-ref-coin.c3 { --x: 3%;  --y: 52%; --sz: 14px; --dx: -14px; --dy: -2px;  --rot: -14deg; --peak: 0.66; --dur: 5.1s; --del: 1.7s; }
-.gift-ref-coin.c4 { --x: 97%; --y: 50%; --sz: 13px; --dx: 14px;  --dy: 2px;   --rot: 16deg;  --peak: 0.62; --dur: 4.7s; --del: 2.3s; }
-.gift-ref-coin.c5 { --x: 20%; --y: 94%; --sz: 12px; --dx: -14px; --dy: 14px;  --rot: 20deg;  --peak: 0.58; --dur: 5.6s; --del: 1.2s; }
-.gift-ref-coin.c6 { --x: 50%; --y: 96%; --sz: 15px; --dx: 3px;   --dy: 15px;  --rot: -12deg; --peak: 0.68; --dur: 5.0s; --del: 2.9s; }
-.gift-ref-coin.c7 { --x: 80%; --y: 92%; --sz: 12px; --dx: 14px;  --dy: 13px;  --rot: 24deg;  --peak: 0.56; --dur: 5.8s; --del: 3.6s; }
-.gift-ref-coin.c8 { --x: 50%; --y: 10%; --sz: 10px; --dx: -4px;  --dy: -9px;  --rot: 14deg;  --peak: 0.44; --dur: 4.5s; --del: 0.4s; }
+/* Staggered negative delays keep the stream flowing smoothly from frame 0 with varied curved trajectories */
+.gift-ref-coin.c1 { --x: 15%; --y: 16%; --sz: 13px; --mx: -9px;  --my: -6px; --dx: -16px; --dy: -10px; --rot: -20deg; --peak: 0.72; --dur: 5.2s; --del: -0.4s; }
+.gift-ref-coin.c2 { --x: 85%; --y: 16%; --sz: 11px; --mx: 8px;   --my: -5px; --dx: 16px;  --dy: -9px;  --rot: 24deg;  --peak: 0.58; --dur: 6.1s; --del: -2.1s; }
+.gift-ref-coin.c3 { --x: 5%;  --y: 52%; --sz: 14px; --mx: -8px;  --my: -3px; --dx: -15px; --dy: -1px;  --rot: -14deg; --peak: 0.74; --dur: 5.7s; --del: -3.5s; }
+.gift-ref-coin.c4 { --x: 95%; --y: 50%; --sz: 13px; --mx: 8px;   --my: 3px;  --dx: 15px;  --dy: 1px;   --rot: 18deg;  --peak: 0.68; --dur: 6.6s; --del: -1.3s; }
+.gift-ref-coin.c5 { --x: 20%; --y: 88%; --sz: 12px; --mx: -7px;  --my: 7px;  --dx: -14px; --dy: 14px;  --rot: 22deg;  --peak: 0.66; --dur: 5.4s; --del: -4.2s; }
+.gift-ref-coin.c6 { --x: 50%; --y: 90%; --sz: 15px; --mx: -3px;  --my: 8px;  --dx: 3px;   --dy: 15px;  --rot: -16deg; --peak: 0.76; --dur: 6.9s; --del: -2.8s; }
+.gift-ref-coin.c7 { --x: 80%; --y: 88%; --sz: 12px; --mx: 7px;   --my: 7px;  --dx: 14px;  --dy: 13px;  --rot: 26deg;  --peak: 0.62; --dur: 5.9s; --del: -5.0s; }
+.gift-ref-coin.c8 { --x: 52%; --y: 14%; --sz: 11px; --mx: 3px;   --my: -5px; --dx: -5px;  --dy: -9px;  --rot: 14deg;  --peak: 0.54; --dur: 6.4s; --del: -0.9s; }
 
-@keyframes giftRefPopupFloat {
-  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
-  50% { transform: translate3d(0, -1.5px, 0) scale(1.012); }
-}
-
-@keyframes giftRefBorderBreathe {
-  0%, 100% {
-    border-color: rgba(56, 189, 248, 0.42);
-    box-shadow:
-      0 9px 22px rgba(2, 8, 24, 0.52),
-      0 3px 10px rgba(0, 0, 0, 0.30),
-      0 0 14px rgba(56, 189, 248, 0.16),
-      inset 0 1px 0 rgba(186, 230, 253, 0.28),
-      inset 0 0 12px rgba(34, 211, 238, 0.08),
-      inset 0 -8px 18px rgba(129, 140, 248, 0.08);
-  }
-  50% {
-    border-color: rgba(125, 211, 252, 0.72);
-    box-shadow:
-      0 13px 30px rgba(2, 8, 24, 0.62),
-      0 4px 12px rgba(0, 0, 0, 0.34),
-      0 0 24px rgba(56, 189, 248, 0.28),
-      0 0 14px rgba(129, 140, 248, 0.18),
-      inset 0 1px 0 rgba(224, 242, 254, 0.42),
-      inset 0 0 18px rgba(34, 211, 238, 0.14),
-      inset 0 -10px 22px rgba(129, 140, 248, 0.15);
-  }
-}
-
-@keyframes giftRefAuraBreathe {
-  0%, 100% { opacity: 0.52; transform: scale(0.985); }
-  50% { opacity: 0.88; transform: scale(1.018); }
+@keyframes giftRefBorderTrace {
+  from { transform: translate(-50%, -50%) rotate(0deg); }
+  to { transform: translate(-50%, -50%) rotate(360deg); }
 }
 
 @keyframes giftRefCoinDrift {
   0% {
     opacity: 0;
-    transform: translate3d(0, 0, 0) scale(0.55) rotate(0deg);
+    transform: translate3d(0, 0, 0) scale(0.46) rotate(0deg);
   }
   18% {
-    opacity: var(--peak, 0.6);
+    opacity: var(--peak, 0.66);
+    transform: translate3d(calc(var(--mx, 6px) * 0.45), calc(var(--my, -4px) * 0.45), 0) scale(0.76) rotate(calc(var(--rot, 16deg) * 0.25));
   }
-  65% {
-    opacity: calc(var(--peak, 0.6) * 0.68);
+  48% {
+    opacity: calc(var(--peak, 0.66) * 0.92);
+    transform: translate3d(var(--mx, 6px), var(--my, -4px), 0) scale(0.98) rotate(calc(var(--rot, 16deg) * 0.58));
+  }
+  78% {
+    opacity: calc(var(--peak, 0.66) * 0.42);
+    transform: translate3d(calc(var(--dx, 12px) * 0.86), calc(var(--dy, -10px) * 0.86), 0) scale(1.06) rotate(calc(var(--rot, 16deg) * 0.85));
   }
   100% {
     opacity: 0;
-    transform: translate3d(var(--dx, 12px), var(--dy, -10px), 0) scale(1.04) rotate(var(--rot, 16deg));
+    transform: translate3d(var(--dx, 12px), var(--dy, -10px), 0) scale(0.92) rotate(var(--rot, 16deg));
   }
+}
+
+/* Pause decorative referral box animations while the Gift tab is hidden */
+#referralGiftModal[style*="none"] .gift-ref-border-trace::before,
+#referralGiftModal[style*="none"] .gift-ref-coin {
+  animation-play-state: paused;
 }
 
 .gift-recent-list {
@@ -9658,36 +9678,53 @@ html[data-theme="day"] .gift-pack-status-note.is-referral-cta {
 
 html[data-theme="day"] .gift-pack-status-note.is-referral-cta::before {
   background:
-    radial-gradient(120% 140% at 15% 0%, rgba(14, 165, 233, 0.14) 0%, transparent 50%),
-    radial-gradient(110% 140% at 88% 100%, rgba(99, 102, 241, 0.12) 0%, transparent 52%),
+    radial-gradient(120% 140% at 15% 0%, rgba(14, 165, 233, 0.12) 0%, transparent 50%),
+    radial-gradient(110% 140% at 88% 100%, rgba(99, 102, 241, 0.10) 0%, transparent 52%),
     linear-gradient(158deg, rgba(244, 249, 255, 0.96) 0%, rgba(230, 243, 255, 0.97) 54%, rgba(237, 235, 255, 0.96) 100%);
-  border-color: rgba(37, 99, 235, 0.42);
+  border-color: rgba(37, 99, 235, 0.30);
   box-shadow:
-    0 9px 24px rgba(14, 58, 138, 0.14),
-    0 3px 8px rgba(15, 23, 42, 0.06),
-    0 0 16px rgba(14, 165, 233, 0.18),
-    inset 0 1px 0 rgba(255, 255, 255, 0.96),
-    inset 0 0 14px rgba(56, 189, 248, 0.12);
+    0 9px 22px rgba(14, 58, 138, 0.12),
+    0 3px 8px rgba(15, 23, 42, 0.05),
+    0 0 12px rgba(14, 165, 233, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
 }
 
 html[data-theme="day"] .gift-pack-status-note.is-referral-cta::after {
-  background: radial-gradient(75% 110% at 50% 50%, rgba(14, 165, 233, 0.24) 0%, rgba(99, 102, 241, 0.14) 48%, transparent 100%);
+  background: radial-gradient(75% 110% at 50% 50%, rgba(14, 165, 233, 0.16) 0%, rgba(99, 102, 241, 0.10) 48%, transparent 100%);
+}
+
+html[data-theme="day"] .gift-pack-status-note.is-referral-cta .gift-ref-border-trace::before {
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    rgba(2, 132, 199, 0) 14deg,
+    rgba(2, 132, 199, 0.48) 34deg,
+    rgba(6, 182, 212, 0.95) 56deg,
+    rgba(99, 102, 241, 0.85) 72deg,
+    transparent 94deg,
+    transparent 194deg,
+    rgba(99, 102, 241, 0.45) 216deg,
+    rgba(6, 182, 212, 0.95) 238deg,
+    rgba(2, 132, 199, 0.82) 256deg,
+    transparent 276deg,
+    transparent 360deg
+  );
 }
 
 html[data-theme="day"] .gift-pack-status-note.is-referral-cta:hover::before {
-  border-color: rgba(37, 99, 235, 0.64);
+  border-color: rgba(37, 99, 235, 0.48);
 }
 
 html[data-theme="day"] .gift-pack-status-note.is-referral-cta .gift-ref-coin.is-usdt {
-  background: radial-gradient(circle at 35% 30%, rgba(16, 185, 129, 0.85) 0%, rgba(5, 150, 105, 0.72) 100%);
-  border-color: rgba(16, 185, 129, 0.55);
-  box-shadow: 0 0 7px rgba(16, 185, 129, 0.26);
+  background: radial-gradient(circle at 35% 30%, rgba(16, 185, 129, 0.88) 0%, rgba(5, 150, 105, 0.74) 100%);
+  border-color: rgba(16, 185, 129, 0.58);
+  box-shadow: 0 0 7px rgba(16, 185, 129, 0.28);
 }
 
 html[data-theme="day"] .gift-pack-status-note.is-referral-cta .gift-ref-coin.is-usd {
-  background: radial-gradient(circle at 35% 30%, rgba(14, 165, 233, 0.85) 0%, rgba(79, 70, 229, 0.72) 100%);
-  border-color: rgba(56, 189, 248, 0.55);
-  box-shadow: 0 0 7px rgba(56, 189, 248, 0.24);
+  background: radial-gradient(circle at 35% 30%, rgba(14, 165, 233, 0.88) 0%, rgba(79, 70, 229, 0.74) 100%);
+  border-color: rgba(56, 189, 248, 0.58);
+  box-shadow: 0 0 7px rgba(56, 189, 248, 0.26);
 }
 
 html[data-theme="day"] .gift-recent-item {
@@ -9850,10 +9887,12 @@ html[data-theme="day"] .gift-recent-outcome.is-win {
   .gift-pack-status-note.is-referral-cta,
   .gift-pack-status-note.is-referral-cta::before,
   .gift-pack-status-note.is-referral-cta::after,
+  .gift-ref-border-trace::before,
   .gift-pack-status-note.is-referral-cta .gift-ref-coin {
     animation: none !important;
   }
-  .gift-pack-status-note.is-referral-cta .gift-ref-float-layer {
+  .gift-pack-status-note.is-referral-cta .gift-ref-float-layer,
+  .gift-pack-status-note.is-referral-cta .gift-ref-border-trace {
     display: none;
   }
   .mystery-pack-tear-strip,
@@ -17588,7 +17627,7 @@ function buildGiftReferralNoteMarkup(i18nKey, displayText) {
     ["is-usd c7", usdSvg],
     ["is-usdt c8", usdtSvg]
   ].map(([cls, svg]) => `<span class="gift-ref-coin ${cls}">${svg}</span>`).join("");
-  return `<span class="gift-ref-float-layer" aria-hidden="true">${coins}</span><span class="gift-ref-note-text" data-i18n-key="${escapeHtml(i18nKey)}">${escapeHtml(displayText)}</span>`;
+  return `<span class="gift-ref-float-layer" aria-hidden="true">${coins}</span><span class="gift-ref-border-trace" aria-hidden="true"></span><span class="gift-ref-note-text" data-i18n-key="${escapeHtml(i18nKey)}">${escapeHtml(displayText)}</span>`;
 }
 
 function handleGiftStatusNoteClick() {
