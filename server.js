@@ -25,6 +25,7 @@ import {
 } from './lib/mining.js';
 import {
   DAILY_GIFT_PACK_LIMIT,
+  DAILY_DEPOSIT_BONUS_PACKS,
   MYSTERY_PACK_COLORS,
   DEFAULT_GIFT_PACK_CONFIG,
   validateGiftPackConfig,
@@ -32,6 +33,7 @@ import {
   getPackColorForSequence,
   normalizeGiftPackState,
   ensureWelcomePackGranted,
+  ensureDailyDepositGiftPackBonus,
   getGiftPackStatus,
   recordPendingReferralAttribution,
   verifyAndCreditReferral,
@@ -3059,6 +3061,10 @@ app.get('/api/tasks/status', (req, res) => {
     syncUserProfileFromHeaders(req, state);
     const now = Date.now();
     unlockMatureDepositsForUser(state, now);
+    const dailyBonusRes = ensureDailyDepositGiftPackBonus(state, { now });
+    if (dailyBonusRes.granted) {
+      saveUserState(state.userId, state);
+    }
     const rawCfg = getAppConfig();
     const appPayload = buildPublicAppConfigPayload(getRequestHostname(req));
     const miningSync = syncDepositMiningForUser(state, appPayload, now, { accrueOnly: true });
@@ -3092,6 +3098,10 @@ app.get('/api/tasks/status', (req, res) => {
       miningEarnings: state.miningEarnings || 0.00,
       referralEarnings: state.referralEarnings || 0.00,
       totalReferrals: refTreeForUser.totalVerifiedReferrals,
+      totalVerifiedReferrals: refTreeForUser.totalVerifiedReferrals,
+      lifetimeTotalReferrals: refTreeForUser.lifetimeTotalReferrals,
+      totalDirectHistoryReferrals: refTreeForUser.totalDirectHistoryReferrals,
+      totalPendingDirectReferrals: refTreeForUser.totalPendingDirectReferrals,
       miningPower: state.miningPower || 0.00,
       depositMining: miningSync.depositMining,
       miningSummary: miningSync.miningSummary,
@@ -3498,6 +3508,10 @@ app.get('/api/gifts/packs/status', (req, res) => {
     syncUserProfileFromHeaders(req, state);
     const now = Date.now();
     unlockMatureDepositsForUser(state, now);
+    const dailyBonusRes = ensureDailyDepositGiftPackBonus(state, { now });
+    if (dailyBonusRes.granted) {
+      saveUserState(cleanId, state);
+    }
     syncDepositMiningForUser(state, cfg, now, { accrueOnly: true });
     const balances = calculateUserBalances(state);
     res.json({
@@ -3561,7 +3575,11 @@ app.post('/api/gifts/packs/open', (req, res) => {
     syncUserProfileFromHeaders(req, state);
     const now = Date.now();
     unlockMatureDepositsForUser(state, now);
+    const dailyBonusRes = ensureDailyDepositGiftPackBonus(state, { now });
     const result = openUserGiftPack(state, { now, giftPackConfig: cfg.giftPackConfig });
+    if (!result.ok && dailyBonusRes.granted) {
+      saveUserState(cleanId, state);
+    }
 
     if (!result.ok) {
       return res.status(result.statusCode || 400).json({
@@ -4602,6 +4620,7 @@ app.get('/api/referrals/members', (req, res) => {
       level: req.query.level ?? 1,
       page: req.query.page ?? 1,
       limit: req.query.limit ?? 10,
+      includePending: req.query.includePending,
       graph,
       config: cfg
     });

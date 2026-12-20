@@ -400,6 +400,31 @@ function cleanGiftUserId(userId) {
   return String(userId || '').trim().replace(/^tg_/, '').replace(/_tg$/, '');
 }
 
+const DAILY_DEPOSIT_BONUS_PACKS = 1;
+
+function getUtcDateKey(nowMs = Date.now()) {
+  const ts = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const utcDate = new Date(ts);
+  const y = utcDate.getUTCFullYear();
+  const m = String(utcDate.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(utcDate.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getNextUtcMidnightMs(nowMs = Date.now()) {
+  const ts = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const utcDate = new Date(ts);
+  return Date.UTC(
+    utcDate.getUTCFullYear(),
+    utcDate.getUTCMonth(),
+    utcDate.getUTCDate() + 1,
+    0,
+    0,
+    0,
+    0
+  );
+}
+
 function getDhakaDateKey(nowMs = Date.now()) {
   const ts = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
   const dhakaDate = new Date(ts + DHAKA_OFFSET_MS);
@@ -542,6 +567,7 @@ function normalizeGiftPackState(rawData = {}) {
           : 0,
         openedAt: Number(rawStats.pendingReward.openedAt) || 0,
         dhakaDate: typeof rawStats.pendingReward.dhakaDate === 'string' ? rawStats.pendingReward.dhakaDate : '',
+        utcDate: typeof rawStats.pendingReward.utcDate === 'string' ? rawStats.pendingReward.utcDate : '',
         claimed: false
       };
     }
@@ -565,7 +591,8 @@ function normalizeGiftPackState(rawData = {}) {
             claimed: isReward ? (typeof item.claimed === 'boolean' ? item.claimed : !isPending) : false,
             claimedAt: Number(item.claimedAt) || 0,
             openedAt: Number(item.openedAt) || 0,
-            dhakaDate: typeof item.dhakaDate === 'string' ? item.dhakaDate : ''
+            dhakaDate: typeof item.dhakaDate === 'string' ? item.dhakaDate : '',
+            utcDate: typeof item.utcDate === 'string' ? item.utcDate : ''
           };
         })
     : [];
@@ -583,6 +610,10 @@ function normalizeGiftPackState(rawData = {}) {
       welcomePackGranted,
       welcomePackGrantedAt,
       welcomePackGrantId: welcomeGrantId,
+      dailyDepositBonusDate: typeof rawStats.dailyDepositBonusDate === 'string' && rawStats.dailyDepositBonusDate ? rawStats.dailyDepositBonusDate : null,
+      dailyDepositBonusCount: Math.max(0, parseInt(rawStats.dailyDepositBonusCount, 10) || 0),
+      dailyDepositBonusGrantedAt: typeof rawStats.dailyDepositBonusGrantedAt === 'number' && rawStats.dailyDepositBonusGrantedAt > 0 ? rawStats.dailyDepositBonusGrantedAt : null,
+      dailyOpenUtcDate: typeof rawStats.dailyOpenUtcDate === 'string' && rawStats.dailyOpenUtcDate ? rawStats.dailyOpenUtcDate : null,
       dailyOpenDate: typeof rawStats.dailyOpenDate === 'string' ? rawStats.dailyOpenDate : null,
       dailyOpenCount: Math.max(0, parseInt(rawStats.dailyOpenCount, 10) || 0),
       lastOpenedAt: typeof rawStats.lastOpenedAt === 'number' && rawStats.lastOpenedAt > 0 ? rawStats.lastOpenedAt : null,
@@ -652,13 +683,67 @@ function ensureWelcomePackGranted(state, options = {}) {
   };
 }
 
+function ensureDailyDepositGiftPackBonus(state, options = {}) {
+  if (!state || typeof state !== 'object') {
+    return { ok: false, granted: false, alreadyGranted: false, qualified: false, error: 'USER_NOT_FOUND' };
+  }
+  if (state.status === 'suspended') {
+    return { ok: false, granted: false, alreadyGranted: false, qualified: false, error: 'USER_SUSPENDED' };
+  }
+
+  ensureGiftPackFields(state);
+  const now = Number.isFinite(Number(options.now)) ? Number(options.now) : Date.now();
+  const minDeposit = Number.isFinite(Number(options.minDeposit)) && Number(options.minDeposit) > 0
+    ? Number(options.minDeposit)
+    : MIN_DEPOSIT_AMOUNT;
+  const utcDate = getUtcDateKey(now);
+  const qualified = hasQualifyingDeposit(state, minDeposit);
+
+  if (!qualified) {
+    return { ok: true, granted: false, alreadyGranted: false, qualified: false, utcDate, packsAwarded: 0, availablePacks: state.giftPacksAvailable };
+  }
+
+  const cleanId = cleanGiftUserId(state.userId);
+  const grantId = cleanId ? `DAILY_DEP_BONUS_${cleanId}_${utcDate}` : `DAILY_DEP_BONUS_${utcDate}`;
+
+  if (state.giftPackStats.dailyDepositBonusDate === utcDate) {
+    return { ok: true, granted: false, alreadyGranted: true, qualified: true, utcDate, grantId, packsAwarded: 0, availablePacks: state.giftPacksAvailable };
+  }
+
+  state.giftPackStats.dailyDepositBonusDate = utcDate;
+  state.giftPackStats.dailyDepositBonusCount = (state.giftPackStats.dailyDepositBonusCount || 0) + 1;
+  state.giftPackStats.dailyDepositBonusGrantedAt = now;
+  state.giftPacksAvailable += DAILY_DEPOSIT_BONUS_PACKS;
+  state.giftPackStats.totalAwarded += DAILY_DEPOSIT_BONUS_PACKS;
+
+  return { ok: true, granted: true, alreadyGranted: false, qualified: true, utcDate, grantId, grantedAt: now, packsAwarded: DAILY_DEPOSIT_BONUS_PACKS, availablePacks: state.giftPacksAvailable };
+}
+
+function resolveEffectiveDailyOpenUtcDate(stats) {
+  if (!stats || typeof stats !== 'object') return null;
+  if (typeof stats.dailyOpenUtcDate === 'string' && stats.dailyOpenUtcDate) {
+    return stats.dailyOpenUtcDate;
+  }
+  if (typeof stats.lastOpenedAt === 'number' && stats.lastOpenedAt > 0) {
+    return getUtcDateKey(stats.lastOpenedAt);
+  }
+  return typeof stats.dailyOpenDate === 'string' && stats.dailyOpenDate
+    ? stats.dailyOpenDate
+    : null;
+}
+
 function getGiftPackStatus(state, nowMs = Date.now(), giftPackConfig = null) {
+  const safeNowMs = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
   const normalized = normalizeGiftPackState(state);
   const activeCfg = normalizeGiftPackConfig(giftPackConfig);
   const dailyLimit = activeCfg.dailyLimit;
-  const dhakaDate = getDhakaDateKey(nowMs);
-  const nextResetAt = getNextDhakaMidnightMs(nowMs);
-  const isSameDay = normalized.giftPackStats.dailyOpenDate === dhakaDate;
+  const utcDate = getUtcDateKey(safeNowMs);
+  const nextResetAt = getNextUtcMidnightMs(safeNowMs);
+  const resetInMs = Math.max(0, nextResetAt - safeNowMs);
+  const resetInSeconds = Math.ceil(resetInMs / 1000);
+  const dhakaDate = getDhakaDateKey(safeNowMs);
+  const effectiveOpenDate = resolveEffectiveDailyOpenUtcDate(normalized.giftPackStats);
+  const isSameDay = effectiveOpenDate === utcDate;
   const openedToday = isSameDay
     ? Math.min(dailyLimit, Math.max(0, normalized.giftPackStats.dailyOpenCount))
     : 0;
@@ -669,6 +754,8 @@ function getGiftPackStatus(state, nowMs = Date.now(), giftPackConfig = null) {
   const limitReached = availablePacks > 0 && remainingToday === 0;
   const currentPackIndex = normalized.giftPackStats.totalOpened;
   const currentPackColor = getPackColorForSequence(currentPackIndex);
+  const depositQualified = hasQualifyingDeposit(state, MIN_DEPOSIT_AMOUNT);
+  const dailyBonusGrantedToday = normalized.giftPackStats.dailyDepositBonusDate === utcDate;
 
   return {
     availablePacks,
@@ -680,11 +767,19 @@ function getGiftPackStatus(state, nowMs = Date.now(), giftPackConfig = null) {
     hasPendingReward: Boolean(pendingReward),
     pendingReward,
     welcomePackGranted: normalized.giftPackStats.welcomePackGranted,
+    depositQualified,
+    dailyBonusGrantedToday,
+    dailyBonusPackCount: DAILY_DEPOSIT_BONUS_PACKS,
     currentPackIndex,
     currentPackColor,
     packColorSequence: MYSTERY_PACK_COLORS,
+    utcDate,
+    resetTimezone: 'UTC',
+    bangladeshResetTime: '06:00 AM',
     dhakaDate,
     nextResetAt,
+    resetInMs,
+    resetInSeconds,
     totalAwarded: normalized.giftPackStats.totalAwarded,
     totalOpened: normalized.giftPackStats.totalOpened,
     totalWonUsd: normalized.giftPackStats.totalWonUsd,
@@ -846,7 +941,7 @@ function verifyAndCreditReferral(referrerState, referredState, options = {}) {
     }
   }
 
-  const existingInReferrals = referrerState.referralData.referrals.some(entry => {
+  const existingIdx = referrerState.referralData.referrals.findIndex(entry => {
     if (!entry) return false;
     const entryId = typeof entry === 'string' || typeof entry === 'number'
       ? cleanGiftUserId(entry)
@@ -854,7 +949,18 @@ function verifyAndCreditReferral(referrerState, referredState, options = {}) {
     return entryId === referredId;
   });
 
-  if (existingInReferrals || referrerState.giftPackStats.awardedReferralIds.includes(referredId)) {
+  const existingEntryObj = existingIdx >= 0 && typeof referrerState.referralData.referrals[existingIdx] === 'object'
+    ? referrerState.referralData.referrals[existingIdx]
+    : null;
+  const isUpgradablePendingEntry = Boolean(
+    existingEntryObj &&
+    existingEntryObj.verified === false &&
+    existingEntryObj.packAwarded !== true &&
+    !(Number(existingEntryObj.verifiedAt) > 0) &&
+    !referrerState.giftPackStats.awardedReferralIds.includes(referredId)
+  );
+
+  if ((existingIdx >= 0 && !isUpgradablePendingEntry) || referrerState.giftPackStats.awardedReferralIds.includes(referredId)) {
     return { ok: false, credited: false, error: 'DUPLICATE_REFERRAL', message: 'Referral already verified and credited.' };
   }
 
@@ -866,14 +972,21 @@ function verifyAndCreditReferral(referrerState, referredState, options = {}) {
   referredState.referralData.commissionEligible = true;
   referredState.referralData.membershipRevokedAt = null;
 
-  referrerState.referralData.referrals.unshift({
+  const verifiedEntryRecord = {
     userId: referredId,
-    username: referredState.username || null,
-    firstName: referredState.firstName || null,
+    username: referredState.username || existingEntryObj?.username || null,
+    firstName: referredState.firstName || existingEntryObj?.firstName || null,
+    referredAt: referredState.referralData.referredAt || existingEntryObj?.referredAt || now,
     verified: true,
+    status: 'verified',
     verifiedAt: now,
     packAwarded: true
-  });
+  };
+  if (existingIdx >= 0 && isUpgradablePendingEntry) {
+    referrerState.referralData.referrals[existingIdx] = verifiedEntryRecord;
+  } else {
+    referrerState.referralData.referrals.unshift(verifiedEntryRecord);
+  }
   referrerState.totalReferrals = Math.max(
     Number(referrerState.totalReferrals) || 0,
     referrerState.referralData.referrals.length
@@ -1237,10 +1350,15 @@ function openUserGiftPack(state, options = {}) {
 
   ensureGiftPackFields(state);
 
+  const utcDate = getUtcDateKey(now);
   const dhakaDate = getDhakaDateKey(now);
-  if (state.giftPackStats.dailyOpenDate !== dhakaDate) {
-    state.giftPackStats.dailyOpenDate = dhakaDate;
+  const prevOpenDate = resolveEffectiveDailyOpenUtcDate(state.giftPackStats);
+  if (prevOpenDate !== utcDate) {
+    state.giftPackStats.dailyOpenUtcDate = utcDate;
+    state.giftPackStats.dailyOpenDate = utcDate;
     state.giftPackStats.dailyOpenCount = 0;
+  } else if (!state.giftPackStats.dailyOpenUtcDate) {
+    state.giftPackStats.dailyOpenUtcDate = utcDate;
   }
 
   if (state.giftPackStats.pendingReward && !state.giftPackStats.pendingReward.claimed) {
@@ -1297,6 +1415,7 @@ function openUserGiftPack(state, options = {}) {
       packIndex,
       openedAt: now,
       dhakaDate,
+      utcDate,
       claimed: false
     };
   } else {
@@ -1312,6 +1431,7 @@ function openUserGiftPack(state, options = {}) {
       packColor,
       packIndex,
       dhakaDate,
+      utcDate,
       openedAt: now,
       claimedAt: now,
       claimed: false
@@ -1328,7 +1448,8 @@ function openUserGiftPack(state, options = {}) {
     claimed: false,
     claimedAt: isWinningReward ? 0 : now,
     openedAt: now,
-    dhakaDate
+    dhakaDate,
+    utcDate
   });
   if (state.giftPackStats.recentHistory.length > 50) {
     state.giftPackStats.recentHistory = state.giftPackStats.recentHistory.slice(0, 50);
@@ -1461,6 +1582,7 @@ function claimUserGiftPackReward(state, options = {}) {
     packColor: pending.packColor || getPackColorForSequence(pending.packIndex || 0),
     packIndex: Number.isInteger(pending.packIndex) ? pending.packIndex : 0,
     dhakaDate: pending.dhakaDate || getDhakaDateKey(now),
+    utcDate: pending.utcDate || getUtcDateKey(now),
     openedAt: pending.openedAt || now,
     claimedAt: now,
     claimed: true
@@ -5497,9 +5619,11 @@ function buildReferralGraph(allUsers = []) {
       return eid === uid;
     });
     const entryObj = matchingEntry && typeof matchingEntry === 'object' ? matchingEntry : null;
-    const joinedAt = Number(entryObj?.verifiedAt) || Number(user?.referralData?.verifiedAt) || Number(user?.createdAt) || 0;
+    const referredAt = Number(user?.referralData?.referredAt) || Number(entryObj?.referredAt) || Number(user?.createdAt) || Number(entryObj?.verifiedAt) || 0;
+    const verifiedAt = Number(entryObj?.verifiedAt) || Number(user?.referralData?.verifiedAt) || 0;
+    const joinedAt = verifiedAt || referredAt || Number(user?.createdAt) || 0;
     const verified = isReferralVerified(parentId, user, entryObj);
-    ensureParentBucket(parentId).set(uid, { childId: uid, childUser: user, entryMeta: entryObj, joinedAt, verified });
+    ensureParentBucket(parentId).set(uid, { childId: uid, childUser: user, entryMeta: entryObj, referredAt, verifiedAt, joinedAt, verified });
   }
 
   for (const [parentId, parentUser] of usersById.entries()) {
@@ -5519,13 +5643,30 @@ function buildReferralGraph(allUsers = []) {
         if (canonicalParent && canonicalParent !== parentId) continue;
       }
 
-      const joinedAt = Number(entryObj.verifiedAt) || Number(childUser?.referralData?.verifiedAt) || Number(childUser?.createdAt) || 0;
+      const referredAt = Number(childUser?.referralData?.referredAt) || Number(entryObj.referredAt) || Number(childUser?.createdAt) || Number(entryObj.verifiedAt) || 0;
+      const verifiedAt = Number(entryObj.verifiedAt) || Number(childUser?.referralData?.verifiedAt) || 0;
+      const joinedAt = verifiedAt || referredAt || Number(childUser?.createdAt) || 0;
       const verified = isReferralVerified(parentId, childUser, entryObj);
-      bucket.set(childId, { childId, childUser, entryMeta: entryObj, joinedAt, verified });
+      bucket.set(childId, { childId, childUser, entryMeta: entryObj, referredAt, verifiedAt, joinedAt, verified });
     }
   }
 
   return { usersById, childrenByParent };
+}
+
+function resolveReferralHistoryStatus(edge) {
+  if (edge && edge.verified) {
+    return { status: 'verified', statusLabel: 'Verified' };
+  }
+  const childRdStatus = String(edge?.childUser?.referralData?.status || '').trim().toLowerCase();
+  const metaStatus = String(edge?.entryMeta?.status || '').trim().toLowerCase();
+  if (childRdStatus === 'reverification_required' || metaStatus === 'reverification_required') {
+    return { status: 'reverification_required', statusLabel: 'Pending' };
+  }
+  if (childRdStatus === 'rejected_risk' || childRdStatus === 'flagged_high_risk' || metaStatus === 'rejected') {
+    return { status: childRdStatus || metaStatus || 'pending', statusLabel: 'Pending' };
+  }
+  return { status: 'pending', statusLabel: 'Pending' };
 }
 
 function buildReferralTreeForUser(currentUserId, graphOrUsers, maxLevels = MAX_REFERRAL_LEVELS) {
@@ -5538,7 +5679,53 @@ function buildReferralTreeForUser(currentUserId, graphOrUsers, maxLevels = MAX_R
   for (let lvl = 1; lvl <= maxLevels; lvl++) levels[lvl] = [];
 
   if (!isValidNumericUserId(cleanRoot)) {
-    return { userId: cleanRoot, levels, totalReferrals: 0, totalVerifiedReferrals: 0, directReferrals: 0, verifiedDirectReferrals: 0 };
+    return {
+      userId: cleanRoot,
+      levels,
+      directHistory: [],
+      totalReferrals: 0,
+      totalVerifiedReferrals: 0,
+      directReferrals: 0,
+      verifiedDirectReferrals: 0,
+      totalPendingDirectReferrals: 0,
+      totalDirectHistoryReferrals: 0,
+      lifetimeTotalReferrals: 0
+    };
+  }
+
+  const directHistory = [];
+  const directBucket = graph.childrenByParent.get(cleanRoot);
+  if (directBucket) {
+    const seenDirect = new Set([cleanRoot]);
+    for (const edge of directBucket.values()) {
+      if (!edge || !edge.childId || seenDirect.has(edge.childId)) continue;
+      seenDirect.add(edge.childId);
+      const displayName = sanitizePublicDisplayName({
+        firstName: edge.childUser?.firstName || edge.entryMeta?.firstName,
+        username: edge.childUser?.username || edge.entryMeta?.username
+      });
+      const username = sanitizePublicUsername({
+        username: edge.childUser?.username || edge.entryMeta?.username
+      });
+      const photoUrl = sanitizePublicPhotoUrl({
+        photoUrl: edge.childUser?.photoUrl || edge.childUser?.photo_url || edge.entryMeta?.photoUrl
+      });
+      const statusMeta = resolveReferralHistoryStatus(edge);
+      directHistory.push({
+        _internalId: edge.childId,
+        level: 1,
+        displayName,
+        username,
+        photoUrl,
+        referredAt: edge.referredAt || edge.joinedAt || null,
+        verifiedAt: edge.verifiedAt || null,
+        joinedAt: edge.joinedAt || edge.referredAt || null,
+        verified: Boolean(edge.verified),
+        status: statusMeta.status,
+        statusLabel: statusMeta.statusLabel
+      });
+    }
+    directHistory.sort((a, b) => (b.joinedAt || b.referredAt || 0) - (a.joinedAt || a.referredAt || 0) || a.displayName.localeCompare(b.displayName));
   }
 
   const visited = new Set([cleanRoot]);
@@ -5572,8 +5759,11 @@ function buildReferralTreeForUser(currentUserId, graphOrUsers, maxLevels = MAX_R
           displayName,
           username,
           photoUrl,
+          referredAt: edge.referredAt || edge.joinedAt || null,
+          verifiedAt: edge.verifiedAt || null,
           joinedAt: edge.joinedAt || null,
           verified: true,
+          status: 'verified',
           statusLabel: 'Verified'
         });
 
@@ -5592,14 +5782,21 @@ function buildReferralTreeForUser(currentUserId, graphOrUsers, maxLevels = MAX_R
     totalVerifiedReferrals += levels[lvl].length;
   }
   const verifiedDirectReferrals = levels[1].length;
+  const totalDirectHistoryReferrals = directHistory.length;
+  const totalPendingDirectReferrals = directHistory.filter(m => !m.verified).length;
+  const lifetimeTotalReferrals = totalVerifiedReferrals + totalPendingDirectReferrals;
 
   return {
     userId: cleanRoot,
     levels,
+    directHistory,
     totalReferrals: totalVerifiedReferrals,
     totalVerifiedReferrals,
     directReferrals: verifiedDirectReferrals,
-    verifiedDirectReferrals
+    verifiedDirectReferrals,
+    totalPendingDirectReferrals,
+    totalDirectHistoryReferrals,
+    lifetimeTotalReferrals
   };
 }
 
@@ -5750,13 +5947,20 @@ async function distributeReferralCommissionsForUserEventKV(sourceUserId, baseAmo
 }
 
 function sanitizeMemberRecord(member) {
+  const verified = Boolean(member.verified);
+  const status = typeof member.status === 'string' && member.status
+    ? member.status
+    : (verified ? 'verified' : 'pending');
   return {
     displayName: member.displayName || 'Zenivora User',
     username: member.username || null,
     photoUrl: sanitizePublicPhotoUrl(member),
-    joinedAt: member.joinedAt || null,
-    verified: Boolean(member.verified),
-    statusLabel: member.verified ? 'Verified' : 'Unverified'
+    referredAt: member.referredAt || member.joinedAt || null,
+    verifiedAt: member.verifiedAt || null,
+    joinedAt: member.joinedAt || member.referredAt || null,
+    verified,
+    status,
+    statusLabel: verified ? 'Verified' : (member.statusLabel || 'Pending')
   };
 }
 
@@ -5816,15 +6020,22 @@ function buildReferralDashboardPayload(state, allUsers, config = {}, options = {
   const levels = [];
   for (let lvl = 1; lvl <= MAX_REFERRAL_LEVELS; lvl++) {
     const members = tree.levels[lvl] || [];
-    levels.push({
+    const item = {
       level: lvl,
       name: `Level ${lvl}`,
       rate: ledger.rates[`level${lvl}`],
       totalMembers: members.length,
       verifiedMembers: members.filter(m => m.verified).length,
       totalCommission: ledger.levelTotals[lvl] || 0
-    });
+    };
+    if (lvl === 1) {
+      item.totalHistoryMembers = tree.totalDirectHistoryReferrals;
+      item.pendingMembers = tree.totalPendingDirectReferrals;
+    }
+    levels.push(item);
   }
+
+  const referralHistory = tree.directHistory.map(sanitizeMemberRecord);
 
   const historyPage = Math.max(1, parseInt(options.historyPage, 10) || 1);
   const historyLimit = Math.min(50, Math.max(1, parseInt(options.historyLimit, 10) || 10));
@@ -5843,11 +6054,16 @@ function buildReferralDashboardPayload(state, allUsers, config = {}, options = {
       totalVerifiedReferrals: tree.totalVerifiedReferrals,
       directReferrals: tree.directReferrals,
       verifiedDirectReferrals: tree.verifiedDirectReferrals,
+      lifetimeTotalReferrals: tree.lifetimeTotalReferrals,
+      lifetimeDirectReferrals: tree.totalDirectHistoryReferrals,
+      totalDirectHistoryReferrals: tree.totalDirectHistoryReferrals,
+      totalPendingDirectReferrals: tree.totalPendingDirectReferrals,
       totalCommissionEarned: ledger.totalCommissionEarned,
       availableReferralCommissionSupported: false,
       availableReferralCommission: null,
       withdrawableBalance: balances.withdrawableBalance
     },
+    referralHistory,
     levels,
     commissionHistory: {
       items: ledger.transactions.slice((safePage - 1) * historyLimit, safePage * historyLimit),
@@ -5875,13 +6091,15 @@ function buildReferralMembersPagePayload(currentUserId, allUsers, options = {}) 
 
   const page = Math.max(1, parseInt(options.page, 10) || 1);
   const limit = Math.min(50, Math.max(1, parseInt(options.limit, 10) || 10));
+  const includePending = levelNum === 1 && (options.includePending === true || options.includePending === '1' || options.includePending === 'true');
   const graph = options.graph || buildReferralGraph(allUsers);
   const tree = buildReferralTreeForUser(cleanUid, graph, MAX_REFERRAL_LEVELS);
   const rates = normalizeReferralRates(options.config?.referralRates);
 
-  const levelMembers = tree.levels[levelNum] || [];
+  const levelMembers = includePending ? (tree.directHistory || []) : (tree.levels[levelNum] || []);
   const total = levelMembers.length;
   const verifiedMembers = levelMembers.filter(m => m.verified).length;
+  const pendingMembers = includePending ? levelMembers.filter(m => !m.verified).length : 0;
   const totalPages = Math.max(1, Math.ceil(total / limit));
   const safePage = Math.min(page, totalPages);
 
@@ -5891,8 +6109,10 @@ function buildReferralMembersPagePayload(currentUserId, allUsers, options = {}) 
     level: levelNum,
     name: `Level ${levelNum}`,
     rate: rates[`level${levelNum}`],
+    includePending,
     totalMembers: total,
     verifiedMembers,
+    pendingMembers,
     page: safePage,
     limit,
     total,
@@ -7139,6 +7359,10 @@ export default {
         await syncUserProfileFromRequest(request, state, env);
         const now = Date.now();
         await unlockMatureDepositsForUser(state, env, now);
+        const dailyBonusRes = await Promise.resolve(ensureDailyDepositGiftPackBonus(state, { now }));
+        if (dailyBonusRes.granted) {
+          await saveUserState(state.userId, state, env);
+        }
 
         const [rawCfg, appConfig] = await Promise.all([
           getAppConfig(env),
@@ -7177,6 +7401,10 @@ export default {
           miningEarnings: state.miningEarnings || 0.00,
           referralEarnings: state.referralEarnings || 0.00,
           totalReferrals: refTreeForUser.totalVerifiedReferrals,
+          totalVerifiedReferrals: refTreeForUser.totalVerifiedReferrals,
+          lifetimeTotalReferrals: refTreeForUser.lifetimeTotalReferrals,
+          totalDirectHistoryReferrals: refTreeForUser.totalDirectHistoryReferrals,
+          totalPendingDirectReferrals: refTreeForUser.totalPendingDirectReferrals,
           miningPower: state.miningPower,
           depositMining: miningSync.depositMining,
           miningSummary: miningSync.miningSummary,
@@ -7629,6 +7857,10 @@ export default {
         await syncUserProfileFromRequest(request, state, env);
         const now = Date.now();
         await unlockMatureDepositsForUser(state, env, now);
+        const dailyBonusRes = ensureDailyDepositGiftPackBonus(state, { now });
+        if (dailyBonusRes.granted) {
+          await saveUserState(cleanId, state, env);
+        }
         await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true });
         const balances = calculateUserBalances(state);
         return jsonResponse({
@@ -7667,8 +7899,12 @@ export default {
           await syncUserProfileFromRequest(request, state, env, body.initData);
           const now = Date.now();
           await unlockMatureDepositsForUser(state, env, now);
+          const dailyBonusRes = ensureDailyDepositGiftPackBonus(state, { now });
           const result = openUserGiftPack(state, { now, giftPackConfig: cfg.giftPackConfig });
           if (!result.ok) {
+            if (dailyBonusRes.granted) {
+              await saveUserState(cleanId, state, env);
+            }
             return jsonResponse({
               ok: false,
               success: false,
@@ -8466,6 +8702,7 @@ export default {
           level: url.searchParams.get('level') ?? 1,
           page: url.searchParams.get('page') ?? 1,
           limit: url.searchParams.get('limit') ?? 10,
+          includePending: url.searchParams.get('includePending'),
           graph,
           config: cfg
         });

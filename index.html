@@ -6729,6 +6729,7 @@ body.is-friends-view #friendsModal.container {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
 }
 
+
 /* Unified Bottom Navigation on Friends Page uses global theme dock */
 
 /* Friends Page Full Dark / Night Mode Support */
@@ -8278,6 +8279,22 @@ html[data-theme="day"] .deposit-empty-state {
 
 .gift-pack-stat.is-highlight .gift-pack-stat-value {
   color: #f5c451;
+}
+
+.gift-pack-meta-note {
+  position: relative;
+  z-index: 1;
+  text-align: center;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #94a3b8;
+  margin: -4px 0 10px;
+  line-height: 1.35;
+}
+
+.gift-pack-meta-note strong {
+  color: #34d399;
+  font-weight: 700;
 }
 
 .mystery-pack-stage {
@@ -11474,6 +11491,7 @@ html[data-theme="day"] .profile-stat-card > .zv-wm {
         <span class="gift-pack-stat-value" id="giftRemainingTodayCount">5</span>
       </div>
     </div>
+    <div class="gift-pack-meta-note" id="giftPackMetaNote">Resets at UTC 00:00 (6:00 AM BST)</div>
 
     <div id="mysteryGiftBoxStage" class="mystery-pack-stage is-sealed" data-pack-color="blue">
       <div class="mystery-pack-aura" aria-hidden="true"></div>
@@ -15728,11 +15746,14 @@ async function fetchTaskStatuses() {
             if (earnedEl) earnedEl.textContent = "$" + formattedEarned;
           } catch (e) {}
         }
-        if (typeof data.totalReferrals === "number") {
+        const syncedLifetimeReferrals = (typeof data.lifetimeTotalReferrals === "number")
+          ? data.lifetimeTotalReferrals
+          : ((typeof data.totalReferrals === "number") ? data.totalReferrals : null);
+        if (typeof syncedLifetimeReferrals === "number") {
           try {
-            localStorage.setItem("zenivora_referrals_count", String(data.totalReferrals));
+            localStorage.setItem("zenivora_referrals_count", String(syncedLifetimeReferrals));
             const refEl = document.getElementById("profileTotalReferrals");
-            if (refEl) refEl.textContent = String(data.totalReferrals);
+            if (refEl) refEl.textContent = String(syncedLifetimeReferrals);
           } catch (e) {}
         }
         if (typeof data.miningPower === "number") {
@@ -17146,6 +17167,7 @@ function renderGiftPackUI() {
   if (availEl) availEl.textContent = String(availablePacks);
   if (openedEl) openedEl.textContent = `${openedToday}/${dailyLimit}`;
   if (remEl) remEl.textContent = String(remainingToday);
+  updateGiftPackResetCountdownUI();
 
   const activePackColor = pendingGiftReveal?.packColor
     || (isAnimating ? activeOpeningPackColor : null)
@@ -17267,9 +17289,9 @@ function renderGiftPackUI() {
       noteEl.textContent = (typeof window.zvT === "function") ? window.zvT(unlockMsg) : unlockMsg;
     } else if (limitReached) {
       noteEl.classList.add("is-limit");
-      const limitMsg = "Daily limit reached. Come back tomorrow!";
-      noteEl.dataset.i18nKey = limitMsg;
-      noteEl.textContent = (typeof window.zvT === "function") ? window.zvT(limitMsg) : limitMsg;
+      const countdownText = formatGiftPackCountdown(getGiftPackResetRemainingMs());
+      noteEl.dataset.i18nKey = "";
+      noteEl.textContent = `Daily limit reached. Resets in ${countdownText} (UTC 00:00 / 6:00 AM BST).`;
     } else if (availablePacks <= 0) {
       const emptyMsg = "Every 1 verified friend you invite adds 1 Mystery Pack to your account.";
       noteEl.dataset.i18nKey = emptyMsg;
@@ -17322,8 +17344,86 @@ function renderGiftPackUI() {
   }
 }
 
-function applyGiftPackStatusUI(statusObj, userId) {
+let giftPackResetCountdownTimer = null;
+let giftPackServerTimeOffsetMs = 0;
+let giftPackLastResetRefreshUtcDate = null;
+
+function getGiftPackSyncedNowMs() {
+  return Date.now() + giftPackServerTimeOffsetMs;
+}
+
+function getNextUtcMidnightClientMs(nowMs) {
+  const safeNow = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const d = new Date(safeNow);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1, 0, 0, 0, 0);
+}
+
+function getGiftPackResetRemainingMs() {
+  const nowSynced = getGiftPackSyncedNowMs();
+  const storedReset = Number(giftPackClientState.nextResetAt) || 0;
+  const targetMs = storedReset > nowSynced ? storedReset : getNextUtcMidnightClientMs(nowSynced);
+  return Math.max(0, targetMs - nowSynced);
+}
+
+function formatGiftPackCountdown(ms) {
+  const totalSec = Math.max(0, Math.ceil((Number(ms) || 0) / 1000));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  return [hrs, mins, secs].map(v => String(v).padStart(2, "0")).join(":");
+}
+
+function updateGiftPackResetCountdownUI() {
+  const nowSynced = getGiftPackSyncedNowMs();
+  const storedReset = Number(giftPackClientState.nextResetAt) || 0;
+  const currentUtcDate = new Date(nowSynced).toISOString().slice(0, 10);
+
+  if (storedReset > 0 && nowSynced >= storedReset && giftPackLastResetRefreshUtcDate !== currentUtcDate) {
+    giftPackLastResetRefreshUtcDate = currentUtcDate;
+    giftPackClientState.nextResetAt = getNextUtcMidnightClientMs(nowSynced);
+    if (typeof fetchGiftPackStatus === "function") {
+      fetchGiftPackStatus();
+    }
+  }
+
+  const remainingMs = getGiftPackResetRemainingMs();
+  const countdownText = formatGiftPackCountdown(remainingMs);
+  const dailyLimit = Math.max(1, Number(giftPackClientState.dailyLimit) || 5);
+  const metaNoteEl = document.getElementById("giftPackMetaNote");
+  if (metaNoteEl) {
+    const depQualified = Boolean(giftPackClientState.depositQualified);
+    const bonusGranted = Boolean(giftPackClientState.dailyBonusGrantedToday);
+    const bonusCount = Math.max(1, Number(giftPackClientState.dailyBonusPackCount) || 1);
+    const baseText = `Resets in ${countdownText} (UTC 00:00 / 6:00 AM BST)`;
+    if (depQualified) {
+      metaNoteEl.innerHTML = bonusGranted
+        ? `${escapeHtml(baseText)} · <strong>+${bonusCount} deposit bonus pack added today</strong>`
+        : `${escapeHtml(baseText)} · <strong>+${bonusCount} daily deposit bonus eligible</strong>`;
+    } else {
+      metaNoteEl.textContent = `Max ${dailyLimit} opens per UTC day · ${baseText}`;
+    }
+  }
+
+  const openedToday = Math.min(dailyLimit, Math.max(0, Number(giftPackClientState.openedToday) || 0));
+  const remainingToday = Math.max(0, Number(giftPackClientState.remainingToday ?? (dailyLimit - openedToday)));
+  const limitReached = openedToday >= dailyLimit || remainingToday <= 0;
+  const noteEl = document.getElementById("giftPackStatusNote");
+  if (noteEl && limitReached && !pendingGiftReveal) {
+    noteEl.textContent = `Daily limit reached. Resets in ${countdownText} (UTC 00:00 / 6:00 AM BST).`;
+  }
+}
+
+function startGiftPackResetCountdownTimer() {
+  updateGiftPackResetCountdownUI();
+  if (giftPackResetCountdownTimer) return;
+  giftPackResetCountdownTimer = setInterval(updateGiftPackResetCountdownUI, 1000);
+}
+
+function applyGiftPackStatusUI(statusObj, userId, serverTimeMs) {
   if (!statusObj || typeof statusObj !== "object") return;
+  if (Number.isFinite(Number(serverTimeMs)) && Number(serverTimeMs) > 0) {
+    giftPackServerTimeOffsetMs = Number(serverTimeMs) - Date.now();
+  }
   const totalOpenedVal = Math.max(0, Number(statusObj.totalOpened) || 0);
   const packIndexVal = Math.max(0, Number(statusObj.currentPackIndex ?? totalOpenedVal) || 0);
   const serverPending = statusObj.pendingReward && typeof statusObj.pendingReward === "object" && !statusObj.pendingReward.claimed
@@ -17340,6 +17440,12 @@ function applyGiftPackStatusUI(statusObj, userId) {
     hasPendingReward: Boolean(serverPending),
     pendingReward: serverPending,
     welcomePackGranted: Boolean(statusObj.welcomePackGranted),
+    depositQualified: Boolean(statusObj.depositQualified),
+    dailyBonusGrantedToday: Boolean(statusObj.dailyBonusGrantedToday),
+    dailyBonusPackCount: Math.max(1, Number(statusObj.dailyBonusPackCount) || 1),
+    utcDate: typeof statusObj.utcDate === "string" ? statusObj.utcDate : null,
+    resetTimezone: typeof statusObj.resetTimezone === "string" ? statusObj.resetTimezone : "UTC",
+    nextResetAt: Number(statusObj.nextResetAt) || 0,
     currentPackIndex: packIndexVal,
     currentPackColor: resolveMysteryPackColor(statusObj.currentPackColor, packIndexVal),
     recentHistory: Array.isArray(statusObj.recentHistory) ? statusObj.recentHistory : []
@@ -17366,6 +17472,7 @@ function applyGiftPackStatusUI(statusObj, userId) {
     localStorage.setItem("zenivora_gift_packs_" + uid, JSON.stringify(giftPackClientState));
   } catch (e) {}
   renderGiftPackUI();
+  startGiftPackResetCountdownTimer();
 }
 
 async function fetchGiftPackStatus() {
@@ -17390,7 +17497,7 @@ async function fetchGiftPackStatus() {
     });
     const data = await res.json().catch(() => null);
     if (res.ok && data && data.ok && data.giftPacks) {
-      applyGiftPackStatusUI(data.giftPacks, userId);
+      applyGiftPackStatusUI(data.giftPacks, userId, data.serverTime);
       if (typeof data.balance === "number") {
         updateDisplayedBalance(data.balance, data.totalBalance);
       }
@@ -17459,7 +17566,7 @@ async function openMysteryGiftPack() {
       isOpeningGiftPack = false;
       activeOpeningPackColor = null;
       if (data && data.giftPacks) {
-        applyGiftPackStatusUI(data.giftPacks, userId);
+        applyGiftPackStatusUI(data.giftPacks, userId, data.serverTime);
       }
       if (typeof showZenivoraToast === "function") {
         showZenivoraToast((data && data.message) || "Could not open Mystery Pack right now.", data?.error === "DAILY_LIMIT_REACHED" ? "gold" : "error");
@@ -17487,7 +17594,7 @@ async function openMysteryGiftPack() {
     isTearingGiftPack = false;
     activeOpeningPackColor = null;
     if (data.giftPacks) {
-      applyGiftPackStatusUI(data.giftPacks, userId);
+      applyGiftPackStatusUI(data.giftPacks, userId, data.serverTime);
     } else {
       renderGiftPackUI();
     }
@@ -21516,10 +21623,16 @@ function renderFriendsSummaryAndChart(data) {
   const verifiedRefEl = document.getElementById("friendsStatVerifiedReferrals");
   const totalCommEl = document.getElementById("friendsStatTotalCommission");
   const refLinkEl = document.getElementById("refLink");
+  const syncedLifetimeTotal = Number(summary.lifetimeTotalReferrals ?? summary.totalReferrals ?? 0);
 
-  if (totalRefEl) totalRefEl.textContent = String(summary.totalReferrals || 0);
+  if (totalRefEl) totalRefEl.textContent = String(syncedLifetimeTotal);
   if (verifiedRefEl) verifiedRefEl.textContent = String(summary.totalVerifiedReferrals || 0);
   if (totalCommEl) totalCommEl.textContent = "$" + formatClientUsdValue(summary.totalCommissionEarned || 0);
+  try {
+    localStorage.setItem("zenivora_referrals_count", String(syncedLifetimeTotal));
+    const profileRefEl = document.getElementById("profileTotalReferrals");
+    if (profileRefEl) profileRefEl.textContent = String(syncedLifetimeTotal);
+  } catch (e) {}
 
   if (refLinkEl && data.referralLink) {
     refLinkEl.textContent = data.referralLink;
@@ -21561,7 +21674,12 @@ function renderFriendsSummaryAndChart(data) {
   for (let i = 1; i <= 5; i++) {
     const lvlData = levels.find(item => Number(item.level) === i);
     const tabCountEl = document.getElementById("friendsTabCount" + i);
-    if (tabCountEl) tabCountEl.textContent = String(lvlData ? (lvlData.verifiedMembers || 0) : 0);
+    if (tabCountEl) {
+      const displayCount = i === 1 && lvlData && typeof lvlData.totalHistoryMembers === "number"
+        ? lvlData.totalHistoryMembers
+        : (lvlData ? (lvlData.verifiedMembers || 0) : 0);
+      tabCountEl.textContent = String(displayCount);
+    }
   }
 }
 
@@ -21602,15 +21720,16 @@ function renderFriendsMembersList(levelNum) {
       const displayName = m.displayName || "Zenivora User";
       const initial = escapeHtml(displayName.trim().charAt(0).toUpperCase() || "Z");
       const usernameStr = m.username ? `@${escapeHtml(m.username)}` : "";
-      const joinedStr = escapeHtml(formatFriendsDate(m.joinedAt));
+      const joinedStr = escapeHtml(formatFriendsDate(m.referredAt || m.joinedAt));
       const isVerified = Boolean(m.verified);
+      const isReverify = !isVerified && m.status === "reverification_required";
       const hasPhoto = typeof m.photoUrl === "string" && /^https:\/\/[^\s"'<>]+$/.test(m.photoUrl);
       const avatarImg = hasPhoto
         ? `<img class="friends-avatar-img" src="${escapeHtml(m.photoUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">`
         : "";
       const statusBadge = isVerified
         ? `<span class="friends-member-verified-icon" title="Verified" aria-label="Verified"><svg viewBox="0 0 24 24" width="16" height="16" fill="none"><circle cx="12" cy="12" r="10" fill="#1d85f5"/><path d="M8 12.4l2.7 2.7 5.5-5.7" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`
-        : `<span class="friends-member-unverified-pill" title="Unverified">${escapeHtml(window.zvT("Pending"))}</span>`;
+        : `<span class="friends-member-unverified-pill" title="${isReverify ? "Re-verification required" : "Pending verification"}">${escapeHtml(window.zvT("Pending"))}</span>`;
 
       return `
         <div class="friends-member-row">
@@ -21655,7 +21774,8 @@ async function fetchFriendsMembersPage(levelNum, pageNum = 1, append = false) {
   renderFriendsMembersList(levelNum);
 
   try {
-    const url = `${API_BASE}/api/referrals/members?userId=${encodeURIComponent(userId)}&level=${encodeURIComponent(levelNum)}&page=${encodeURIComponent(pageNum)}&limit=10`;
+    const pendingFlag = Number(levelNum) === 1 ? "&includePending=1" : "";
+    const url = `${API_BASE}/api/referrals/members?userId=${encodeURIComponent(userId)}&level=${encodeURIComponent(levelNum)}&page=${encodeURIComponent(pageNum)}&limit=10${pendingFlag}`;
     const res = await fetch(url, {
       cache: "no-store",
       headers: buildReferralRequestHeaders()
