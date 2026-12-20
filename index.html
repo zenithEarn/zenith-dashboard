@@ -11557,7 +11557,7 @@ html[data-theme="day"] .profile-stat-card > .zv-wm {
         <span class="gift-pack-stat-value" id="giftRemainingTodayCount">5</span>
       </div>
     </div>
-    <div class="gift-pack-meta-note" id="giftPackMetaNote">Resets in --:--:-- (UTC 00:00 / 06:00 AM BST)</div>
+    <div class="gift-pack-meta-note" id="giftPackMetaNote">Resets in --:--:--</div>
 
     <div id="mysteryGiftBoxStage" class="mystery-pack-stage is-sealed" data-pack-color="blue">
       <div class="mystery-pack-aura" aria-hidden="true"></div>
@@ -16216,7 +16216,7 @@ function setActiveCaptchaSession(token, userId, expiresAt) {
   zenivoraCaptchaSession = {
     token: String(token),
     userId: String(userId || "").trim(),
-    expiresAt: Number(expiresAt) || (Date.now() + 2 * 60 * 60 * 1000)
+    expiresAt: Number(expiresAt) || (Date.now() + 24 * 60 * 60 * 1000)
   };
 }
 
@@ -16703,6 +16703,24 @@ function runProtectedInitialDataLoads() {
   }
   const ts = typeof getTurnstilePublicConfig === "function" ? getTurnstilePublicConfig() : { enabled: false };
   if (ts.enabled && !getActiveCaptchaSessionToken()) {
+    // Check the server-side 24-hour user-bound daily verification record via fresh Telegram initData
+    // so legitimate users are NOT prompted again when reopening Telegram, refreshing, or switching tabs.
+    // No reusable secret token is ever stored in localStorage.
+    if (hasGenuineTelegramInitData()) {
+      try {
+        const statusRes = await fetch(`${API_BASE}/api/captcha/status`, {
+          method: "GET",
+          cache: "no-store"
+        });
+        const statusData = statusRes ? await statusRes.json().catch(() => null) : null;
+        if (statusRes && statusRes.ok && statusData && statusData.ok && statusData.verified === true) {
+          runProtectedInitialDataLoads();
+          return;
+        }
+      } catch (e) {
+        // On transient status-check failure, fall through safely to the Turnstile gate.
+      }
+    }
     openZenivoraTurnstileGate();
     return;
   }
@@ -17518,7 +17536,7 @@ function renderGiftPackUI() {
       noteEl.classList.add("is-limit");
       const countdownText = formatGiftPackCountdown(getGiftPackResetRemainingMs());
       noteEl.dataset.i18nKey = "";
-      noteEl.textContent = `Daily limit reached. Resets in ${countdownText} (UTC 00:00 / 06:00 AM BST).`;
+      noteEl.textContent = `Daily limit reached. Resets in ${countdownText}.`;
     } else if (availablePacks <= 0) {
       const emptyMsg = "Every 1 verified friend you invite adds 1 Mystery Pack to your account.";
       noteEl.dataset.i18nKey = emptyMsg;
@@ -17629,13 +17647,13 @@ function updateGiftPackResetCountdownUI() {
     const depQualified = Boolean(giftPackClientState.depositQualified);
     const bonusGranted = Boolean(giftPackClientState.dailyBonusGrantedToday);
     const bonusCount = Math.max(1, Number(giftPackClientState.dailyBonusPackCount) || 1);
-    const baseText = `Resets in ${countdownText} (UTC 00:00 / 06:00 AM BST)`;
+    const baseText = `Resets in ${countdownText}`;
     if (depQualified) {
       metaNoteEl.innerHTML = bonusGranted
         ? `${escapeHtml(baseText)} · <strong>+${bonusCount} deposit bonus pack added today</strong>`
         : `${escapeHtml(baseText)} · <strong>+${bonusCount} daily deposit bonus eligible</strong>`;
     } else {
-      metaNoteEl.textContent = `Max ${dailyLimit} opens per UTC day · ${baseText}`;
+      metaNoteEl.textContent = `Max ${dailyLimit} opens per day · ${baseText}`;
     }
   }
 
@@ -17644,7 +17662,7 @@ function updateGiftPackResetCountdownUI() {
   const limitReached = openedToday >= dailyLimit || remainingToday <= 0;
   const noteEl = document.getElementById("giftPackStatusNote");
   if (noteEl && limitReached && !pendingGiftReveal) {
-    noteEl.textContent = `Daily limit reached. Resets in ${countdownText} (UTC 00:00 / 06:00 AM BST).`;
+    noteEl.textContent = `Daily limit reached. Resets in ${countdownText}.`;
   }
 }
 

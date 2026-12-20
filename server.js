@@ -77,6 +77,9 @@ import {
   verifyTurnstileServerSide,
   createCaptchaSession,
   verifyCaptchaSession,
+  recordUserDailyVerification,
+  revokeUserDailyVerification,
+  evaluateUserDailyVerification,
   assessReferralRisk,
   buildAdminAntiFraudSummary,
   isPreviewHostname,
@@ -94,7 +97,19 @@ import {
   validateSpecialEventPayload,
   getActiveSpecialEvents,
   WELCOME_START_CAPTION,
-  buildStartWelcomeReplyMarkup
+  buildStartWelcomeReplyMarkup,
+  NOTIFY_RETRY_QUEUE_KEY,
+  NOTIFY_KEY_PREFIX,
+  MAX_NOTIFY_RETRY_ATTEMPTS,
+  NOTIFY_SENDING_LEASE_MS,
+  NOTIFY_BATCH_LIMIT_PER_RUN,
+  resolveOfficialMiniAppUrl,
+  normalizePrivateTelegramChatId,
+  buildDailyProfitNotificationPayload,
+  buildMysteryPackNotificationPayload,
+  classifyTelegramDeliveryError,
+  computeNotifyRetryDelayMs,
+  evaluateDailyProfitNotificationEligibility
 } from './lib/notifications.js';
 
 // Load .env file automatically in Node.js 22 if present
@@ -1741,6 +1756,419 @@ async function sendPrivateUserTransactionNotification({ type, record, state, amo
   }
 }
 
+let lastScheduledUserNotifyRunAt = 0;
+
+function resolveServerReferralTurnstileExpectations(tsCfg) {
+  const expectedHostEnv = tsCfg.keySource === 'dev_override'
+    ? process.env.TURNSTILE_DEV_EXPECTED_HOSTNAME
+    : process.env.TURNSTILE_EXPECTED_HOSTNAME;
+  let expectedHostname = expectedHostEnv
+    ? expectedHostEnv.split(',').map(s => s.trim()).filter(Boolean)
+    : undefined;
+  if (tsCfg.keySource === 'dev_override' && tsCfg.isTestKey && expectedHostname && expectedHostname.length > 0) {
+    if (!expectedHostname.some(h => h.toLowerCase() === 'example.com')) {
+      expectedHostname = [...expectedHostname, 'example.com'];
+    }
+  }
+  const envActions = process.env.TURNSTILE_EXPECTED_ACTION
+    ? String(process.env.TURNSTILE_EXPECTED_ACTION).split(',').map(s => s.trim()).filter(Boolean)
+    : [];
+  const expectedAction = envActions.length > 0
+    ? [...new Set([...envActions, 'referral_verify'])]
+    : undefined;
+  return { expectedHostname, expectedAction };
+}
+
+function getNotifyRecordDisk(disk, eventId) {
+  if (!disk || !eventId) return null;
+  const rec = disk[`${NOTIFY_KEY_PREFIX}${eventId}`];
+  return rec && typeof rec === 'object' ? rec : null;
+}
+
+function addNotifyQueueIdDisk(disk, eventId) {
+  if (!disk || !eventId) return;
+  const list = Array.isArray(disk[NOTIFY_RETRY_QUEUE_KEY]) ? disk[NOTIFY_RETRY_QUEUE_KEY] : [];
+  if (!list.includes(eventId)) {
+    list.push(eventId);
+    disk[NOTIFY_RETRY_QUEUE_KEY] = list.slice(-500);
+  }
+}
+
+function removeNotifyQueueIdDisk(disk, eventId) {
+  if (!disk || !eventId) return;
+  const list = Array.isArray(disk[NOTIFY_RETRY_QUEUE_KEY]) ? disk[NOTIFY_RETRY_QUEUE_KEY] : [];
+  const next = list.filter(id => id !== eventId);
+  disk[NOTIFY_RETRY_QUEUE_KEY] = next;
+}
+
+function enqueueUserEventNotificationDisk(payload, now = Date.now()) {
+  if (!payload || !payload.eventId) return { queued: false, reason: 'INVALID_PAYLOAD' };
+  const chatId = normalizePrivateTelegramChatId(payload.chat_id || payload.userId);
+  if (!chatId) return { queued: false, reason: 'INVALID_CHAT_ID' };
+  try {
+    const disk = loadDiskStore();
+    const existing = getNotifyRecordDisk(disk, payload.eventId);
+    if (existing && (existing.status === 'sent' || existing.status === 'permanent_failure')) {
+      return { queued: false, duplicate: true, status: existing.status, eventId: payload.eventId };
+    }
+    if (!existing) {
+      disk[`${NOTIFY_KEY_PREFIX}${payload.eventId}`] = {
+        eventId: payload.eventId,
+        eventType: payload.eventType || 'event',
+        source: payload.source || null,
+        userId: chatId,
+        text: payload.text,
+        replyMarkup: payload.reply_markup,
+        status: 'pending',
+        attempts: 0,
+        createdAt: now,
+        updatedAt: now,
+        nextRetryAt: now
+      };
+    }
+    addNotifyQueueIdDisk(disk, payload.eventId);
+    writeDiskStore(disk);
+    return { queued: true, eventId: payload.eventId };
+  } catch {
+    return { queued: false, reason: 'DISK_WRITE_ERROR' };
+  }
+}
+
+async function dispatchUserEventNotificationDisk(payload, { now = Date.now(), fromQueue = false } = {}) {
+  if (!payload || !payload.eventId) {
+    return { sent: false, permanent: true, reason: 'INVALID_PAYLOAD' };
+  }
+  const eventId = String(payload.eventId);
+  const chatId = normalizePrivateTelegramChatId(payload.chat_id || payload.userId);
+  if (!chatId || !payload.text || !payload.reply_markup) {
+    return { sent: false, permanent: true, reason: !chatId ? 'INVALID_CHAT_ID' : 'INVALID_PAYLOAD' };
+  }
+  if (telegramNotifyInFlight.has(eventId) || sentTelegramNotifyKeys.has(eventId)) {
+    return { sent: false, duplicate: true, reason: 'ALREADY_SENT_OR_IN_FLIGHT' };
+  }
+
+  let disk;
+  try {
+    disk = loadDiskStore();
+  } catch {
+    return { sent: false, deferred: true, reason: 'DISK_READ_ERROR' };
+  }
+  const existing = getNotifyRecordDisk(disk, eventId);
+  if (existing) {
+    if (existing.status === 'sent' || existing.status === 'permanent_failure') {
+      if (existing.status === 'sent') sentTelegramNotifyKeys.add(eventId);
+      removeNotifyQueueIdDisk(disk, eventId);
+      writeDiskStore(disk);
+      return { sent: false, duplicate: true, status: existing.status, reason: existing.status === 'sent' ? 'ALREADY_SENT' : 'PERMANENT_FAILURE' };
+    }
+    if (existing.status === 'ambiguous_timeout') {
+      removeNotifyQueueIdDisk(disk, eventId);
+      writeDiskStore(disk);
+      return { sent: false, ambiguous: true, duplicate: true, reason: existing.failureReason || 'AMBIGUOUS_DELIVERY_TIMEOUT' };
+    }
+    if (existing.status === 'sending') {
+      if ((now - (Number(existing.startedAt) || 0)) < NOTIFY_SENDING_LEASE_MS) {
+        return { sent: false, duplicate: true, reason: 'SENDING_LEASE_ACTIVE' };
+      }
+      disk[`${NOTIFY_KEY_PREFIX}${eventId}`] = {
+        ...existing,
+        status: 'ambiguous_timeout',
+        failureReason: 'EXPIRED_SENDING_LEASE',
+        lastError: 'Sending lease expired before delivery confirmation; suppressed blind retry to prevent duplicates.',
+        updatedAt: now
+      };
+      removeNotifyQueueIdDisk(disk, eventId);
+      writeDiskStore(disk);
+      return { sent: false, ambiguous: true, reason: 'EXPIRED_SENDING_LEASE' };
+    }
+    if (!fromQueue && existing.status === 'retry_pending' && Number(existing.nextRetryAt) > now) {
+      return { sent: false, deferred: true, nextRetryAt: Number(existing.nextRetryAt) };
+    }
+  }
+
+  const botToken = resolveTelegramBotToken();
+  if (!botToken) {
+    const rec = existing || {
+      eventId,
+      eventType: payload.eventType || 'event',
+      source: payload.source || null,
+      userId: chatId,
+      text: payload.text,
+      replyMarkup: payload.reply_markup,
+      attempts: 0,
+      createdAt: now
+    };
+    rec.status = 'retry_pending';
+    rec.lastError = 'MISSING_BOT_TOKEN';
+    rec.updatedAt = now;
+    rec.nextRetryAt = now + computeNotifyRetryDelayMs(1, 0);
+    disk[`${NOTIFY_KEY_PREFIX}${eventId}`] = rec;
+    addNotifyQueueIdDisk(disk, eventId);
+    writeDiskStore(disk);
+    return { sent: false, deferred: true, reason: 'MISSING_BOT_TOKEN' };
+  }
+
+  const attempts = (Number(existing?.attempts) || 0) + 1;
+  disk[`${NOTIFY_KEY_PREFIX}${eventId}`] = {
+    eventId,
+    eventType: payload.eventType || existing?.eventType || 'event',
+    source: payload.source || existing?.source || null,
+    userId: chatId,
+    text: payload.text,
+    replyMarkup: payload.reply_markup,
+    status: 'sending',
+    attempts,
+    createdAt: Number(existing?.createdAt) || now,
+    startedAt: now,
+    updatedAt: now
+  };
+  writeDiskStore(disk);
+
+  telegramNotifyInFlight.add(eventId);
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: payload.text,
+        reply_markup: payload.reply_markup,
+        disable_web_page_preview: true
+      }),
+      signal: controller.signal
+    });
+    clearTimeout(timer);
+
+    const tgData = await res.json().catch(() => null);
+    const freshDisk = loadDiskStore();
+    if (res.ok && tgData && tgData.ok === true) {
+      sentTelegramNotifyKeys.add(eventId);
+      freshDisk[`${NOTIFY_KEY_PREFIX}${eventId}`] = {
+        ...getNotifyRecordDisk(freshDisk, eventId),
+        eventId,
+        eventType: payload.eventType || existing?.eventType || 'event',
+        source: payload.source || existing?.source || null,
+        userId: chatId,
+        status: 'sent',
+        attempts,
+        sentAt: now,
+        updatedAt: now,
+        messageId: tgData.result?.message_id || null
+      };
+      removeNotifyQueueIdDisk(freshDisk, eventId);
+      writeDiskStore(freshDisk);
+      return { sent: true, eventId, messageId: tgData.result?.message_id || null };
+    }
+
+    const description = redactTelegramSecrets(tgData?.description || `HTTP ${res.status}`);
+    const retryAfterSec = Number(tgData?.parameters?.retry_after) || 0;
+    const classified = classifyTelegramDeliveryError({
+      statusCode: res.status,
+      errorCode: tgData?.error_code || res.status,
+      description
+    });
+    const exhausted = attempts >= MAX_NOTIFY_RETRY_ATTEMPTS;
+    if (classified.permanent || exhausted) {
+      freshDisk[`${NOTIFY_KEY_PREFIX}${eventId}`] = {
+        ...getNotifyRecordDisk(freshDisk, eventId),
+        status: 'permanent_failure',
+        attempts,
+        lastError: description,
+        failureReason: classified.permanent ? classified.reason : 'MAX_RETRIES_EXCEEDED',
+        updatedAt: now
+      };
+      removeNotifyQueueIdDisk(freshDisk, eventId);
+      writeDiskStore(freshDisk);
+      return { sent: false, permanent: true, reason: classified.permanent ? classified.reason : 'MAX_RETRIES_EXCEEDED' };
+    }
+
+    const nextRetryAt = now + computeNotifyRetryDelayMs(attempts, retryAfterSec);
+    freshDisk[`${NOTIFY_KEY_PREFIX}${eventId}`] = {
+      ...getNotifyRecordDisk(freshDisk, eventId),
+      status: 'retry_pending',
+      attempts,
+      lastError: description,
+      failureReason: classified.reason,
+      nextRetryAt,
+      updatedAt: now
+    };
+    addNotifyQueueIdDisk(freshDisk, eventId);
+    writeDiskStore(freshDisk);
+    return { sent: false, retryScheduled: true, nextRetryAt, reason: classified.reason };
+  } catch (err) {
+    const isTimeout = err?.name === 'AbortError';
+    const ambReason = isTimeout ? 'AMBIGUOUS_DELIVERY_TIMEOUT' : 'AMBIGUOUS_NETWORK_ERROR';
+    const freshDisk = loadDiskStore();
+    freshDisk[`${NOTIFY_KEY_PREFIX}${eventId}`] = {
+      ...getNotifyRecordDisk(freshDisk, eventId),
+      status: 'ambiguous_timeout',
+      attempts,
+      lastError: redactTelegramSecrets(err?.message || ambReason),
+      failureReason: ambReason,
+      updatedAt: now
+    };
+    removeNotifyQueueIdDisk(freshDisk, eventId);
+    writeDiskStore(freshDisk);
+    return { sent: false, ambiguous: true, reason: ambReason };
+  } finally {
+    telegramNotifyInFlight.delete(eventId);
+  }
+}
+
+function triggerMysteryPackNotificationDisk({ userId, source, grantId, now = Date.now(), queueOnly = false }) {
+  try {
+    const miniAppUrl = resolveOfficialMiniAppUrl(process.env);
+    const payload = buildMysteryPackNotificationPayload({ userId, source, grantId, miniAppUrl });
+    if (!payload) return { sent: false, skipped: true, reason: 'INVALID_PAYLOAD' };
+    enqueueUserEventNotificationDisk(payload, now);
+    if (queueOnly) return { sent: false, queued: true, eventId: payload.eventId };
+    setImmediate(() => {
+      dispatchUserEventNotificationDisk(payload, { now }).catch(() => {});
+    });
+    return { sent: false, scheduled: true, eventId: payload.eventId };
+  } catch {
+    return { sent: false, skipped: true, reason: 'NOTIFY_DISPATCH_ERROR' };
+  }
+}
+
+async function processScheduledUserNotificationsDisk({ now = Date.now(), batchLimit = NOTIFY_BATCH_LIMIT_PER_RUN } = {}) {
+  const summary = {
+    retriesChecked: 0,
+    retriesSent: 0,
+    dailyProfitSent: 0,
+    depositBonusGranted: 0,
+    mysteryPacksSent: 0,
+    skippedDuplicates: 0,
+    failures: 0,
+    deferred: 0
+  };
+  let remainingBudget = Math.max(1, Math.min(200, Math.floor(Number(batchLimit) || NOTIFY_BATCH_LIMIT_PER_RUN)));
+  const miniAppUrl = resolveOfficialMiniAppUrl(process.env);
+
+  let disk;
+  try {
+    disk = loadDiskStore();
+  } catch {
+    return summary;
+  }
+
+  const queueIds = Array.isArray(disk[NOTIFY_RETRY_QUEUE_KEY]) ? [...disk[NOTIFY_RETRY_QUEUE_KEY]] : [];
+  for (const eventId of queueIds) {
+    if (remainingBudget <= 0) {
+      summary.deferred += 1;
+      continue;
+    }
+    const freshDisk = loadDiskStore();
+    const rec = getNotifyRecordDisk(freshDisk, eventId);
+    if (!rec || rec.status === 'sent' || rec.status === 'permanent_failure' || rec.status === 'ambiguous_timeout') {
+      removeNotifyQueueIdDisk(freshDisk, eventId);
+      writeDiskStore(freshDisk);
+      continue;
+    }
+    if (rec.status === 'retry_pending' && Number(rec.nextRetryAt) > now) {
+      summary.deferred += 1;
+      continue;
+    }
+    if (rec.status === 'sending' && (now - (Number(rec.startedAt) || 0)) < NOTIFY_SENDING_LEASE_MS) {
+      continue;
+    }
+    summary.retriesChecked += 1;
+    remainingBudget -= 1;
+    const res = await dispatchUserEventNotificationDisk({
+      eventId: rec.eventId || eventId,
+      eventType: rec.eventType,
+      source: rec.source || null,
+      userId: rec.userId,
+      chat_id: rec.userId,
+      text: rec.text,
+      reply_markup: rec.replyMarkup
+    }, { now, fromQueue: true });
+    if (res.sent) {
+      summary.retriesSent += 1;
+      if (rec.eventType === 'daily_profit_ready') summary.dailyProfitSent += 1;
+      if (rec.eventType === 'mystery_pack_available') summary.mysteryPacksSent += 1;
+    } else if (res.duplicate) {
+      summary.skippedDuplicates += 1;
+    } else if (res.deferred) {
+      summary.deferred += 1;
+    } else {
+      summary.failures += 1;
+    }
+  }
+
+  const cfg = getAppConfig();
+  const allUsers = listAllUsersFromDisk();
+  for (const user of allUsers) {
+    if (!user || typeof user !== 'object' || user.status === 'suspended') continue;
+    const cleanUid = normalizePrivateTelegramChatId(user.userId);
+    if (!cleanUid) continue;
+
+    try {
+      const bonusRes = ensureDailyDepositGiftPackBonus(user, { now });
+      if (bonusRes && bonusRes.granted) {
+        saveUserState(cleanUid, user);
+        summary.depositBonusGranted += 1;
+        const packPayload = buildMysteryPackNotificationPayload({
+          userId: cleanUid,
+          source: 'deposit_bonus',
+          grantId: bonusRes.grantId || `${cleanUid}_${bonusRes.utcDate}`,
+          miniAppUrl
+        });
+        if (packPayload) {
+          if (remainingBudget > 0) {
+            const curDisk = loadDiskStore();
+            const existingRec = getNotifyRecordDisk(curDisk, packPayload.eventId);
+            if (!existingRec || !['sent', 'permanent_failure', 'retry_pending', 'ambiguous_timeout'].includes(existingRec.status)) {
+              remainingBudget -= 1;
+              const sendRes = await dispatchUserEventNotificationDisk(packPayload, { now });
+              if (sendRes.sent) summary.mysteryPacksSent += 1;
+              else if (sendRes.duplicate) summary.skippedDuplicates += 1;
+              else summary.failures += 1;
+            }
+          } else {
+            enqueueUserEventNotificationDisk(packPayload, now);
+            summary.deferred += 1;
+          }
+        }
+      }
+    } catch {}
+
+    try {
+      const accrual = calculateFreeMiningAccrual(user, cfg, now);
+      const elig = evaluateDailyProfitNotificationEligibility(user, accrual, cfg, now);
+      if (elig.eligible) {
+        const profitPayload = buildDailyProfitNotificationPayload({
+          userId: elig.userId,
+          nextClaimAt: elig.nextClaimAt,
+          miniAppUrl
+        });
+        if (profitPayload) {
+          const curDisk = loadDiskStore();
+          const existingRec = getNotifyRecordDisk(curDisk, profitPayload.eventId);
+          if (existingRec && ['sent', 'permanent_failure', 'retry_pending', 'ambiguous_timeout'].includes(existingRec.status)) {
+            summary.skippedDuplicates += 1;
+          } else if (existingRec && existingRec.status === 'sending' && (now - (Number(existingRec.startedAt) || 0)) < NOTIFY_SENDING_LEASE_MS) {
+            summary.skippedDuplicates += 1;
+          } else if (remainingBudget > 0) {
+            remainingBudget -= 1;
+            const sendRes = await dispatchUserEventNotificationDisk(profitPayload, { now });
+            if (sendRes.sent) summary.dailyProfitSent += 1;
+            else if (sendRes.duplicate) summary.skippedDuplicates += 1;
+            else summary.failures += 1;
+          } else {
+            enqueueUserEventNotificationDisk(profitPayload, now);
+            summary.deferred += 1;
+          }
+        }
+      }
+    } catch {}
+  }
+
+  return summary;
+}
+
 async function sendWithdrawalSuccessPhotoNotification(updatedRecord, state) {
   if (!updatedRecord || updatedRecord.status !== 'Paid') {
     return { sent: false, reason: 'NOT_PAID_STATUS', dmSent: false };
@@ -2403,6 +2831,15 @@ function getUserState(userId, options = {}) {
     }
     writeDiskStore(disk);
   }
+  if (welcomeGrant.granted) {
+    triggerMysteryPackNotificationDisk({
+      userId: cleanId,
+      source: 'welcome',
+      grantId: welcomeGrant.grantId || `WELCOME_${cleanId}`,
+      now: Date.now(),
+      queueOnly: true
+    });
+  }
   return hydrated;
 }
 
@@ -2444,6 +2881,13 @@ function migrateExistingAccountsWelcomePack() {
         disk[uid] = user;
         if (!idx.includes(uid)) idx.push(uid);
         migratedCount += 1;
+        triggerMysteryPackNotificationDisk({
+          userId: uid,
+          source: 'welcome',
+          grantId: res.grantId || `WELCOME_${uid}`,
+          now,
+          queueOnly: true
+        });
       }
     }
 
@@ -2881,6 +3325,15 @@ function tryAutoVerifyPendingReferral(referredState, {
     const updatedTree = buildReferralTreeForUser(referrerId, updatedUsers);
     referrerState.totalReferrals = updatedTree.totalVerifiedReferrals;
     saveUserState(referrerId, referrerState);
+    if (outcome.newlyVerified && Number(outcome.packsAwarded) > 0) {
+      triggerMysteryPackNotificationDisk({
+        userId: referrerId,
+        source: 'referral',
+        grantId: cleanId,
+        now,
+        queueOnly: true
+      });
+    }
   }
   if (secStore) saveSecurityState(store, now);
 
@@ -2989,11 +3442,14 @@ app.get('/api/captcha/status', (req, res) => {
   }
   const now = Date.now();
   const secStore = loadSecurityState(now);
+  const userState = userExistsInDisk(auth.userId) ? getUserState(auth.userId) : null;
   const sessionToken = req.headers[CAPTCHA_SESSION_HEADER.toLowerCase()] || '';
-  const sessionCheck = verifyCaptchaSession({
-    sessionToken,
-    userId: auth.userId,
+  const sessionCheck = evaluateUserDailyVerification({
+    userState,
     secStore,
+    userId: auth.userId,
+    sessionToken,
+    verifiedTelegram: Boolean(auth.verifiedTelegram),
     nowMs: now
   });
   return res.json({
@@ -3004,11 +3460,13 @@ app.get('/api/captcha/status', (req, res) => {
     verified: sessionCheck.ok,
     captchaVerified: sessionCheck.ok,
     expiresAt: sessionCheck.ok ? sessionCheck.expiresAt : null,
+    verificationMode: sessionCheck.ok ? sessionCheck.verificationMode : null,
+    sessionTtlSec: Math.floor(DEFAULT_ANTI_FRAUD_CONFIG.captchaSessionTtlMs / 1000),
     error: sessionCheck.ok ? null : sessionCheck.error
   });
 });
 
-// Enforce verified Telegram identity (when TELEGRAM_BOT_TOKEN set) and short-lived CAPTCHA session (when TURNSTILE_SECRET_KEY set) across protected user API routes
+// Enforce verified Telegram identity (when TELEGRAM_BOT_TOKEN set) and 24h user-bound CAPTCHA verification (when TURNSTILE_SECRET_KEY set) across protected user API routes
 app.use('/api', (req, res, next) => {
   if (req.method === 'OPTIONS' || isCaptchaExemptApiPath(req.path)) {
     return next();
@@ -3030,15 +3488,25 @@ app.use('/api', (req, res, next) => {
   if (tsCfg.enabled) {
     const now = Date.now();
     const secStore = loadSecurityState(now);
+    const userState = userExistsInDisk(auth.userId) ? getUserState(auth.userId) : null;
     const sessionToken = req.headers[CAPTCHA_SESSION_HEADER.toLowerCase()] || '';
-    const sessionCheck = verifyCaptchaSession({
-      sessionToken,
-      userId: auth.userId,
+    const sessionCheck = evaluateUserDailyVerification({
+      userState,
       secStore,
+      userId: auth.userId,
+      sessionToken,
+      verifiedTelegram: Boolean(auth.verifiedTelegram),
       nowMs: now
     });
     if (!sessionCheck.ok) {
       if (sessionCheck.error === 'CAPTCHA_SESSION_EXPIRED') {
+        saveSecurityState(secStore, now);
+      } else if (sessionCheck.error === 'CAPTCHA_SESSION_USER_MISMATCH') {
+        appendSecurityAuditEvent(secStore, {
+          type: 'cross_user_session_attempt',
+          userId: auth.userId,
+          reason: 'CAPTCHA_SESSION_USER_MISMATCH'
+        }, now);
         saveSecurityState(secStore, now);
       }
       return res.status(sessionCheck.statusCode || 403).json({
@@ -3064,6 +3532,12 @@ app.get('/api/tasks/status', (req, res) => {
     const dailyBonusRes = ensureDailyDepositGiftPackBonus(state, { now });
     if (dailyBonusRes.granted) {
       saveUserState(state.userId, state);
+      triggerMysteryPackNotificationDisk({
+        userId: state.userId,
+        source: 'deposit_bonus',
+        grantId: dailyBonusRes.grantId || `${state.userId}_${dailyBonusRes.utcDate}`,
+        now
+      });
     }
     const rawCfg = getAppConfig();
     const appPayload = buildPublicAppConfigPayload(getRequestHostname(req));
@@ -3511,6 +3985,12 @@ app.get('/api/gifts/packs/status', (req, res) => {
     const dailyBonusRes = ensureDailyDepositGiftPackBonus(state, { now });
     if (dailyBonusRes.granted) {
       saveUserState(cleanId, state);
+      triggerMysteryPackNotificationDisk({
+        userId: cleanId,
+        source: 'deposit_bonus',
+        grantId: dailyBonusRes.grantId || `${cleanId}_${dailyBonusRes.utcDate}`,
+        now
+      });
     }
     syncDepositMiningForUser(state, cfg, now, { accrueOnly: true });
     const balances = calculateUserBalances(state);
@@ -3579,6 +4059,12 @@ app.post('/api/gifts/packs/open', (req, res) => {
     const result = openUserGiftPack(state, { now, giftPackConfig: cfg.giftPackConfig });
     if (!result.ok && dailyBonusRes.granted) {
       saveUserState(cleanId, state);
+      triggerMysteryPackNotificationDisk({
+        userId: cleanId,
+        source: 'deposit_bonus',
+        grantId: dailyBonusRes.grantId || `${cleanId}_${dailyBonusRes.utcDate}`,
+        now
+      });
     }
 
     if (!result.ok) {
@@ -3594,6 +4080,14 @@ app.post('/api/gifts/packs/open', (req, res) => {
     }
 
     saveUserState(cleanId, state);
+    if (dailyBonusRes.granted) {
+      triggerMysteryPackNotificationDisk({
+        userId: cleanId,
+        source: 'deposit_bonus',
+        grantId: dailyBonusRes.grantId || `${cleanId}_${dailyBonusRes.utcDate}`,
+        now
+      });
+    }
     return res.json({
       ok: true,
       success: true,
@@ -3982,10 +4476,13 @@ app.post('/api/referrals/register', async (req, res) => {
 
       const tsCfg = resolveTurnstileConfig(getRequestHostname(req));
       if (turnstileToken && tsCfg.configuredSecret) {
+        const { expectedHostname, expectedAction } = resolveServerReferralTurnstileExpectations(tsCfg);
         const capRes = await verifyTurnstileServerSide({
           token: turnstileToken,
           secretKey: tsCfg.secretKey,
           remoteIp: secCtx.rawIp,
+          expectedHostname,
+          expectedAction,
           userId: cleanReferredId,
           replayStore: secStore.usedTokens,
           rejectTestKeyResult: !tsCfg.isTestKey && tsCfg.environment === 'production',
@@ -4126,8 +4623,12 @@ async function handleTurnstileVerifyRequest(req, res) {
       expectedHost = [...expectedHost, 'example.com'];
     }
   }
-  const expectedAction = process.env.TURNSTILE_EXPECTED_ACTION
+  const isReferralCaptchaRoute = String(req.path || '').toLowerCase().includes('/referrals/captcha/verify');
+  const envActions = process.env.TURNSTILE_EXPECTED_ACTION
     ? process.env.TURNSTILE_EXPECTED_ACTION.split(',').map(s => s.trim()).filter(Boolean)
+    : [];
+  const expectedAction = envActions.length > 0
+    ? (isReferralCaptchaRoute ? [...new Set([...envActions, 'referral_verify'])] : envActions)
     : undefined;
 
   const verifyRes = await verifyTurnstileServerSide({
@@ -4170,6 +4671,14 @@ async function handleTurnstileVerifyRequest(req, res) {
         nowMs: now
       });
       applyRiskAssessmentToUserState(state, risk, secCtx, now);
+      if (verifyRes.error === 'CAPTCHA_TOKEN_REUSED' || risk.blockedByRisk || risk.requiresAdditionalCaptcha) {
+        revokeUserDailyVerification(state, {
+          secStore,
+          userId: cleanId,
+          reason: verifyRes.error === 'CAPTCHA_TOKEN_REUSED' ? 'CAPTCHA_TOKEN_REUSED' : 'RISK_ELEVATED',
+          nowMs: now
+        });
+      }
       saveUserState(cleanId, state);
     }
     saveSecurityState(secStore, now);
@@ -4204,14 +4713,27 @@ async function handleTurnstileVerifyRequest(req, res) {
     freshInteractiveChallenge: interactive,
     nowMs: now
   });
+  const grantFullDailyWindow = !risk.blockedByRisk && !risk.requiresAdditionalCaptcha;
   const captchaSession = createCaptchaSession({
     userId: cleanId,
     tokenHash: verifyRes.tokenHash,
     secStore,
-    nowMs: now
+    nowMs: now,
+    ttlMs: grantFullDailyWindow ? DEFAULT_ANTI_FRAUD_CONFIG.captchaSessionTtlMs : (5 * 60 * 1000)
   });
 
   applyRiskAssessmentToUserState(state, risk, secCtx, now);
+  if (grantFullDailyWindow) {
+    recordUserDailyVerification(state, {
+      nowMs: now,
+      ttlMs: DEFAULT_ANTI_FRAUD_CONFIG.captchaSessionTtlMs,
+      sessionHash: captchaSession.sessionHash,
+      challengeType: interactive ? 'interactive' : 'managed'
+    });
+  } else {
+    state.security.dailyVerificationExpiresAt = 0;
+    state.security.dailyVerificationSessionHash = null;
+  }
   saveUserState(cleanId, state);
   saveSecurityState(secStore, now);
 
@@ -4381,10 +4903,13 @@ app.post('/api/referrals/verify-membership', async (req, res) => {
 
     const tsCfg = resolveTurnstileConfig(getRequestHostname(req));
     if (req.body?.turnstileToken && tsCfg.configuredSecret) {
+      const { expectedHostname, expectedAction } = resolveServerReferralTurnstileExpectations(tsCfg);
       const capRes = await verifyTurnstileServerSide({
         token: req.body.turnstileToken,
         secretKey: tsCfg.secretKey,
         remoteIp: secCtx.rawIp,
+        expectedHostname,
+        expectedAction,
         userId: cleanId,
         replayStore: secStore.usedTokens,
         rejectTestKeyResult: !tsCfg.isTestKey && tsCfg.environment === 'production',
@@ -4537,6 +5062,14 @@ app.post('/api/referrals/verify-membership', async (req, res) => {
       const updatedTree = buildReferralTreeForUser(referrerId, updatedUsers);
       referrerState.totalReferrals = updatedTree.totalVerifiedReferrals;
       saveUserState(referrerId, referrerState);
+      if (outcome.newlyVerified && Number(outcome.packsAwarded) > 0) {
+        triggerMysteryPackNotificationDisk({
+          userId: referrerId,
+          source: 'referral',
+          grantId: cleanId,
+          now
+        });
+      }
     }
 
     const referralVerification = getReferralVerificationStatusPayload(referredState, tasksConfig, {
@@ -7220,6 +7753,14 @@ app.post('/api/admin/anti-fraud/decision', (req, res) => {
       const updatedTree = buildReferralTreeForUser(referrerId, updatedUsers);
       referrerState.totalReferrals = updatedTree.totalVerifiedReferrals;
       saveUserState(referrerId, referrerState);
+      if (outcome.newlyVerified && Number(outcome.packsAwarded) > 0) {
+        triggerMysteryPackNotificationDisk({
+          userId: referrerId,
+          source: 'referral',
+          grantId: cleanUid,
+          now
+        });
+      }
     }
 
     appendAuditLog({
@@ -7743,6 +8284,11 @@ setInterval(() => {
   try {
     processAllMatureDeposits();
   } catch (e) {}
+  const now = Date.now();
+  if ((now - lastScheduledUserNotifyRunAt) >= 5 * 60 * 1000) {
+    lastScheduledUserNotifyRunAt = now;
+    processScheduledUserNotificationsDisk({ now }).catch(() => {});
+  }
 }, 60000);
 
 migrateExistingAccountsWelcomePack();

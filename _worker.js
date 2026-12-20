@@ -3936,6 +3936,690 @@ async function sendPrivateUserTransactionNotificationKV({ type, record, state, a
   }
 }
 
+// =====================================================
+// AUTOMATIC PRIVATE-CHAT EVENT NOTIFICATIONS (KV)
+// Daily Profit Claim Ready & New Mystery Pack Available
+// =====================================================
+const DEFAULT_OFFICIAL_MINI_APP_URL_KV = 'https://zenithearn.github.io/zenith-dashboard/';
+const DAILY_PROFIT_READY_MESSAGE_KV = '🎉 Your Daily Profit Is Ready!\nYour daily profit is now available. Open Zenivora and claim your reward!';
+const DAILY_PROFIT_BUTTON_TEXT_KV = '🚀 Open Zenivora';
+const MYSTERY_PACK_AVAILABLE_MESSAGE_KV = '🎁 Mystery Pack Available!\nYou have received a new Mystery Pack. Open Zenivora and enjoy your reward!';
+const MYSTERY_PACK_BUTTON_TEXT_KV = '🎁 Open Zenivora';
+const NOTIFY_RETRY_QUEUE_KEY_KV = 'zenivora:notify:retry:queue';
+const MAX_NOTIFY_RETRY_ATTEMPTS_KV = 5;
+const NOTIFY_SENDING_LEASE_MS_KV = 2 * 60 * 1000;
+const NOTIFY_BASE_RETRY_DELAY_MS_KV = 5 * 60 * 1000;
+const NOTIFY_MAX_RETRY_DELAY_MS_KV = 60 * 60 * 1000;
+const NOTIFY_BATCH_LIMIT_PER_RUN_KV = 50;
+
+function resolveOfficialMiniAppUrlKV(env) {
+  const candidates = [
+    env?.WEBAPP_URL,
+    env?.APP_URL,
+    DEFAULT_OFFICIAL_MINI_APP_URL_KV
+  ];
+  for (const candidate of candidates) {
+    const raw = String(candidate || '').trim();
+    if (!raw) continue;
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol === 'https:') return raw;
+    } catch {}
+  }
+  return DEFAULT_OFFICIAL_MINI_APP_URL_KV;
+}
+
+function normalizePrivateTelegramChatIdKV(chatId) {
+  const clean = String(chatId ?? '').trim().replace(/^tg_/, '').replace(/_tg$/, '');
+  return /^[1-9]\d*$/.test(clean) ? clean : null;
+}
+
+function buildMiniAppInlineKeyboardKV(buttonText, miniAppUrl) {
+  const label = String(buttonText || '').trim();
+  const cleanUrl = String(miniAppUrl || '').trim();
+  if (!label || !cleanUrl) return null;
+  try {
+    const parsed = new URL(cleanUrl);
+    if (parsed.protocol !== 'https:') return null;
+  } catch {
+    return null;
+  }
+  return {
+    inline_keyboard: [[{ text: label, web_app: { url: cleanUrl } }]]
+  };
+}
+
+function buildDailyProfitEventIdKV(userId, nextClaimAt) {
+  const cleanUid = normalizePrivateTelegramChatIdKV(userId);
+  const ts = Math.floor(Number(nextClaimAt));
+  if (!cleanUid || !Number.isFinite(ts) || ts <= 0) return null;
+  return `daily_profit:${cleanUid}:${ts}`;
+}
+
+function buildMysteryPackEventIdKV(userId, source = 'pack', grantId = '') {
+  const cleanUid = normalizePrivateTelegramChatIdKV(userId);
+  const cleanSource = String(source || 'pack').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32) || 'pack';
+  const cleanGrant = String(grantId || '').trim().replace(/[^A-Za-z0-9_:-]/g, '').slice(0, 96);
+  if (!cleanUid || !cleanGrant) return null;
+  return `mystery_pack:${cleanUid}:${cleanSource}:${cleanGrant}`;
+}
+
+function buildDailyProfitNotificationPayloadKV({ userId, nextClaimAt, env }) {
+  const chatId = normalizePrivateTelegramChatIdKV(userId);
+  const miniAppUrl = resolveOfficialMiniAppUrlKV(env);
+  const eventId = buildDailyProfitEventIdKV(chatId, nextClaimAt);
+  const replyMarkup = buildMiniAppInlineKeyboardKV(DAILY_PROFIT_BUTTON_TEXT_KV, miniAppUrl);
+  if (!chatId || !eventId || !replyMarkup) return null;
+  return {
+    eventId,
+    eventType: 'daily_profit_ready',
+    userId: chatId,
+    chat_id: chatId,
+    text: DAILY_PROFIT_READY_MESSAGE_KV,
+    reply_markup: replyMarkup
+  };
+}
+
+function buildMysteryPackNotificationPayloadKV({ userId, source, grantId, env }) {
+  const chatId = normalizePrivateTelegramChatIdKV(userId);
+  const miniAppUrl = resolveOfficialMiniAppUrlKV(env);
+  const eventId = buildMysteryPackEventIdKV(chatId, source, grantId);
+  const replyMarkup = buildMiniAppInlineKeyboardKV(MYSTERY_PACK_BUTTON_TEXT_KV, miniAppUrl);
+  if (!chatId || !eventId || !replyMarkup) return null;
+  return {
+    eventId,
+    eventType: 'mystery_pack_available',
+    source: String(source || 'pack'),
+    userId: chatId,
+    chat_id: chatId,
+    text: MYSTERY_PACK_AVAILABLE_MESSAGE_KV,
+    reply_markup: replyMarkup
+  };
+}
+
+function isAmbiguousDeliveryErrorKV(errOrInfo = {}) {
+  const name = String(errOrInfo?.name || '').trim();
+  const reason = String(errOrInfo?.reason || '').trim().toUpperCase();
+  const code = Number(errOrInfo?.statusCode || errOrInfo?.errorCode || 0);
+  if (code >= 400 && code < 600) return false;
+  return (
+    name === 'AbortError' ||
+    reason === 'TIMEOUT' ||
+    reason === 'AMBIGUOUS_DELIVERY_TIMEOUT' ||
+    reason === 'NETWORK_ERROR' ||
+    reason === 'AMBIGUOUS_NETWORK_ERROR' ||
+    reason === 'EXPIRED_SENDING_LEASE'
+  );
+}
+
+function classifyTelegramDeliveryErrorKV({ statusCode = 0, errorCode = 0, description = '', reason = '' } = {}) {
+  const code = Number(errorCode || statusCode || 0);
+  const desc = String(description || reason || '').toLowerCase();
+
+  if (reason === 'INVALID_CHAT_ID' || reason === 'INVALID_PAYLOAD' || reason === 'INVALID_MINI_APP_URL') {
+    return { permanent: true, ambiguous: false, reason };
+  }
+  if (reason === 'MISSING_BOT_TOKEN') {
+    return { permanent: false, ambiguous: false, reason: 'MISSING_BOT_TOKEN', preserveAttempt: true };
+  }
+  if (isAmbiguousDeliveryErrorKV({ statusCode, errorCode, reason })) {
+    const ambReason = reason === 'TIMEOUT' || reason === 'AMBIGUOUS_DELIVERY_TIMEOUT'
+      ? 'AMBIGUOUS_DELIVERY_TIMEOUT'
+      : (reason === 'EXPIRED_SENDING_LEASE' ? 'EXPIRED_SENDING_LEASE' : 'AMBIGUOUS_NETWORK_ERROR');
+    return { permanent: false, ambiguous: true, reason: ambReason };
+  }
+  if (code === 403) {
+    return { permanent: true, ambiguous: false, reason: 'BOT_BLOCKED_OR_FORBIDDEN' };
+  }
+  if (
+    code === 400 &&
+    (
+      desc.includes('chat not found') ||
+      desc.includes('user not found') ||
+      desc.includes('peer_id_invalid') ||
+      desc.includes("bot can't initiate") ||
+      desc.includes('user is deactivated') ||
+      desc.includes('have no rights') ||
+      desc.includes('chat_write_forbidden') ||
+      desc.includes('chat_id is empty')
+    )
+  ) {
+    return { permanent: true, ambiguous: false, reason: 'UNREACHABLE_PRIVATE_CHAT' };
+  }
+  if (code === 429) {
+    return { permanent: false, ambiguous: false, reason: 'TELEGRAM_RATE_LIMITED' };
+  }
+  if (code >= 500) {
+    return { permanent: false, ambiguous: false, reason: reason || `HTTP_${code}` };
+  }
+  if (
+    desc.includes('blocked by the user') ||
+    desc.includes('user is deactivated') ||
+    desc.includes("bot can't initiate")
+  ) {
+    return { permanent: true, ambiguous: false, reason: 'BOT_BLOCKED_OR_FORBIDDEN' };
+  }
+  return { permanent: false, ambiguous: false, reason: reason || 'TELEGRAM_API_ERROR' };
+}
+
+function computeNotifyRetryDelayMsKV(attempts = 1, retryAfterSec = 0) {
+  const retrySecNum = Number(retryAfterSec);
+  if (Number.isFinite(retrySecNum) && retrySecNum > 0) {
+    return Math.min(NOTIFY_MAX_RETRY_DELAY_MS_KV, Math.max(60 * 1000, Math.ceil(retrySecNum * 1000)));
+  }
+  const safeAttempt = Math.max(1, Math.min(MAX_NOTIFY_RETRY_ATTEMPTS_KV, Math.floor(Number(attempts) || 1)));
+  return Math.min(NOTIFY_MAX_RETRY_DELAY_MS_KV, NOTIFY_BASE_RETRY_DELAY_MS_KV * Math.pow(2, safeAttempt - 1));
+}
+
+function evaluateDailyProfitNotificationEligibilityKV(state, accrual, config = {}, nowMs = Date.now()) {
+  if (!state || typeof state !== 'object') return { eligible: false, reason: 'USER_NOT_FOUND' };
+  const userId = normalizePrivateTelegramChatIdKV(state.userId);
+  if (!userId) return { eligible: false, reason: 'INVALID_USER_ID' };
+  if (state.status === 'suspended') return { eligible: false, reason: 'USER_SUSPENDED' };
+  if (config?.miningEnabled === false || state.miningDisabled) return { eligible: false, reason: 'MINING_DISABLED' };
+
+  const safeNow = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const nextClaimAt = Number(accrual?.nextFreeMiningClaimAt);
+  const lastClaimAt = Number(accrual?.lastFreeMiningClaimAt);
+  const hasCooldownCycle = (Number.isFinite(nextClaimAt) && nextClaimAt > 0) || (Number.isFinite(lastClaimAt) && lastClaimAt > 0);
+  if (!hasCooldownCycle) return { eligible: false, reason: 'NO_PRIOR_CLAIM_CYCLE' };
+
+  const effectiveNextClaimAt = Number.isFinite(nextClaimAt) && nextClaimAt > 0
+    ? nextClaimAt
+    : (lastClaimAt + FREE_MINING_COOLDOWN_MS);
+  if (safeNow < effectiveNextClaimAt) {
+    return { eligible: false, reason: 'COOLDOWN_ACTIVE', nextClaimAt: effectiveNextClaimAt };
+  }
+  if (accrual?.eligible !== true || accrual?.canClaim !== true) {
+    return { eligible: false, reason: 'NOT_CLAIMABLE', nextClaimAt: effectiveNextClaimAt };
+  }
+  const eventId = buildDailyProfitEventIdKV(userId, effectiveNextClaimAt);
+  if (!eventId) return { eligible: false, reason: 'INVALID_EVENT_ID' };
+  return { eligible: true, userId, nextClaimAt: effectiveNextClaimAt, eventId };
+}
+
+async function readNotifyRetryQueueKV(kv) {
+  if (!kv) return [];
+  try {
+    const raw = await kv.get(NOTIFY_RETRY_QUEUE_KEY_KV);
+    if (!raw) return [];
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return Array.isArray(parsed) ? parsed.filter(id => typeof id === 'string' && id.trim()) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function writeNotifyRetryQueueKV(kv, eventIds) {
+  if (!kv) return;
+  try {
+    const unique = [...new Set((Array.isArray(eventIds) ? eventIds : []).filter(id => typeof id === 'string' && id.trim()))].slice(-1000);
+    await kv.put(NOTIFY_RETRY_QUEUE_KEY_KV, JSON.stringify(unique));
+  } catch {}
+}
+
+async function addNotifyRetryQueueIdKV(kv, eventId) {
+  if (!kv || !eventId) return;
+  const list = await readNotifyRetryQueueKV(kv);
+  if (!list.includes(eventId)) {
+    list.push(eventId);
+    await writeNotifyRetryQueueKV(kv, list);
+  }
+}
+
+async function removeNotifyRetryQueueIdKV(kv, eventId) {
+  if (!kv || !eventId) return;
+  const list = await readNotifyRetryQueueKV(kv);
+  const next = list.filter(id => id !== eventId);
+  if (next.length !== list.length) {
+    await writeNotifyRetryQueueKV(kv, next);
+  }
+}
+
+async function readNotifyRecordKV(kv, eventId) {
+  if (!kv || !eventId) return null;
+  try {
+    const raw = await kv.get(`zenivora:notify:${eventId}`);
+    if (!raw) return null;
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function enqueueUserEventNotificationKV(payload, env, now = Date.now()) {
+  if (!payload || !payload.eventId) return { queued: false, reason: 'INVALID_PAYLOAD' };
+  const kv = getKV(env);
+  if (!kv) return { queued: false, reason: 'KV_UNAVAILABLE' };
+  const existing = await readNotifyRecordKV(kv, payload.eventId);
+  if (existing && (existing.status === 'sent' || existing.status === 'permanent_failure' || existing.status === 'retry_pending' || existing.sentAt)) {
+    return { queued: false, duplicate: true, status: existing.status || 'sent' };
+  }
+  const record = {
+    eventId: payload.eventId,
+    eventType: payload.eventType,
+    source: payload.source || null,
+    userId: payload.userId,
+    text: payload.text,
+    replyMarkup: payload.reply_markup,
+    status: 'retry_pending',
+    attempts: 0,
+    maxAttempts: MAX_NOTIFY_RETRY_ATTEMPTS_KV,
+    createdAt: now,
+    nextRetryAt: now,
+    lastError: null
+  };
+  try {
+    await kv.put(`zenivora:notify:${payload.eventId}`, JSON.stringify(record));
+    await addNotifyRetryQueueIdKV(kv, payload.eventId);
+    return { queued: true, eventId: payload.eventId };
+  } catch {
+    return { queued: false, reason: 'KV_WRITE_ERROR' };
+  }
+}
+
+async function dispatchUserEventNotificationKV(payload, env, { now = Date.now(), fromQueue = false } = {}) {
+  if (!payload || !payload.eventId) {
+    return { sent: false, permanent: true, reason: 'INVALID_PAYLOAD' };
+  }
+  const chatId = normalizePrivateTelegramChatIdKV(payload.chat_id || payload.userId);
+  const replyMarkup = payload.reply_markup || payload.replyMarkup || null;
+  const text = String(payload.text || '').trim();
+  const eventId = String(payload.eventId).trim();
+  if (!chatId) {
+    return { sent: false, permanent: true, reason: 'INVALID_CHAT_ID' };
+  }
+  if (!text || !replyMarkup?.inline_keyboard?.[0]?.[0]?.web_app?.url) {
+    return { sent: false, permanent: true, reason: 'INVALID_PAYLOAD' };
+  }
+
+  const kv = getKV(env);
+  if (activeTelegramNotifyInFlight.has(eventId) || sentTelegramNotifyKeys.has(eventId)) {
+    return { sent: false, duplicate: true, reason: 'ALREADY_SENT_OR_IN_FLIGHT' };
+  }
+  activeTelegramNotifyInFlight.add(eventId);
+  try {
+    let existing = kv ? await readNotifyRecordKV(kv, eventId) : null;
+  if (existing) {
+    if (existing.status === 'sent' || existing.sentAt) {
+      sentTelegramNotifyKeys.add(eventId);
+      if (kv && fromQueue) await removeNotifyRetryQueueIdKV(kv, eventId);
+      return { sent: false, duplicate: true, reason: 'ALREADY_SENT' };
+    }
+    if (existing.status === 'permanent_failure') {
+      if (kv && fromQueue) await removeNotifyRetryQueueIdKV(kv, eventId);
+      return { sent: false, permanent: true, duplicate: true, reason: existing.reason || 'PERMANENT_FAILURE' };
+    }
+    if (existing.status === 'ambiguous_timeout') {
+      if (kv && fromQueue) await removeNotifyRetryQueueIdKV(kv, eventId);
+      return { sent: false, ambiguous: true, duplicate: true, reason: existing.reason || 'AMBIGUOUS_DELIVERY_TIMEOUT' };
+    }
+    if (existing.status === 'sending') {
+      if ((now - (Number(existing.startedAt) || 0)) < NOTIFY_SENDING_LEASE_MS_KV) {
+        return { sent: false, duplicate: true, reason: 'IN_FLIGHT' };
+      }
+      // Lease expired mid-send: Telegram may have already accepted the request before
+      // the previous isolate crashed or stalled. Suppress blind re-send to avoid spam.
+      if (kv) {
+        try {
+          await kv.put(`zenivora:notify:${eventId}`, JSON.stringify({
+            eventId,
+            eventType: payload.eventType || existing.eventType,
+            source: payload.source || existing.source || null,
+            userId: chatId,
+            status: 'ambiguous_timeout',
+            failedAt: now,
+            reason: 'EXPIRED_SENDING_LEASE',
+            lastError: 'Sending lease expired before delivery confirmation; suppressed blind retry to prevent duplicates.',
+            attempts: Math.max(1, Number(existing.attempts) || 1)
+          }));
+          await removeNotifyRetryQueueIdKV(kv, eventId);
+        } catch {}
+      }
+      return { sent: false, ambiguous: true, reason: 'EXPIRED_SENDING_LEASE' };
+    }
+    if (fromQueue && existing.status === 'retry_pending' && Number(existing.nextRetryAt) > now) {
+      return { sent: false, deferred: true, reason: 'RETRY_NOT_DUE', nextRetryAt: Number(existing.nextRetryAt) };
+    }
+  }
+
+  const botToken = resolveTelegramBotToken(env);
+  const prevAttempts = Math.max(0, Number(existing?.attempts) || 0);
+  if (!botToken) {
+    if (kv) {
+      const pendingRec = {
+        eventId,
+        eventType: payload.eventType,
+        source: payload.source || null,
+        userId: chatId,
+        text,
+        replyMarkup,
+        status: 'retry_pending',
+        attempts: prevAttempts,
+        maxAttempts: MAX_NOTIFY_RETRY_ATTEMPTS_KV,
+        createdAt: Number(existing?.createdAt) || now,
+        nextRetryAt: now + NOTIFY_BASE_RETRY_DELAY_MS_KV,
+        lastError: 'MISSING_BOT_TOKEN'
+      };
+      try {
+        await kv.put(`zenivora:notify:${eventId}`, JSON.stringify(pendingRec));
+        await addNotifyRetryQueueIdKV(kv, eventId);
+      } catch {}
+    }
+    return { sent: false, retryQueued: Boolean(kv), reason: 'MISSING_BOT_TOKEN' };
+  }
+
+  const attempts = prevAttempts + 1;
+  if (kv) {
+    try {
+      await kv.put(`zenivora:notify:${eventId}`, JSON.stringify({
+        eventId,
+        eventType: payload.eventType,
+        source: payload.source || null,
+        userId: chatId,
+        text,
+        replyMarkup,
+        status: 'sending',
+        startedAt: now,
+        createdAt: Number(existing?.createdAt) || now,
+        attempts,
+        maxAttempts: MAX_NOTIFY_RETRY_ATTEMPTS_KV
+      }));
+    } catch {}
+  }
+
+  const sanitizeErr = (raw) => {
+    let str = String(raw || 'Unknown error');
+    if (botToken) str = str.split(botToken).join('[REDACTED]');
+    return redactTelegramSecrets(str);
+  };
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    let res;
+    try {
+      res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: chatId,
+          text,
+          reply_markup: replyMarkup,
+          disable_web_page_preview: true
+        }),
+        signal: controller.signal
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+
+    const tgData = await res.json().catch(() => null);
+    if (!res.ok || !tgData || tgData.ok !== true) {
+      const safeDesc = sanitizeErr(tgData?.description || `HTTP ${res.status}`);
+      const errorCode = Number(tgData?.error_code || res.status || 0);
+      const retryAfterSec = Number(tgData?.parameters?.retry_after) || 0;
+      const classification = classifyTelegramDeliveryErrorKV({
+        statusCode: res.status,
+        errorCode,
+        description: safeDesc
+      });
+
+      if (kv) {
+        if (classification.permanent || attempts >= MAX_NOTIFY_RETRY_ATTEMPTS_KV) {
+          const finalReason = classification.permanent ? classification.reason : 'MAX_RETRIES_EXCEEDED';
+          try {
+            await kv.put(`zenivora:notify:${eventId}`, JSON.stringify({
+              eventId,
+              eventType: payload.eventType,
+              source: payload.source || null,
+              userId: chatId,
+              status: 'permanent_failure',
+              failedAt: now,
+              errorCode,
+              reason: finalReason,
+              lastError: safeDesc,
+              attempts
+            }));
+            await removeNotifyRetryQueueIdKV(kv, eventId);
+          } catch {}
+          return { sent: false, permanent: true, reason: finalReason, errorCode, error: safeDesc, attempts };
+        }
+        const delayMs = computeNotifyRetryDelayMsKV(attempts, retryAfterSec);
+        try {
+          await kv.put(`zenivora:notify:${eventId}`, JSON.stringify({
+            eventId,
+            eventType: payload.eventType,
+            source: payload.source || null,
+            userId: chatId,
+            text,
+            replyMarkup,
+            status: 'retry_pending',
+            createdAt: Number(existing?.createdAt) || now,
+            nextRetryAt: now + delayMs,
+            errorCode,
+            lastError: safeDesc,
+            attempts,
+            maxAttempts: MAX_NOTIFY_RETRY_ATTEMPTS_KV
+          }));
+          await addNotifyRetryQueueIdKV(kv, eventId);
+        } catch {}
+        return { sent: false, retryQueued: true, reason: classification.reason, errorCode, error: safeDesc, attempts, nextRetryAt: now + delayMs };
+      }
+
+      return { sent: false, permanent: classification.permanent, reason: classification.reason, errorCode, error: safeDesc, attempts };
+    }
+
+    const msgId = tgData.result?.message_id || null;
+    sentTelegramNotifyKeys.add(eventId);
+    if (kv) {
+      try {
+        await kv.put(`zenivora:notify:${eventId}`, JSON.stringify({
+          eventId,
+          eventType: payload.eventType,
+          source: payload.source || null,
+          userId: chatId,
+          status: 'sent',
+          sentAt: now,
+          messageId: msgId,
+          attempts
+        }));
+        await removeNotifyRetryQueueIdKV(kv, eventId);
+      } catch {}
+    }
+    return { sent: true, eventId, messageId: msgId, chatId };
+  } catch (err) {
+    const isTimeout = err?.name === 'AbortError';
+    const ambReason = isTimeout ? 'AMBIGUOUS_DELIVERY_TIMEOUT' : 'AMBIGUOUS_NETWORK_ERROR';
+    const safeMsg = sanitizeErr(err?.message || (isTimeout ? 'Request timed out' : 'Network error'));
+    // Because Telegram Bot API sendMessage lacks a client idempotency key, a timeout
+    // or lost transport response may still have been delivered. Record ambiguous_timeout
+    // and remove from the auto-retry queue to prevent duplicate user messages.
+    if (kv) {
+      try {
+        await kv.put(`zenivora:notify:${eventId}`, JSON.stringify({
+          eventId,
+          eventType: payload.eventType,
+          source: payload.source || null,
+          userId: chatId,
+          status: 'ambiguous_timeout',
+          failedAt: now,
+          reason: ambReason,
+          lastError: safeMsg,
+          attempts
+        }));
+        await removeNotifyRetryQueueIdKV(kv, eventId);
+      } catch {}
+    }
+    return { sent: false, ambiguous: true, reason: ambReason, error: safeMsg, attempts };
+  }
+  } finally {
+    activeTelegramNotifyInFlight.delete(eventId);
+  }
+}
+
+function scheduleUserNotificationKV(ctx, promiseFactory) {
+  const safePromise = Promise.resolve().then(promiseFactory).catch(() => null);
+  if (ctx && typeof ctx.waitUntil === 'function') {
+    ctx.waitUntil(safePromise);
+  }
+  return safePromise;
+}
+
+async function triggerMysteryPackNotificationKV({ userId, source, grantId, env, ctx = null, now = Date.now(), queueOnly = false }) {
+  try {
+    const payload = buildMysteryPackNotificationPayloadKV({ userId, source, grantId, env });
+    if (!payload) return { sent: false, skipped: true, reason: 'INVALID_PAYLOAD' };
+    if (queueOnly || !(ctx && typeof ctx.waitUntil === 'function')) {
+      return await enqueueUserEventNotificationKV(payload, env, now);
+    }
+    await enqueueUserEventNotificationKV(payload, env, now);
+    scheduleUserNotificationKV(ctx, () => dispatchUserEventNotificationKV(payload, env, { now }));
+    return { sent: false, scheduled: true, eventId: payload.eventId };
+  } catch {
+    return { sent: false, skipped: true, reason: 'NOTIFY_DISPATCH_ERROR' };
+  }
+}
+
+async function processScheduledUserNotifications(env, { now = Date.now(), batchLimit = NOTIFY_BATCH_LIMIT_PER_RUN_KV } = {}) {
+  const summary = {
+    retriesChecked: 0,
+    retriesSent: 0,
+    dailyProfitSent: 0,
+    depositBonusGranted: 0,
+    mysteryPacksSent: 0,
+    skippedDuplicates: 0,
+    failures: 0,
+    deferred: 0
+  };
+  const kv = getKV(env);
+  if (!kv) return summary;
+
+  let remainingBudget = Math.max(1, Math.min(200, Math.floor(Number(batchLimit) || NOTIFY_BATCH_LIMIT_PER_RUN_KV)));
+
+  // 1. Drain due items from durable retry/pending queue first
+  const queueIds = await readNotifyRetryQueueKV(kv);
+  for (const eventId of queueIds) {
+    if (remainingBudget <= 0) {
+      summary.deferred += 1;
+      continue;
+    }
+    const rec = await readNotifyRecordKV(kv, eventId);
+    if (!rec || rec.status === 'sent' || rec.status === 'permanent_failure' || rec.status === 'ambiguous_timeout') {
+      await removeNotifyRetryQueueIdKV(kv, eventId);
+      continue;
+    }
+    if (rec.status === 'retry_pending' && Number(rec.nextRetryAt) > now) {
+      summary.deferred += 1;
+      continue;
+    }
+    if (rec.status === 'sending' && (now - (Number(rec.startedAt) || 0)) < NOTIFY_SENDING_LEASE_MS_KV) {
+      continue;
+    }
+    summary.retriesChecked += 1;
+    remainingBudget -= 1;
+    const res = await dispatchUserEventNotificationKV({
+      eventId: rec.eventId || eventId,
+      eventType: rec.eventType,
+      source: rec.source || null,
+      userId: rec.userId,
+      chat_id: rec.userId,
+      text: rec.text,
+      reply_markup: rec.replyMarkup
+    }, env, { now, fromQueue: true });
+    if (res.sent) {
+      summary.retriesSent += 1;
+      if (rec.eventType === 'daily_profit_ready') summary.dailyProfitSent += 1;
+      if (rec.eventType === 'mystery_pack_available') summary.mysteryPacksSent += 1;
+    } else if (res.duplicate) {
+      summary.skippedDuplicates += 1;
+    } else if (res.deferred) {
+      summary.deferred += 1;
+    } else {
+      summary.failures += 1;
+    }
+  }
+
+  // 2. Scan active users for newly eligible Daily Profit claim cycles & UTC Daily Deposit Bonus packs
+  let cfg;
+  let allUsers;
+  try {
+    [cfg, allUsers] = await Promise.all([getAppConfig(env), listAllUsersFromKV(env)]);
+  } catch {
+    return summary;
+  }
+
+  for (const user of allUsers) {
+    if (!user || typeof user !== 'object') continue;
+    if (user.status === 'suspended') continue;
+    const cleanUid = normalizePrivateTelegramChatIdKV(user.userId);
+    if (!cleanUid) continue;
+
+    // 2a. UTC Daily Deposit Bonus Mystery Pack (idempotent per UTC date key, NEVER Asia/Dhaka midnight)
+    try {
+      const bonusRes = ensureDailyDepositGiftPackBonus(user, { now });
+      if (bonusRes && bonusRes.granted) {
+        await saveUserState(cleanUid, user, env);
+        summary.depositBonusGranted += 1;
+        const packPayload = buildMysteryPackNotificationPayloadKV({
+          userId: cleanUid,
+          source: 'deposit_bonus',
+          grantId: bonusRes.grantId || `${cleanUid}_${bonusRes.utcDate}`,
+          env
+        });
+        if (packPayload) {
+          if (remainingBudget > 0) {
+            const existingPackRec = await readNotifyRecordKV(kv, packPayload.eventId);
+            if (!existingPackRec || !['sent', 'permanent_failure', 'retry_pending', 'ambiguous_timeout'].includes(existingPackRec.status)) {
+              remainingBudget -= 1;
+              const sendRes = await dispatchUserEventNotificationKV(packPayload, env, { now });
+              if (sendRes.sent) summary.mysteryPacksSent += 1;
+              else if (sendRes.duplicate) summary.skippedDuplicates += 1;
+              else summary.failures += 1;
+            }
+          } else {
+            await enqueueUserEventNotificationKV(packPayload, env, now);
+            summary.deferred += 1;
+          }
+        }
+      }
+    } catch {}
+
+    // 2b. Daily Profit Claim Available (strict backend 24h cooldown check)
+    try {
+      const accrual = calculateFreeMiningAccrual(user, cfg, now);
+      const elig = evaluateDailyProfitNotificationEligibilityKV(user, accrual, cfg, now);
+      if (elig.eligible) {
+        const profitPayload = buildDailyProfitNotificationPayloadKV({
+          userId: elig.userId,
+          nextClaimAt: elig.nextClaimAt,
+          env
+        });
+        if (profitPayload) {
+          const existingProfitRec = await readNotifyRecordKV(kv, profitPayload.eventId);
+          if (existingProfitRec && ['sent', 'permanent_failure', 'retry_pending', 'ambiguous_timeout'].includes(existingProfitRec.status)) {
+            summary.skippedDuplicates += 1;
+          } else if (existingProfitRec && existingProfitRec.status === 'sending' && (now - (Number(existingProfitRec.startedAt) || 0)) < NOTIFY_SENDING_LEASE_MS_KV) {
+            summary.skippedDuplicates += 1;
+          } else if (remainingBudget > 0) {
+            remainingBudget -= 1;
+            const sendRes = await dispatchUserEventNotificationKV(profitPayload, env, { now });
+            if (sendRes.sent) summary.dailyProfitSent += 1;
+            else if (sendRes.duplicate) summary.skippedDuplicates += 1;
+            else summary.failures += 1;
+          } else {
+            await enqueueUserEventNotificationKV(profitPayload, env, now);
+            summary.deferred += 1;
+          }
+        }
+      }
+    } catch {}
+  }
+
+  return summary;
+}
+
 async function sendWithdrawalSuccessPhotoNotification(updatedRecord, state, env) {
   if (!updatedRecord || updatedRecord.status !== 'Paid') {
     return { sent: false, reason: 'NOT_PAID_STATUS', dmSent: false };
@@ -4952,6 +5636,15 @@ async function getUserState(userId, env, createIfMissing = false) {
     if (createIfMissing) {
       await kv.put(kvKey, JSON.stringify(fresh));
       await ensureUserInIndex(cleanId, kv);
+      if (welcomeGrant.granted) {
+        await triggerMysteryPackNotificationKV({
+          userId: cleanId,
+          source: 'welcome',
+          grantId: welcomeGrant.grantId,
+          env,
+          queueOnly: true
+        });
+      }
     }
     return fresh;
   }
@@ -4972,6 +5665,15 @@ async function getUserState(userId, env, createIfMissing = false) {
   if (welcomeGrant.granted || miningMigChanged) {
     await kv.put(kvKey, JSON.stringify(hydrated));
     await ensureUserInIndex(cleanId, kv);
+    if (welcomeGrant.granted) {
+      await triggerMysteryPackNotificationKV({
+        userId: cleanId,
+        source: 'welcome',
+        grantId: welcomeGrant.grantId,
+        env,
+        queueOnly: true
+      });
+    }
   }
   return hydrated;
 }
@@ -6371,7 +7073,7 @@ const CAPTCHA_SESSION_HEADER = 'X-Zenivora-Captcha-Session';
 const DEFAULT_ANTI_FRAUD_CONFIG = {
   turnstileVerifyUrl: 'https://challenges.cloudflare.com/turnstile/v0/siteverify',
   turnstileReplayTtlMs: 24 * 60 * 60 * 1000,
-  captchaSessionTtlMs: 2 * 60 * 60 * 1000,
+  captchaSessionTtlMs: 24 * 60 * 60 * 1000,
   maxCaptchaSessions: 2000,
   securityEventTtlMs: 30 * 24 * 60 * 60 * 1000,
   ipRateLimitWindowMs: 15 * 60 * 1000,
@@ -6619,6 +7321,7 @@ async function verifyTurnstileServerSideKV({
   expectedAction = '',
   userId = null,
   replayStore = null,
+  rejectTestKeyResult = false,
   nowMs = Date.now()
 } = {}) {
   const cfg = DEFAULT_ANTI_FRAUD_CONFIG;
@@ -6688,7 +7391,7 @@ async function verifyTurnstileServerSideKV({
   }
 
   const isTestKeyResult = Boolean(data?.metadata?.result_with_testing_key);
-  if (!KNOWN_TURNSTILE_TEST_SECRET_KEYS_KV.has(cleanSecret) && isTestKeyResult) {
+  if ((rejectTestKeyResult || !KNOWN_TURNSTILE_TEST_SECRET_KEYS_KV.has(cleanSecret)) && isTestKeyResult) {
     return {
       ok: false,
       statusCode: 403,
@@ -6801,6 +7504,122 @@ async function verifyCaptchaSessionKV({
     issuedAt: Number(record.issuedAt) || nowMs,
     expiresAt: Number(record.expiresAt)
   };
+}
+
+function recordUserDailyVerificationKV(userState, {
+  nowMs = Date.now(),
+  ttlMs = DEFAULT_ANTI_FRAUD_CONFIG.captchaSessionTtlMs,
+  sessionHash = null,
+  challengeType = 'managed'
+} = {}) {
+  if (!userState || typeof userState !== 'object') return null;
+  if (!userState.security || typeof userState.security !== 'object') userState.security = {};
+  const safeTtl = Math.max(60 * 1000, Math.min(24 * 60 * 60 * 1000, Number(ttlMs) || DEFAULT_ANTI_FRAUD_CONFIG.captchaSessionTtlMs));
+  const expiresAt = nowMs + safeTtl;
+  userState.security.captchaVerified = true;
+  userState.security.captchaVerifiedAt = nowMs;
+  userState.security.dailyVerificationExpiresAt = expiresAt;
+  userState.security.dailyVerificationSessionHash = sessionHash || null;
+  userState.security.dailyVerificationRevokedAt = 0;
+  userState.security.dailyVerificationRevokeReason = null;
+  userState.security.lastChallengeType = challengeType;
+  userState.security.requiresAdditionalCaptcha = false;
+  return { verifiedAt: nowMs, expiresAt, ttlSec: Math.floor(safeTtl / 1000) };
+}
+
+function revokeUserDailyVerificationKV(userState, {
+  secStore = null,
+  userId = '',
+  reason = 'SECURITY_REVOKED',
+  nowMs = Date.now()
+} = {}) {
+  const cleanUid = cleanReferralUserId(userId || userState?.userId || '');
+  if (userState && typeof userState === 'object') {
+    if (!userState.security || typeof userState.security !== 'object') userState.security = {};
+    userState.security.captchaVerified = false;
+    userState.security.dailyVerificationExpiresAt = 0;
+    userState.security.dailyVerificationSessionHash = null;
+    userState.security.dailyVerificationRevokedAt = nowMs;
+    userState.security.dailyVerificationRevokeReason = String(reason || 'SECURITY_REVOKED');
+    userState.security.requiresAdditionalCaptcha = true;
+  }
+  let removedSessions = 0;
+  if (cleanUid && secStore && typeof secStore === 'object' && secStore.captchaSessions && typeof secStore.captchaSessions === 'object') {
+    for (const [hash, rec] of Object.entries(secStore.captchaSessions)) {
+      if (rec && cleanReferralUserId(rec.userId) === cleanUid) {
+        delete secStore.captchaSessions[hash];
+        removedSessions += 1;
+      }
+    }
+  }
+  return { revoked: true, removedSessions, revokedAt: nowMs, reason: String(reason || 'SECURITY_REVOKED') };
+}
+
+async function evaluateUserDailyVerificationKV({
+  userState = null,
+  secStore = null,
+  userId = '',
+  sessionToken = '',
+  verifiedTelegram = false,
+  nowMs = Date.now(),
+  suspiciousSignal = false
+} = {}) {
+  const cleanUid = cleanReferralUserId(userId);
+  if (!isValidNumericUserId(cleanUid)) {
+    return { ok: false, statusCode: 400, error: 'INVALID_USER_ID', message: 'Valid Telegram user ID is required.' };
+  }
+  if (userState && userState.status === 'suspended') {
+    return { ok: false, statusCode: 403, error: 'USER_SUSPENDED', message: 'Your account is suspended.' };
+  }
+  const sec = (userState && userState.security && typeof userState.security === 'object')
+    ? userState.security
+    : {};
+  const revokedAt = Number(sec.dailyVerificationRevokedAt) || 0;
+  const requiresFreshRiskChallenge = Boolean(suspiciousSignal || sec.requiresAdditionalCaptcha || sec.blockedByRisk);
+  const cleanToken = String(sessionToken || '').trim();
+
+  if (cleanToken) {
+    const check = await verifyCaptchaSessionKV({ sessionToken: cleanToken, userId: cleanUid, secStore, nowMs });
+    if (!check.ok) return check;
+    if (revokedAt > 0 && check.issuedAt <= revokedAt) {
+      return { ok: false, statusCode: 403, error: 'CAPTCHA_SESSION_REVOKED', message: 'Your security verification was revoked due to a security event. Please verify again.' };
+    }
+    if (requiresFreshRiskChallenge) {
+      return { ok: false, statusCode: 403, error: 'CAPTCHA_RISK_CHALLENGE_REQUIRED', message: 'Additional security verification is required. Please complete the check.' };
+    }
+    return { ...check, verificationMode: 'session_token' };
+  }
+
+  if (!verifiedTelegram) {
+    return { ok: false, statusCode: 403, error: 'CAPTCHA_REQUIRED', message: 'Please complete the security check before continuing.' };
+  }
+  if (requiresFreshRiskChallenge) {
+    return { ok: false, statusCode: 403, error: 'CAPTCHA_RISK_CHALLENGE_REQUIRED', message: 'Additional security verification is required. Please complete the check.' };
+  }
+  const verifiedAt = Number(sec.captchaVerifiedAt) || 0;
+  const expiresAt = Number(sec.dailyVerificationExpiresAt) || 0;
+  if (revokedAt > 0 && revokedAt >= verifiedAt) {
+    return { ok: false, statusCode: 403, error: 'CAPTCHA_SESSION_REVOKED', message: 'Your security verification was revoked. Please complete the check again.' };
+  }
+  if (sec.captchaVerified !== true || expiresAt <= 0) {
+    return { ok: false, statusCode: 403, error: 'CAPTCHA_REQUIRED', message: 'Please complete the security check before continuing.' };
+  }
+  if (expiresAt <= nowMs) {
+    return { ok: false, statusCode: 403, error: 'CAPTCHA_SESSION_EXPIRED', message: 'Your 24-hour security verification expired. Please complete the check again.' };
+  }
+  const linkedHash = sec.dailyVerificationSessionHash ? String(sec.dailyVerificationSessionHash) : '';
+  if (linkedHash && secStore && typeof secStore === 'object' && secStore.captchaSessions && typeof secStore.captchaSessions === 'object') {
+    const linkedRec = secStore.captchaSessions[linkedHash];
+    if (linkedRec) {
+      if (cleanReferralUserId(linkedRec.userId) !== cleanUid) {
+        return { ok: false, statusCode: 403, error: 'CAPTCHA_SESSION_USER_MISMATCH', message: 'Security verification session does not match this account. Please verify again.' };
+      }
+      if (Number(linkedRec.expiresAt) <= nowMs) {
+        return { ok: false, statusCode: 403, error: 'CAPTCHA_SESSION_EXPIRED', message: 'Your 24-hour security verification expired. Please complete the check again.' };
+      }
+    }
+  }
+  return { ok: true, verified: true, userId: cleanUid, issuedAt: verifiedAt || nowMs, expiresAt, verificationMode: 'server_daily_record' };
 }
 
 function isCaptchaExemptApiPath(pathname) {
@@ -7048,6 +7867,16 @@ async function tryAutoVerifyPendingReferralKV(referredState, env, {
     const updatedTree = buildReferralTreeForUser(referrerId, updatedUsers);
     referrerState.totalReferrals = updatedTree.totalVerifiedReferrals;
     await saveUserState(referrerId, referrerState, env);
+    if (outcome.newlyVerified && Number(outcome.packsAwarded) > 0) {
+      await triggerMysteryPackNotificationKV({
+        userId: referrerId,
+        source: 'referral',
+        grantId: cleanId,
+        env,
+        now,
+        queueOnly: true
+      });
+    }
   }
   await saveSecurityStateKV(store, env, now);
   return { autoVerified: Boolean(outcome.ok && outcome.verified), outcome, risk };
@@ -7275,12 +8104,17 @@ export default {
           }, auth.statusCode || 401);
         }
         const now = Date.now();
-        const secStore = await loadSecurityStateKV(env, now);
+        const [secStore, userState] = await Promise.all([
+          loadSecurityStateKV(env, now),
+          getUserState(auth.userId, env, false)
+        ]);
         const sessionToken = request.headers.get(CAPTCHA_SESSION_HEADER) || request.headers.get(CAPTCHA_SESSION_HEADER.toLowerCase()) || '';
-        const sessionCheck = await verifyCaptchaSessionKV({
-          sessionToken,
-          userId: auth.userId,
+        const sessionCheck = await evaluateUserDailyVerificationKV({
+          userState,
           secStore,
+          userId: auth.userId,
+          sessionToken,
+          verifiedTelegram: Boolean(auth.verifiedTelegram),
           nowMs: now
         });
         return jsonNoStoreResponse({
@@ -7291,11 +8125,13 @@ export default {
           verified: sessionCheck.ok,
           captchaVerified: sessionCheck.ok,
           expiresAt: sessionCheck.ok ? sessionCheck.expiresAt : null,
+          verificationMode: sessionCheck.ok ? sessionCheck.verificationMode : null,
+          sessionTtlSec: Math.floor(DEFAULT_ANTI_FRAUD_CONFIG.captchaSessionTtlMs / 1000),
           error: sessionCheck.ok ? null : sessionCheck.error
         }, 200);
       }
 
-      // 1b. Enforce verified Telegram identity (when TELEGRAM_BOT_TOKEN set) and short-lived CAPTCHA session (when TURNSTILE_SECRET_KEY set) across protected user API routes
+      // 1b. Enforce verified Telegram identity (when TELEGRAM_BOT_TOKEN set) and 24h user-bound CAPTCHA verification (when TURNSTILE_SECRET_KEY set) across protected user API routes
       if (pathname.startsWith('/api/') && !isCaptchaExemptApiPath(pathname)) {
         const tsCfg = resolveTurnstileConfig(env);
         const botConfigured = Boolean(resolveTelegramBotToken(env));
@@ -7319,16 +8155,28 @@ export default {
           }
           if (tsCfg.enabled) {
             const guardNow = Date.now();
-            const guardStore = await loadSecurityStateKV(env, guardNow);
+            const [guardStore, guardUserState] = await Promise.all([
+              loadSecurityStateKV(env, guardNow),
+              getUserState(guardAuth.userId, env, false)
+            ]);
             const sessionToken = request.headers.get(CAPTCHA_SESSION_HEADER) || request.headers.get(CAPTCHA_SESSION_HEADER.toLowerCase()) || '';
-            const sessionCheck = await verifyCaptchaSessionKV({
-              sessionToken,
-              userId: guardAuth.userId,
+            const sessionCheck = await evaluateUserDailyVerificationKV({
+              userState: guardUserState,
               secStore: guardStore,
+              userId: guardAuth.userId,
+              sessionToken,
+              verifiedTelegram: Boolean(guardAuth.verifiedTelegram),
               nowMs: guardNow
             });
             if (!sessionCheck.ok) {
               if (sessionCheck.error === 'CAPTCHA_SESSION_EXPIRED') {
+                await saveSecurityStateKV(guardStore, env, guardNow);
+              } else if (sessionCheck.error === 'CAPTCHA_SESSION_USER_MISMATCH') {
+                appendSecurityAuditEventKV(guardStore, {
+                  type: 'cross_user_session_attempt',
+                  userId: guardAuth.userId,
+                  reason: 'CAPTCHA_SESSION_USER_MISMATCH'
+                }, guardNow);
                 await saveSecurityStateKV(guardStore, env, guardNow);
               }
               return jsonResponse({
@@ -7362,6 +8210,14 @@ export default {
         const dailyBonusRes = await Promise.resolve(ensureDailyDepositGiftPackBonus(state, { now }));
         if (dailyBonusRes.granted) {
           await saveUserState(state.userId, state, env);
+          await triggerMysteryPackNotificationKV({
+            userId: state.userId,
+            source: 'deposit_bonus',
+            grantId: dailyBonusRes.grantId || `${state.userId}_${dailyBonusRes.utcDate}`,
+            env,
+            ctx,
+            now
+          });
         }
 
         const [rawCfg, appConfig] = await Promise.all([
@@ -7860,6 +8716,14 @@ export default {
         const dailyBonusRes = ensureDailyDepositGiftPackBonus(state, { now });
         if (dailyBonusRes.granted) {
           await saveUserState(cleanId, state, env);
+          await triggerMysteryPackNotificationKV({
+            userId: cleanId,
+            source: 'deposit_bonus',
+            grantId: dailyBonusRes.grantId || `${cleanId}_${dailyBonusRes.utcDate}`,
+            env,
+            ctx,
+            now
+          });
         }
         await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true });
         const balances = calculateUserBalances(state);
@@ -7904,6 +8768,14 @@ export default {
           if (!result.ok) {
             if (dailyBonusRes.granted) {
               await saveUserState(cleanId, state, env);
+              await triggerMysteryPackNotificationKV({
+                userId: cleanId,
+                source: 'deposit_bonus',
+                grantId: dailyBonusRes.grantId || `${cleanId}_${dailyBonusRes.utcDate}`,
+                env,
+                ctx,
+                now
+              });
             }
             return jsonResponse({
               ok: false,
@@ -7917,6 +8789,16 @@ export default {
           }
 
           await saveUserState(cleanId, state, env);
+          if (dailyBonusRes.granted) {
+            await triggerMysteryPackNotificationKV({
+              userId: cleanId,
+              source: 'deposit_bonus',
+              grantId: dailyBonusRes.grantId || `${cleanId}_${dailyBonusRes.utcDate}`,
+              env,
+              ctx,
+              now
+            });
+          }
           return jsonResponse({
             ok: true,
             success: true,
@@ -8189,12 +9071,24 @@ export default {
 
           const tsCfg = resolveTurnstileConfig(env);
           if (body.turnstileToken && tsCfg.configuredSecret) {
+            const expectedHost = env?.TURNSTILE_EXPECTED_HOSTNAME
+              ? String(env.TURNSTILE_EXPECTED_HOSTNAME).split(',').map(s => s.trim()).filter(Boolean)
+              : undefined;
+            const envActions = env?.TURNSTILE_EXPECTED_ACTION
+              ? String(env.TURNSTILE_EXPECTED_ACTION).split(',').map(s => s.trim()).filter(Boolean)
+              : [];
+            const expectedAction = envActions.length > 0
+              ? [...new Set([...envActions, 'referral_verify'])]
+              : undefined;
             const capRes = await verifyTurnstileServerSideKV({
               token: body.turnstileToken,
               secretKey: tsCfg.secretKey,
               remoteIp: secCtx.rawIp,
+              expectedHostname: expectedHost,
+              expectedAction,
               userId: cleanReferredId,
               replayStore: secStore.usedTokens,
+              rejectTestKeyResult: !tsCfg.isTestKey && tsCfg.environment === 'production',
               nowMs: now
             });
             if (capRes.ok) {
@@ -8313,8 +9207,13 @@ export default {
         const expectedHost = env?.TURNSTILE_EXPECTED_HOSTNAME
           ? String(env.TURNSTILE_EXPECTED_HOSTNAME).split(',').map(s => s.trim()).filter(Boolean)
           : undefined;
-        const expectedAction = env?.TURNSTILE_EXPECTED_ACTION
+        const envActions = env?.TURNSTILE_EXPECTED_ACTION
           ? String(env.TURNSTILE_EXPECTED_ACTION).split(',').map(s => s.trim()).filter(Boolean)
+          : [];
+        const expectedAction = envActions.length > 0
+          ? (pathname === '/api/referrals/captcha/verify'
+            ? [...new Set([...envActions, 'referral_verify'])]
+            : envActions)
           : undefined;
 
         const verifyRes = await verifyTurnstileServerSideKV({
@@ -8325,6 +9224,7 @@ export default {
           expectedAction,
           userId: cleanId,
           replayStore: secStore.usedTokens,
+          rejectTestKeyResult: !tsCfg.isTestKey && tsCfg.environment === 'production',
           nowMs: now
         });
 
@@ -8346,6 +9246,14 @@ export default {
               nowMs: now
             });
             applyRiskAssessmentToUserStateKV(state, risk, secCtx, now);
+            if (verifyRes.error === 'CAPTCHA_TOKEN_REUSED' || risk.blockedByRisk || risk.requiresAdditionalCaptcha) {
+              revokeUserDailyVerificationKV(state, {
+                secStore,
+                userId: cleanId,
+                reason: verifyRes.error === 'CAPTCHA_TOKEN_REUSED' ? 'CAPTCHA_TOKEN_REUSED' : 'RISK_ELEVATED',
+                nowMs: now
+              });
+            }
             await saveUserState(cleanId, state, env);
           }
           await saveSecurityStateKV(secStore, env, now);
@@ -8377,14 +9285,27 @@ export default {
           freshInteractiveChallenge: interactive,
           nowMs: now
         });
+        const grantFullDailyWindow = !risk.blockedByRisk && !risk.requiresAdditionalCaptcha;
         const captchaSession = await createCaptchaSessionKV({
           userId: cleanId,
           tokenHash: verifyRes.tokenHash,
           secStore,
-          nowMs: now
+          nowMs: now,
+          ttlMs: grantFullDailyWindow ? DEFAULT_ANTI_FRAUD_CONFIG.captchaSessionTtlMs : (5 * 60 * 1000)
         });
 
         applyRiskAssessmentToUserStateKV(state, risk, secCtx, now);
+        if (grantFullDailyWindow) {
+          recordUserDailyVerificationKV(state, {
+            nowMs: now,
+            ttlMs: DEFAULT_ANTI_FRAUD_CONFIG.captchaSessionTtlMs,
+            sessionHash: captchaSession.sessionHash,
+            challengeType: interactive ? 'interactive' : 'managed'
+          });
+        } else {
+          state.security.dailyVerificationExpiresAt = 0;
+          state.security.dailyVerificationSessionHash = null;
+        }
         await saveUserState(cleanId, state, env);
         await saveSecurityStateKV(secStore, env, now);
 
@@ -8493,12 +9414,24 @@ export default {
           const tsCfg = resolveTurnstileConfig(env);
           const botConfigured = Boolean(resolveTelegramBotToken(env));
           if (body.turnstileToken && tsCfg.configuredSecret) {
+            const expectedHost = env?.TURNSTILE_EXPECTED_HOSTNAME
+              ? String(env.TURNSTILE_EXPECTED_HOSTNAME).split(',').map(s => s.trim()).filter(Boolean)
+              : undefined;
+            const envActions = env?.TURNSTILE_EXPECTED_ACTION
+              ? String(env.TURNSTILE_EXPECTED_ACTION).split(',').map(s => s.trim()).filter(Boolean)
+              : [];
+            const expectedAction = envActions.length > 0
+              ? [...new Set([...envActions, 'referral_verify'])]
+              : undefined;
             const capRes = await verifyTurnstileServerSideKV({
               token: body.turnstileToken,
               secretKey: tsCfg.secretKey,
               remoteIp: secCtx.rawIp,
+              expectedHostname: expectedHost,
+              expectedAction,
               userId: cleanId,
               replayStore: secStore.usedTokens,
+              rejectTestKeyResult: !tsCfg.isTestKey && tsCfg.environment === 'production',
               nowMs: now
             });
             if (capRes.ok) {
@@ -8632,6 +9565,16 @@ export default {
             const updatedTree = buildReferralTreeForUser(referrerId, updatedUsers);
             referrerState.totalReferrals = updatedTree.totalVerifiedReferrals;
             await saveUserState(referrerId, referrerState, env);
+            if (outcome.newlyVerified && Number(outcome.packsAwarded) > 0) {
+              await triggerMysteryPackNotificationKV({
+                userId: referrerId,
+                source: 'referral',
+                grantId: cleanId,
+                env,
+                ctx,
+                now
+              });
+            }
           }
 
           const referralVerification = getReferralVerificationStatusPayload(referredState, tasksConfig, {
@@ -10770,6 +11713,16 @@ export default {
           const updatedTree = buildReferralTreeForUser(referrerId, updatedUsers);
           referrerState.totalReferrals = updatedTree.totalVerifiedReferrals;
           await saveUserState(referrerId, referrerState, env);
+          if (outcome.newlyVerified && Number(outcome.packsAwarded) > 0) {
+            await triggerMysteryPackNotificationKV({
+              userId: referrerId,
+              source: 'referral',
+              grantId: cleanUid,
+              env,
+              ctx,
+              now
+            });
+          }
         }
 
         await appendAuditLog({
@@ -11170,13 +12123,18 @@ export default {
   },
 
   async scheduled(event, env, ctx) {
-    const task = processMatureDeposits(env).catch(err => {
+    const now = Number(event?.scheduledTime) || Date.now();
+    const depositTask = processMatureDeposits(env, now).catch(err => {
       console.error('[Scheduled Deposit Unlock Error]:', err);
     });
+    const notifyTask = processScheduledUserNotifications(env, { now }).catch(err => {
+      console.error('[Scheduled Notification Error]:', err);
+    });
+    const combined = Promise.allSettled([depositTask, notifyTask]);
     if (ctx && typeof ctx.waitUntil === 'function') {
-      ctx.waitUntil(task);
+      ctx.waitUntil(combined);
     } else {
-      await task;
+      await combined;
     }
   }
 };
