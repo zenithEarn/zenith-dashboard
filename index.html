@@ -15266,23 +15266,84 @@ function applyPublicAppConfig(cfg) {
   }
 }
 
+function describeConfigLoadError(cfgRes) {
+  const apiTarget = (typeof API_BASE === "string" && API_BASE) ? API_BASE : "same-origin";
+  if (!cfgRes || typeof cfgRes !== "object") {
+    return `Unable to load /api/app/config from ${apiTarget}. Tap Retry Verification.`;
+  }
+  switch (cfgRes.errorType) {
+    case "TIMEOUT":
+      return `Timed out loading security config from ${apiTarget}. Check your connection and tap Retry Verification.`;
+    case "HTTP_ERROR":
+      return `Security config request failed (HTTP ${cfgRes.status || "error"}) from ${apiTarget}. Tap Retry Verification.`;
+    case "INVALID_JSON":
+      return `Security config response was not valid JSON (HTTP ${cfgRes.status || 200}). Tap Retry Verification.`;
+    case "INVALID_CONFIG":
+      return `Security config response is missing valid Turnstile settings. Tap Retry Verification.`;
+    case "MISSING_SITE_KEY":
+      return `Turnstile is required, but the Site Key is missing from /api/app/config (${apiTarget}).`;
+    case "CAPTCHA_SECRET_MISSING":
+      return `Turnstile verification secret is not configured on the backend (${apiTarget}).`;
+    default:
+      return `Network/CORS error loading /api/app/config from ${apiTarget}. Check your connection and tap Retry Verification.`;
+  }
+}
+
 async function fetchPublicAppConfig() {
+  const cacheBust = Date.now();
+  const cfgUrl = `${API_BASE}/api/app/config?_ts=${cacheBust}`;
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 10000) : null;
   try {
-    const res = await fetch(`${API_BASE}/api/app/config`, {
+    // Do NOT send custom Cache-Control/Pragma request headers: they trigger CORS preflight OPTIONS
+    // on cross-origin Telegram Mini App / GitHub Pages loads against the Cloudflare Worker.
+    const res = await fetch(cfgUrl, {
       cache: "no-store",
-      headers: { "Cache-Control": "no-cache", "Pragma": "no-cache" }
+      signal: controller ? controller.signal : undefined
     });
     if (!res.ok) {
-      return { ok: false, status: res.status };
+      return {
+        ok: false,
+        errorType: "HTTP_ERROR",
+        status: res.status,
+        url: cfgUrl,
+        error: `HTTP_${res.status}`
+      };
     }
-    const data = await res.json();
-    if (data && data.ok) {
-      applyPublicAppConfig(data);
-      return { ok: true, data };
+    let data = null;
+    try {
+      data = await res.json();
+    } catch (jsonErr) {
+      return {
+        ok: false,
+        errorType: "INVALID_JSON",
+        status: res.status,
+        url: cfgUrl,
+        error: "INVALID_JSON"
+      };
     }
-    return { ok: false, status: res.status };
+    if (!data || typeof data !== "object" || data.ok !== true || !data.turnstile || typeof data.turnstile !== "object") {
+      return {
+        ok: false,
+        errorType: "INVALID_CONFIG",
+        status: res.status,
+        url: cfgUrl,
+        error: "INVALID_CONFIG"
+      };
+    }
+    applyPublicAppConfig(data);
+    return { ok: true, status: res.status, data };
   } catch (e) {
-    return { ok: false, error: e && e.message ? e.message : "NETWORK_ERROR" };
+    const isAbort = Boolean(e && (e.name === "AbortError" || /abort/i.test(String(e.message || ""))));
+    return {
+      ok: false,
+      errorType: isAbort ? "TIMEOUT" : "NETWORK_ERROR",
+      status: 0,
+      url: cfgUrl,
+      error: isAbort ? "TIMEOUT" : ((e && e.message) ? e.message : "NETWORK_ERROR")
+    };
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
   }
 }
 
@@ -16398,13 +16459,14 @@ async function renderTurnstileGateWidget(initialErrorMsg = "", options = {}) {
     if (renderSeq !== zenivoraTurnstileGateRenderSeq) return;
     ts = typeof getTurnstilePublicConfig === "function" ? getTurnstilePublicConfig() : { enabled: false, siteKey: "" };
     if (!ts.enabled || !ts.siteKey) {
-      zenivoraTurnstileLastErrorCode = cfgRes && !cfgRes.ok ? "CONFIG_LOAD_ERROR" : "CAPTCHA_CONFIG_UNAVAILABLE";
+      const diagType = (cfgRes && !cfgRes.ok)
+        ? (cfgRes.errorType || "NETWORK_ERROR")
+        : (ts.configuredSecret === false ? "CAPTCHA_SECRET_MISSING" : (!ts.siteKey ? "MISSING_SITE_KEY" : "INVALID_CONFIG"));
+      zenivoraTurnstileLastErrorCode = diagType;
       setTurnstileGateUI({
         loadingText: "",
         showSpinner: false,
-        errorText: (cfgRes && !cfgRes.ok)
-          ? "Unable to load security verification settings right now. Check your connection and tap Retry Verification."
-          : (initialErrorMsg || "Security verification is required by the server, but the Turnstile Site Key is missing or unavailable. Please tap Retry Verification."),
+        errorText: describeConfigLoadError({ ...(cfgRes || {}), errorType: diagType }),
         showRetry: true
       });
       return;
@@ -16526,16 +16588,15 @@ async function retryTurnstileGate() {
     setTurnstileGateUI({ loadingText: "Refreshing security configuration...", showSpinner: true, errorText: "", showRetry: false });
     const cfgRes = await fetchPublicAppConfig();
     if (!cfgRes || !cfgRes.ok) {
-      const host = (typeof window !== "undefined" && window.location) ? String(window.location.hostname || "").toLowerCase() : "";
-      if (typeof isPreviewBrowserHost === "function" && isPreviewBrowserHost(host)) {
-        setTurnstileGateUI({
-          loadingText: "",
-          showSpinner: false,
-          errorText: "Unable to reach /api/app/config on the preview server. Please retry.",
-          showRetry: true
-        });
-        return;
-      }
+      const diagType = (cfgRes && cfgRes.errorType) || "NETWORK_ERROR";
+      zenivoraTurnstileLastErrorCode = diagType;
+      setTurnstileGateUI({
+        loadingText: "",
+        showSpinner: false,
+        errorText: describeConfigLoadError(cfgRes),
+        showRetry: true
+      });
+      return;
     }
     await renderTurnstileGateWidget("", { forceRefreshIfDisabled: true });
   } finally {

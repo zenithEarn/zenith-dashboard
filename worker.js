@@ -5170,7 +5170,7 @@ async function syncUserProfileFromRequest(request, state, env, bodyInitData) {
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, X-Admin-Secret, X-Telegram-Init-Data, X-Zenivora-User-Id, X-Zenivora-Device-Id, X-Zenivora-Captcha-Session',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, X-Admin-Secret, X-Telegram-Init-Data, X-Zenivora-User-Id, X-Zenivora-Device-Id, X-Zenivora-Captcha-Session, Cache-Control, Pragma',
   'Content-Type': 'application/json'
 };
 
