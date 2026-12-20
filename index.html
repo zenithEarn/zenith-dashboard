@@ -144,6 +144,11 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --cta-bright-yellow: #FAE506;
   --cta-bright-yellow-text: #0a0c10;
+  --cta-lime-bg: linear-gradient(180deg,#C5EF55 0%,#B7E43D 50%,#ADDE30 100%);
+  --cta-lime-hover-bg: linear-gradient(180deg,#CEFA5E 0%,#BFE948 50%,#B4E438 100%);
+  --cta-lime-active-bg: linear-gradient(180deg,#B3DC47 0%,#A4D02E 50%,#98C524 100%);
+  --cta-lime-border: rgba(158, 208, 36, 0.92);
+  --cta-lime-text: #17251A;
 }
 
 * {
@@ -1881,22 +1886,21 @@ button:active {
 }
 
 .ref-invite-btn {
-  background: #ffffff;
-  border: 1px solid rgba(255, 255, 255, 0.92);
-  color: #0b0f17;
+  background: var(--cta-lime-bg);
+  border: 1px solid var(--cta-lime-border);
+  color: var(--cta-lime-text);
   padding: 0 15px;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.36);
+  box-shadow: 0 4px 14px rgba(130, 178, 22, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.45);
 }
 
 .ref-invite-btn svg {
   width: 14px;
   height: 14px;
-  color: #0b0f17;
+  color: var(--cta-lime-text);
 }
 
 .ref-invite-btn:active {
   transform: scale(0.97);
-  opacity: 0.92;
 }
 
 /* PAYOUT REVIEWS CARD */
@@ -2260,15 +2264,15 @@ button:active {
 }
 
 .task-btn-verify {
-  background: #ffffff;
-  color: #0b0f17;
-  border: 1px solid rgba(255, 255, 255, 0.92);
+  background: var(--cta-lime-bg);
+  color: var(--cta-lime-text);
+  border: 1px solid var(--cta-lime-border);
   border-radius: 9999px;
   padding: 6px 14px;
   font-size: 12.5px;
   font-weight: 800;
   letter-spacing: 0.2px;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.34);
+  box-shadow: 0 4px 14px rgba(130, 178, 22, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.45);
   transition: all 0.18s ease;
   cursor: pointer;
   white-space: nowrap;
@@ -2281,7 +2285,7 @@ button:active {
 }
 
 .task-btn-verify:disabled {
-  opacity: 0.85;
+  opacity: 0.72;
   cursor: wait;
 }
 
@@ -2381,14 +2385,14 @@ button:active {
 }
 
 .task-action-btn {
-  background: #ffffff;
-  color: #0b0f17;
-  border: 1px solid rgba(255, 255, 255, 0.92);
+  background: var(--cta-lime-bg);
+  color: var(--cta-lime-text);
+  border: 1px solid var(--cta-lime-border);
   border-radius: 9999px;
   padding: 8px 18px;
   font-size: 13px;
   font-weight: 800;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.34);
+  box-shadow: 0 4px 14px rgba(130, 178, 22, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.45);
 }
 
 /* MODAL GENERIC */
@@ -3001,19 +3005,19 @@ button:active {
 }
 
 .profile-btn-blue {
-  border: 1px solid rgba(255, 255, 255, 0.92);
+  border: 1px solid var(--cta-lime-border);
   border-radius: 9999px;
   padding: 0 17px;
   height: 42px;
-  background: #ffffff;
-  color: #0b0f17;
+  background: var(--cta-lime-bg);
+  color: var(--cta-lime-text);
   font-weight: 800;
   font-size: 13.5px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   cursor: pointer;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.34);
+  box-shadow: 0 4px 14px rgba(130, 178, 22, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.45);
   flex-shrink: 0;
   transition: all 0.2s ease;
   box-sizing: border-box;
@@ -3515,13 +3519,13 @@ button:active {
   flex: 1;
   height: 42px;
   border-radius: 9999px;
-  border: 1px solid rgba(255, 255, 255, 0.92);
-  background: #ffffff;
-  color: #0b0f17;
+  border: 1px solid var(--cta-lime-border);
+  background: var(--cta-lime-bg);
+  color: var(--cta-lime-text);
   font-weight: 800;
   font-size: 13.5px;
   cursor: pointer;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.36);
+  box-shadow: 0 4px 14px rgba(130, 178, 22, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.45);
   transition: all 0.2s;
   display: inline-flex;
   align-items: center;
@@ -3534,7 +3538,7 @@ button:active {
 }
 
 .wallet-btn-save:disabled {
-  opacity: 0.65;
+  opacity: 0.6;
   cursor: not-allowed;
   transform: none;
 }
@@ -4375,13 +4379,13 @@ button:active {
   width: 100%;
   height: 44px;
   border-radius: 9999px;
-  border: 1px solid rgba(255, 255, 255, 0.92);
-  background: #ffffff;
-  color: #0b0f17;
+  border: 1px solid var(--cta-lime-border);
+  background: var(--cta-lime-bg);
+  color: var(--cta-lime-text);
   font-size: 14px;
   font-weight: 800;
   cursor: pointer;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.36);
+  box-shadow: 0 4px 16px rgba(130, 178, 22, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.45);
   transition: transform 0.15s ease, opacity 0.15s ease;
 }
 
@@ -4855,9 +4859,9 @@ button:active {
 }
 
 .admin-top-pill-btn.is-primary {
-  background: #ffffff;
-  border-color: rgba(255, 255, 255, 0.92);
-  color: #0b0f17;
+  background: var(--cta-lime-bg);
+  border-color: var(--cta-lime-border);
+  color: var(--cta-lime-text);
 }
 
 .admin-top-pill-btn.is-danger {
@@ -5194,7 +5198,7 @@ html[data-theme="night"] #evEndInp {
   cursor: not-allowed;
 }
 
-.admin-btn-blue { background: #ffffff; color: #0b0f17; }
+.admin-btn-blue { background: var(--cta-lime-bg); color: var(--cta-lime-text); border: 1px solid var(--cta-lime-border); }
 .admin-btn-green { background: linear-gradient(135deg, #22c55e, #059669); color: #ffffff; }
 .admin-btn-red { background: linear-gradient(135deg, #ef4444, #b91c1c); color: #ffffff; }
 .admin-btn-amber { background: linear-gradient(135deg, #fbbf24, #d97706); color: #081226; }
@@ -5492,9 +5496,9 @@ html[data-theme="night"] #evEndInp {
   width: 100%;
   height: 44px;
   border-radius: 9999px;
-  border: 1px solid rgba(255, 255, 255, 0.92);
-  background: #ffffff;
-  color: #0b0f17;
+  border: 1px solid var(--cta-lime-border);
+  background: var(--cta-lime-bg);
+  color: var(--cta-lime-text);
   font-size: 14px;
   font-weight: 800;
   display: inline-flex;
@@ -5502,7 +5506,7 @@ html[data-theme="night"] #evEndInp {
   justify-content: center;
   gap: 8px;
   cursor: pointer;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.36);
+  box-shadow: 0 4px 16px rgba(130, 178, 22, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.45);
   transition: transform 0.15s ease, opacity 0.15s ease;
 }
 
@@ -6356,6 +6360,13 @@ body.is-friends-view #friendsModal.container {
   flex-shrink: 0;
 }
 
+.friends-share-btn {
+  background: var(--cta-lime-bg);
+  color: var(--cta-lime-text);
+  border: 1px solid var(--cta-lime-border);
+  box-shadow: 0 3px 10px rgba(130, 178, 22, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.48);
+}
+
 .friends-copy-btn:active,
 .friends-share-btn:active {
   transform: scale(0.97);
@@ -6580,10 +6591,10 @@ body.is-friends-view #friendsModal.container {
 }
 
 .friends-level-tab.is-active {
-  background: linear-gradient(180deg, #27b4ff 0%, #0066eb 100%);
-  border-color: #0284c7;
-  color: #ffffff;
-  box-shadow: 0 3px 10px rgba(0, 102, 235, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.36);
+  background: var(--cta-lime-bg);
+  border-color: var(--cta-lime-border);
+  color: var(--cta-lime-text);
+  box-shadow: 0 3px 10px rgba(130, 178, 22, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.48);
 }
 
 .friends-level-tab.is-active .friends-tab-icon {
@@ -6916,14 +6927,6 @@ html[data-theme="night"] .friends-copy-btn {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
-html[data-theme="night"] .friends-share-btn {
-  border-radius: 9999px;
-  background: #ffffff;
-  border: 1px solid rgba(255, 255, 255, 0.92);
-  color: #0b0f17;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.34);
-}
-
 html[data-theme="night"] .friends-info-btn {
   background: rgba(255, 255, 255, 0.06);
   border-color: rgba(148, 163, 184, 0.32);
@@ -6982,13 +6985,6 @@ html[data-theme="night"] .friends-level-tab {
   background: rgba(255, 255, 255, 0.06);
   border-color: rgba(255, 255, 255, 0.14);
   color: #cbd5e1;
-}
-
-html[data-theme="night"] .friends-level-tab.is-active {
-  background: #ffffff;
-  border-color: rgba(255, 255, 255, 0.92);
-  color: #0b0f17;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.34);
 }
 
 html[data-theme="night"] .friends-member-row {
@@ -7640,20 +7636,6 @@ html[data-theme="day"] .claim-time {
   color: #0062e6;
 }
 
-/* Primary Glossy Blue Buttons */
-html[data-theme="day"] .ref-invite-btn,
-html[data-theme="day"] .task-btn-verify,
-html[data-theme="day"] .task-action-btn,
-html[data-theme="day"] .profile-btn-blue,
-html[data-theme="day"] .wallet-btn-save,
-html[data-theme="day"] .deposit-submit-btn,
-html[data-theme="day"] .calc-submit-btn {
-  background: linear-gradient(135deg, #2ca3ff 0%, #0062e6 100%);
-  color: #ffffff;
-  border: 1px solid rgba(147, 213, 255, 0.78);
-  box-shadow: 0 6px 16px rgba(0, 98, 230, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.35);
-}
-
 html[data-theme="day"] .free-claim-btn {
   background: var(--cta-bright-yellow);
   color: var(--cta-bright-yellow-text);
@@ -7673,10 +7655,6 @@ html[data-theme="day"] .deposit-btn {
 html[data-theme="day"] .free-claim-btn svg,
 html[data-theme="day"] .deposit-btn svg {
   color: var(--cta-bright-yellow-text);
-}
-
-html[data-theme="day"] .ref-invite-btn svg {
-  color: #ffffff;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -8144,11 +8122,6 @@ html[data-theme="day"] .admin-btn-soft {
   border-color: rgba(56, 189, 248, 0.45);
 }
 
-html[data-theme="day"] .admin-top-pill-btn.is-primary {
-  background: linear-gradient(135deg, #2ca3ff 0%, #0062e6 100%);
-  color: #ffffff;
-}
-
 html[data-theme="day"] .admin-top-pill-btn.is-danger {
   background: #fef2f2;
   border-color: rgba(239, 68, 68, 0.45);
@@ -8290,6 +8263,7 @@ html[data-theme="day"] .deposit-empty-state {
   color: #94a3b8;
   margin: -4px 0 10px;
   line-height: 1.35;
+  font-variant-numeric: tabular-nums;
 }
 
 .gift-pack-meta-note strong {
@@ -9041,13 +9015,13 @@ html[data-theme="day"] .deposit-empty-state {
   width: 100%;
   min-height: 46px;
   border-radius: 9999px;
-  border: 1px solid rgba(255, 255, 255, 0.92);
-  background: #ffffff;
-  color: #0b0f17;
+  border: 1px solid var(--cta-lime-border);
+  background: var(--cta-lime-bg);
+  color: var(--cta-lime-text);
   font-size: 14.5px;
   font-weight: 900;
   cursor: pointer;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36);
+  box-shadow: 0 6px 18px rgba(130, 178, 22, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.45);
   animation: mysteryClaimBtnPulse 1.85s ease-in-out infinite;
   transition: transform 0.16s ease, opacity 0.2s ease;
 }
@@ -9057,7 +9031,7 @@ html[data-theme="day"] .deposit-empty-state {
 }
 
 .mystery-collect-btn:disabled {
-  opacity: 0.65;
+  opacity: 0.6;
   cursor: not-allowed;
   animation: none;
 }
@@ -9066,12 +9040,14 @@ html[data-theme="day"] .deposit-empty-state {
   width: 100%;
   min-height: 42px;
   border-radius: 9999px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.06);
-  color: #f8fafc;
+  border: 1px solid var(--cta-lime-border);
+  background: var(--cta-lime-bg);
+  color: var(--cta-lime-text);
   font-size: 13.5px;
   font-weight: 800;
   cursor: pointer;
+  box-shadow: 0 4px 14px rgba(130, 178, 22, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  transition: transform 0.16s ease, opacity 0.2s ease;
 }
 
 .mystery-open-cta {
@@ -9080,9 +9056,9 @@ html[data-theme="day"] .deposit-empty-state {
   width: 100%;
   min-height: 50px;
   border-radius: 9999px;
-  border: 1px solid rgba(255, 255, 255, 0.92);
-  background: #ffffff;
-  color: #0b0f17;
+  border: 1px solid var(--cta-lime-border);
+  background: var(--cta-lime-bg);
+  color: var(--cta-lime-text);
   font-size: 15.5px;
   font-weight: 900;
   letter-spacing: 0.01em;
@@ -9091,7 +9067,7 @@ html[data-theme="day"] .deposit-empty-state {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.36);
+  box-shadow: 0 6px 20px rgba(130, 178, 22, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.45);
   transition: transform 0.16s ease, opacity 0.2s ease, box-shadow 0.2s ease;
 }
 
@@ -9463,26 +9439,6 @@ html[data-theme="day"] .mystery-reveal-sub {
   color: #3b5882;
 }
 
-html[data-theme="day"] .mystery-collect-btn {
-  background: linear-gradient(135deg, #2ca3ff 0%, #0062e6 100%);
-  color: #ffffff;
-  border-color: rgba(147, 213, 255, 0.85);
-  box-shadow: 0 8px 20px rgba(0, 98, 230, 0.26);
-}
-
-html[data-theme="day"] .mystery-continue-btn {
-  background: #eff8ff;
-  color: #0062e6;
-  border-color: rgba(14, 165, 233, 0.45);
-}
-
-html[data-theme="day"] .mystery-open-cta {
-  background: linear-gradient(135deg, #2ca3ff 0%, #0062e6 100%);
-  color: #ffffff;
-  border-color: rgba(147, 213, 255, 0.85);
-  box-shadow: 0 8px 22px rgba(0, 98, 230, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.4);
-}
-
 html[data-theme="day"] .gift-pack-status-note {
   background: linear-gradient(180deg, #f4f9ff 0%, #ebf4ff 100%);
   border-color: rgba(191, 219, 254, 0.88);
@@ -9629,8 +9585,8 @@ html[data-theme="day"] .gift-recent-outcome.is-win {
 }
 
 @keyframes mysteryClaimBtnPulse {
-  0%, 100% { box-shadow: 0 6px 18px rgba(14, 165, 233, 0.34); }
-  50% { box-shadow: 0 8px 26px rgba(245, 196, 81, 0.42), 0 0 18px rgba(52, 211, 153, 0.32); }
+  0%, 100% { box-shadow: 0 6px 18px rgba(173, 222, 48, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.45); }
+  50% { box-shadow: 0 8px 26px rgba(197, 239, 85, 0.50), 0 0 18px rgba(173, 222, 48, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.55); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -9837,16 +9793,16 @@ html[data-theme="day"] .gift-recent-outcome.is-win {
 }
 
 .ref-verify-join-btn {
-  border: 1px solid rgba(255, 255, 255, 0.92);
-  background: #ffffff;
-  color: #0b0f17;
+  border: 1px solid var(--cta-lime-border);
+  background: var(--cta-lime-bg);
+  color: var(--cta-lime-text);
   font-size: 11px;
   font-weight: 800;
   padding: 6px 12px;
   border-radius: 9999px;
   cursor: pointer;
   white-space: nowrap;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.30);
+  box-shadow: 0 3px 10px rgba(130, 178, 22, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.45);
 }
 
 .ref-verify-join-btn:disabled {
@@ -9859,9 +9815,9 @@ html[data-theme="day"] .gift-recent-outcome.is-win {
   margin-top: 10px;
   min-height: 40px;
   border-radius: 9999px;
-  border: 1px solid rgba(255, 255, 255, 0.92);
-  background: #ffffff;
-  color: #0b0f17;
+  border: 1px solid var(--cta-lime-border);
+  background: var(--cta-lime-bg);
+  color: var(--cta-lime-text);
   font-size: 13px;
   font-weight: 800;
   cursor: pointer;
@@ -9869,11 +9825,11 @@ html[data-theme="day"] .gift-recent-outcome.is-win {
   align-items: center;
   justify-content: center;
   gap: 7px;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34);
+  box-shadow: 0 6px 18px rgba(130, 178, 22, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.45);
 }
 
 .ref-verify-cta:disabled {
-  opacity: 0.68;
+  opacity: 0.6;
   cursor: not-allowed;
 }
 
@@ -9988,13 +9944,6 @@ html[data-theme="day"] .ref-verify-msg.is-success {
   background: #ecfdf5;
   border-color: rgba(16, 185, 129, 0.42);
   color: #047857;
-}
-html[data-theme="day"] .ref-verify-join-btn,
-html[data-theme="day"] .ref-verify-cta {
-  background: linear-gradient(135deg, #2ca3ff 0%, #0062e6 100%);
-  color: #ffffff;
-  border-color: rgba(147, 213, 255, 0.78);
-  box-shadow: 0 6px 16px rgba(0, 98, 230, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.35);
 }
 
 .ref-turnstile-wrap {
@@ -10381,6 +10330,103 @@ html[data-theme="day"] .friends-stat-card > .zv-wm,
 html[data-theme="day"] .profile-stat-card > .zv-wm {
   color: #ffffff;
   opacity: 0.12;
+}
+/* Consistent icon, hover, active, and disabled states for lime green primary action buttons */
+:is(
+  .mystery-open-cta,
+  .mystery-collect-btn,
+  .mystery-continue-btn,
+  .calc-submit-btn,
+  .friends-share-btn,
+  .friends-level-tab.is-active,
+  .profile-btn-blue,
+  .ref-invite-btn,
+  .ref-verify-join-btn,
+  .ref-verify-cta,
+  .task-btn-verify,
+  .task-action-btn,
+  .wallet-btn-save,
+  .deposit-submit-btn,
+  .admin-btn-blue,
+  .admin-top-pill-btn.is-primary
+) svg {
+  color: var(--cta-lime-text);
+}
+
+@media (hover: hover) {
+  :is(
+    .mystery-open-cta,
+    .mystery-collect-btn,
+    .mystery-continue-btn,
+    .calc-submit-btn,
+    .friends-share-btn,
+    .friends-level-tab.is-active,
+    .profile-btn-blue,
+    .ref-invite-btn,
+    .ref-verify-join-btn,
+    .ref-verify-cta,
+    .task-btn-verify,
+    .task-action-btn,
+    .wallet-btn-save,
+    .deposit-submit-btn,
+    .admin-btn-blue,
+    .admin-top-pill-btn.is-primary
+  ):hover:not(:disabled) {
+    background: var(--cta-lime-hover-bg);
+    filter: brightness(1.02);
+  }
+}
+
+:is(
+  .mystery-open-cta,
+  .mystery-collect-btn,
+  .mystery-continue-btn,
+  .calc-submit-btn,
+  .friends-share-btn,
+  .friends-level-tab.is-active,
+  .profile-btn-blue,
+  .ref-invite-btn,
+  .ref-verify-join-btn,
+  .ref-verify-cta,
+  .task-btn-verify,
+  .task-action-btn,
+  .wallet-btn-save,
+  .deposit-submit-btn,
+  .admin-btn-blue,
+  .admin-top-pill-btn.is-primary
+):active:not(:disabled) {
+  background: var(--cta-lime-active-bg);
+}
+
+:is(
+  .mystery-open-cta,
+  .mystery-collect-btn,
+  .mystery-continue-btn,
+  .calc-submit-btn,
+  .friends-share-btn,
+  .friends-level-tab.is-active,
+  .profile-btn-blue,
+  .ref-invite-btn,
+  .ref-verify-join-btn,
+  .ref-verify-cta,
+  .task-btn-verify,
+  .task-action-btn,
+  .wallet-btn-save,
+  .deposit-submit-btn,
+  .admin-btn-blue,
+  .admin-top-pill-btn.is-primary
+):disabled {
+  background: var(--cta-lime-bg);
+  color: var(--cta-lime-text);
+  box-shadow: none;
+}
+
+.mystery-continue-btn:active:not(:disabled),
+.ref-verify-join-btn:active:not(:disabled),
+.ref-verify-cta:active:not(:disabled),
+.admin-btn-blue:active:not(:disabled),
+.admin-top-pill-btn.is-primary:active:not(:disabled) {
+  transform: scale(0.97);
 }
 </style>
 </head>
@@ -11491,7 +11537,7 @@ html[data-theme="day"] .profile-stat-card > .zv-wm {
         <span class="gift-pack-stat-value" id="giftRemainingTodayCount">5</span>
       </div>
     </div>
-    <div class="gift-pack-meta-note" id="giftPackMetaNote">Resets at UTC 00:00 (6:00 AM BST)</div>
+    <div class="gift-pack-meta-note" id="giftPackMetaNote">Resets in --:--:-- (UTC 00:00 / 06:00 AM BST)</div>
 
     <div id="mysteryGiftBoxStage" class="mystery-pack-stage is-sealed" data-pack-color="blue">
       <div class="mystery-pack-aura" aria-hidden="true"></div>
@@ -14020,6 +14066,7 @@ document.addEventListener("visibilitychange", function () {
   if (document.visibilityState === "visible") {
     updateTimer();
     fetchFreeMiningStatus();
+    if (typeof updateGiftPackResetCountdownUI === "function") updateGiftPackResetCountdownUI();
   }
 });
 
@@ -16806,6 +16853,7 @@ function switchTab(tab, pushToHistory = true) {
     if (typeof fetchReferralVerificationStatus === "function") fetchReferralVerificationStatus();
     if (typeof loadFriendsDashboard === "function") loadFriendsDashboard(false);
   } else if (tab === "gift") {
+    if (typeof startGiftPackResetCountdownTimer === "function") startGiftPackResetCountdownTimer();
     if (typeof fetchGiftPackStatus === "function") fetchGiftPackStatus();
     if (typeof startLiveGiftActivityPolling === "function") startLiveGiftActivityPolling();
     if (typeof updateGiftLiveTickerMarquee === "function") requestAnimationFrame(updateGiftLiveTickerMarquee);
@@ -17450,7 +17498,7 @@ function renderGiftPackUI() {
       noteEl.classList.add("is-limit");
       const countdownText = formatGiftPackCountdown(getGiftPackResetRemainingMs());
       noteEl.dataset.i18nKey = "";
-      noteEl.textContent = `Daily limit reached. Resets in ${countdownText} (UTC 00:00 / 6:00 AM BST).`;
+      noteEl.textContent = `Daily limit reached. Resets in ${countdownText} (UTC 00:00 / 06:00 AM BST).`;
     } else if (availablePacks <= 0) {
       const emptyMsg = "Every 1 verified friend you invite adds 1 Mystery Pack to your account.";
       noteEl.dataset.i18nKey = emptyMsg;
@@ -17537,12 +17585,19 @@ function updateGiftPackResetCountdownUI() {
   const storedReset = Number(giftPackClientState.nextResetAt) || 0;
   const currentUtcDate = new Date(nowSynced).toISOString().slice(0, 10);
 
-  if (storedReset > 0 && nowSynced >= storedReset && giftPackLastResetRefreshUtcDate !== currentUtcDate) {
+  if (giftPackLastResetRefreshUtcDate === null && storedReset === 0) {
+    giftPackLastResetRefreshUtcDate = currentUtcDate;
+  } else if (
+    (storedReset > 0 && nowSynced >= storedReset && giftPackLastResetRefreshUtcDate !== currentUtcDate) ||
+    (giftPackLastResetRefreshUtcDate !== null && currentUtcDate !== giftPackLastResetRefreshUtcDate)
+  ) {
     giftPackLastResetRefreshUtcDate = currentUtcDate;
     giftPackClientState.nextResetAt = getNextUtcMidnightClientMs(nowSynced);
     if (typeof fetchGiftPackStatus === "function") {
       fetchGiftPackStatus();
     }
+  } else if (giftPackLastResetRefreshUtcDate === null) {
+    giftPackLastResetRefreshUtcDate = currentUtcDate;
   }
 
   const remainingMs = getGiftPackResetRemainingMs();
@@ -17553,7 +17608,7 @@ function updateGiftPackResetCountdownUI() {
     const depQualified = Boolean(giftPackClientState.depositQualified);
     const bonusGranted = Boolean(giftPackClientState.dailyBonusGrantedToday);
     const bonusCount = Math.max(1, Number(giftPackClientState.dailyBonusPackCount) || 1);
-    const baseText = `Resets in ${countdownText} (UTC 00:00 / 6:00 AM BST)`;
+    const baseText = `Resets in ${countdownText} (UTC 00:00 / 06:00 AM BST)`;
     if (depQualified) {
       metaNoteEl.innerHTML = bonusGranted
         ? `${escapeHtml(baseText)} · <strong>+${bonusCount} deposit bonus pack added today</strong>`
@@ -17568,7 +17623,7 @@ function updateGiftPackResetCountdownUI() {
   const limitReached = openedToday >= dailyLimit || remainingToday <= 0;
   const noteEl = document.getElementById("giftPackStatusNote");
   if (noteEl && limitReached && !pendingGiftReveal) {
-    noteEl.textContent = `Daily limit reached. Resets in ${countdownText} (UTC 00:00 / 6:00 AM BST).`;
+    noteEl.textContent = `Daily limit reached. Resets in ${countdownText} (UTC 00:00 / 06:00 AM BST).`;
   }
 }
 
