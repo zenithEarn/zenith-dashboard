@@ -16260,6 +16260,15 @@ function isProtectedUserApiUrl(rawUrl) {
   );
 }
 
+function isDailyMiningClaimApiUrl(rawUrl) {
+  const pathPart = getZenivoraApiPath(rawUrl);
+  return (
+    pathPart === "/api/mining/claim" ||
+    pathPart === "/api/mining/free/claim" ||
+    pathPart === "/api/mining/deposit/claim"
+  );
+}
+
 function hasGenuineTelegramInitData() {
   if (typeof getTelegramInitData !== "function") return false;
   return String(getTelegramInitData() || "").trim().length > 0;
@@ -16294,7 +16303,8 @@ function hasGenuineTelegramInitData() {
     nextInit.headers = headers;
 
     const res = await nativeFetch(input, nextInit);
-    if (isProtected && res && res.status === 403 && typeof res.clone === "function") {
+    const isClaimRoute = isDailyMiningClaimApiUrl(rawUrl);
+    if (isClaimRoute && res && res.status === 403 && typeof res.clone === "function") {
       try {
         const errBody = await res.clone().json().catch(() => null);
         const isCaptchaError = Boolean(
@@ -16683,47 +16693,11 @@ function runProtectedInitialDataLoads() {
 }
 
 (async function bootZenivoraWithSecurityGate() {
-  const cfgRes = await fetchPublicAppConfig();
-  const host = (typeof window !== "undefined" && window.location) ? String(window.location.hostname || "").toLowerCase() : "";
-  const onPreviewHost = typeof isPreviewBrowserHost === "function" && isPreviewBrowserHost(host);
-  if ((!cfgRes || !cfgRes.ok) && onPreviewHost) {
-    const gate = document.getElementById("zenivoraTurnstileGate");
-    if (gate) {
-      gate.classList.remove("is-closing");
-      gate.style.display = "flex";
-      if (document.body) document.body.classList.add("zv-turnstile-locked");
-      setTurnstileGateUI({
-        loadingText: "",
-        showSpinner: false,
-        errorText: "Unable to load preview security configuration (/api/app/config). Please retry.",
-        showRetry: true
-      });
-    }
-    return;
-  }
-  const ts = typeof getTurnstilePublicConfig === "function" ? getTurnstilePublicConfig() : { enabled: false };
-  if (ts.enabled && !getActiveCaptchaSessionToken()) {
-    // Check the server-side 24-hour user-bound daily verification record via fresh Telegram initData
-    // so legitimate users are NOT prompted again when reopening Telegram, refreshing, or switching tabs.
-    // No reusable secret token is ever stored in localStorage.
-    if (hasGenuineTelegramInitData()) {
-      try {
-        const statusRes = await fetch(`${API_BASE}/api/captcha/status`, {
-          method: "GET",
-          cache: "no-store"
-        });
-        const statusData = statusRes ? await statusRes.json().catch(() => null) : null;
-        if (statusRes && statusRes.ok && statusData && statusData.ok && statusData.verified === true) {
-          runProtectedInitialDataLoads();
-          return;
-        }
-      } catch (e) {
-        // On transient status-check failure, fall through safely to the Turnstile gate.
-      }
-    }
-    openZenivoraTurnstileGate();
-    return;
-  }
+  // Load public app config quietly so Turnstile configuration is ready when the user clicks Daily Claim.
+  // Do NOT open the CAPTCHA modal on app launch, tab switches, or ordinary navigation.
+  try {
+    await fetchPublicAppConfig();
+  } catch (e) {}
   runProtectedInitialDataLoads();
 })();
 
@@ -22266,7 +22240,8 @@ function shouldRenderTurnstileChallenge(rv) {
   const ts = getTurnstilePublicConfig();
   if (!ts.enabled || !rv || !rv.hasReferrer || rv.blockedByRisk) return false;
   if (rv.verified && !rv.reverificationRequired) return false;
-  return Boolean(!rv.captchaVerified || rv.requiresAdditionalCaptcha);
+  // Normal low-risk referrals do not show CAPTCHA; only risk-flagged referrals require an extra challenge.
+  return Boolean(rv.requiresAdditionalCaptcha);
 }
 
 function loadTurnstileScript(timeoutMs = 12000) {
@@ -22568,7 +22543,7 @@ function buildReferralVerificationCardHtml(rv) {
     `;
   };
 
-  const showTurnstileSection = !isVerified && !isBlocked && (rv.turnstileEnabled || getTurnstilePublicConfig().enabled || rv.requiresAdditionalCaptcha);
+  const showTurnstileSection = !isVerified && !isBlocked && Boolean(rv.requiresAdditionalCaptcha);
   const secPillClass = rv.captchaVerified && !rv.requiresAdditionalCaptcha ? "is-verified" : "is-not-joined";
   const secPillText = rv.captchaVerified && !rv.requiresAdditionalCaptcha
     ? "Passed"

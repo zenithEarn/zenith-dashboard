@@ -3243,19 +3243,6 @@ function tryAutoVerifyPendingReferral(referredState, {
   const store = secStore || loadSecurityState(now);
   const captchaVerified = Boolean(referredState.security?.captchaVerified === true);
 
-  if (tsCfg.enabled && !captchaVerified) {
-    referredState.referralData.status = 'pending';
-    referredState.referralData.verified = false;
-    referredState.referralData.commissionEligible = false;
-    saveUserState(cleanId, referredState);
-    return {
-      autoVerified: false,
-      requiresCaptcha: true,
-      reason: 'CAPTCHA_REQUIRED',
-      message: 'Telegram tasks joined! Complete the Cloudflare security check to verify your referral.'
-    };
-  }
-
   const referrerExists = userExistsInDisk(referrerId);
   const referrerState = referrerExists ? getUserState(referrerId) : null;
   const diskSnapshot = loadDiskStore();
@@ -3277,6 +3264,7 @@ function tryAutoVerifyPendingReferral(referredState, {
     botConfigured,
     tgVerified,
     turnstileConfigured: tsCfg.enabled,
+    requireCaptchaForLowRisk: false,
     captchaVerified,
     freshInteractiveChallenge,
     botAccount: trustedSignals.botAccount,
@@ -3431,6 +3419,18 @@ function isCaptchaExemptApiPath(reqPath) {
   );
 }
 
+function isDailyMiningClaimApiPath(reqPath) {
+  const pathname = String(reqPath || '').toLowerCase().replace(/\/$/, '') || '/';
+  return (
+    pathname === '/mining/claim' ||
+    pathname === '/mining/free/claim' ||
+    pathname === '/mining/deposit/claim' ||
+    pathname === '/api/mining/claim' ||
+    pathname === '/api/mining/free/claim' ||
+    pathname === '/api/mining/deposit/claim'
+  );
+}
+
 // =====================================================
 // PUBLIC APP CONFIG & TASK CONFIG ROUTES
 // =====================================================
@@ -3514,7 +3514,7 @@ app.use('/api', (req, res, next) => {
       message: auth.message
     });
   }
-  if (tsCfg.enabled) {
+  if (tsCfg.enabled && isDailyMiningClaimApiPath(req.path)) {
     const now = Date.now();
     const secStore = loadSecurityState(now);
     const userState = userExistsInDisk(auth.userId) ? getUserState(auth.userId) : null;
@@ -5091,25 +5091,6 @@ app.post('/api/referrals/verify-membership', async (req, res) => {
     // Record task join status regardless before risk/CAPTCHA gate
     const bothJoined = Boolean(membershipApiCheck.channel?.joined && membershipApiCheck.group?.joined);
     if (bothJoined && referredState.referralData?.referredBy && referredState.referralData?.riskOverriddenByAdmin !== true) {
-      if (tsCfg.enabled && !referredState.security.captchaVerified) {
-        if (!referredState.referralData.mandatoryTasks) referredState.referralData.mandatoryTasks = {};
-        referredState.referralData.mandatoryTasks.channel = { status: 'joined', joined: true, verified: false, telegramStatus: membershipApiCheck.channel.telegramStatus || 'member', checkedAt: now };
-        referredState.referralData.mandatoryTasks.group = { status: 'joined', joined: true, verified: false, telegramStatus: membershipApiCheck.group.telegramStatus || 'member', checkedAt: now };
-        saveUserState(cleanId, referredState);
-        saveSecurityState(secStore, now);
-        return res.status(403).json({
-          ok: false,
-          success: false,
-          verified: false,
-          error: 'CAPTCHA_REQUIRED',
-          message: 'Please complete the Cloudflare security check to verify your referral.',
-          referralVerification: getReferralVerificationStatusPayload(referredState, tasksConfig, {
-            botConfigured: Boolean(resolveTelegramBotToken()),
-            turnstileEnabled: tsCfg.enabled
-          })
-        });
-      }
-
       const verifyDiskSnapshot = loadDiskStore();
       const verifyLookupFn = (id) => verifyDiskSnapshot[getCanonicalUserKey(id)] || verifyDiskSnapshot[id] || null;
       const verifySignals = collectTrustedRiskSignals({
@@ -5129,6 +5110,7 @@ app.post('/api/referrals/verify-membership', async (req, res) => {
         botConfigured: Boolean(resolveTelegramBotToken()),
         tgVerified: auth.verifiedTelegram,
         turnstileConfigured: tsCfg.enabled,
+        requireCaptchaForLowRisk: false,
         captchaVerified: Boolean(referredState.security.captchaVerified),
         freshInteractiveChallenge: Boolean(req.body?.interactive),
         botAccount: verifySignals.botAccount,

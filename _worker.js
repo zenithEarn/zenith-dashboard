@@ -7884,6 +7884,15 @@ function isCaptchaExemptApiPath(pathname) {
   );
 }
 
+function isDailyMiningClaimApiPath(pathname) {
+  const clean = String(pathname || '').toLowerCase().replace(/\/$/, '') || '/';
+  return (
+    clean === '/api/mining/claim' ||
+    clean === '/api/mining/free/claim' ||
+    clean === '/api/mining/deposit/claim'
+  );
+}
+
 const TRACKED_REWARD_HISTORY_TYPES = new Set([
   'free_mining',
   'deposit_mining',
@@ -8139,6 +8148,7 @@ function assessReferralRiskKV({
   botConfigured = false,
   tgVerified = false,
   turnstileConfigured = false,
+  requireCaptchaForLowRisk = true,
   captchaVerified = false,
   freshInteractiveChallenge = false,
   failedCaptchaAttempts = 0,
@@ -8245,7 +8255,7 @@ function assessReferralRiskKV({
     }
   }
 
-  if (turnstileConfigured && !captchaVerified) {
+  if (requireCaptchaForLowRisk && turnstileConfigured && !captchaVerified) {
     riskScore += 20; if (!forceHigh && !forceSuspicious) forceMedium = true; signals.push('captcha_not_verified');
     reasons.push('Cloudflare Turnstile verification has not been completed yet.');
   }
@@ -8321,19 +8331,6 @@ async function tryAutoVerifyPendingReferralKV(referredState, env, {
     const store = secStore || await loadSecurityStateKV(env, now);
     const captchaVerified = Boolean(referredState.security?.captchaVerified === true);
 
-    if (tsCfg.enabled && !captchaVerified) {
-      referredState.referralData.status = 'pending';
-      referredState.referralData.verified = false;
-      referredState.referralData.commissionEligible = false;
-      await saveUserState(cleanId, referredState, env);
-      return {
-        autoVerified: false,
-        requiresCaptcha: true,
-        reason: 'CAPTCHA_REQUIRED',
-        message: 'Telegram tasks joined! Complete the Cloudflare security check to verify your referral.'
-      };
-    }
-
     const kv = getKV(env);
     const referrerRaw = kv ? await kv.get(getCanonicalUserKey(referrerId)) : null;
     const referrerState = referrerRaw ? await getUserState(referrerId, env, false) : null;
@@ -8356,6 +8353,7 @@ async function tryAutoVerifyPendingReferralKV(referredState, env, {
       botConfigured,
       tgVerified,
       turnstileConfigured: tsCfg.enabled,
+      requireCaptchaForLowRisk: false,
       captchaVerified,
       freshInteractiveChallenge,
       botAccount: trustedSignals.botAccount,
@@ -8789,7 +8787,7 @@ export default {
               message: guardAuth.message
             }, guardAuth.statusCode || 401);
           }
-          if (tsCfg.enabled) {
+          if (tsCfg.enabled && isDailyMiningClaimApiPath(pathname)) {
             const guardNow = Date.now();
             const [guardStore, guardUserState] = await Promise.all([
               loadSecurityStateKV(env, guardNow),
@@ -10186,22 +10184,6 @@ export default {
 
           const bothJoined = Boolean(membershipApiCheck.channel?.joined && membershipApiCheck.group?.joined);
           if (bothJoined && referredState.referralData?.referredBy && referredState.referralData?.riskOverriddenByAdmin !== true) {
-            if (tsCfg.enabled && !referredState.security.captchaVerified) {
-              if (!referredState.referralData.mandatoryTasks) referredState.referralData.mandatoryTasks = {};
-              referredState.referralData.mandatoryTasks.channel = { status: 'joined', joined: true, verified: false, telegramStatus: membershipApiCheck.channel.telegramStatus || 'member', checkedAt: now };
-              referredState.referralData.mandatoryTasks.group = { status: 'joined', joined: true, verified: false, telegramStatus: membershipApiCheck.group.telegramStatus || 'member', checkedAt: now };
-              await saveUserState(cleanId, referredState, env);
-              await saveSecurityStateKV(secStore, env, now);
-              return jsonResponse({
-                ok: false,
-                success: false,
-                verified: false,
-                error: 'CAPTCHA_REQUIRED',
-                message: 'Please complete the Cloudflare security check to verify your referral.',
-                referralVerification: getReferralVerificationStatusPayload(referredState, tasksConfig, { botConfigured, turnstileEnabled: tsCfg.enabled })
-              }, 403);
-            }
-
             const riskKv = getKV(env);
             const verifyRefId = cleanUserIdStr(referredState.referralData?.referredBy);
             const verifyChainNodes = (verifyRefId && riskKv) ? await loadReferralChainNodesKV(verifyRefId, cleanId, riskKv) : new Map();
@@ -10222,6 +10204,7 @@ export default {
               botConfigured,
               tgVerified: auth.verifiedTelegram,
               turnstileConfigured: tsCfg.enabled,
+              requireCaptchaForLowRisk: false,
               captchaVerified: Boolean(referredState.security.captchaVerified),
               freshInteractiveChallenge: Boolean(body.interactive),
               botAccount: verifySignals.botAccount,
