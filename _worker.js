@@ -811,9 +811,22 @@ function recordPendingReferralAttribution(referrerState, referredState, options 
 
   const existingParent = cleanGiftUserId(referredState.referralData.referredBy);
   if (existingParent && existingParent !== referrerId) {
-    return { ok: false, pending: false, verified: false, credited: false, error: 'ALREADY_REFERRED', message: 'This user was already attributed to a referrer.' };
+    referredState.referralData.duplicateReferralAttempts = Math.max(0, Number(referredState.referralData.duplicateReferralAttempts) || 0) + 1;
+    referredState.referralData.lastDuplicateAttemptAt = now;
+    return {
+      ok: false,
+      pending: false,
+      verified: false,
+      credited: false,
+      duplicateAttempt: true,
+      duplicateReferralAttempts: referredState.referralData.duplicateReferralAttempts,
+      error: 'ALREADY_REFERRED',
+      message: 'This user was already attributed to a referrer.'
+    };
   }
   if (existingParent === referrerId) {
+    referredState.referralData.duplicateReferralAttempts = Math.max(0, Number(referredState.referralData.duplicateReferralAttempts) || 0) + 1;
+    referredState.referralData.lastDuplicateAttemptAt = now;
     const alreadyVerified = Boolean(
       referredState.referralData.verified === true ||
       (Number(referredState.referralData.verifiedAt) > 0 && referredState.referralData.status !== 'pending')
@@ -823,6 +836,8 @@ function recordPendingReferralAttribution(referrerState, referredState, options 
       pending: !alreadyVerified,
       alreadyPending: !alreadyVerified,
       alreadyVerified,
+      duplicateAttempt: true,
+      duplicateReferralAttempts: referredState.referralData.duplicateReferralAttempts,
       verified: alreadyVerified,
       credited: false,
       packsAwarded: 0,
@@ -1255,21 +1270,28 @@ function adminResolveFlaggedReferral(referrerState, referredState, decision, opt
   const adminId = String(options.adminId || 'admin');
   const reason = String(options.reason || '').trim().slice(0, 240) || null;
 
+  if (!Array.isArray(referredState.security.adminReviewHistory)) {
+    referredState.security.adminReviewHistory = [];
+  }
+
   if (action === 'reject') {
+    const decisionEntry = {
+      decision: 'rejected',
+      adminId,
+      reason: reason || 'Rejected by admin anti-fraud review',
+      decidedAt: now
+    };
     referredState.referralData.verified = false;
     referredState.referralData.status = 'rejected_risk';
     referredState.referralData.commissionEligible = false;
     referredState.referralData.blockedByRisk = true;
     referredState.referralData.riskOverriddenByAdmin = false;
     referredState.security.blockedByRisk = true;
+    referredState.security.commissionHold = true;
     referredState.security.requiresAdditionalCaptcha = false;
     referredState.security.riskLevel = 'HIGH';
-    referredState.security.adminDecision = {
-      decision: 'rejected',
-      adminId,
-      reason: reason || 'Rejected by admin anti-fraud review',
-      decidedAt: now
-    };
+    referredState.security.adminDecision = decisionEntry;
+    referredState.security.adminReviewHistory.push(decisionEntry);
     return {
       ok: true,
       statusCode: 200,
@@ -1278,23 +1300,28 @@ function adminResolveFlaggedReferral(referrerState, referredState, decision, opt
       packsAwarded: 0,
       referrerId: referrerId || null,
       referredId,
+      adminReviewHistory: referredState.security.adminReviewHistory,
       message: 'Flagged referral rejected. User balances were not modified.'
     };
   }
 
-  referredState.referralData.blockedByRisk = false;
-  referredState.referralData.riskOverriddenByAdmin = true;
-  referredState.security.blockedByRisk = false;
-  referredState.security.requiresAdditionalCaptcha = false;
-  referredState.security.riskLevel = 'LOW';
-  referredState.security.captchaVerified = true;
-  referredState.security.captchaVerifiedAt = referredState.security.captchaVerifiedAt || now;
-  referredState.security.adminDecision = {
+  const decisionEntry = {
     decision: 'approved',
     adminId,
     reason: reason || 'Approved by admin anti-fraud review',
     decidedAt: now
   };
+  referredState.referralData.blockedByRisk = false;
+  referredState.referralData.commissionHold = false;
+  referredState.referralData.riskOverriddenByAdmin = true;
+  referredState.security.blockedByRisk = false;
+  referredState.security.commissionHold = false;
+  referredState.security.requiresAdditionalCaptcha = false;
+  referredState.security.riskLevel = 'LOW';
+  referredState.security.captchaVerified = true;
+  referredState.security.captchaVerifiedAt = referredState.security.captchaVerifiedAt || now;
+  referredState.security.adminDecision = decisionEntry;
+  referredState.security.adminReviewHistory.push(decisionEntry);
 
   if (!referrerId || !referrerState || cleanGiftUserId(referrerState.userId) !== referrerId) {
     referredState.referralData.status = 'none';
@@ -1587,6 +1614,7 @@ function claimUserGiftPackReward(state, options = {}) {
     claimedAt: now,
     claimed: true
   });
+  recordRewardClaimTimestampKV(state, now);
 
   const balances = calculateUserBalances(state);
   state.withdrawableBalance = balances.withdrawableBalance;
@@ -5236,6 +5264,9 @@ async function verifyTelegramInitData(initDataRaw, botToken) {
     if (!uid || !/^\d+$/.test(uid)) {
       return { ok: false, reason: 'MISSING_TELEGRAM_USER' };
     }
+    if (user && user.is_bot === true) {
+      return { ok: false, reason: 'BOT_ACCOUNT_REJECTED' };
+    }
 
     const startParamRaw = params.get('start_param');
     const rawPhoto = typeof user.photo_url === 'string' ? user.photo_url.trim() : '';
@@ -5243,6 +5274,7 @@ async function verifyTelegramInitData(initDataRaw, botToken) {
     return {
       ok: true,
       userId: uid,
+      isBot: false,
       username: user.username ? String(user.username).replace(/^@/, '') : null,
       firstName: user.first_name ? String(user.first_name) : null,
       lastName: user.last_name ? String(user.last_name) : null,
@@ -5583,6 +5615,7 @@ function hydrateUserState(rawState, cleanId) {
     lastFreeMiningClaimAt: typeof data.lastFreeMiningClaimAt === 'number' ? data.lastFreeMiningClaimAt : null,
     claimedTasks,
     rewardHistory,
+    heldCommissions: Array.isArray(data.heldCommissions) ? data.heldCommissions : [],
     balanceAdjustments: Array.isArray(data.balanceAdjustments) ? data.balanceAdjustments : [],
     redeemedGiftCodes: Array.isArray(data.redeemedGiftCodes) ? data.redeemedGiftCodes : [],
     withdrawals: normalizeWithdrawals(data.withdrawals),
@@ -5847,6 +5880,11 @@ async function syncUserProfileFromRequest(request, state, env, bodyInitData) {
   const tg = await verifyTelegramInitData(initDataHeader, botToken);
   if (!tg.ok || tg.userId !== state.userId) return false;
   let changed = false;
+  if (!state.security || typeof state.security !== 'object') state.security = {};
+  if (!state.security.boundTelegramUserId) {
+    state.security.boundTelegramUserId = tg.userId;
+    changed = true;
+  }
   if (tg.username && tg.username !== state.username) {
     state.username = tg.username;
     changed = true;
@@ -6057,6 +6095,23 @@ function evaluateTelegramChatMemberResponse(apiJson, httpOk = true, httpStatus =
   const redact = (txt) => String(txt || 'Unknown Telegram API error').replace(/bot\d+:[a-zA-Z0-9_-]+/gi, 'bot[REDACTED]');
 
   if (apiJson && apiJson.ok && apiJson.result && typeof apiJson.result === 'object') {
+    const returnedTgUserId = apiJson.result.user && apiJson.result.user.id !== undefined && apiJson.result.user.id !== null
+      ? cleanReferralUserId(apiJson.result.user.id)
+      : null;
+    const safeTgUserId = isValidNumericUserId(returnedTgUserId) ? returnedTgUserId : null;
+
+    if (apiJson.result.user && apiJson.result.user.is_bot === true) {
+      return {
+        ok: false,
+        joined: false,
+        isBot: true,
+        ...(safeTgUserId ? { telegramUserId: safeTgUserId } : {}),
+        status: 'BOT_ACCOUNT_REJECTED',
+        error: 'BOT_ACCOUNT_REJECTED',
+        message: 'Telegram bot accounts cannot participate in referrals or verification.'
+      };
+    }
+
     const rawStatus = String(apiJson.result.status || '').toLowerCase();
     const joined =
       rawStatus === 'creator' ||
@@ -6065,12 +6120,14 @@ function evaluateTelegramChatMemberResponse(apiJson, httpOk = true, httpStatus =
       (rawStatus === 'restricted' && apiJson.result.is_member === true);
 
     if (joined) {
-      return { ok: true, joined: true, status: 'SUCCESS', telegramStatus: rawStatus };
+      return { ok: true, joined: true, isBot: false, ...(safeTgUserId ? { telegramUserId: safeTgUserId } : {}), status: 'SUCCESS', telegramStatus: rawStatus };
     }
 
     return {
       ok: true,
       joined: false,
+      isBot: false,
+      ...(safeTgUserId ? { telegramUserId: safeTgUserId } : {}),
       status: 'NOT_JOINED',
       telegramStatus: rawStatus === 'restricted' ? 'restricted_left' : (rawStatus || 'left'),
       error: 'NOT_JOINED'
@@ -6148,7 +6205,7 @@ function isReferralVerified(parentId, childUser, entryMeta = null) {
     const rd = childUser.referralData && typeof childUser.referralData === 'object' ? childUser.referralData : {};
     if (rd.verified === false || rd.fake === true) return false;
     if (rd.blockedByRisk === true && rd.riskOverriddenByAdmin !== true) return false;
-    if (typeof rd.status === 'string' && /^(unverified|pending|rejected|rejected_risk|flagged_high_risk|fake|suspended)$/i.test(rd.status.trim())) {
+    if (typeof rd.status === 'string' && /^(unverified|pending|rejected|rejected_risk|flagged_high_risk|on_hold|suspicious|fake|suspended)$/i.test(rd.status.trim())) {
       return false;
     }
     const sec = childUser.security && typeof childUser.security === 'object' ? childUser.security : {};
@@ -6268,6 +6325,13 @@ function getReferralVerificationStatusPayload(state, tasksConfig = [], options =
         : (blockedByRisk
             ? (rd.status === 'rejected_risk' ? 'rejected_risk' : 'flagged_high_risk')
             : (revRequired ? 'reverification_required' : 'pending')));
+  const statusLabel = effectiveStatus === 'verified'
+    ? 'Verified'
+    : (effectiveStatus === 'rejected_risk'
+        ? 'Rejected'
+        : (effectiveStatus === 'flagged_high_risk' || effectiveStatus === 'on_hold'
+            ? 'On Hold'
+            : (effectiveStatus === 'none' ? 'None' : 'Pending')));
 
   return {
     hasReferrer,
@@ -6276,6 +6340,7 @@ function getReferralVerificationStatusPayload(state, tasksConfig = [], options =
     reverificationRequired: revRequired,
     commissionEligible: hasReferrer ? isReferralCommissionEligible(rd.referredBy, state) : false,
     status: effectiveStatus,
+    statusLabel,
     referredAt: Number(rd.referredAt) || null,
     verifiedAt: Number(rd.verifiedAt) || null,
     membershipRevokedAt: Number(rd.membershipRevokedAt) || null,
@@ -6365,8 +6430,11 @@ function resolveReferralHistoryStatus(edge) {
   if (childRdStatus === 'reverification_required' || metaStatus === 'reverification_required') {
     return { status: 'reverification_required', statusLabel: 'Pending' };
   }
-  if (childRdStatus === 'rejected_risk' || childRdStatus === 'flagged_high_risk' || metaStatus === 'rejected') {
-    return { status: childRdStatus || metaStatus || 'pending', statusLabel: 'Pending' };
+  if (childRdStatus === 'rejected_risk' || childRdStatus === 'rejected' || metaStatus === 'rejected') {
+    return { status: 'rejected_risk', statusLabel: 'Rejected' };
+  }
+  if (childRdStatus === 'flagged_high_risk' || childRdStatus === 'on_hold' || childRdStatus === 'suspicious' || metaStatus === 'on_hold') {
+    return { status: childRdStatus || metaStatus || 'on_hold', statusLabel: 'On Hold' };
   }
   return { status: 'pending', statusLabel: 'Pending' };
 }
@@ -6536,11 +6604,34 @@ function creditReferralCommissionsForTransaction(sourceUserId, baseAmount, sourc
     return { ok: true, sourceTxId: cleanTxId, credits: [], totalCredited: 0, skipped: true, reason: 'DEPOSIT_BELOW_MINIMUM' };
   }
 
+  const isAccountCommissionHeld = (userObj) => {
+    if (!userObj || typeof userObj !== 'object') return { held: false, reason: null };
+    const sec = userObj.security && typeof userObj.security === 'object' ? userObj.security : {};
+    const rd = userObj.referralData && typeof userObj.referralData === 'object' ? userObj.referralData : {};
+    const riskLvl = String(sec.riskLevel || '').toUpperCase();
+    if (rd.riskOverriddenByAdmin === true && sec.commissionHold !== true && rd.commissionHold !== true) {
+      return { held: false, reason: null };
+    }
+    if (sec.commissionHold === true || rd.commissionHold === true) {
+      return { held: true, reason: 'Account commission hold active pending admin review.' };
+    }
+    if (riskLvl === 'SUSPICIOUS' || riskLvl === 'HIGH' || sec.blockedByRisk === true || rd.blockedByRisk === true) {
+      return { held: true, reason: `Flagged risk level (${riskLvl || 'SUSPICIOUS'}) pending admin review.` };
+    }
+    if (rd.status === 'flagged_high_risk' || rd.status === 'on_hold' || rd.status === 'rejected_risk') {
+      return { held: true, reason: `Referral status (${rd.status}) pending admin review.` };
+    }
+    return { held: false, reason: null };
+  };
+
   const rates = normalizeReferralRates(config?.referralRates);
   const visited = new Set([cleanSourceId]);
   const credits = [];
+  const heldCredits = [];
   let currentChild = sourceUser;
   let totalCredited = 0;
+  let totalHeld = 0;
+  const externalProcessedIds = options.processedCommissionIds instanceof Set ? options.processedCommissionIds : null;
 
   for (let lvl = 1; lvl <= MAX_REFERRAL_LEVELS; lvl++) {
     const parentId = cleanReferralUserId(currentChild?.referralData?.referredBy);
@@ -6568,27 +6659,63 @@ function creditReferralCommissionsForTransaction(sourceUserId, baseAmount, sourc
 
       if (commission > 0) {
         if (!Array.isArray(recipient.rewardHistory)) recipient.rewardHistory = [];
-        const alreadyCredited = recipient.rewardHistory.some(
-          item => item && (item.id === commissionId || (item.type === 'referral_commission' && item.sourceTxId === cleanTxId && Number(item.level) === lvl))
+        if (!Array.isArray(recipient.heldCommissions)) recipient.heldCommissions = [];
+        const alreadyCredited = Boolean(
+          (externalProcessedIds && externalProcessedIds.has(commissionId)) ||
+          recipient.rewardHistory.some(
+            item => item && (item.id === commissionId || (item.type === 'referral_commission' && item.sourceTxId === cleanTxId && Number(item.level) === lvl))
+          ) ||
+          recipient.heldCommissions.some(
+            item => item && (item.id === commissionId || (item.sourceTxId === cleanTxId && Number(item.level) === lvl))
+          )
         );
 
         if (!alreadyCredited) {
-          recipient.balance = roundBalanceUsd((Number(recipient.balance) || 0) + commission);
-          recipient.totalEarned = roundBalanceUsd((Number(recipient.totalEarned) || 0) + commission);
-          recipient.referralEarnings = roundBalanceUsd((Number(recipient.referralEarnings) || 0) + commission);
-          recipient.rewardHistory.push({
-            id: commissionId,
-            type: 'referral_commission',
-            level: lvl,
-            rate: ratePct,
-            sourceTxId: cleanTxId,
-            amount: commission,
-            claimedAt: now
-          });
-          totalCredited = roundBalanceUsd(totalCredited + commission);
-          credits.push({ recipientId: parentId, level: lvl, rate: ratePct, amount: commission, commissionId, duplicated: false });
+          const sourceHold = isAccountCommissionHeld(sourceUser);
+          const childHold = isAccountCommissionHeld(currentChild);
+          const recipHold = isAccountCommissionHeld(recipient);
+          const shouldHold = Boolean(options.holdSuspicious === true) || sourceHold.held || childHold.held || recipHold.held;
+
+          if (shouldHold) {
+            const holdReason = options.holdReason || recipHold.reason || sourceHold.reason || childHold.reason || 'Held for admin anti-fraud review.';
+            const holdRecord = {
+              id: commissionId,
+              type: 'referral_commission',
+              level: lvl,
+              rate: ratePct,
+              sourceUserId: cleanSourceId,
+              sourceTxId: cleanTxId,
+              amount: commission,
+              status: 'on_hold',
+              reason: String(holdReason).slice(0, 240),
+              createdAt: now,
+              resolvedAt: null,
+              resolvedBy: null,
+              resolutionReason: null
+            };
+            recipient.heldCommissions.push(holdRecord);
+            totalHeld = roundBalanceUsd(totalHeld + commission);
+            heldCredits.push({ recipientId: parentId, level: lvl, rate: ratePct, amount: commission, commissionId, status: 'on_hold', reason: holdRecord.reason, duplicated: false });
+            credits.push({ recipientId: parentId, level: lvl, rate: ratePct, amount: 0, heldAmount: commission, commissionId, status: 'on_hold', held: true, duplicated: false });
+          } else {
+            recipient.balance = roundBalanceUsd((Number(recipient.balance) || 0) + commission);
+            recipient.totalEarned = roundBalanceUsd((Number(recipient.totalEarned) || 0) + commission);
+            recipient.referralEarnings = roundBalanceUsd((Number(recipient.referralEarnings) || 0) + commission);
+            recipient.rewardHistory.push({
+              id: commissionId,
+              type: 'referral_commission',
+              level: lvl,
+              rate: ratePct,
+              sourceUserId: cleanSourceId,
+              sourceTxId: cleanTxId,
+              amount: commission,
+              claimedAt: now
+            });
+            totalCredited = roundBalanceUsd(totalCredited + commission);
+            credits.push({ recipientId: parentId, level: lvl, rate: ratePct, amount: commission, commissionId, status: 'credited', held: false, duplicated: false });
+          }
         } else {
-          credits.push({ recipientId: parentId, level: lvl, rate: ratePct, amount: 0, commissionId, duplicated: true });
+          credits.push({ recipientId: parentId, level: lvl, rate: ratePct, amount: 0, commissionId, status: 'duplicate', held: false, duplicated: true });
         }
       }
     }
@@ -6596,7 +6723,77 @@ function creditReferralCommissionsForTransaction(sourceUserId, baseAmount, sourc
     currentChild = recipient;
   }
 
-  return { ok: true, sourceTxId: cleanTxId, credits, totalCredited };
+  return { ok: true, sourceTxId: cleanTxId, credits, heldCredits, totalCredited, totalHeld };
+}
+
+function resolveHeldCommission(recipientState, commissionId, decision, options = {}) {
+  const now = Number.isFinite(Number(options.now)) ? Number(options.now) : Date.now();
+  const cleanCommId = String(commissionId || '').trim();
+  const rawAction = String(decision || '').trim().toLowerCase();
+  const action = rawAction === 'released' || rawAction === 'approve' || rawAction === 'approved'
+    ? 'release'
+    : (rawAction === 'rejected' ? 'reject' : rawAction);
+  const adminId = String(options.adminId || 'admin');
+  const reason = String(options.reason || '').trim().slice(0, 240) || null;
+
+  if (!recipientState || typeof recipientState !== 'object') {
+    return { ok: false, statusCode: 404, error: 'USER_NOT_FOUND', message: 'Recipient user not found.' };
+  }
+  if (!cleanCommId) {
+    return { ok: false, statusCode: 400, error: 'INVALID_COMMISSION_ID', message: 'Valid commissionId is required.' };
+  }
+  if (action !== 'release' && action !== 'reject') {
+    return { ok: false, statusCode: 400, error: 'INVALID_DECISION', message: 'Decision must be release or reject.' };
+  }
+
+  if (!Array.isArray(recipientState.heldCommissions)) recipientState.heldCommissions = [];
+  if (!Array.isArray(recipientState.rewardHistory)) recipientState.rewardHistory = [];
+
+  const rec = recipientState.heldCommissions.find(item => item && item.id === cleanCommId);
+  if (!rec) {
+    return { ok: false, statusCode: 404, error: 'HELD_COMMISSION_NOT_FOUND', message: 'Held commission record not found.' };
+  }
+  if (rec.status !== 'on_hold') {
+    return { ok: true, statusCode: 200, alreadyResolved: true, decision: rec.status, commissionId: cleanCommId, amount: 0, message: `Commission already ${rec.status}.` };
+  }
+
+  const amount = roundBalanceUsd(Number(rec.amount) || 0);
+  if (action === 'reject') {
+    rec.status = 'rejected';
+    rec.resolvedAt = now;
+    rec.resolvedBy = adminId;
+    rec.resolutionReason = reason || 'Rejected by admin anti-fraud review';
+    return { ok: true, statusCode: 200, alreadyResolved: false, decision: 'rejected', commissionId: cleanCommId, amount: 0, heldAmount: amount, recipientId: cleanReferralUserId(recipientState.userId), message: 'Held commission rejected. User balances were not modified.' };
+  }
+
+  const alreadyInHistory = recipientState.rewardHistory.some(
+    item => item && (item.id === cleanCommId || (item.type === 'referral_commission' && item.sourceTxId === rec.sourceTxId && Number(item.level) === Number(rec.level)))
+  );
+  rec.status = 'released';
+  rec.resolvedAt = now;
+  rec.resolvedBy = adminId;
+  rec.resolutionReason = reason || 'Released by admin anti-fraud review';
+
+  if (alreadyInHistory || !(amount > 0)) {
+    return { ok: true, statusCode: 200, alreadyResolved: true, decision: 'released', commissionId: cleanCommId, amount: 0, recipientId: cleanReferralUserId(recipientState.userId), message: 'Commission was already credited to recipient history.' };
+  }
+
+  recipientState.balance = roundBalanceUsd((Number(recipientState.balance) || 0) + amount);
+  recipientState.totalEarned = roundBalanceUsd((Number(recipientState.totalEarned) || 0) + amount);
+  recipientState.referralEarnings = roundBalanceUsd((Number(recipientState.referralEarnings) || 0) + amount);
+  recipientState.rewardHistory.push({
+    id: cleanCommId,
+    type: 'referral_commission',
+    level: Number(rec.level) || 1,
+    rate: Number(rec.rate) || 0,
+    sourceUserId: rec.sourceUserId || null,
+    sourceTxId: rec.sourceTxId,
+    amount,
+    claimedAt: now,
+    releasedByAdmin: adminId
+  });
+
+  return { ok: true, statusCode: 200, alreadyResolved: false, decision: 'released', commissionId: cleanCommId, amount, recipientId: cleanReferralUserId(recipientState.userId), message: `Held commission of $${amount.toFixed(4)} USDT released to recipient balance.` };
 }
 
 async function distributeReferralCommissionsForUserEventKV(sourceUserId, baseAmount, sourceTxId, env, cfg = null, now = Date.now(), options = {}) {
@@ -6624,23 +6821,68 @@ async function distributeReferralCommissionsForUserEventKV(sourceUserId, baseAmo
     cursorId = parentId;
   }
 
+  // Durable KV idempotency pre-check per ancestor level (mitigates stale reads under eventual consistency)
+  const cleanTxId = String(sourceTxId).trim();
+  const processedCommissionIds = new Set();
+  let walkChild = usersMap.get(cleanSourceId);
+  const seenWalk = new Set([cleanSourceId]);
+  for (let lvl = 1; lvl <= MAX_REFERRAL_LEVELS; lvl++) {
+    const pid = cleanUserIdStr(walkChild?.referralData?.referredBy);
+    if (!pid || seenWalk.has(pid) || !usersMap.has(pid)) break;
+    seenWalk.add(pid);
+    const cid = `REFCOM:${cleanTxId}:L${lvl}:${pid}`;
+    const idempVal = await kv.get(`zenivora:idemp:ref_comm:${cleanTxId}:L${lvl}:${pid}`);
+    if (idempVal) processedCommissionIds.add(cid);
+    walkChild = usersMap.get(pid);
+  }
+
+  // Evaluate trusted runtime anti-fraud signals across source & chain before crediting commissions
+  const sourceNode = usersMap.get(cleanSourceId) || null;
+  let commHoldSuspicious = Boolean(options?.holdSuspicious === true);
+  let commHoldReason = options?.holdReason || null;
+  if (!commHoldSuspicious && sourceNode) {
+    const commSignals = collectTrustedRiskSignalsKV({
+      userState: sourceNode,
+      chainNodes: usersMap,
+      nowMs: now
+    });
+    if (commSignals.botAccount || commSignals.identityConflict || commSignals.unusualChainPattern || commSignals.circularReferral || commSignals.rewardClaimCount >= DEFAULT_ANTI_FRAUD_CONFIG.rewardClaimHighThreshold) {
+      commHoldSuspicious = true;
+      commHoldReason = [
+        ...(commSignals.botAccount ? ['Telegram bot account detected.'] : []),
+        ...commSignals.conflictReasons,
+        ...commSignals.chainReasons,
+        ...(commSignals.rewardClaimCount >= DEFAULT_ANTI_FRAUD_CONFIG.rewardClaimHighThreshold ? [`Abnormal reward-claim frequency (${commSignals.rewardClaimCount} in window).`] : [])
+      ].join('; ') || 'Held by automated anti-fraud runtime signal check.';
+    }
+  }
+
   const activeCfg = cfg || await getAppConfig(env);
   const outcome = creditReferralCommissionsForTransaction(
     cleanSourceId,
     baseAmount,
-    sourceTxId,
+    cleanTxId,
     usersMap,
     activeCfg,
     {
       now,
       sourceType,
+      processedCommissionIds,
+      holdSuspicious: commHoldSuspicious,
+      holdReason: commHoldReason,
       minDeposit: Number.isFinite(Number(options?.minDeposit)) ? Number(options.minDeposit) : MIN_DEPOSIT_AMOUNT
     }
   );
 
   if (outcome.ok && Array.isArray(outcome.credits)) {
     for (const credit of outcome.credits) {
-      if (!credit.duplicated && credit.amount > 0 && usersMap.has(credit.recipientId)) {
+      if (!credit.duplicated && (credit.amount > 0 || credit.held) && usersMap.has(credit.recipientId)) {
+        const idempKey = `zenivora:idemp:ref_comm:${cleanTxId}:L${credit.level}:${credit.recipientId}`;
+        await kv.put(idempKey, JSON.stringify({
+          status: credit.held ? 'on_hold' : 'credited',
+          amount: credit.held ? credit.heldAmount : credit.amount,
+          at: now
+        }));
         await saveUserState(credit.recipientId, usersMap.get(credit.recipientId), env);
       }
     }
@@ -6854,6 +7096,9 @@ function authorizeReferralCaller({
   const cleanHeader = cleanReferralUserId(headerUserId);
 
   if (botConfigured) {
+    if (tgCheck && tgCheck.reason === 'BOT_ACCOUNT_REJECTED') {
+      return { ok: false, statusCode: 403, error: 'BOT_ACCOUNT_REJECTED', message: 'Telegram bot accounts cannot access referral features.' };
+    }
     if (!tgCheck || !tgCheck.ok || !isValidNumericUserId(tgCheck.userId)) {
       return { ok: false, statusCode: 401, error: 'TELEGRAM_VERIFICATION_REQUIRED', message: 'Valid Telegram session verification is required.' };
     }
@@ -7085,6 +7330,10 @@ const DEFAULT_ANTI_FRAUD_CONFIG = {
   deviceHighThreshold: 4,
   failedCaptchaMediumThreshold: 2,
   failedCaptchaHighThreshold: 5,
+  rewardClaimFrequencyWindowMs: 10 * 60 * 1000,
+  rewardClaimMediumThreshold: 6,
+  rewardClaimHighThreshold: 12,
+  duplicateAttemptHoldThreshold: 3,
   maxEventsStored: 300,
   maxBucketEntries: 500
 };
@@ -7635,6 +7884,253 @@ function isCaptchaExemptApiPath(pathname) {
   );
 }
 
+const TRACKED_REWARD_HISTORY_TYPES = new Set([
+  'free_mining',
+  'deposit_mining',
+  'gift_pack',
+  'gift_code',
+  'task',
+  'referral_commission'
+]);
+
+function deriveRecentRewardClaimTimestampsKV(userState, nowMs = Date.now()) {
+  const cfg = DEFAULT_ANTI_FRAUD_CONFIG;
+  const windowMs = Number(cfg.rewardClaimFrequencyWindowMs) || (10 * 60 * 1000);
+  const maxAllowedTs = nowMs + 60 * 1000;
+  const seenKeys = new Set();
+  const timestamps = [];
+
+  const history = Array.isArray(userState?.rewardHistory) ? userState.rewardHistory : [];
+  for (const item of history) {
+    if (!item || typeof item !== 'object') continue;
+    const type = String(item.type || item.taskId || '').trim().toLowerCase();
+    if (!TRACKED_REWARD_HISTORY_TYPES.has(type)) continue;
+    const ts = Number(item.claimedAt ?? item.timestamp ?? 0);
+    if (!Number.isFinite(ts) || ts <= 0 || ts > maxAllowedTs || (nowMs - ts) > windowMs) continue;
+    const dedupKey = item.id
+      ? `id:${String(item.id).trim()}`
+      : `ev:${type}:${String(item.taskId || item.code || item.sourceTxId || '').trim()}:${ts}`;
+    if (seenKeys.has(dedupKey)) continue;
+    seenKeys.add(dedupKey);
+    timestamps.push(ts);
+  }
+
+  const existingTs = new Set(timestamps);
+  const secClaims = Array.isArray(userState?.security?.recentRewardClaims)
+    ? userState.security.recentRewardClaims
+    : [];
+  for (const rawTs of secClaims) {
+    const ts = Number(rawTs);
+    if (!Number.isFinite(ts) || ts <= 0 || ts > maxAllowedTs || (nowMs - ts) > windowMs) continue;
+    if (existingTs.has(ts)) continue;
+    existingTs.add(ts);
+    timestamps.push(ts);
+  }
+
+  timestamps.sort((a, b) => a - b);
+  return timestamps.slice(-50);
+}
+
+function recordRewardClaimTimestampKV(userState, nowMs = Date.now()) {
+  if (!userState || typeof userState !== 'object') return [];
+  if (!userState.security || typeof userState.security !== 'object') userState.security = {};
+  const list = deriveRecentRewardClaimTimestampsKV(userState, nowMs);
+  if (!list.includes(nowMs)) list.push(nowMs);
+  const trimmed = list.slice(-50);
+  userState.security.recentRewardClaims = trimmed;
+  return trimmed;
+}
+
+function detectTrustedIdentityConflictKV({
+  userState = null,
+  tgUser = null,
+  expectedReferrerId = null,
+  membershipCheck = null,
+  requestedUserId = null
+} = {}) {
+  const reasons = [];
+  const accountId = cleanReferralUserId(userState?.userId);
+  const sec = userState?.security && typeof userState.security === 'object' ? userState.security : {};
+  const boundTgId = cleanReferralUserId(sec.boundTelegramUserId);
+  const authTgId = tgUser?.ok ? cleanReferralUserId(tgUser.userId) : '';
+  const reqId = cleanReferralUserId(requestedUserId);
+  const existingParent = cleanReferralUserId(userState?.referralData?.referredBy);
+  const expReferrer = cleanReferralUserId(expectedReferrerId);
+
+  if (authTgId && isValidNumericUserId(accountId) && authTgId !== accountId) {
+    reasons.push('Authenticated Telegram identity does not match account record.');
+  }
+  if (authTgId && isValidNumericUserId(boundTgId) && authTgId !== boundTgId) {
+    reasons.push('Authenticated Telegram identity conflicts with bound account identity.');
+  }
+  if (reqId && isValidNumericUserId(authTgId) && reqId !== authTgId) {
+    reasons.push('Requested account identifier conflicts with authenticated Telegram identity.');
+  }
+  if (isValidNumericUserId(existingParent) && isValidNumericUserId(expReferrer) && existingParent !== expReferrer) {
+    reasons.push('Submitted referrer conflicts with permanent referral owner.');
+  }
+  if (tgUser?.ok && tgUser.startParam) {
+    const signedRef = cleanReferralUserId(String(tgUser.startParam).replace(/^ref_/i, ''));
+    if (isValidNumericUserId(signedRef) && isValidNumericUserId(existingParent) && signedRef !== existingParent) {
+      reasons.push('Signed Telegram referral parameter conflicts with permanent referral owner.');
+    }
+  }
+  for (const part of [membershipCheck?.channel, membershipCheck?.group]) {
+    const memberTgId = cleanReferralUserId(part?.telegramUserId);
+    if (isValidNumericUserId(memberTgId) && isValidNumericUserId(accountId) && memberTgId !== accountId) {
+      reasons.push('Telegram membership check returned a conflicting user identity.');
+      break;
+    }
+  }
+
+  return { identityConflict: reasons.length > 0, reasons };
+}
+
+function analyzeReferralChainPatternKV({
+  userId = null,
+  referrerId = null,
+  chainNodes = null,
+  maxDepth = 25
+} = {}) {
+  const cleanUser = cleanReferralUserId(userId);
+  const cleanRef = cleanReferralUserId(referrerId);
+  const reasons = [];
+  let circularReferral = false;
+  let unusualChainPattern = false;
+
+  if (!isValidNumericUserId(cleanRef)) {
+    return { circularReferral: false, unusualChainPattern: false, reasons };
+  }
+  if (isValidNumericUserId(cleanUser) && cleanUser === cleanRef) {
+    return { circularReferral: true, unusualChainPattern: true, reasons: ['Self-referral link detected.'] };
+  }
+
+  const getNode = (id) => {
+    if (chainNodes instanceof Map && chainNodes.has(id)) return chainNodes.get(id);
+    if (chainNodes && typeof chainNodes === 'object' && !(chainNodes instanceof Map) && chainNodes[id]) return chainNodes[id];
+    return null;
+  };
+
+  const visited = new Set([cleanRef]);
+  let cursor = cleanRef;
+  for (let step = 0; step < maxDepth; step++) {
+    const node = getNode(cursor);
+    if (!node || typeof node !== 'object') break;
+
+    const childList = Array.isArray(node.referralData?.referrals) ? node.referralData.referrals : [];
+    const childCounts = new Map();
+    for (const entry of childList) {
+      const cid = (typeof entry === 'string' || typeof entry === 'number')
+        ? cleanReferralUserId(entry)
+        : cleanReferralUserId(entry?.userId);
+      if (!isValidNumericUserId(cid)) continue;
+      childCounts.set(cid, (childCounts.get(cid) || 0) + 1);
+      const childNode = getNode(cid);
+      const childOwner = cleanReferralUserId(childNode?.referralData?.referredBy);
+      if (childNode && isValidNumericUserId(childOwner) && childOwner !== cursor) {
+        unusualChainPattern = true;
+        reasons.push('Conflicting parent-child ownership detected in referral tree.');
+      }
+    }
+    for (const count of childCounts.values()) {
+      if (count >= 3) {
+        unusualChainPattern = true;
+        reasons.push('Repeated duplicate member entries detected in referral tree.');
+        break;
+      }
+    }
+
+    const parentId = cleanReferralUserId(node?.referralData?.referredBy);
+    if (!isValidNumericUserId(parentId)) break;
+    if (isValidNumericUserId(cleanUser) && parentId === cleanUser) {
+      circularReferral = true;
+      reasons.push('Circular referral chain detected.');
+      break;
+    }
+    if (visited.has(parentId)) {
+      circularReferral = true;
+      unusualChainPattern = true;
+      reasons.push('Cycle detected inside ancestor referral chain.');
+      break;
+    }
+    visited.add(parentId);
+    cursor = parentId;
+  }
+
+  return { circularReferral, unusualChainPattern, reasons: [...new Set(reasons)] };
+}
+
+function detectTrustedBotAccountKV({ tgUser = null, membershipCheck = null, userState = null } = {}) {
+  return Boolean(
+    tgUser?.isBot === true ||
+    tgUser?.reason === 'BOT_ACCOUNT_REJECTED' ||
+    membershipCheck?.channel?.isBot === true ||
+    membershipCheck?.group?.isBot === true ||
+    userState?.security?.telegramIsBot === true
+  );
+}
+
+async function loadReferralChainNodesKV(startReferrerId, referredId, kv, maxDepth = 25) {
+  const nodes = new Map();
+  if (!kv) return nodes;
+  let cursor = cleanReferralUserId(startReferrerId);
+  const visited = new Set();
+  for (let step = 0; step < maxDepth; step++) {
+    if (!isValidNumericUserId(cursor) || visited.has(cursor)) break;
+    visited.add(cursor);
+    try {
+      const raw = await kv.get(getCanonicalUserKey(cursor));
+      if (!raw) break;
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      nodes.set(cursor, parsed);
+      const nextParent = cleanReferralUserId(parsed?.referralData?.referredBy);
+      if (!isValidNumericUserId(nextParent) || (referredId && nextParent === cleanReferralUserId(referredId))) break;
+      cursor = nextParent;
+    } catch (e) {
+      break;
+    }
+  }
+  return nodes;
+}
+
+function collectTrustedRiskSignalsKV({
+  userState = null,
+  tgUser = null,
+  expectedReferrerId = null,
+  membershipCheck = null,
+  requestedUserId = null,
+  chainNodes = null,
+  circularReferral = false,
+  nowMs = Date.now()
+} = {}) {
+  const recentRewardClaimTimestamps = deriveRecentRewardClaimTimestampsKV(userState, nowMs);
+  const identity = detectTrustedIdentityConflictKV({
+    userState,
+    tgUser,
+    expectedReferrerId,
+    membershipCheck,
+    requestedUserId
+  });
+  const effectiveReferrerId = expectedReferrerId || userState?.referralData?.referredBy || null;
+  const chain = analyzeReferralChainPatternKV({
+    userId: userState?.userId,
+    referrerId: effectiveReferrerId,
+    chainNodes
+  });
+  const botAccount = detectTrustedBotAccountKV({ tgUser, membershipCheck, userState });
+
+  return {
+    botAccount,
+    identityConflict: identity.identityConflict,
+    unusualChainPattern: chain.unusualChainPattern,
+    circularReferral: Boolean(circularReferral || chain.circularReferral),
+    rewardClaimCount: recentRewardClaimTimestamps.length,
+    recentRewardClaimTimestamps,
+    conflictReasons: identity.reasons,
+    chainReasons: chain.reasons
+  };
+}
+
 function assessReferralRiskKV({
   store = null,
   userState = null,
@@ -7650,6 +8146,11 @@ function assessReferralRiskKV({
   selfReferral = false,
   circularReferral = false,
   duplicateReferralAttempt = false,
+  duplicateReferralAttempts = 0,
+  botAccount = false,
+  identityConflict = false,
+  unusualChainPattern = false,
+  rewardClaimCount = 0,
   nowMs = Date.now()
 } = {}) {
   const cfg = DEFAULT_ANTI_FRAUD_CONFIG;
@@ -7657,15 +8158,41 @@ function assessReferralRiskKV({
   const signals = [];
   let riskScore = 0;
   let forceMedium = false;
+  let forceSuspicious = false;
   let forceHigh = false;
 
+  if (botAccount) { riskScore += 100; forceHigh = true; signals.push('bot_account_detected'); reasons.push('Telegram bot account detected.'); }
   if (selfReferral) { riskScore += 90; forceHigh = true; signals.push('self_referral'); reasons.push('Self-referral attempt detected.'); }
   if (circularReferral) { riskScore += 90; forceHigh = true; signals.push('circular_referral'); reasons.push('Circular referral chain detected.'); }
   if (botConfigured && !tgVerified) { riskScore += 80; forceHigh = true; signals.push('invalid_telegram_auth'); reasons.push('Telegram session authentication is invalid or expired.'); }
-  if (duplicateReferralAttempt) { riskScore += 25; signals.push('duplicate_referral_attempt'); reasons.push('Repeated referral attribution attempt.'); }
-  if (rateLimited) { riskScore += 35; forceMedium = true; signals.push('rate_limit_triggered'); reasons.push('High request frequency from this network.'); }
+  if (identityConflict) { riskScore += 40; forceSuspicious = true; signals.push('identity_conflict'); reasons.push('Conflicting Telegram or account identity signals detected.'); }
+  if (unusualChainPattern) { riskScore += 35; forceSuspicious = true; signals.push('unusual_referral_chain'); reasons.push('Unusual referral chain activity detected.'); }
 
   const userSecurity = userState?.security && typeof userState.security === 'object' ? userState.security : {};
+  const totalDuplicateAttempts = Math.max(Number(duplicateReferralAttempts) || 0, Number(userState?.referralData?.duplicateReferralAttempts) || 0);
+  if (duplicateReferralAttempt || totalDuplicateAttempts > 0) {
+    if (totalDuplicateAttempts >= cfg.duplicateAttemptHoldThreshold) {
+      riskScore += 35; forceSuspicious = true; signals.push('repeated_duplicate_referral_attempts');
+      reasons.push(`Repeated duplicate referral attempts (${totalDuplicateAttempts}).`);
+    } else if (duplicateReferralAttempt) {
+      riskScore += 25; signals.push('duplicate_referral_attempt');
+      reasons.push('Repeated referral attribution attempt.');
+    }
+  }
+  if (rateLimited) { riskScore += 35; forceMedium = true; signals.push('rate_limit_triggered'); reasons.push('High request frequency from this network.'); }
+
+  const recentRewardClaims = Array.isArray(userSecurity.recentRewardClaims)
+    ? userSecurity.recentRewardClaims.filter(ts => Number.isFinite(Number(ts)) && (nowMs - Number(ts)) <= cfg.rewardClaimFrequencyWindowMs).length
+    : 0;
+  const effectiveRewardClaimCount = Math.max(Number(rewardClaimCount) || 0, recentRewardClaims);
+  if (effectiveRewardClaimCount >= cfg.rewardClaimHighThreshold) {
+    riskScore += 55; forceSuspicious = true; signals.push('abnormal_reward_claim_frequency_high');
+    reasons.push(`Abnormal reward-claim frequency (${effectiveRewardClaimCount} in window).`);
+  } else if (effectiveRewardClaimCount >= cfg.rewardClaimMediumThreshold) {
+    riskScore += 25; forceMedium = true; signals.push('abnormal_reward_claim_frequency');
+    reasons.push(`Elevated reward-claim frequency (${effectiveRewardClaimCount} in window).`);
+  }
+
   const totalFailedCaptcha = Math.max(Number(failedCaptchaAttempts) || 0, Number(userSecurity.failedCaptchaAttempts) || 0);
   if (totalFailedCaptcha >= cfg.failedCaptchaHighThreshold) {
     riskScore += 55; forceHigh = true; signals.push('repeated_failed_captcha_high');
@@ -7696,7 +8223,7 @@ function assessReferralRiskKV({
   const ipAccounts = ipBucket?.accountIds || [];
   const ipAccountCount = ipAccounts.length;
   const ipRecent1hCount = ipAccounts.filter(a => (nowMs - (Number(a.createdAt) || 0)) <= cfg.ipVelocityWindowMs).length;
-  const hasCorroboratingAbuseSignal = deviceAccountCount >= cfg.deviceMediumThreshold || totalFailedCaptcha >= cfg.failedCaptchaMediumThreshold || Boolean(rateLimited);
+  const hasCorroboratingAbuseSignal = deviceAccountCount >= cfg.deviceMediumThreshold || totalFailedCaptcha >= cfg.failedCaptchaMediumThreshold || identityConflict || Boolean(rateLimited);
 
   if (ipRecent1hCount >= cfg.ipVelocityHighThreshold) {
     if (hasCorroboratingAbuseSignal || ipRecent1hCount >= cfg.ipVelocityHighThreshold + 2) {
@@ -7707,7 +8234,7 @@ function assessReferralRiskKV({
       reasons.push(`Elevated short-term activity on shared network (${ipRecent1hCount} in 1h).`);
     }
   } else if (ipAccountCount >= cfg.ipSharedMediumThreshold) {
-    const hasOnlySharedIp = deviceAccountCount <= 1 && totalFailedCaptcha < cfg.failedCaptchaMediumThreshold && !rateLimited;
+    const hasOnlySharedIp = deviceAccountCount <= 1 && totalFailedCaptcha < cfg.failedCaptchaMediumThreshold && !rateLimited && !identityConflict;
     if (hasOnlySharedIp && freshInteractiveChallenge && captchaVerified) {
       riskScore += 10; signals.push('shared_ip_cleared_with_captcha');
     } else if (!freshInteractiveChallenge) {
@@ -7719,23 +8246,28 @@ function assessReferralRiskKV({
   }
 
   if (turnstileConfigured && !captchaVerified) {
-    riskScore += 20; if (!forceHigh) forceMedium = true; signals.push('captcha_not_verified');
+    riskScore += 20; if (!forceHigh && !forceSuspicious) forceMedium = true; signals.push('captcha_not_verified');
     reasons.push('Cloudflare Turnstile verification has not been completed yet.');
   }
 
   let riskLevel = 'LOW';
   if (forceHigh || riskScore >= 70) riskLevel = 'HIGH';
+  else if (forceSuspicious || riskScore >= 55) riskLevel = 'SUSPICIOUS';
   else if (forceMedium || riskScore >= 35) riskLevel = 'MEDIUM';
+
+  const holdRewards = riskLevel === 'SUSPICIOUS' || riskLevel === 'HIGH';
+  const blockedByRisk = riskLevel === 'HIGH' || riskLevel === 'SUSPICIOUS';
 
   return {
     riskLevel,
     riskScore: Math.min(100, riskScore),
-    decision: riskLevel === 'HIGH' ? 'block' : (riskLevel === 'MEDIUM' ? 'challenge' : 'allow'),
+    decision: riskLevel === 'HIGH' ? 'block' : (riskLevel === 'SUSPICIOUS' ? 'hold' : (riskLevel === 'MEDIUM' ? 'challenge' : 'allow')),
     requiresAdditionalCaptcha: riskLevel === 'MEDIUM',
-    blockedByRisk: riskLevel === 'HIGH',
+    holdRewards,
+    blockedByRisk,
     signals,
     reasons,
-    metrics: { deviceAccountCount, ipAccountCount, ipRecent1hCount, totalFailedCaptcha }
+    metrics: { deviceAccountCount, ipAccountCount, ipRecent1hCount, totalFailedCaptcha, totalDuplicateAttempts, effectiveRewardClaimCount }
   };
 }
 
@@ -7767,6 +8299,9 @@ async function tryAutoVerifyPendingReferralKV(referredState, env, {
   if (referredState.referralData?.verified === true && referredState.referralData?.status !== 'reverification_required') {
     return { autoVerified: false, alreadyVerified: true, reason: 'ALREADY_VERIFIED' };
   }
+  if (referredState.referralData?.status === 'rejected_risk') {
+    return { autoVerified: false, blockedByRisk: true, reason: 'ADMIN_REJECTED' };
+  }
   if (referredState.referralData?.riskOverriddenByAdmin === true) {
     return { autoVerified: false, reason: 'ADMIN_ALREADY_HANDLED' };
   }
@@ -7776,110 +8311,152 @@ async function tryAutoVerifyPendingReferralKV(referredState, env, {
   const grJoined = Boolean(mt.group?.joined === true || referredState.tasks?.task_group?.verified === true);
   if (!chJoined || !grJoined) return { autoVerified: false, reason: 'MANDATORY_TASKS_INCOMPLETE' };
 
-  const tsCfg = resolveTurnstileConfig(env);
-  const store = secStore || await loadSecurityStateKV(env, now);
-  const captchaVerified = Boolean(referredState.security?.captchaVerified === true);
-
-  if (tsCfg.enabled && !captchaVerified) {
-    referredState.referralData.status = 'pending';
-    referredState.referralData.verified = false;
-    referredState.referralData.commissionEligible = false;
-    await saveUserState(cleanId, referredState, env);
-    return {
-      autoVerified: false,
-      requiresCaptcha: true,
-      reason: 'CAPTCHA_REQUIRED',
-      message: 'Telegram tasks joined! Complete the Cloudflare security check to verify your referral.'
-    };
+  if (cleanId && referralRegisterLocks.has(cleanId)) {
+    return { autoVerified: false, reason: 'VERIFICATION_IN_PROGRESS' };
   }
+  if (cleanId) referralRegisterLocks.add(cleanId);
 
-  const kv = getKV(env);
-  const referrerRaw = kv ? await kv.get(getCanonicalUserKey(referrerId)) : null;
-  const referrerState = referrerRaw ? await getUserState(referrerId, env, false) : null;
-  const circular = (referrerId && referrerState && kv) ? await hasCircularReferralAncestorKV(referrerId, cleanId, kv) : false;
+  try {
+    const tsCfg = resolveTurnstileConfig(env);
+    const store = secStore || await loadSecurityStateKV(env, now);
+    const captchaVerified = Boolean(referredState.security?.captchaVerified === true);
 
-  const risk = assessReferralRiskKV({
-    store,
-    userState: referredState,
-    ipHash: secCtx.ipHash || referredState.security?.ipHash || null,
-    deviceHash: secCtx.deviceHash || referredState.security?.deviceHash || null,
-    botConfigured,
-    tgVerified,
-    turnstileConfigured: tsCfg.enabled,
-    captchaVerified,
-    freshInteractiveChallenge,
-    circularReferral: circular,
-    nowMs: now
-  });
-
-  applyRiskAssessmentToUserStateKV(referredState, risk, secCtx, now);
-
-  if (risk.blockedByRisk) {
-    referredState.referralData.verified = false;
-    referredState.referralData.status = 'flagged_high_risk';
-    referredState.referralData.commissionEligible = false;
-    referredState.referralData.blockedByRisk = true;
-    appendSecurityAuditEventKV(store, {
-      type: 'referral_flagged_high_risk',
-      userId: cleanId,
-      riskLevel: 'HIGH',
-      ipHash: secCtx.ipHash,
-      deviceHash: secCtx.deviceHash,
-      reason: risk.reasons.join('; ')
-    }, now);
-    await saveSecurityStateKV(store, env, now);
-    await saveUserState(cleanId, referredState, env);
-    return { autoVerified: false, blockedByRisk: true, risk, reason: 'RISK_BLOCKED', message: 'Your referral is under security review by an administrator.' };
-  }
-
-  if (risk.requiresAdditionalCaptcha) {
-    referredState.referralData.verified = false;
-    referredState.referralData.status = 'pending';
-    referredState.referralData.commissionEligible = false;
-    referredState.security.captchaVerified = false;
-    appendSecurityAuditEventKV(store, {
-      type: 'referral_medium_challenge',
-      userId: cleanId,
-      riskLevel: 'MEDIUM',
-      ipHash: secCtx.ipHash,
-      deviceHash: secCtx.deviceHash,
-      reason: risk.reasons.join('; ')
-    }, now);
-    await saveSecurityStateKV(store, env, now);
-    await saveUserState(cleanId, referredState, env);
-    return { autoVerified: false, requiresAdditionalCaptcha: true, risk, reason: 'CAPTCHA_ADDITIONAL_REQUIRED', message: 'Please complete an additional security check to finalize referral verification.' };
-  }
-
-  const outcome = verifyMandatoryReferralMembership(
-    referrerState,
-    referredState,
-    {
-      channel: { ok: true, joined: true, telegramStatus: mt.channel?.telegramStatus || 'member' },
-      group: { ok: true, joined: true, telegramStatus: mt.group?.telegramStatus || 'member' }
-    },
-    { now }
-  );
-
-  referredState.referralData.blockedByRisk = false;
-  await saveUserState(cleanId, referredState, env);
-  if (referrerState && (outcome.newlyVerified || (outcome.ok && outcome.verified))) {
-    const updatedUsers = await listAllUsersFromKV(env);
-    const updatedTree = buildReferralTreeForUser(referrerId, updatedUsers);
-    referrerState.totalReferrals = updatedTree.totalVerifiedReferrals;
-    await saveUserState(referrerId, referrerState, env);
-    if (outcome.newlyVerified && Number(outcome.packsAwarded) > 0) {
-      await triggerMysteryPackNotificationKV({
-        userId: referrerId,
-        source: 'referral',
-        grantId: cleanId,
-        env,
-        now,
-        queueOnly: true
-      });
+    if (tsCfg.enabled && !captchaVerified) {
+      referredState.referralData.status = 'pending';
+      referredState.referralData.verified = false;
+      referredState.referralData.commissionEligible = false;
+      await saveUserState(cleanId, referredState, env);
+      return {
+        autoVerified: false,
+        requiresCaptcha: true,
+        reason: 'CAPTCHA_REQUIRED',
+        message: 'Telegram tasks joined! Complete the Cloudflare security check to verify your referral.'
+      };
     }
+
+    const kv = getKV(env);
+    const referrerRaw = kv ? await kv.get(getCanonicalUserKey(referrerId)) : null;
+    const referrerState = referrerRaw ? await getUserState(referrerId, env, false) : null;
+    const chainNodes = (referrerId && kv) ? await loadReferralChainNodesKV(referrerId, cleanId, kv) : new Map();
+    if (referrerState) chainNodes.set(referrerId, referrerState);
+    const circular = (referrerId && referrerState && kv) ? await hasCircularReferralAncestorKV(referrerId, cleanId, kv) : false;
+    const trustedSignals = collectTrustedRiskSignalsKV({
+      userState: referredState,
+      expectedReferrerId: referrerId,
+      chainNodes,
+      circularReferral: circular,
+      nowMs: now
+    });
+
+    const risk = assessReferralRiskKV({
+      store,
+      userState: referredState,
+      ipHash: secCtx.ipHash || referredState.security?.ipHash || null,
+      deviceHash: secCtx.deviceHash || referredState.security?.deviceHash || null,
+      botConfigured,
+      tgVerified,
+      turnstileConfigured: tsCfg.enabled,
+      captchaVerified,
+      freshInteractiveChallenge,
+      botAccount: trustedSignals.botAccount,
+      identityConflict: trustedSignals.identityConflict,
+      unusualChainPattern: trustedSignals.unusualChainPattern,
+      circularReferral: trustedSignals.circularReferral,
+      rewardClaimCount: trustedSignals.rewardClaimCount,
+      nowMs: now
+    });
+
+    applyRiskAssessmentToUserStateKV(referredState, risk, secCtx, now);
+
+    if (risk.blockedByRisk) {
+      referredState.referralData.verified = false;
+      referredState.referralData.status = 'flagged_high_risk';
+      referredState.referralData.commissionEligible = false;
+      referredState.referralData.blockedByRisk = true;
+      appendSecurityAuditEventKV(store, {
+        type: 'referral_flagged_high_risk',
+        userId: cleanId,
+        riskLevel: risk.riskLevel,
+        ipHash: secCtx.ipHash,
+        deviceHash: secCtx.deviceHash,
+        reason: risk.reasons.join('; ')
+      }, now);
+      await saveSecurityStateKV(store, env, now);
+      await saveUserState(cleanId, referredState, env);
+      return { autoVerified: false, blockedByRisk: true, risk, reason: 'RISK_BLOCKED', message: 'Your referral is under security review by an administrator.' };
+    }
+
+    if (risk.requiresAdditionalCaptcha) {
+      referredState.referralData.verified = false;
+      referredState.referralData.status = 'pending';
+      referredState.referralData.commissionEligible = false;
+      referredState.security.captchaVerified = false;
+      appendSecurityAuditEventKV(store, {
+        type: 'referral_medium_challenge',
+        userId: cleanId,
+        riskLevel: 'MEDIUM',
+        ipHash: secCtx.ipHash,
+        deviceHash: secCtx.deviceHash,
+        reason: risk.reasons.join('; ')
+      }, now);
+      await saveSecurityStateKV(store, env, now);
+      await saveUserState(cleanId, referredState, env);
+      return { autoVerified: false, requiresAdditionalCaptcha: true, risk, reason: 'CAPTCHA_ADDITIONAL_REQUIRED', message: 'Please complete an additional security check to finalize referral verification.' };
+    }
+
+    const giftIdempKey = `zenivora:idemp:ref_gift:${cleanId}`;
+    const existingGiftIdemp = kv ? await kv.get(giftIdempKey) : null;
+
+    const outcome = verifyMandatoryReferralMembership(
+      referrerState,
+      referredState,
+      {
+        channel: { ok: true, joined: true, telegramStatus: mt.channel?.telegramStatus || 'member' },
+        group: { ok: true, joined: true, telegramStatus: mt.group?.telegramStatus || 'member' }
+      },
+      { now }
+    );
+
+    if (existingGiftIdemp && outcome.newlyVerified && Number(outcome.packsAwarded) > 0 && referrerState) {
+      referrerState.giftPacksAvailable = Math.max(0, (Number(referrerState.giftPacksAvailable) || 0) - Number(outcome.packsAwarded));
+      referrerState.giftPackStats.totalAwarded = Math.max(0, (Number(referrerState.giftPackStats.totalAwarded) || 0) - Number(outcome.packsAwarded));
+      outcome.packsAwarded = 0;
+      outcome.credited = false;
+      outcome.newlyVerified = false;
+      outcome.alreadyVerified = true;
+    }
+
+    referredState.referralData.blockedByRisk = false;
+    await saveUserState(cleanId, referredState, env);
+    if (referrerState && (outcome.newlyVerified || (outcome.ok && outcome.verified))) {
+      if (outcome.newlyVerified && Number(outcome.packsAwarded) > 0 && kv && !existingGiftIdemp) {
+        await kv.put(giftIdempKey, JSON.stringify({
+          referrerId,
+          referredId: cleanId,
+          packsAwarded: Number(outcome.packsAwarded),
+          awardedAt: now
+        }));
+      }
+      const updatedUsers = await listAllUsersFromKV(env);
+      const updatedTree = buildReferralTreeForUser(referrerId, updatedUsers);
+      referrerState.totalReferrals = updatedTree.totalVerifiedReferrals;
+      await saveUserState(referrerId, referrerState, env);
+      if (outcome.newlyVerified && Number(outcome.packsAwarded) > 0 && !existingGiftIdemp) {
+        await triggerMysteryPackNotificationKV({
+          userId: referrerId,
+          source: 'referral',
+          grantId: cleanId,
+          env,
+          now,
+          queueOnly: true
+        });
+      }
+    }
+    await saveSecurityStateKV(store, env, now);
+    return { autoVerified: Boolean(outcome.ok && outcome.verified), outcome, risk };
+  } finally {
+    if (cleanId) referralRegisterLocks.delete(cleanId);
   }
-  await saveSecurityStateKV(store, env, now);
-  return { autoVerified: Boolean(outcome.ok && outcome.verified), outcome, risk };
 }
 
 function buildAdminAntiFraudSummaryKV(allUsers = [], store = {}, nowMs = Date.now()) {
@@ -7887,11 +8464,21 @@ function buildAdminAntiFraudSummaryKV(allUsers = [], store = {}, nowMs = Date.no
   const cleanStore = normalizeSecurityStoreKV(store, nowMs);
   const users = Array.isArray(allUsers) ? allUsers : [];
 
+  const usersById = new Map();
+  for (const u of users) {
+    if (!u || typeof u !== 'object') continue;
+    const uid = cleanReferralUserId(u.userId);
+    if (isValidNumericUserId(uid)) usersById.set(uid, u);
+  }
+
   let captchaVerifiedAccounts = 0;
   let pendingSuspiciousReferrals = 0;
   let highRiskAccounts = 0;
   let failedCaptchaAttempts = 0;
+  let heldCommissionsCount = 0;
+  let heldCommissionsTotal = 0;
   const reviewQueue = [];
+  const heldCommissions = [];
 
   for (const u of users) {
     if (!u || typeof u !== 'object') continue;
@@ -7903,23 +8490,64 @@ function buildAdminAntiFraudSummaryKV(allUsers = [], store = {}, nowMs = Date.no
     if (sec.captchaVerified === true) captchaVerifiedAccounts += 1;
     failedCaptchaAttempts += Math.max(0, Number(sec.failedCaptchaAttempts) || 0);
 
+    const userHeld = Array.isArray(u.heldCommissions) ? u.heldCommissions : [];
+    for (const hc of userHeld) {
+      if (!hc || typeof hc !== 'object') continue;
+      if (hc.status === 'on_hold') {
+        heldCommissionsCount += 1;
+        heldCommissionsTotal = Math.round((heldCommissionsTotal + (Number(hc.amount) || 0)) * 10000) / 10000;
+      }
+      heldCommissions.push({
+        recipientId: uid,
+        recipientUsername: sanitizePublicUsername(u),
+        id: hc.id,
+        level: Number(hc.level) || 1,
+        rate: Number(hc.rate) || 0,
+        sourceUserId: hc.sourceUserId || null,
+        sourceTxId: hc.sourceTxId || null,
+        amount: Number(hc.amount) || 0,
+        status: hc.status || 'on_hold',
+        reason: hc.reason || null,
+        createdAt: Number(hc.createdAt) || 0,
+        resolvedAt: Number(hc.resolvedAt) || null,
+        resolvedBy: hc.resolvedBy || null,
+        resolutionReason: hc.resolutionReason || null
+      });
+    }
+
     const riskLevel = String(sec.riskLevel || 'LOW').toUpperCase();
-    const isHigh = riskLevel === 'HIGH' || rd.status === 'flagged_high_risk' || sec.blockedByRisk === true;
+    const isHigh = riskLevel === 'HIGH' || riskLevel === 'SUSPICIOUS' || rd.status === 'flagged_high_risk' || rd.status === 'on_hold' || sec.blockedByRisk === true;
     const isRejectedStatus = rd.status === 'rejected' || rd.status === 'rejected_risk';
     const isMediumPending = (riskLevel === 'MEDIUM' || sec.requiresAdditionalCaptcha === true) && rd.referredBy && rd.verified !== true && !isRejectedStatus;
+    const dupAttempts = Math.max(0, Number(rd.duplicateReferralAttempts) || 0);
 
-    if (isHigh) highRiskAccounts += 1;
+    if (riskLevel === 'HIGH' || rd.status === 'flagged_high_risk') highRiskAccounts += 1;
     if (isMediumPending || (isHigh && rd.referredBy && !isRejectedStatus && rd.verified !== true)) {
       pendingSuspiciousReferrals += 1;
     }
 
-    if (isHigh || isMediumPending || (Array.isArray(sec.riskSignals) && sec.riskSignals.length > 0 && riskLevel !== 'LOW')) {
+    if (isHigh || isMediumPending || dupAttempts > 0 || (Array.isArray(sec.riskSignals) && sec.riskSignals.length > 0 && riskLevel !== 'LOW')) {
+      const refParentId = rd.referredBy ? cleanReferralUserId(rd.referredBy) : null;
+      const parentObj = refParentId ? usersById.get(refParentId) : null;
+      const parentAwarded = Boolean(parentObj?.giftPackStats?.awardedReferralIds?.includes(uid));
+      const giftPackRewardStatus = parentAwarded
+        ? 'awarded'
+        : (isRejectedStatus ? 'rejected' : (isHigh ? 'on_hold' : 'not_awarded'));
+      const mt = rd.mandatoryTasks && typeof rd.mandatoryTasks === 'object' ? rd.mandatoryTasks : {};
       reviewQueue.push({
         userId: uid,
         displayName: sanitizePublicDisplayName(u),
         username: sanitizePublicUsername(u),
-        referredBy: rd.referredBy ? cleanReferralUserId(rd.referredBy) : null,
+        referredBy: refParentId,
+        registeredAt: Number(rd.referredAt) || Number(u.createdAt) || 0,
         referralStatus: rd.status || (rd.verified ? 'verified' : 'none'),
+        membershipStatus: {
+          channel: mt.channel?.status || (mt.channel?.verified ? 'verified' : (mt.channel?.joined ? 'joined' : 'not_joined')),
+          group: mt.group?.status || (mt.group?.verified ? 'verified' : (mt.group?.joined ? 'joined' : 'not_joined'))
+        },
+        giftPackRewardStatus,
+        duplicateReferralAttempts: dupAttempts,
+        heldCommissionsForUser: userHeld.filter(hc => hc && hc.status === 'on_hold').length,
         riskLevel,
         riskScore: Math.max(0, Number(sec.riskScore) || 0),
         captchaVerified: Boolean(sec.captchaVerified),
@@ -7928,6 +8556,7 @@ function buildAdminAntiFraudSummaryKV(allUsers = [], store = {}, nowMs = Date.no
         ipPreview: sec.ipHash ? formatHashPreviewKV(sec.ipHash, 'ip') : 'none',
         reasons: Array.isArray(sec.riskReasons) ? sec.riskReasons.slice(0, 4) : [],
         adminDecision: sec.adminDecision || null,
+        adminReviewHistory: Array.isArray(sec.adminReviewHistory) ? sec.adminReviewHistory.slice(-10) : (sec.adminDecision ? [sec.adminDecision] : []),
         updatedAt: Number(sec.riskUpdatedAt) || Number(rd.referredAt) || Number(u.createdAt) || 0
       });
     }
@@ -7944,8 +8573,12 @@ function buildAdminAntiFraudSummaryKV(allUsers = [], store = {}, nowMs = Date.no
   }
 
   reviewQueue.sort((a, b) => {
-    const rank = (lvl) => (lvl === 'HIGH' ? 2 : (lvl === 'MEDIUM' ? 1 : 0));
+    const rank = (lvl) => (lvl === 'HIGH' ? 3 : (lvl === 'SUSPICIOUS' ? 2 : (lvl === 'MEDIUM' ? 1 : 0)));
     return rank(b.riskLevel) - rank(a.riskLevel) || b.riskScore - a.riskScore || b.updatedAt - a.updatedAt;
+  });
+  heldCommissions.sort((a, b) => {
+    const rank = (st) => (st === 'on_hold' ? 1 : 0);
+    return rank(b.status) - rank(a.status) || b.createdAt - a.createdAt;
   });
 
   return {
@@ -7955,9 +8588,12 @@ function buildAdminAntiFraudSummaryKV(allUsers = [], store = {}, nowMs = Date.no
       highRiskAccounts,
       duplicateDeviceDetections,
       repeatedIpActivity,
-      failedCaptchaAttempts
+      failedCaptchaAttempts,
+      heldCommissionsCount,
+      heldCommissionsTotal
     },
-    flaggedReferrals: reviewQueue.slice(0, 40)
+    flaggedReferrals: reviewQueue.slice(0, 40),
+    heldCommissions: heldCommissions.slice(0, 50)
   };
 }
 
@@ -8487,6 +9123,9 @@ export default {
                 claimedAt: now,
                 nextClaimAt: now + FREE_MINING_COOLDOWN_MS
               });
+              recordRewardClaimTimestampKV(state, now);
+            } else if (depositClaimed > 0) {
+              recordRewardClaimTimestampKV(state, now);
             }
 
             const totalClaimed = roundBalanceUsd(freeClaimed + depositClaimed);
@@ -8943,14 +9582,17 @@ export default {
           const tg = await verifyTelegramInitData(initDataHeader, botToken);
           if (!tg.ok) {
             await saveSecurityStateKV(secStore, env, now);
+            const isBotErr = tg.reason === 'BOT_ACCOUNT_REJECTED';
             return jsonResponse({
               ok: false,
               pending: false,
               verified: false,
               credited: false,
-              error: 'TELEGRAM_VERIFICATION_REQUIRED',
-              message: 'Valid Telegram session verification is required for referral attribution.'
-            }, 401);
+              error: isBotErr ? 'BOT_ACCOUNT_REJECTED' : 'TELEGRAM_VERIFICATION_REQUIRED',
+              message: isBotErr
+                ? 'Telegram bot accounts cannot participate in referrals.'
+                : 'Valid Telegram session verification is required for referral attribution.'
+            }, isBotErr ? 403 : 401);
           }
           tgUser = tg;
           if (cleanReferredId && cleanReferredId !== tg.userId) {
@@ -9104,6 +9746,21 @@ export default {
             }
           }
 
+          if (tgUser?.ok && !referredState.security.boundTelegramUserId) {
+            referredState.security.boundTelegramUserId = tgUser.userId;
+          }
+          const regChainNodes = (cleanReferrerId && kv) ? await loadReferralChainNodesKV(cleanReferrerId, cleanReferredId, kv) : new Map();
+          if (referrerState) regChainNodes.set(cleanReferrerId, referrerState);
+          const regSignals = collectTrustedRiskSignalsKV({
+            userState: referredState,
+            tgUser,
+            expectedReferrerId: cleanReferrerId,
+            requestedUserId: body.userId || null,
+            chainNodes: regChainNodes,
+            circularReferral: Boolean(circular),
+            nowMs: now
+          });
+
           const risk = assessReferralRiskKV({
             store: secStore,
             userState: referredState,
@@ -9113,16 +9770,34 @@ export default {
             tgVerified: Boolean(tgUser?.ok || !botToken),
             turnstileConfigured: tsCfg.enabled,
             captchaVerified: Boolean(referredState.security.captchaVerified),
+            duplicateReferralAttempt: Boolean(result.duplicateAttempt || result.error === 'ALREADY_REFERRED'),
+            botAccount: regSignals.botAccount,
+            identityConflict: regSignals.identityConflict,
+            unusualChainPattern: regSignals.unusualChainPattern,
+            circularReferral: regSignals.circularReferral,
+            rewardClaimCount: regSignals.rewardClaimCount,
             nowMs: now
           });
           applyRiskAssessmentToUserStateKV(referredState, risk, secCtx, now);
+          if (result.duplicateAttempt || result.error === 'ALREADY_REFERRED') {
+            appendSecurityAuditEventKV(secStore, {
+              type: 'duplicate_referral_attempt',
+              userId: cleanReferredId,
+              riskLevel: risk.riskLevel,
+              ipHash: secCtx.ipHash,
+              deviceHash: secCtx.deviceHash,
+              reason: result.error === 'ALREADY_REFERRED'
+                ? 'Attempted to change existing permanent referrer'
+                : 'Repeated referral registration attempt'
+            }, now);
+          }
           if (risk.blockedByRisk && referredState.referralData?.referredBy && referredState.referralData?.verified !== true) {
             referredState.referralData.status = 'flagged_high_risk';
             referredState.referralData.blockedByRisk = true;
             appendSecurityAuditEventKV(secStore, {
               type: 'referral_register_high_risk',
               userId: cleanReferredId,
-              riskLevel: 'HIGH',
+              riskLevel: risk.riskLevel,
               ipHash: secCtx.ipHash,
               deviceHash: secCtx.deviceHash,
               reason: risk.reasons.join('; ')
@@ -9234,6 +9909,15 @@ export default {
             incrementFailedCaptchaCountersKV(secStore, { userState: state, ipHash: secCtx.ipHash, deviceHash: secCtx.deviceHash, nowMs: now });
             state.security.captchaVerified = false;
             appendSecurityAuditEventKV(secStore, { type: 'captcha_failed', userId: cleanId, ipHash: secCtx.ipHash, deviceHash: secCtx.deviceHash, reason: verifyRes.error }, now);
+            const failKv = getKV(env);
+            const failChainNodes = (state.referralData?.referredBy && failKv)
+              ? await loadReferralChainNodesKV(state.referralData.referredBy, cleanId, failKv)
+              : new Map();
+            const failSignals = collectTrustedRiskSignalsKV({
+              userState: state,
+              chainNodes: failChainNodes,
+              nowMs: now
+            });
             const risk = assessReferralRiskKV({
               store: secStore,
               userState: state,
@@ -9243,6 +9927,11 @@ export default {
               tgVerified: auth.verifiedTelegram,
               turnstileConfigured: tsCfg.enabled,
               captchaVerified: false,
+              botAccount: failSignals.botAccount,
+              identityConflict: failSignals.identityConflict,
+              unusualChainPattern: failSignals.unusualChainPattern,
+              circularReferral: failSignals.circularReferral,
+              rewardClaimCount: failSignals.rewardClaimCount,
               nowMs: now
             });
             applyRiskAssessmentToUserStateKV(state, risk, secCtx, now);
@@ -9273,6 +9962,15 @@ export default {
         if (secCtx.ipHash && secCtx.ipHash !== 'unknown') state.security.ipHash = secCtx.ipHash;
         if (secCtx.deviceHash) state.security.deviceHash = secCtx.deviceHash;
 
+        const capKv = getKV(env);
+        const capChainNodes = (state.referralData?.referredBy && capKv)
+          ? await loadReferralChainNodesKV(state.referralData.referredBy, cleanId, capKv)
+          : new Map();
+        const capSignals = collectTrustedRiskSignalsKV({
+          userState: state,
+          chainNodes: capChainNodes,
+          nowMs: now
+        });
         const risk = assessReferralRiskKV({
           store: secStore,
           userState: state,
@@ -9283,6 +9981,11 @@ export default {
           turnstileConfigured: tsCfg.enabled,
           captchaVerified: true,
           freshInteractiveChallenge: interactive,
+          botAccount: capSignals.botAccount,
+          identityConflict: capSignals.identityConflict,
+          unusualChainPattern: capSignals.unusualChainPattern,
+          circularReferral: capSignals.circularReferral,
+          rewardClaimCount: capSignals.rewardClaimCount,
           nowMs: now
         });
         const grantFullDailyWindow = !risk.blockedByRisk && !risk.requiresAdditionalCaptcha;
@@ -9468,6 +10171,19 @@ export default {
             }, membershipApiCheck.statusCode || 503);
           }
 
+          if (referredState.referralData?.status === 'rejected_risk') {
+            await saveSecurityStateKV(secStore, env, now);
+            return jsonResponse({
+              ok: false,
+              success: false,
+              verified: false,
+              blockedByRisk: true,
+              error: 'ADMIN_REJECTED',
+              message: 'This referral was rejected by an administrator review.',
+              referralVerification: getReferralVerificationStatusPayload(referredState, tasksConfig, { botConfigured, turnstileEnabled: tsCfg.enabled })
+            }, 403);
+          }
+
           const bothJoined = Boolean(membershipApiCheck.channel?.joined && membershipApiCheck.group?.joined);
           if (bothJoined && referredState.referralData?.referredBy && referredState.referralData?.riskOverriddenByAdmin !== true) {
             if (tsCfg.enabled && !referredState.security.captchaVerified) {
@@ -9486,6 +10202,18 @@ export default {
               }, 403);
             }
 
+            const riskKv = getKV(env);
+            const verifyRefId = cleanUserIdStr(referredState.referralData?.referredBy);
+            const verifyChainNodes = (verifyRefId && riskKv) ? await loadReferralChainNodesKV(verifyRefId, cleanId, riskKv) : new Map();
+            const verifySignals = collectTrustedRiskSignalsKV({
+              userState: referredState,
+              membershipCheck: membershipApiCheck,
+              chainNodes: verifyChainNodes,
+              nowMs: now
+            });
+            if (verifySignals.botAccount) {
+              referredState.security.telegramIsBot = true;
+            }
             const risk = assessReferralRiskKV({
               store: secStore,
               userState: referredState,
@@ -9496,6 +10224,11 @@ export default {
               turnstileConfigured: tsCfg.enabled,
               captchaVerified: Boolean(referredState.security.captchaVerified),
               freshInteractiveChallenge: Boolean(body.interactive),
+              botAccount: verifySignals.botAccount,
+              identityConflict: verifySignals.identityConflict,
+              unusualChainPattern: verifySignals.unusualChainPattern,
+              circularReferral: verifySignals.circularReferral,
+              rewardClaimCount: verifySignals.rewardClaimCount,
               nowMs: now
             });
             applyRiskAssessmentToUserStateKV(referredState, risk, secCtx, now);
@@ -9547,6 +10280,9 @@ export default {
             return jsonResponse({ ok: false, success: false, verified: false, error: 'CIRCULAR_REFERRAL', message: 'Circular referral chains are not allowed.' }, 400);
           }
 
+          const giftIdempKey = `zenivora:idemp:ref_gift:${cleanId}`;
+          const existingGiftIdemp = kv ? await kv.get(giftIdempKey) : null;
+
           const outcome = verifyMandatoryReferralMembership(
             referrerState,
             referredState,
@@ -9557,15 +10293,33 @@ export default {
             { now }
           );
 
+          // Durable KV idempotency guard for instant single referral Gift Pack reward
+          if (existingGiftIdemp && outcome.newlyVerified && Number(outcome.packsAwarded) > 0 && referrerState) {
+            referrerState.giftPacksAvailable = Math.max(0, (Number(referrerState.giftPacksAvailable) || 0) - Number(outcome.packsAwarded));
+            referrerState.giftPackStats.totalAwarded = Math.max(0, (Number(referrerState.giftPackStats.totalAwarded) || 0) - Number(outcome.packsAwarded));
+            outcome.packsAwarded = 0;
+            outcome.credited = false;
+            outcome.newlyVerified = false;
+            outcome.alreadyVerified = true;
+          }
+
           await saveUserState(cleanId, referredState, env);
           await saveSecurityStateKV(secStore, env, now);
 
           if (referrerState && (outcome.newlyVerified || (outcome.ok && outcome.verified))) {
+            if (outcome.newlyVerified && Number(outcome.packsAwarded) > 0 && kv && !existingGiftIdemp) {
+              await kv.put(giftIdempKey, JSON.stringify({
+                referrerId,
+                referredId: cleanId,
+                packsAwarded: Number(outcome.packsAwarded),
+                awardedAt: now
+              }));
+            }
             const updatedUsers = await listAllUsersFromKV(env);
             const updatedTree = buildReferralTreeForUser(referrerId, updatedUsers);
             referrerState.totalReferrals = updatedTree.totalVerifiedReferrals;
             await saveUserState(referrerId, referrerState, env);
-            if (outcome.newlyVerified && Number(outcome.packsAwarded) > 0) {
+            if (outcome.newlyVerified && Number(outcome.packsAwarded) > 0 && !existingGiftIdemp) {
               await triggerMysteryPackNotificationKV({
                 userId: referrerId,
                 source: 'referral',
@@ -11673,8 +12427,61 @@ export default {
           turnstileConfiguredSecret: ts.configuredSecret,
           stats: summary.stats,
           flaggedReferrals: summary.flaggedReferrals,
+          heldCommissions: summary.heldCommissions || [],
           serverTime: now
         }, 200);
+      }
+
+      if (pathname === '/api/admin/anti-fraud/commission-decision' && request.method === 'POST') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+
+        const body = await request.json().catch(() => ({}));
+        const cleanUid = cleanUserIdStr(body.userId || body.recipientId);
+        const commissionId = String(body.commissionId || '').trim();
+        const kv = getKV(env);
+        if (!/^\d+$/.test(cleanUid) || !kv) {
+          return jsonResponse({ ok: false, success: false, error: 'USER_NOT_FOUND', message: 'Recipient account not found.' }, 404);
+        }
+        const rawUser = await kv.get(getCanonicalUserKey(cleanUid));
+        if (!rawUser) {
+          return jsonResponse({ ok: false, success: false, error: 'USER_NOT_FOUND', message: 'Recipient account not found.' }, 404);
+        }
+
+        const now = Date.now();
+        const recipientState = await getUserState(cleanUid, env, false);
+        const outcome = resolveHeldCommission(recipientState, commissionId, body.decision, {
+          now,
+          adminId: auth.adminId,
+          reason: body.reason
+        });
+        if (!outcome.ok) {
+          return jsonResponse({ ok: false, success: false, error: outcome.error, message: outcome.message }, outcome.statusCode || 400);
+        }
+
+        if (!outcome.alreadyResolved) {
+          await saveUserState(cleanUid, recipientState, env);
+          const idempMatch = /^REFCOM:(.+):L(\d+):(\d+)$/.exec(commissionId);
+          if (idempMatch) {
+            await kv.put(`zenivora:idemp:ref_comm:${idempMatch[1]}:L${idempMatch[2]}:${idempMatch[3]}`, JSON.stringify({
+              status: outcome.decision,
+              amount: outcome.decision === 'released' ? (outcome.amount || 0) : (outcome.heldAmount || 0),
+              adminId: auth.adminId,
+              at: now
+            }));
+          }
+
+          await appendAuditLog({
+            adminId: auth.adminId,
+            authMethod: auth.authMethod,
+            action: outcome.decision === 'released' ? 'ANTI_FRAUD_COMMISSION_RELEASE' : 'ANTI_FRAUD_COMMISSION_REJECT',
+            target: `user:${cleanUid}`,
+            newValue: { commissionId, decision: outcome.decision, amount: outcome.amount || 0 },
+            reason: body.reason || outcome.message
+          }, env);
+        }
+
+        return jsonResponse({ ok: true, success: true, ...outcome }, 200);
       }
 
       if (pathname === '/api/admin/anti-fraud/decision' && request.method === 'POST') {
@@ -11698,6 +12505,9 @@ export default {
         const referrerRaw = referrerId ? await kv.get(getCanonicalUserKey(referrerId)) : null;
         const referrerState = referrerRaw ? await getUserState(referrerId, env, false) : null;
 
+        const giftIdempKey = `zenivora:idemp:ref_gift:${cleanUid}`;
+        const existingGiftIdemp = kv ? await kv.get(giftIdempKey) : null;
+
         const outcome = adminResolveFlaggedReferral(referrerState, referredState, body.decision, {
           now,
           adminId: auth.adminId,
@@ -11707,13 +12517,23 @@ export default {
           return jsonResponse({ ok: false, success: false, error: outcome.error, message: outcome.message }, outcome.statusCode || 400);
         }
 
+        if (existingGiftIdemp && outcome.newlyVerified && Number(outcome.packsAwarded) > 0 && referrerState) {
+          referrerState.giftPacksAvailable = Math.max(0, (Number(referrerState.giftPacksAvailable) || 0) - Number(outcome.packsAwarded));
+          referrerState.giftPackStats.totalAwarded = Math.max(0, (Number(referrerState.giftPackStats.totalAwarded) || 0) - Number(outcome.packsAwarded));
+          outcome.packsAwarded = 0;
+          outcome.newlyVerified = false;
+        }
+
         await saveUserState(cleanUid, referredState, env);
         if (referrerState && (outcome.newlyVerified || outcome.decision === 'approved')) {
+          if (outcome.newlyVerified && Number(outcome.packsAwarded) > 0 && kv && !existingGiftIdemp) {
+            await kv.put(giftIdempKey, JSON.stringify({ referrerId, referredId: cleanUid, packsAwarded: Number(outcome.packsAwarded), awardedAt: now }));
+          }
           const updatedUsers = await listAllUsersFromKV(env);
           const updatedTree = buildReferralTreeForUser(referrerId, updatedUsers);
           referrerState.totalReferrals = updatedTree.totalVerifiedReferrals;
           await saveUserState(referrerId, referrerState, env);
-          if (outcome.newlyVerified && Number(outcome.packsAwarded) > 0) {
+          if (outcome.newlyVerified && Number(outcome.packsAwarded) > 0 && !existingGiftIdemp) {
             await triggerMysteryPackNotificationKV({
               userId: referrerId,
               source: 'referral',

@@ -20170,6 +20170,7 @@ async function loadAdminReferrals() {
     const refs = data.referrers || [];
     const afStats = fraudData?.stats || {};
     const flaggedList = Array.isArray(fraudData?.flaggedReferrals) ? fraudData.flaggedReferrals : [];
+    const heldCommList = Array.isArray(fraudData?.heldCommissions) ? fraudData.heldCommissions : [];
     const tsBadge = fraudData
       ? (fraudData.turnstileEnabled
           ? `<span class="admin-badge is-green">Turnstile Active</span>`
@@ -20215,10 +20216,18 @@ async function loadAdminReferrals() {
               <div class="admin-kpi-label">Failed CAPTCHAs</div>
               <div class="admin-kpi-val">${Number(afStats.failedCaptchaAttempts || 0)}</div>
             </div>
+            <div class="admin-kpi-card">
+              <div class="admin-kpi-label">Held Commissions</div>
+              <div class="admin-kpi-val">${Number(afStats.heldCommissionsCount || 0)} (${fmtUsd(afStats.heldCommissionsTotal || 0)})</div>
+            </div>
           </div>
           ${flaggedList.length ? flaggedList.map(item => {
-            const riskBadgeClass = item.riskLevel === "HIGH" ? "is-red" : (item.riskLevel === "MEDIUM" ? "is-amber" : "is-blue");
+            const riskBadgeClass = item.riskLevel === "HIGH" ? "is-red" : (item.riskLevel === "SUSPICIOUS" || item.riskLevel === "MEDIUM" ? "is-amber" : "is-blue");
             const canDecide = item.referredBy && item.referralStatus !== "verified" && item.referralStatus !== "rejected" && item.referralStatus !== "rejected_risk";
+            const regText = item.registeredAt ? new Date(Number(item.registeredAt)).toISOString().slice(0, 16).replace("T", " ") : "—";
+            const chStatus = item.membershipStatus?.channel || "not_joined";
+            const grStatus = item.membershipStatus?.group || "not_joined";
+            const reviewHist = Array.isArray(item.adminReviewHistory) ? item.adminReviewHistory : [];
             return `
               <div class="admin-fraud-item">
                 <div class="admin-fraud-item-top">
@@ -20233,9 +20242,13 @@ async function loadAdminReferrals() {
                   </div>
                 </div>
                 <div class="admin-fraud-meta">
-                  Status: ${escapeHtml(item.referralStatus)} · Device: ${escapeHtml(item.devicePreview || "none")} · Network: ${escapeHtml(item.ipPreview || "none")} · Failed CAPTCHAs: ${Number(item.failedCaptchaAttempts || 0)}
+                  Status: ${escapeHtml(item.referralStatus)} · Registered: ${escapeHtml(regText)} · Membership: CH=${escapeHtml(chStatus)} / GR=${escapeHtml(grStatus)} · Gift Pack: ${escapeHtml(item.giftPackRewardStatus || "not_awarded")}
+                </div>
+                <div class="admin-fraud-meta">
+                  Device: ${escapeHtml(item.devicePreview || "none")} · Network: ${escapeHtml(item.ipPreview || "none")} · Duplicates: ${Number(item.duplicateReferralAttempts || 0)} · Failed CAPTCHAs: ${Number(item.failedCaptchaAttempts || 0)} · Held Comm: ${Number(item.heldCommissionsForUser || 0)}
                 </div>
                 ${Array.isArray(item.reasons) && item.reasons.length ? `<div class="admin-fraud-reasons">${item.reasons.map(reason => escapeHtml(reason)).join(" · ")}</div>` : ""}
+                ${reviewHist.length ? `<div class="admin-fraud-meta">Reviews: ${reviewHist.slice(-3).map(h => `${escapeHtml(h.decision || "")} by ${escapeHtml(h.adminId || "admin")} (${h.decidedAt ? new Date(Number(h.decidedAt)).toISOString().slice(0, 10) : ""})`).join(" · ")}</div>` : ""}
                 ${canDecide ? `
                   <div class="admin-action-row" style="margin-top:8px;">
                     <button type="button" class="admin-btn-sm admin-btn-green" onclick="submitAdminAntiFraudDecision('${escapeHtml(item.userId)}', 'approved')">Approve Referral</button>
@@ -20245,6 +20258,32 @@ async function loadAdminReferrals() {
               </div>
             `;
           }).join("") : `<div class="admin-muted-text is-sm">No suspicious or high-risk referrals awaiting review.</div>`}
+          ${heldCommList.length ? `
+            <div style="margin-top:14px;padding-top:12px;border-top:1px solid rgba(148,163,184,0.2);">
+              <div class="admin-panel-card-title" style="margin-bottom:8px;"><span>Held Referral Commissions</span></div>
+              ${heldCommList.map(hc => `
+                <div class="admin-fraud-item">
+                  <div class="admin-fraud-item-top">
+                    <div>
+                      <strong class="admin-link-id" onclick="openAdminUserFromAnywhere('${escapeHtml(hc.recipientId)}')">User ${escapeHtml(hc.recipientId)}</strong>
+                      <span class="admin-muted-text"> · L${Number(hc.level || 1)} (${Number(hc.rate || 0)}%) · ${fmtUsd(hc.amount || 0)}</span>
+                    </div>
+                    <span class="admin-badge ${hc.status === "on_hold" ? "is-amber" : (hc.status === "released" ? "is-green" : "is-red")}">${escapeHtml(hc.status)}</span>
+                  </div>
+                  <div class="admin-fraud-meta">
+                    TX: ${escapeHtml(hc.sourceTxId || "")} · Source: ${escapeHtml(hc.sourceUserId || "")} · ${escapeHtml(hc.reason || "")}
+                    ${hc.resolvedBy ? ` · Resolved by ${escapeHtml(hc.resolvedBy)}` : ""}
+                  </div>
+                  ${hc.status === "on_hold" ? `
+                    <div class="admin-action-row" style="margin-top:8px;">
+                      <button type="button" class="admin-btn-sm admin-btn-green" onclick="submitAdminHeldCommissionDecision('${escapeHtml(hc.recipientId)}', '${escapeHtml(hc.id)}', 'release')">Release Commission</button>
+                      <button type="button" class="admin-btn-sm admin-btn-red" onclick="submitAdminHeldCommissionDecision('${escapeHtml(hc.recipientId)}', '${escapeHtml(hc.id)}', 'reject')">Reject Commission</button>
+                    </div>
+                  ` : ""}
+                </div>
+              `).join("")}
+            </div>
+          ` : ""}
         ` : `<div class="admin-muted-text is-sm">Unable to load anti-fraud summary right now.</div>`}
       </div>
 
@@ -20291,6 +20330,24 @@ async function submitAdminAntiFraudDecision(userId, decision) {
       body: { userId, decision }
     });
     showAdminFeedback("success", res.message || `Referral ${decision}.`);
+    await loadAdminReferrals();
+  } catch (err) {
+    showAdminFeedback("error", err.message);
+  }
+}
+
+async function submitAdminHeldCommissionDecision(recipientId, commissionId, decision) {
+  try {
+    const label = decision === "release" ? "release this held commission to the user's balance" : "reject this held commission without modifying user balances";
+    const ok = typeof openAdminConfirm === "function"
+      ? await openAdminConfirm(`Are you sure you want to ${label}?`, { danger: decision === "reject" })
+      : true;
+    if (!ok) return;
+    const res = await adminApiFetch("/api/admin/anti-fraud/commission-decision", {
+      method: "POST",
+      body: { userId: recipientId, commissionId, decision }
+    });
+    showAdminFeedback("success", res.message || `Commission ${decision}.`);
     await loadAdminReferrals();
   } catch (err) {
     showAdminFeedback("error", err.message);
@@ -21976,13 +22033,16 @@ function renderFriendsMembersList(levelNum) {
       const joinedStr = escapeHtml(formatFriendsDate(m.referredAt || m.joinedAt));
       const isVerified = Boolean(m.verified);
       const isReverify = !isVerified && m.status === "reverification_required";
+      const isRejected = !isVerified && (m.status === "rejected_risk" || m.status === "rejected" || m.statusLabel === "Rejected");
+      const isOnHold = !isVerified && (m.status === "flagged_high_risk" || m.status === "on_hold" || m.status === "suspicious" || m.statusLabel === "On Hold");
+      const statusLabelText = isRejected ? "Rejected" : (isOnHold ? "On Hold" : "Pending");
       const hasPhoto = typeof m.photoUrl === "string" && /^https:\/\/[^\s"'<>]+$/.test(m.photoUrl);
       const avatarImg = hasPhoto
         ? `<img class="friends-avatar-img" src="${escapeHtml(m.photoUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">`
         : "";
       const statusBadge = isVerified
         ? `<span class="friends-member-verified-icon" title="Verified" aria-label="Verified"><svg viewBox="0 0 24 24" width="16" height="16" fill="none"><circle cx="12" cy="12" r="10" fill="#1d85f5"/><path d="M8 12.4l2.7 2.7 5.5-5.7" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`
-        : `<span class="friends-member-unverified-pill" title="${isReverify ? "Re-verification required" : "Pending verification"}">${escapeHtml(window.zvT("Pending"))}</span>`;
+        : `<span class="friends-member-unverified-pill" title="${isRejected ? "Referral rejected" : (isOnHold ? "Referral on hold for review" : (isReverify ? "Re-verification required" : "Pending verification"))}">${escapeHtml(window.zvT(statusLabelText))}</span>`;
 
       return `
         <div class="friends-member-row">
@@ -22465,22 +22525,27 @@ function openMandatoryReferralLink(kind) {
 function buildReferralVerificationCardHtml(rv) {
   const isVerified = Boolean(rv.verified && !rv.reverificationRequired);
   const isReverify = Boolean(rv.reverificationRequired);
-  const isBlocked = Boolean(rv.blockedByRisk && !isVerified);
-  const cardStateClass = isVerified ? "is-verified" : (isReverify || isBlocked ? "is-reverify" : "");
-  const badgeClass = isVerified ? "is-verified" : (isReverify || isBlocked ? "is-reverify" : "is-pending");
-  const badgeText = isVerified ? "Verified" : (isBlocked ? "Under Review" : (isReverify ? "Re-verify" : "Pending"));
+  const isRejected = Boolean(!isVerified && rv.status === "rejected_risk");
+  const isBlocked = Boolean(rv.blockedByRisk && !isVerified && !isRejected);
+  const cardStateClass = isVerified ? "is-verified" : (isReverify || isBlocked || isRejected ? "is-reverify" : "");
+  const badgeClass = isVerified ? "is-verified" : (isReverify || isBlocked || isRejected ? "is-reverify" : "is-pending");
+  const badgeText = isVerified ? "Verified" : (isRejected ? "Rejected" : (isBlocked ? "On Hold" : (isReverify ? "Re-verify" : "Pending")));
   const headerTitle = isVerified
     ? "Referral Verified"
-    : (isBlocked
-        ? "Security Review Pending"
-        : (isReverify ? "Re-verify Telegram Membership" : "Complete Referral Verification"));
+    : (isRejected
+        ? "Referral Rejected"
+        : (isBlocked
+            ? "Referral On Hold"
+            : (isReverify ? "Re-verify Telegram Membership" : "Complete Referral Verification")));
   const subtitle = isVerified
     ? "Congratulations! Your referral is now verified."
-    : (isBlocked
-        ? "Your referral verification has been queued for manual security review."
-        : (isReverify
-            ? "Rejoin both official Telegram communities below to restore referral commissions."
-            : "Join and verify both official Zenivora Telegram tasks below. Once both pass along with security verification, your referral counts automatically."));
+    : (isRejected
+        ? "This referral did not pass account verification checks."
+        : (isBlocked
+            ? "Your referral verification is currently on hold for review."
+            : (isReverify
+                ? "Rejoin both official Telegram communities below to restore referral commissions."
+                : "Join and verify both official Zenivora Telegram tasks below. Once both pass along with security verification, your referral counts automatically.")));
 
   const renderTaskRow = (kind, fallbackTitle, btnLabel) => {
     const t = kind === "group" ? (rv.group || {}) : (rv.channel || {});
