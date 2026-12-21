@@ -14095,10 +14095,15 @@ document.addEventListener("visibilitychange", function () {
 
 // Unified Mining Claim Handler (claims eligible Free Mining + Deposit Mining rewards)
 async function claimFreeMining(options = {}) {
-  if (isClaimingFreeMining) return;
   const isCaptchaRetry = Boolean(options && options.isCaptchaRetry);
+  const providedSessionToken = options && options.captchaSessionToken ? String(options.captchaSessionToken).trim() : "";
+  if (isClaimingFreeMining) return;
+  if (!isCaptchaRetry && typeof zenivoraTurnstileGateInFlight !== "undefined" && zenivoraTurnstileGateInFlight) return;
 
   isClaimingFreeMining = true;
+  if (typeof zenivoraClaimRetryInFlight !== "undefined") {
+    zenivoraClaimRetryInFlight = isCaptchaRetry;
+  }
   const claimBtn = document.getElementById("freeClaimBtn");
   const claimLabel = document.getElementById("freeClaimBtnLabel");
   if (claimBtn) claimBtn.disabled = true;
@@ -14109,25 +14114,42 @@ async function claimFreeMining(options = {}) {
 
   const userId = (typeof getActiveTelegramUserId === "function") ? getActiveTelegramUserId() : (localStorage.getItem("zenivora_uid") || "363361802");
   const initData = (typeof getTelegramInitData === "function") ? getTelegramInitData() : "";
+  const activeSessionToken = providedSessionToken || (typeof getActiveCaptchaSessionToken === "function" ? getActiveCaptchaSessionToken() : "");
+  const claimHeaders = {
+    "Content-Type": "application/json",
+    "Authorization": "Bearer " + (
+      localStorage.getItem("zenivoraAccountToken") ||
+      localStorage.getItem("zenithAccountToken") ||
+      ""
+    )
+  };
+  if (initData) {
+    claimHeaders["X-Telegram-Init-Data"] = initData;
+  }
+  if (activeSessionToken) {
+    claimHeaders[typeof CAPTCHA_SESSION_HEADER === "string" ? CAPTCHA_SESSION_HEADER : "X-Zenivora-Captcha-Session"] = activeSessionToken;
+  }
 
+  let abortCtrl = null;
+  let timeoutId = null;
   try {
-    const abortCtrl = new AbortController();
-    const timeoutId = setTimeout(() => abortCtrl.abort(), 10000);
+    abortCtrl = new AbortController();
+    timeoutId = setTimeout(() => abortCtrl.abort(), 10000);
 
-    const res = await fetch(`${API_BASE}/api/mining/claim`, {
-      method: "POST",
-      signal: abortCtrl.signal,
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": "Bearer " + (
-          localStorage.getItem("zenivoraAccountToken") ||
-          localStorage.getItem("zenithAccountToken") ||
-          ""
-        )
-      },
-      body: JSON.stringify({ userId, initData })
-    });
+    let res;
+    if (typeof zenivoraClaimHandlesCaptcha !== "undefined") zenivoraClaimHandlesCaptcha = true;
+    try {
+      res = await fetch(`${API_BASE}/api/mining/claim`, {
+        method: "POST",
+        signal: abortCtrl.signal,
+        headers: claimHeaders,
+        body: JSON.stringify({ userId, initData })
+      });
+    } finally {
+      if (typeof zenivoraClaimHandlesCaptcha !== "undefined") zenivoraClaimHandlesCaptcha = false;
+    }
     clearTimeout(timeoutId);
+    timeoutId = null;
 
     const data = await res.json().catch(() => ({}));
 
@@ -14183,19 +14205,38 @@ async function claimFreeMining(options = {}) {
     } else if (
       res.status === 403 &&
       data &&
+      data.error !== "USER_SUSPENDED" &&
+      data.error !== "INVALID_USER_ID" &&
       (data.captchaRequired === true ||
-        ["CAPTCHA_REQUIRED", "CAPTCHA_SESSION_INVALID", "CAPTCHA_SESSION_EXPIRED", "CAPTCHA_SESSION_USER_MISMATCH"].includes(data.error))
+        [
+          "CAPTCHA_REQUIRED",
+          "CAPTCHA_SESSION_INVALID",
+          "CAPTCHA_SESSION_EXPIRED",
+          "CAPTCHA_SESSION_USER_MISMATCH",
+          "CAPTCHA_SESSION_REVOKED",
+          "CAPTCHA_RISK_CHALLENGE_REQUIRED"
+        ].includes(data.error))
     ) {
-      if (!isCaptchaRetry && typeof queuePendingCaptchaRetry === "function") {
-        queuePendingCaptchaRetry("mining_claim", () => claimFreeMining({ isCaptchaRetry: true }));
+      if (typeof setActiveCaptchaSession === "function") {
+        setActiveCaptchaSession("", "", 0);
       }
-      if (typeof openZenivoraTurnstileGate === "function") {
-        openZenivoraTurnstileGate(
-          data.message || "Please complete the security check before continuing.",
-          { forceFromBackend: true }
+      if (!isCaptchaRetry) {
+        if (typeof queuePendingCaptchaRetry === "function") {
+          queuePendingCaptchaRetry("mining_claim", (freshToken) => claimFreeMining({ isCaptchaRetry: true, captchaSessionToken: freshToken }));
+        }
+        if (typeof openZenivoraTurnstileGate === "function") {
+          openZenivoraTurnstileGate(
+            data.message || "Please complete the security check before continuing.",
+            { forceFromBackend: true }
+          );
+        }
+        showFreeMiningMessage("info", "Complete the security check to continue your claim.");
+      } else {
+        showFreeMiningMessage(
+          "error",
+          (data && data.message) || "Security verification could not be completed for your claim. Please tap Claim Now to try again."
         );
       }
-      showFreeMiningMessage("info", "Complete the security check to continue your claim.");
     } else {
       showFreeMiningMessage("error", (data && data.message) || "Failed to claim mining reward. Please try again.");
     }
@@ -14204,6 +14245,9 @@ async function claimFreeMining(options = {}) {
       ? "Claim request timed out. Please try again."
       : "Network error while claiming reward. Please try again.");
   } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+    if (typeof zenivoraClaimHandlesCaptcha !== "undefined") zenivoraClaimHandlesCaptcha = false;
+    if (typeof zenivoraClaimRetryInFlight !== "undefined") zenivoraClaimRetryInFlight = false;
     isClaimingFreeMining = false;
     updateTimer();
   }
@@ -16181,13 +16225,17 @@ const CAPTCHA_SESSION_HEADER = "X-Zenivora-Captcha-Session";
 let zenivoraCaptchaSession = { token: "", userId: "", expiresAt: 0 };
 let zenivoraTurnstileGateWidgetId = null;
 let zenivoraTurnstileGateInFlight = false;
+let zenivoraTurnstileGateRendering = false;
 let zenivoraTurnstileGateRenderSeq = 0;
 let zenivoraTurnstileGateCloseTimer = null;
+let zenivoraTurnstileRetryTimer = null;
 let zenivoraTurnstileLastErrorCode = "";
 let zenivoraTurnstileGateRetryLocked = false;
 let zenivoraInitialBootComplete = false;
 let zenivoraPendingBootWaiters = [];
 let zenivoraPendingCaptchaRetry = null;
+let zenivoraClaimHandlesCaptcha = false;
+let zenivoraClaimRetryInFlight = false;
 
 function queuePendingCaptchaRetry(label, fn) {
   if (typeof fn !== "function") return;
@@ -16312,10 +16360,19 @@ function hasGenuineTelegramInitData() {
         const errBody = await res.clone().json().catch(() => null);
         const isCaptchaError = Boolean(
           errBody &&
+          errBody.error !== "USER_SUSPENDED" &&
+          errBody.error !== "INVALID_USER_ID" &&
           (errBody.captchaRequired === true ||
-            ["CAPTCHA_REQUIRED", "CAPTCHA_SESSION_INVALID", "CAPTCHA_SESSION_EXPIRED", "CAPTCHA_SESSION_USER_MISMATCH"].includes(errBody.error))
+            [
+              "CAPTCHA_REQUIRED",
+              "CAPTCHA_SESSION_INVALID",
+              "CAPTCHA_SESSION_EXPIRED",
+              "CAPTCHA_SESSION_USER_MISMATCH",
+              "CAPTCHA_SESSION_REVOKED",
+              "CAPTCHA_RISK_CHALLENGE_REQUIRED"
+            ].includes(errBody.error))
         );
-        if (isCaptchaError) {
+        if (isCaptchaError && !zenivoraClaimHandlesCaptcha && !zenivoraClaimRetryInFlight) {
           setActiveCaptchaSession("", "", 0);
           if (typeof openZenivoraTurnstileGate === "function") {
             openZenivoraTurnstileGate(
@@ -16366,6 +16423,8 @@ function closeZenivoraTurnstileGate() {
     clearTimeout(zenivoraTurnstileGateCloseTimer);
     zenivoraTurnstileGateCloseTimer = null;
   }
+  zenivoraTurnstileGateRendering = false;
+  zenivoraTurnstileGateRenderSeq += 1;
   if (zenivoraTurnstileGateWidgetId !== null && window.turnstile && typeof window.turnstile.remove === "function") {
     try { window.turnstile.remove(zenivoraTurnstileGateWidgetId); } catch (e) {}
   }
@@ -16460,20 +16519,27 @@ async function submitTurnstileGateToken(token) {
     const data = await res.json().catch(() => null);
     if (res.ok && data && data.ok && data.captchaVerified && data.captchaSessionToken) {
       zenivoraTurnstileLastErrorCode = "";
-      setActiveCaptchaSession(data.captchaSessionToken, userId, data.captchaSessionExpiresAt);
+      const verifiedSessionToken = String(data.captchaSessionToken).trim();
+      const boundUserId = (data.userId ? String(data.userId).trim() : "") || userId;
+      setActiveCaptchaSession(verifiedSessionToken, boundUserId, data.captchaSessionExpiresAt);
       if (data.referralVerification && typeof applyReferralVerificationUI === "function") {
         applyReferralVerificationUI(data.referralVerification);
       }
       const pendingRetry = zenivoraPendingCaptchaRetry;
       zenivoraPendingCaptchaRetry = null;
+      if (zenivoraTurnstileRetryTimer) {
+        clearTimeout(zenivoraTurnstileRetryTimer);
+        zenivoraTurnstileRetryTimer = null;
+      }
       setTurnstileGateUI({ loadingText: pendingRetry ? "Verified! Continuing..." : "Verified! Opening Zenivora...", showSpinner: false, isSuccess: true });
-      setTimeout(() => {
+      zenivoraTurnstileRetryTimer = setTimeout(() => {
+        zenivoraTurnstileRetryTimer = null;
         closeZenivoraTurnstileGate();
         if (!zenivoraInitialBootComplete) {
           runProtectedInitialDataLoads();
         }
         if (pendingRetry && typeof pendingRetry.fn === "function" && (Date.now() - pendingRetry.queuedAt) < 5 * 60 * 1000) {
-          try { pendingRetry.fn(); } catch (e) {}
+          try { pendingRetry.fn(verifiedSessionToken); } catch (e) {}
         }
       }, 360);
     } else {
@@ -16522,10 +16588,12 @@ async function renderTurnstileGateWidget(initialErrorMsg = "", options = {}) {
   if (!mountEl) return;
   const forceRefreshIfDisabled = Boolean(options && options.forceRefreshIfDisabled);
   const renderSeq = ++zenivoraTurnstileGateRenderSeq;
+  zenivoraTurnstileGateRendering = true;
 
   let ts = typeof getTurnstilePublicConfig === "function" ? getTurnstilePublicConfig() : { enabled: false, siteKey: "" };
   if (!ts.enabled || !ts.siteKey) {
     if (!forceRefreshIfDisabled) {
+      zenivoraTurnstileGateRendering = false;
       closeZenivoraTurnstileGate();
       return;
     }
@@ -16619,6 +16687,10 @@ async function renderTurnstileGateWidget(initialErrorMsg = "", options = {}) {
       errorText: describeTurnstileError(errCode, { phase: "script" }),
       showRetry: true
     });
+  } finally {
+    if (renderSeq === zenivoraTurnstileGateRenderSeq) {
+      zenivoraTurnstileGateRendering = false;
+    }
   }
 }
 
@@ -16634,16 +16706,22 @@ function openZenivoraTurnstileGate(initialErrorMsg = "", options = {}) {
     clearTimeout(zenivoraTurnstileGateCloseTimer);
     zenivoraTurnstileGateCloseTimer = null;
   }
+  if (zenivoraTurnstileRetryTimer) {
+    clearTimeout(zenivoraTurnstileRetryTimer);
+    zenivoraTurnstileRetryTimer = null;
+  }
   const alreadyVisible = gate.style.display === "flex" && !gate.classList.contains("is-closing");
   gate.classList.remove("is-closing");
   gate.style.display = "flex";
   if (document.body) document.body.classList.add("zv-turnstile-locked");
 
-  // Prevent tearing down and duplicate-rendering an already healthy visible widget
+  // Prevent tearing down and duplicate-rendering an already healthy or loading widget
   if (
     alreadyVisible &&
     !forceRerender &&
-    (zenivoraTurnstileGateInFlight || (zenivoraTurnstileGateWidgetId !== null && !zenivoraTurnstileLastErrorCode))
+    (zenivoraTurnstileGateInFlight ||
+      zenivoraTurnstileGateRendering ||
+      (zenivoraTurnstileGateWidgetId !== null && !zenivoraTurnstileLastErrorCode))
   ) {
     return;
   }

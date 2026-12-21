@@ -7683,7 +7683,8 @@ async function createCaptchaSessionKV({
   tokenHash = null,
   secStore = null,
   nowMs = Date.now(),
-  ttlMs = DEFAULT_ANTI_FRAUD_CONFIG.captchaSessionTtlMs
+  ttlMs = DEFAULT_ANTI_FRAUD_CONFIG.captchaSessionTtlMs,
+  interactive = false
 } = {}) {
   const cleanUid = cleanReferralUserId(userId);
   if (!isValidNumericUserId(cleanUid)) {
@@ -7701,7 +7702,8 @@ async function createCaptchaSessionKV({
       userId: cleanUid,
       tokenHash: tokenHash || null,
       issuedAt: nowMs,
-      expiresAt
+      expiresAt,
+      interactive: Boolean(interactive)
     };
   }
   return {
@@ -7751,7 +7753,8 @@ async function verifyCaptchaSessionKV({
     verified: true,
     userId: cleanUid,
     issuedAt: Number(record.issuedAt) || nowMs,
-    expiresAt: Number(record.expiresAt)
+    expiresAt: Number(record.expiresAt),
+    interactive: Boolean(record.interactive)
   };
 }
 
@@ -7833,7 +7836,12 @@ async function evaluateUserDailyVerificationKV({
     if (revokedAt > 0 && check.issuedAt <= revokedAt) {
       return { ok: false, statusCode: 403, error: 'CAPTCHA_SESSION_REVOKED', message: 'Your security verification was revoked due to a security event. Please verify again.' };
     }
-    if (requiresFreshRiskChallenge) {
+    const tokenAllowsSoftChallenge = Boolean(
+      check.interactive === true &&
+      !suspiciousSignal &&
+      !sec.blockedByRisk
+    );
+    if (requiresFreshRiskChallenge && !tokenAllowsSoftChallenge) {
       return { ok: false, statusCode: 403, error: 'CAPTCHA_RISK_CHALLENGE_REQUIRED', message: 'Additional security verification is required. Please complete the check.' };
     }
     return { ...check, verificationMode: 'session_token' };
@@ -8766,6 +8774,7 @@ export default {
       }
 
       // 1b. Enforce verified Telegram identity (when TELEGRAM_BOT_TOKEN set) and 24h user-bound CAPTCHA verification (when TURNSTILE_SECRET_KEY set) across protected user API routes
+      let guardAuthUserId = '';
       if (pathname.startsWith('/api/') && !isCaptchaExemptApiPath(pathname)) {
         const tsCfg = resolveTurnstileConfig(env);
         const botConfigured = Boolean(resolveTelegramBotToken(env));
@@ -8787,6 +8796,7 @@ export default {
               message: guardAuth.message
             }, guardAuth.statusCode || 401);
           }
+          guardAuthUserId = guardAuth.userId || '';
           if (tsCfg.enabled && isDailyMiningClaimApiPath(pathname)) {
             const guardNow = Date.now();
             const [guardStore, guardUserState] = await Promise.all([
@@ -8816,7 +8826,7 @@ export default {
               return jsonResponse({
                 ok: false,
                 success: false,
-                captchaRequired: true,
+                captchaRequired: sessionCheck.error !== 'USER_SUSPENDED' && sessionCheck.error !== 'INVALID_USER_ID',
                 error: sessionCheck.error,
                 message: sessionCheck.message
               }, sessionCheck.statusCode || 403);
@@ -8997,7 +9007,7 @@ export default {
         }
 
         const body = await request.json().catch(() => ({}));
-        const cleanId = cleanUserIdStr(body.userId || url.searchParams.get('userId'));
+        const cleanId = cleanUserIdStr(body.userId || url.searchParams.get('userId') || guardAuthUserId);
 
         if (!cleanId || cleanId === 'anonymous' || cleanId === 'undefined' || cleanId === 'null') {
           return jsonResponse({
@@ -9992,10 +10002,12 @@ export default {
           tokenHash: verifyRes.tokenHash,
           secStore,
           nowMs: now,
-          ttlMs: grantFullDailyWindow ? DEFAULT_ANTI_FRAUD_CONFIG.captchaSessionTtlMs : (5 * 60 * 1000)
+          ttlMs: grantFullDailyWindow ? DEFAULT_ANTI_FRAUD_CONFIG.captchaSessionTtlMs : (5 * 60 * 1000),
+          interactive
         });
 
         applyRiskAssessmentToUserStateKV(state, risk, secCtx, now);
+        let savedDailyVerification = null;
         if (grantFullDailyWindow) {
           recordUserDailyVerificationKV(state, {
             nowMs: now,
@@ -10003,6 +10015,13 @@ export default {
             sessionHash: captchaSession.sessionHash,
             challengeType: interactive ? 'interactive' : 'managed'
           });
+          savedDailyVerification = {
+            captchaVerified: true,
+            captchaVerifiedAt: state.security.captchaVerifiedAt,
+            dailyVerificationExpiresAt: state.security.dailyVerificationExpiresAt,
+            dailyVerificationSessionHash: state.security.dailyVerificationSessionHash,
+            lastChallengeType: state.security.lastChallengeType
+          };
         } else {
           state.security.dailyVerificationExpiresAt = 0;
           state.security.dailyVerificationSessionHash = null;
@@ -10023,11 +10042,27 @@ export default {
         }
 
         const freshState = await getUserState(cleanId, env, false);
+        if (
+          savedDailyVerification &&
+          !autoResult.blockedByRisk &&
+          !freshState.security?.blockedByRisk &&
+          (freshState.security?.captchaVerified !== true ||
+            Number(freshState.security?.dailyVerificationExpiresAt) !== Number(savedDailyVerification.dailyVerificationExpiresAt))
+        ) {
+          freshState.security = freshState.security || {};
+          freshState.security.captchaVerified = true;
+          freshState.security.captchaVerifiedAt = savedDailyVerification.captchaVerifiedAt;
+          freshState.security.dailyVerificationExpiresAt = savedDailyVerification.dailyVerificationExpiresAt;
+          freshState.security.dailyVerificationSessionHash = savedDailyVerification.dailyVerificationSessionHash;
+          freshState.security.lastChallengeType = savedDailyVerification.lastChallengeType;
+          await saveUserState(cleanId, freshState, env);
+        }
         return jsonResponse({
           ok: true,
           success: true,
           verified: true,
           captchaVerified: true,
+          userId: cleanId,
           captchaSessionToken: captchaSession.sessionToken,
           captchaSessionExpiresAt: captchaSession.expiresAt,
           captchaSessionTtlSec: captchaSession.ttlSec,

@@ -3514,6 +3514,7 @@ app.use('/api', (req, res, next) => {
       message: auth.message
     });
   }
+  req.zenivoraAuth = auth;
   if (tsCfg.enabled && isDailyMiningClaimApiPath(req.path)) {
     const now = Date.now();
     const secStore = loadSecurityState(now);
@@ -3541,7 +3542,7 @@ app.use('/api', (req, res, next) => {
       return res.status(sessionCheck.statusCode || 403).json({
         ok: false,
         success: false,
-        captchaRequired: true,
+        captchaRequired: sessionCheck.error !== 'USER_SUSPENDED' && sessionCheck.error !== 'INVALID_USER_ID',
         error: sessionCheck.error,
         message: sessionCheck.message
       });
@@ -3711,7 +3712,7 @@ function handleUnifiedMiningClaimRequest(req, res) {
   }
 
   const { userId } = req.body || {};
-  const cleanId = cleanUserIdStr(userId || req.query?.userId);
+  const cleanId = cleanUserIdStr(userId || req.query?.userId || req.zenivoraAuth?.userId);
   if (!cleanId || cleanId === 'anonymous' || cleanId === 'undefined' || cleanId === 'null') {
     return res.status(400).json({
       ok: false,
@@ -4834,10 +4835,12 @@ async function handleTurnstileVerifyRequest(req, res) {
     tokenHash: verifyRes.tokenHash,
     secStore,
     nowMs: now,
-    ttlMs: grantFullDailyWindow ? DEFAULT_ANTI_FRAUD_CONFIG.captchaSessionTtlMs : (5 * 60 * 1000)
+    ttlMs: grantFullDailyWindow ? DEFAULT_ANTI_FRAUD_CONFIG.captchaSessionTtlMs : (5 * 60 * 1000),
+    interactive
   });
 
   applyRiskAssessmentToUserState(state, risk, secCtx, now);
+  let savedDailyVerification = null;
   if (grantFullDailyWindow) {
     recordUserDailyVerification(state, {
       nowMs: now,
@@ -4845,6 +4848,13 @@ async function handleTurnstileVerifyRequest(req, res) {
       sessionHash: captchaSession.sessionHash,
       challengeType: interactive ? 'interactive' : 'managed'
     });
+    savedDailyVerification = {
+      captchaVerified: true,
+      captchaVerifiedAt: state.security.captchaVerifiedAt,
+      dailyVerificationExpiresAt: state.security.dailyVerificationExpiresAt,
+      dailyVerificationSessionHash: state.security.dailyVerificationSessionHash,
+      lastChallengeType: state.security.lastChallengeType
+    };
   } else {
     state.security.dailyVerificationExpiresAt = 0;
     state.security.dailyVerificationSessionHash = null;
@@ -4865,11 +4875,27 @@ async function handleTurnstileVerifyRequest(req, res) {
   }
 
   const freshState = getUserState(cleanId);
+  if (
+    savedDailyVerification &&
+    !autoResult.blockedByRisk &&
+    !freshState.security?.blockedByRisk &&
+    (freshState.security?.captchaVerified !== true ||
+      Number(freshState.security?.dailyVerificationExpiresAt) !== Number(savedDailyVerification.dailyVerificationExpiresAt))
+  ) {
+    freshState.security = freshState.security || {};
+    freshState.security.captchaVerified = true;
+    freshState.security.captchaVerifiedAt = savedDailyVerification.captchaVerifiedAt;
+    freshState.security.dailyVerificationExpiresAt = savedDailyVerification.dailyVerificationExpiresAt;
+    freshState.security.dailyVerificationSessionHash = savedDailyVerification.dailyVerificationSessionHash;
+    freshState.security.lastChallengeType = savedDailyVerification.lastChallengeType;
+    saveUserState(cleanId, freshState);
+  }
   return res.json({
     ok: true,
     success: true,
     verified: true,
     captchaVerified: true,
+    userId: cleanId,
     captchaSessionToken: captchaSession.sessionToken,
     captchaSessionExpiresAt: captchaSession.expiresAt,
     captchaSessionTtlSec: captchaSession.ttlSec,
