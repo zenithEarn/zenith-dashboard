@@ -9119,22 +9119,23 @@ html[data-theme="day"] .deposit-empty-state {
   color: #fde68a;
 }
 
-/* Subtle vertical floating motion only for the Gift referral info box */
-.gift-pack-status-note.is-referral-cta {
-  animation: giftRefGentleFloat 3.4s ease-in-out infinite;
+/* Subtle fixed-position inward press motion matching Topup Now button (.deposit-btn) timing & easing */
+#giftPackStatusNote.is-referral-cta {
+  transform-origin: center center;
+  animation: giftRefPressPulse 2.4s ease-in-out infinite;
   will-change: transform;
 }
 
-.gift-pack-status-note.is-referral-cta:active {
+#giftPackStatusNote.is-referral-cta:active {
   animation-play-state: paused;
 }
 
-@keyframes giftRefGentleFloat {
-  0%, 100% { transform: translate3d(0, 0, 0); }
-  50% { transform: translate3d(0, -3.5px, 0); }
+@keyframes giftRefPressPulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(0.975); }
 }
 
-#referralGiftModal[style*="none"] .gift-pack-status-note.is-referral-cta {
+#referralGiftModal[style*="none"] #giftPackStatusNote.is-referral-cta {
   animation-play-state: paused;
 }
 
@@ -9638,8 +9639,10 @@ html[data-theme="day"] .gift-recent-outcome.is-win {
   .mystery-pack-stage.is-loss .mystery-pack-visual,
   .mystery-collect-btn,
   .mystery-reveal-panel,
-  .gift-pack-status-note.is-referral-cta {
+  .gift-pack-status-note.is-referral-cta,
+  #giftPackStatusNote.is-referral-cta {
     animation: none !important;
+    transform: scale(1);
   }
   .mystery-pack-tear-strip,
   .mystery-pack-inner-glow,
