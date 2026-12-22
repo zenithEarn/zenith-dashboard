@@ -48,6 +48,8 @@ import {
   cleanReferralUserId,
   resolveMandatoryReferralDestinations,
   evaluateTelegramChatMemberResponse,
+  hasConfirmedTelegramJoin,
+  syncMandatoryTasksFromVerifiedTasks,
   getReferralVerificationStatusPayload,
   buildReferralGraph,
   buildReferralTreeForUser,
@@ -3233,8 +3235,8 @@ function tryAutoVerifyPendingReferral(referredState, {
   }
 
   const mt = referredState.referralData?.mandatoryTasks || {};
-  const chJoined = Boolean(mt.channel?.joined === true || referredState.tasks?.task_channel?.verified === true);
-  const grJoined = Boolean(mt.group?.joined === true || referredState.tasks?.task_group?.verified === true);
+  const chJoined = hasConfirmedTelegramJoin(mt.channel);
+  const grJoined = hasConfirmedTelegramJoin(mt.group);
   if (!chJoined || !grJoined) {
     return { autoVerified: false, reason: 'MANDATORY_TASKS_INCOMPLETE' };
   }
@@ -3329,8 +3331,8 @@ function tryAutoVerifyPendingReferral(referredState, {
     referrerState,
     referredState,
     {
-      channel: { ok: true, joined: true, telegramStatus: mt.channel?.telegramStatus || 'member' },
-      group: { ok: true, joined: true, telegramStatus: mt.group?.telegramStatus || 'member' }
+      channel: { ok: true, joined: true, telegramStatus: mt.channel.telegramStatus },
+      group: { ok: true, joined: true, telegramStatus: mt.group.telegramStatus }
     },
     { now, lookupUser: lookupFn }
   );
@@ -4936,7 +4938,7 @@ function authenticateReferralRequest(req) {
   });
 }
 
-app.get('/api/referrals/verification-status', (req, res) => {
+app.get('/api/referrals/verification-status', async (req, res) => {
   const auth = authenticateReferralRequest(req);
   if (!auth.ok) {
     return res.status(auth.statusCode || 401).json({
@@ -4948,23 +4950,99 @@ app.get('/api/referrals/verification-status', (req, res) => {
   }
 
   try {
+    const now = Date.now();
     const state = getUserState(auth.userId);
     syncUserProfileFromHeaders(req, state);
-    const referralVerification = getReferralVerificationStatusPayload(state, getTasksConfig(), {
-      botConfigured: Boolean(resolveTelegramBotToken()),
-      turnstileEnabled: resolveTurnstileConfig().enabled
+    const tasksConfig = getTasksConfig();
+    const botConfigured = Boolean(resolveTelegramBotToken());
+    const turnstileEnabled = resolveTurnstileConfig().enabled;
+
+    const membershipApiCheck = await verifyBothMandatoryTelegramMemberships(tasksConfig, auth.userId);
+    if (!membershipApiCheck.ok || membershipApiCheck.channel?.ok === false || membershipApiCheck.group?.ok === false) {
+      const failed = !membershipApiCheck.ok
+        ? membershipApiCheck
+        : (membershipApiCheck.channel?.ok === false ? membershipApiCheck.channel : membershipApiCheck.group);
+      const errCode = failed.error || failed.status || 'TELEGRAM_ERROR';
+      const statusCode = (errCode === 'CONFIG_ERROR' || errCode === 'BOT_PERMISSION_ERROR' || errCode === 'MISSING_MANDATORY_DESTINATION')
+        ? 503
+        : (failed.statusCode || 502);
+      const referralVerification = getReferralVerificationStatusPayload(state, tasksConfig, {
+        botConfigured,
+        turnstileEnabled,
+        liveChecked: false,
+        liveCheckOk: false,
+        liveCheckError: errCode
+      });
+      return res.status(statusCode).json({
+        ok: false,
+        success: false,
+        verified: false,
+        liveChecked: false,
+        error: errCode,
+        message: failed.message || 'Unable to verify current Telegram membership.',
+        referralVerification,
+        serverTime: now
+      });
+    }
+
+    const chJoined = membershipApiCheck.channel?.joined === true;
+    const grJoined = membershipApiCheck.group?.joined === true;
+    const hasRef = Boolean(state.referralData?.referredBy && /^\d+$/.test(String(state.referralData.referredBy).trim()));
+    if (!state.referralData || typeof state.referralData !== 'object') {
+      state.referralData = { referredBy: null, referrals: [] };
+    }
+    if (!state.referralData.mandatoryTasks || typeof state.referralData.mandatoryTasks !== 'object') {
+      state.referralData.mandatoryTasks = {};
+    }
+    const prevRefVerified = Boolean(hasRef && (state.referralData.verified === true || Number(state.referralData.verifiedAt) > 0));
+    state.referralData.mandatoryTasks.channel = {
+      ...(state.referralData.mandatoryTasks.channel || {}),
+      status: chJoined ? ((hasRef && !state.referralData.verified) ? 'joined' : 'verified') : 'not_joined',
+      joined: chJoined,
+      verified: chJoined ? (hasRef ? Boolean(state.referralData.verified) : true) : false,
+      telegramStatus: membershipApiCheck.channel?.telegramStatus || (chJoined ? 'member' : 'left'),
+      checkedAt: now
+    };
+    state.referralData.mandatoryTasks.group = {
+      ...(state.referralData.mandatoryTasks.group || {}),
+      status: grJoined ? ((hasRef && !state.referralData.verified) ? 'joined' : 'verified') : 'not_joined',
+      joined: grJoined,
+      verified: grJoined ? (hasRef ? Boolean(state.referralData.verified) : true) : false,
+      telegramStatus: membershipApiCheck.group?.telegramStatus || (grJoined ? 'member' : 'left'),
+      checkedAt: now
+    };
+    if (hasRef && (!chJoined || !grJoined)) {
+      if (prevRefVerified) {
+        state.referralData.status = 'reverification_required';
+        state.referralData.commissionEligible = false;
+        state.referralData.membershipRevokedAt = state.referralData.membershipRevokedAt || now;
+      } else if (state.referralData.status !== 'rejected_risk' && state.referralData.status !== 'flagged_high_risk') {
+        state.referralData.verified = false;
+        state.referralData.commissionEligible = false;
+      }
+    }
+    // Preserve historical task rewards, claimed flags, balances, and rewardHistory untouched.
+    saveUserState(auth.userId, state);
+
+    const referralVerification = getReferralVerificationStatusPayload(state, tasksConfig, {
+      botConfigured,
+      turnstileEnabled,
+      liveChecked: true,
+      liveCheckOk: true
     });
     return res.json({
       ok: true,
       success: true,
+      liveChecked: true,
       userId: state.userId,
       referralVerification,
-      serverTime: Date.now()
+      serverTime: now
     });
   } catch (err) {
     return res.status(500).json({
       ok: false,
       success: false,
+      liveChecked: false,
       error: 'REFERRAL_VERIFICATION_STATUS_ERROR',
       message: 'Failed to load referral verification status.'
     });
@@ -5232,7 +5310,9 @@ app.post('/api/referrals/verify-membership', async (req, res) => {
 
     const referralVerification = getReferralVerificationStatusPayload(referredState, tasksConfig, {
       botConfigured: Boolean(resolveTelegramBotToken()),
-      turnstileEnabled: tsCfg.enabled
+      turnstileEnabled: tsCfg.enabled,
+      liveChecked: true,
+      liveCheckOk: true
     });
 
     return res.status(outcome.statusCode || 200).json({
@@ -6190,24 +6270,90 @@ app.post('/api/tasks/verify', async (req, res) => {
       ? 'channel'
       : ((targetKey === 'task_group' || taskDef.verificationType === 'telegram_group') ? 'group' : null);
 
-    if (state.tasks[targetKey].verified || state.tasks[targetKey].claimed) {
+    if (state.tasks[targetKey].verified || state.tasks[targetKey].claimed || (Array.isArray(state.claimedTasks) && state.claimedTasks.includes(targetKey))) {
       let autoResult = { autoVerified: false };
-      if (mandatoryKind && state.referralData?.referredBy && state.referralData?.verified !== true) {
-        if (!state.referralData.mandatoryTasks || typeof state.referralData.mandatoryTasks !== 'object') state.referralData.mandatoryTasks = {};
-        state.referralData.mandatoryTasks[mandatoryKind] = {
-          ...(state.referralData.mandatoryTasks[mandatoryKind] || {}),
-          status: 'joined',
-          joined: true,
-          verified: Boolean(state.referralData.verified),
-          checkedAt: state.referralData.mandatoryTasks[mandatoryKind]?.checkedAt || now
-        };
-        autoResult = tryAutoVerifyPendingReferral(state, {
-          secStore,
-          secCtx,
-          botConfigured,
-          tgVerified: auth.verifiedTelegram,
-          now
-        });
+      let liveCheckedEarly = false;
+      if (mandatoryKind) {
+        const channel = taskDef.chatTarget || extractChatTargetFromUrl(taskDef.url);
+        const liveCheck = await verifyTelegramMembership(channel, verifiedUserId);
+        if (liveCheck.status === 'SUCCESS' && liveCheck.joined) {
+          liveCheckedEarly = true;
+          if (!state.referralData || typeof state.referralData !== 'object') state.referralData = { referredBy: null, referrals: [] };
+          if (!state.referralData.mandatoryTasks || typeof state.referralData.mandatoryTasks !== 'object') state.referralData.mandatoryTasks = {};
+          const hasRef = Boolean(state.referralData?.referredBy);
+          const taskVerifiedFlag = hasRef ? Boolean(state.referralData.verified) : true;
+          state.referralData.mandatoryTasks[mandatoryKind] = {
+            ...(state.referralData.mandatoryTasks[mandatoryKind] || {}),
+            status: taskVerifiedFlag ? 'verified' : 'joined',
+            joined: true,
+            verified: taskVerifiedFlag,
+            telegramStatus: liveCheck.telegramStatus || 'member',
+            checkedAt: now
+          };
+          saveUserState(verifiedUserId, state);
+          const otherKind = mandatoryKind === 'channel' ? 'group' : 'channel';
+          if (
+            hasRef &&
+            state.referralData.verified !== true &&
+            hasConfirmedTelegramJoin(state.referralData.mandatoryTasks[otherKind])
+          ) {
+            autoResult = tryAutoVerifyPendingReferral(state, {
+              secStore,
+              secCtx,
+              botConfigured,
+              tgVerified: auth.verifiedTelegram,
+              now
+            });
+          }
+        } else if (liveCheck.status === 'NOT_JOINED') {
+          if (!state.referralData || typeof state.referralData !== 'object') state.referralData = { referredBy: null, referrals: [] };
+          if (!state.referralData.mandatoryTasks || typeof state.referralData.mandatoryTasks !== 'object') state.referralData.mandatoryTasks = {};
+          state.referralData.mandatoryTasks[mandatoryKind] = {
+            ...(state.referralData.mandatoryTasks[mandatoryKind] || {}),
+            status: 'not_joined',
+            joined: false,
+            verified: false,
+            telegramStatus: liveCheck.telegramStatus || 'left',
+            checkedAt: now
+          };
+          saveUserState(verifiedUserId, state);
+          saveSecurityState(secStore, now);
+          const latestNotJoined = getUserState(verifiedUserId);
+          return res.status(403).json({
+            ok: false,
+            success: false,
+            verified: false,
+            joined: false,
+            claimed: Boolean(latestNotJoined.tasks[targetKey]?.claimed || (Array.isArray(latestNotJoined.claimedTasks) && latestNotJoined.claimedTasks.includes(targetKey))),
+            error: 'NOT_JOINED',
+            message: liveCheck.message || 'Please join the Telegram destination first.',
+            referralVerification: getReferralVerificationStatusPayload(latestNotJoined, getTasksConfig(), {
+              botConfigured,
+              turnstileEnabled
+            })
+          });
+        } else {
+          saveSecurityState(secStore, now);
+          const latestErr = getUserState(verifiedUserId);
+          const errStatus = (liveCheck.status === 'CONFIG_ERROR' || liveCheck.status === 'BOT_PERMISSION_ERROR') ? 503 : 502;
+          return res.status(errStatus).json({
+            ok: false,
+            success: false,
+            verified: false,
+            joined: false,
+            claimed: Boolean(latestErr.tasks[targetKey]?.claimed || (Array.isArray(latestErr.claimedTasks) && latestErr.claimedTasks.includes(targetKey))),
+            status: liveCheck.status || 'TELEGRAM_ERROR',
+            error: liveCheck.error || liveCheck.status || 'TELEGRAM_ERROR',
+            message: liveCheck.message || 'Unable to verify current Telegram membership.',
+            referralVerification: getReferralVerificationStatusPayload(latestErr, getTasksConfig(), {
+              botConfigured,
+              turnstileEnabled,
+              liveChecked: false,
+              liveCheckOk: false,
+              liveCheckError: liveCheck.error || liveCheck.status || 'TELEGRAM_ERROR'
+            })
+          });
+        }
       }
       saveSecurityState(secStore, now);
       const latestState = getUserState(verifiedUserId);
@@ -6216,7 +6362,8 @@ app.post('/api/tasks/verify', async (req, res) => {
         success: true,
         verified: true,
         joined: true,
-        claimed: latestState.tasks[targetKey]?.claimed || false,
+        liveChecked: liveCheckedEarly,
+        claimed: Boolean(latestState.tasks[targetKey]?.claimed || (Array.isArray(latestState.claimedTasks) && latestState.claimedTasks.includes(targetKey))),
         referralAutoVerified: Boolean(autoResult.autoVerified),
         packsAwarded: autoResult.outcome?.packsAwarded || 0,
         referralVerification: getReferralVerificationStatusPayload(latestState, getTasksConfig(), {
@@ -6247,11 +6394,13 @@ app.post('/api/tasks/verify', async (req, res) => {
       if (mandatoryKind) {
         if (!state.referralData || typeof state.referralData !== 'object') state.referralData = { referredBy: null, referrals: [] };
         if (!state.referralData.mandatoryTasks || typeof state.referralData.mandatoryTasks !== 'object') state.referralData.mandatoryTasks = {};
+        const hasRef = Boolean(state.referralData?.referredBy);
+        const taskVerifiedFlag = hasRef ? Boolean(state.referralData.verified) : true;
         state.referralData.mandatoryTasks[mandatoryKind] = {
           ...(state.referralData.mandatoryTasks[mandatoryKind] || {}),
-          status: 'joined',
+          status: taskVerifiedFlag ? 'verified' : 'joined',
           joined: true,
-          verified: Boolean(state.referralData.verified),
+          verified: taskVerifiedFlag,
           telegramStatus: result.telegramStatus || 'member',
           checkedAt: now
         };
