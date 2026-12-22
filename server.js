@@ -4028,6 +4028,7 @@ app.get('/api/gifts/packs/status', (req, res) => {
     }
     syncDepositMiningForUser(state, cfg, now, { accrueOnly: true });
     const balances = calculateUserBalances(state);
+    const giftActivity = buildLiveGiftActivity(listAllUsersFromDisk(), { limit: LIVE_GIFT_ACTIVITY_LIMIT });
     res.json({
       ok: true,
       success: true,
@@ -4038,7 +4039,8 @@ app.get('/api/gifts/packs/status', (req, res) => {
       totalBalance: balances.totalBalance,
       totalEarned: state.totalEarned,
       serverTime: now,
-      giftPacks: getGiftPackStatus(state, now, cfg.giftPackConfig)
+      giftPacks: getGiftPackStatus(state, now, cfg.giftPackConfig),
+      giftActivity
     });
   } catch (err) {
     res.status(500).json({
@@ -4255,7 +4257,8 @@ app.get('/api/gifts/activity', (req, res) => {
     const limit = Math.max(1, Math.min(30, parseInt(req.query.limit, 10) || LIVE_GIFT_ACTIVITY_LIMIT));
     const users = listAllUsersFromDisk();
     const activity = buildLiveGiftActivity(users, { limit });
-    res.set('Cache-Control', 'no-store');
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.set('Pragma', 'no-cache');
     return res.json({
       ok: true,
       success: true,

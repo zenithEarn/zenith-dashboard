@@ -14090,6 +14090,9 @@ document.addEventListener("visibilitychange", function () {
     updateTimer();
     fetchFreeMiningStatus();
     if (typeof updateGiftPackResetCountdownUI === "function") updateGiftPackResetCountdownUI();
+    if (typeof currentNavTab !== "undefined" && currentNavTab === "gift" && typeof fetchLiveGiftActivity === "function") {
+      fetchLiveGiftActivity({ force: true });
+    }
   }
 });
 
@@ -17180,6 +17183,11 @@ let pendingGiftReveal = null;
 let liveGiftActivityItems = [];
 let liveGiftActivitySignature = "__init__";
 let liveGiftActivityPollTimer = null;
+let liveGiftActivityVersion = 0;
+let liveGiftActivityInFlightPromise = null;
+let liveGiftActivityHasLoaded = false;
+let liveGiftActivityRefreshing = false;
+const LIVE_GIFT_ACTIVITY_POLL_MS = 5000;
 
 function extractPendingReferrerId() {
   try {
@@ -17251,6 +17259,10 @@ function getLiveGiftActivitySignature(items) {
 
 function buildGiftActivitySequenceInnerHtml(items) {
   if (!Array.isArray(items) || items.length === 0) {
+    if (!liveGiftActivityHasLoaded && liveGiftActivityRefreshing) {
+      const loadingGiftText = (typeof window.zvT === "function") ? window.zvT("Loading live activity...") : "Loading live activity...";
+      return `<span class="gift-live-empty" data-i18n-key="Loading live activity...">${escapeHtml(loadingGiftText)}</span>`;
+    }
     const emptyGiftText = (typeof window.zvT === "function") ? window.zvT("🎁 Be the first to open a gift!") : "🎁 Be the first to open a gift!";
     return `<span class="gift-live-empty" data-i18n-key="🎁 Be the first to open a gift!">${escapeHtml(emptyGiftText)}</span>`;
   }
@@ -17338,31 +17350,100 @@ function isValidLiveGiftActorName(name) {
   return true;
 }
 
-function applyLiveGiftActivity(items, forceMeasure = false) {
-  const sanitized = Array.isArray(items)
-    ? items.filter(item =>
-        item &&
-        typeof item === "object" &&
-        item.outcome === "reward" &&
-        typeof item.rewardText === "string" &&
-        item.rewardText.trim().length > 0 &&
-        isValidLiveGiftActorName(item.displayName)
-      )
-    : [];
-  liveGiftActivityItems = sanitized;
-  renderLiveGiftActivityTicker(forceMeasure);
+function setLiveGiftActivityRefreshing(isRefreshing) {
+  liveGiftActivityRefreshing = Boolean(isRefreshing);
+  const bar = document.getElementById("giftLiveActivityBar");
+  if (bar) {
+    if (liveGiftActivityRefreshing) {
+      bar.setAttribute("aria-busy", "true");
+      bar.dataset.refreshing = "true";
+    } else {
+      bar.removeAttribute("aria-busy");
+      delete bar.dataset.refreshing;
+    }
+  }
+  if (!liveGiftActivityHasLoaded && (!Array.isArray(liveGiftActivityItems) || liveGiftActivityItems.length === 0)) {
+    renderLiveGiftActivityTicker(false);
+  }
 }
 
-async function fetchLiveGiftActivity() {
-  try {
-    const res = await fetch(`${API_BASE}/api/gifts/activity?limit=20`, {
-      cache: "no-store"
-    });
-    const data = await res.json().catch(() => null);
-    if (res.ok && data && data.ok && Array.isArray(data.activity)) {
-      applyLiveGiftActivity(data.activity);
+function normalizeAndDedupeLiveGiftActivity(items, limit = 20) {
+  const maxItems = Math.max(1, Math.min(30, Number(limit) || 20));
+  if (!Array.isArray(items)) return [];
+  const seen = new Map();
+  for (const item of items) {
+    if (!item || typeof item !== "object") continue;
+    if (item.outcome !== "reward") continue;
+    const rewardText = typeof item.rewardText === "string" ? item.rewardText.trim() : "";
+    const displayName = typeof item.displayName === "string" ? item.displayName.trim() : "";
+    const timestamp = Number(item.timestamp) || 0;
+    if (!rewardText || !isValidLiveGiftActorName(displayName) || timestamp <= 0) continue;
+    const dedupKey = `${displayName.toLowerCase()}|${rewardText}|${timestamp}`;
+    if (!seen.has(dedupKey)) {
+      seen.set(dedupKey, {
+        displayName,
+        outcome: "reward",
+        rewardText,
+        timestamp
+      });
     }
-  } catch (e) {}
+  }
+  return Array.from(seen.values())
+    .sort((a, b) => b.timestamp - a.timestamp)
+    .slice(0, maxItems);
+}
+
+function applyLiveGiftActivity(items, options = false) {
+  const opts = (typeof options === "object" && options !== null)
+    ? options
+    : { forceMeasure: Boolean(options), authoritative: false };
+  const sanitized = normalizeAndDedupeLiveGiftActivity(items, 20);
+  if (opts.authoritative) {
+    liveGiftActivityVersion += 1;
+    liveGiftActivityHasLoaded = true;
+  }
+  liveGiftActivityItems = sanitized;
+  renderLiveGiftActivityTicker(Boolean(opts.forceMeasure));
+}
+
+function fetchLiveGiftActivity(options = {}) {
+  const force = Boolean(options && options.force);
+  if (!force && liveGiftActivityInFlightPromise) {
+    return liveGiftActivityInFlightPromise;
+  }
+  const requestVersion = liveGiftActivityVersion;
+  setLiveGiftActivityRefreshing(true);
+
+  const reqPromise = (async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/gifts/activity?limit=20&_=${Date.now()}`, {
+        cache: "no-store",
+        headers: {
+          "Cache-Control": "no-cache"
+        }
+      });
+      const data = await res.json().catch(() => null);
+      if (
+        res.ok &&
+        data &&
+        data.ok &&
+        Array.isArray(data.activity) &&
+        requestVersion === liveGiftActivityVersion
+      ) {
+        applyLiveGiftActivity(data.activity, { forceMeasure: force, authoritative: true });
+      }
+    } catch (e) {} finally {
+      if (liveGiftActivityInFlightPromise === reqPromise) {
+        liveGiftActivityInFlightPromise = null;
+      }
+      if (!liveGiftActivityInFlightPromise) {
+        setLiveGiftActivityRefreshing(false);
+      }
+    }
+  })();
+
+  liveGiftActivityInFlightPromise = reqPromise;
+  return reqPromise;
 }
 
 function stopLiveGiftActivityPolling() {
@@ -17374,14 +17455,26 @@ function stopLiveGiftActivityPolling() {
 
 function startLiveGiftActivityPolling() {
   renderLiveGiftActivityTicker(true);
-  fetchLiveGiftActivity();
+  fetchLiveGiftActivity({ force: true });
   if (liveGiftActivityPollTimer) return;
   liveGiftActivityPollTimer = setInterval(() => {
     if (currentNavTab === "gift" && !document.hidden) {
       fetchLiveGiftActivity();
     }
-  }, 12000);
+  }, LIVE_GIFT_ACTIVITY_POLL_MS);
 }
+
+window.addEventListener("focus", () => {
+  if (typeof currentNavTab !== "undefined" && currentNavTab === "gift" && !document.hidden) {
+    fetchLiveGiftActivity({ force: true });
+  }
+});
+
+window.addEventListener("pageshow", () => {
+  if (typeof currentNavTab !== "undefined" && currentNavTab === "gift" && !document.hidden) {
+    fetchLiveGiftActivity({ force: true });
+  }
+});
 
 window.addEventListener("resize", () => {
   if (currentNavTab === "gift") {
@@ -17799,6 +17892,7 @@ async function fetchGiftPackStatus() {
       if (initData) headers["X-Telegram-Init-Data"] = initData;
     }
 
+    const statusActivityVersion = liveGiftActivityVersion;
     const res = await fetch(`${API_BASE}/api/gifts/packs/status?userId=` + encodeURIComponent(userId), {
       headers,
       cache: "no-store"
@@ -17806,6 +17900,9 @@ async function fetchGiftPackStatus() {
     const data = await res.json().catch(() => null);
     if (res.ok && data && data.ok && data.giftPacks) {
       applyGiftPackStatusUI(data.giftPacks, userId, data.serverTime);
+      if (Array.isArray(data.giftActivity) && statusActivityVersion === liveGiftActivityVersion) {
+        applyLiveGiftActivity(data.giftActivity, { forceMeasure: false, authoritative: true });
+      }
       if (typeof data.balance === "number") {
         updateDisplayedBalance(data.balance, data.totalBalance);
       }
@@ -17951,6 +18048,11 @@ async function claimMysteryGiftReward() {
       if (data && data.error === "ALREADY_CLAIMED") {
         pendingGiftReveal = null;
         if (data.giftPacks) applyGiftPackStatusUI(data.giftPacks, userId);
+        if (Array.isArray(data.giftActivity)) {
+          applyLiveGiftActivity(data.giftActivity, { forceMeasure: true, authoritative: true });
+        } else {
+          fetchLiveGiftActivity({ force: true });
+        }
       }
       if (typeof showZenivoraToast === "function") {
         showZenivoraToast((data && data.message) || "Could not claim reward. Please try again.", "error");
@@ -17983,9 +18085,9 @@ async function claimMysteryGiftReward() {
       applyGiftPackStatusUI(data.giftPacks, userId);
     }
     if (Array.isArray(data.giftActivity)) {
-      applyLiveGiftActivity(data.giftActivity);
+      applyLiveGiftActivity(data.giftActivity, { forceMeasure: true, authoritative: true });
     } else {
-      fetchLiveGiftActivity();
+      fetchLiveGiftActivity({ force: true });
     }
     if (typeof showZenivoraToast === "function") {
       showZenivoraToast("✓ Reward Successfully Added!", "success");

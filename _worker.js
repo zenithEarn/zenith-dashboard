@@ -5823,6 +5823,8 @@ async function getLiveGiftActivityFromKV(env, limit = LIVE_GIFT_ACTIVITY_LIMIT) 
     .filter(Boolean);
 }
 
+let giftActivityWriteChain = Promise.resolve();
+
 async function appendGiftActivityEventToKV(env, userState, entry) {
   const kv = getKV(env);
   if (!kv || !userState || userState.status === 'suspended') return [];
@@ -5841,36 +5843,42 @@ async function appendGiftActivityEventToKV(env, userState, entry) {
       }]
     : [];
 
-  let existingItems = null;
-  try {
-    const raw = await kv.get(GIFT_ACTIVITY_KEY);
-    if (raw) {
-      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-      if (parsed && parsed.version === GIFT_ACTIVITY_VERSION && Array.isArray(parsed.items)) {
-        existingItems = parsed.items;
+  const runWrite = async () => {
+    let existingItems = null;
+    try {
+      const raw = await kv.get(GIFT_ACTIVITY_KEY);
+      if (raw) {
+        const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (parsed && parsed.version === GIFT_ACTIVITY_VERSION && Array.isArray(parsed.items)) {
+          existingItems = parsed.items;
+        }
+      }
+    } catch (e) {}
+
+    if (existingItems === null) {
+      try {
+        const users = await listAllUsersFromKV(env);
+        existingItems = users.flatMap(u => extractUserCompletedGiftActivities(u));
+      } catch (e) {
+        existingItems = [];
       }
     }
-  } catch (e) {}
 
-  if (existingItems === null) {
+    const updated = mergeStoredGiftActivityFeed(existingItems, incomingList, LIVE_GIFT_ACTIVITY_LIMIT);
     try {
-      const users = await listAllUsersFromKV(env);
-      existingItems = users.flatMap(u => extractUserCompletedGiftActivities(u));
-    } catch (e) {
-      existingItems = [];
-    }
-  }
+      await kv.put(GIFT_ACTIVITY_KEY, JSON.stringify({
+        version: GIFT_ACTIVITY_VERSION,
+        items: updated,
+        updatedAt: Date.now()
+      }));
+    } catch (e) {}
 
-  const updated = mergeStoredGiftActivityFeed(existingItems, incomingList, LIVE_GIFT_ACTIVITY_LIMIT);
-  try {
-    await kv.put(GIFT_ACTIVITY_KEY, JSON.stringify({
-      version: GIFT_ACTIVITY_VERSION,
-      items: updated,
-      updatedAt: Date.now()
-    }));
-  } catch (e) {}
+    return updated.map(sanitizePublicGiftActivityItem).filter(Boolean);
+  };
 
-  return updated.map(sanitizePublicGiftActivityItem).filter(Boolean);
+  const pending = giftActivityWriteChain.then(runWrite, runWrite);
+  giftActivityWriteChain = pending.then(() => undefined, () => undefined);
+  return pending;
 }
 
 async function syncUserProfileFromRequest(request, state, env, bodyInitData) {
@@ -9374,6 +9382,7 @@ export default {
         }
         await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true });
         const balances = calculateUserBalances(state);
+        const giftActivity = await getLiveGiftActivityFromKV(env, LIVE_GIFT_ACTIVITY_LIMIT).catch(() => null);
         return jsonResponse({
           ok: true,
           success: true,
@@ -9384,7 +9393,8 @@ export default {
           totalBalance: balances.totalBalance,
           totalEarned: state.totalEarned,
           serverTime: now,
-          giftPacks: getGiftPackStatus(state, now, cfg.giftPackConfig)
+          giftPacks: getGiftPackStatus(state, now, cfg.giftPackConfig),
+          ...(Array.isArray(giftActivity) ? { giftActivity } : {})
         }, 200);
       }
 
@@ -9554,7 +9564,8 @@ export default {
           status: 200,
           headers: {
             ...corsHeaders,
-            'Cache-Control': 'no-store'
+            'Cache-Control': 'no-store, no-cache, must-revalidate',
+            'Pragma': 'no-cache'
           }
         });
       }
