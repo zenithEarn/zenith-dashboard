@@ -149,6 +149,7 @@
   --cta-lime-active-bg: linear-gradient(180deg,#B3DC47 0%,#A4D02E 50%,#98C524 100%);
   --cta-lime-border: rgba(158, 208, 36, 0.92);
   --cta-lime-text: #17251A;
+  --zv-dot-accent-pattern: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2248%22%20height%3D%2248%22%20viewBox%3D%220%200%2048%2048%22%3E%3Cpath%20d%3D%22M24%2021.85Q24.45%2023.55%2026.15%2024Q24.45%2024.45%2024%2026.15Q23.55%2024.45%2021.85%2024Q23.55%2023.55%2024%2021.85Z%22%20fill%3D%22%2338bdf8%22%20fill-opacity%3D%220.52%22%2F%3E%3Ccircle%20cx%3D%2224%22%20cy%3D%2224%22%20r%3D%220.55%22%20fill%3D%22%23e0f2fe%22%20fill-opacity%3D%220.55%22%2F%3E%3Ccircle%20cx%3D%220%22%20cy%3D%2224%22%20r%3D%221.85%22%20fill%3D%22%2322d3ee%22%20fill-opacity%3D%220.36%22%2F%3E%3Ccircle%20cx%3D%2248%22%20cy%3D%2224%22%20r%3D%221.85%22%20fill%3D%22%2322d3ee%22%20fill-opacity%3D%220.36%22%2F%3E%3Cpath%20d%3D%22M24%20-2.15Q24.45%20-0.45%2026.15%200Q24.45%200.45%2024%202.15Q23.55%200.45%2021.85%200Q23.55%20-0.45%2024%20-2.15Z%22%20fill%3D%22%23f5c451%22%20fill-opacity%3D%220.46%22%2F%3E%3Cpath%20d%3D%22M24%2045.85Q24.45%2047.55%2026.15%2048Q24.45%2048.45%2024%2050.15Q23.55%2048.45%2021.85%2048Q23.55%2047.55%2024%2045.85Z%22%20fill%3D%22%23f5c451%22%20fill-opacity%3D%220.46%22%2F%3E%3Ccircle%20cx%3D%2224%22%20cy%3D%220%22%20r%3D%220.48%22%20fill%3D%22%23fef3c7%22%20fill-opacity%3D%220.52%22%2F%3E%3Ccircle%20cx%3D%2224%22%20cy%3D%2248%22%20r%3D%220.48%22%20fill%3D%22%23fef3c7%22%20fill-opacity%3D%220.52%22%2F%3E%3Ccircle%20cx%3D%220%22%20cy%3D%220%22%20r%3D%221.8%22%20fill%3D%22%23cbd5e1%22%20fill-opacity%3D%220.30%22%2F%3E%3Ccircle%20cx%3D%2248%22%20cy%3D%220%22%20r%3D%221.8%22%20fill%3D%22%23cbd5e1%22%20fill-opacity%3D%220.30%22%2F%3E%3Ccircle%20cx%3D%220%22%20cy%3D%2248%22%20r%3D%221.8%22%20fill%3D%22%23cbd5e1%22%20fill-opacity%3D%220.30%22%2F%3E%3Ccircle%20cx%3D%2248%22%20cy%3D%2248%22%20r%3D%221.8%22%20fill%3D%22%23cbd5e1%22%20fill-opacity%3D%220.30%22%2F%3E%3C%2Fsvg%3E");
 }
 
 * {
@@ -180,13 +181,13 @@ body {
   background-color: #05070c;
   background-image:
     radial-gradient(circle, rgba(168, 184, 210, 0.26) 1.2px, transparent 1.35px),
-    radial-gradient(circle, rgba(56, 189, 248, 0.14) 0.9px, transparent 1.1px),
+    var(--zv-dot-accent-pattern),
     radial-gradient(ellipse 105% 44% at 50% -6%, rgba(30, 64, 175, 0.28) 0%, rgba(15, 23, 42, 0.34) 48%, transparent 78%),
     radial-gradient(ellipse 75% 42% at 92% 18%, rgba(14, 165, 233, 0.12) 0%, transparent 64%),
     radial-gradient(ellipse 80% 45% at 8% 72%, rgba(30, 58, 138, 0.14) 0%, transparent 66%),
     linear-gradient(180deg, #05070c 0%, #090e19 48%, #04060b 100%);
-  background-size: 24px 24px, 36px 36px, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
-  background-position: 0 0, 12px 12px, 0 0, 0 0, 0 0, 0 0;
+  background-size: 24px 24px, 48px 48px, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  background-position: 0 0, 0 0, 0 0, 0 0, 0 0, 0 0;
   background-attachment: fixed;
   padding-bottom: calc(82px + var(--safe-bottom));
   position: relative;
@@ -2108,11 +2109,11 @@ button:active {
   background-color: #05070c;
   background-image:
     radial-gradient(circle, rgba(168, 184, 210, 0.26) 1.2px, transparent 1.35px),
-    radial-gradient(circle, rgba(56, 189, 248, 0.14) 0.9px, transparent 1.1px),
+    var(--zv-dot-accent-pattern),
     radial-gradient(ellipse 105% 44% at 50% -6%, rgba(30, 64, 175, 0.28) 0%, rgba(15, 23, 42, 0.34) 48%, transparent 78%),
     linear-gradient(180deg, #05070c 0%, #090e19 48%, #04060b 100%);
-  background-size: 24px 24px, 36px 36px, 100% 100%, 100% 100%;
-  background-position: 0 0, 12px 12px, 0 0, 0 0;
+  background-size: 24px 24px, 48px 48px, 100% 100%, 100% 100%;
+  background-position: 0 0, 0 0, 0 0, 0 0;
   overflow-y: auto;
   padding: 16px 14px calc(40px + var(--safe-bottom));
   animation: fadeIn 0.2s ease-out;
@@ -4782,9 +4783,11 @@ button:active {
   background-color: #06090f;
   background-image:
     radial-gradient(rgba(148, 163, 184, 0.13) 1px, transparent 1px),
+    var(--zv-dot-accent-pattern),
     radial-gradient(ellipse 100% 42% at 50% -8%, rgba(14, 165, 233, 0.14) 0%, transparent 72%),
     linear-gradient(180deg, #06090f 0%, #0a0f18 55%, #05080e 100%);
-  background-size: 24px 24px, 100% 100%, 100% 100%;
+  background-size: 24px 24px, 48px 48px, 100% 100%, 100% 100%;
+  background-position: 0 0, 0 0, 0 0, 0 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -5033,9 +5036,11 @@ button:active {
   background-color: #06090f;
   background-image:
     radial-gradient(rgba(148, 163, 184, 0.11) 1px, transparent 1px),
+    var(--zv-dot-accent-pattern),
     radial-gradient(ellipse 80% 40% at 85% 0%, rgba(14, 165, 233, 0.09) 0%, transparent 65%),
     linear-gradient(180deg, #06090f 0%, #0a0f18 100%);
-  background-size: 24px 24px, 100% 100%, 100% 100%;
+  background-size: 24px 24px, 48px 48px, 100% 100%, 100% 100%;
+  background-position: 0 0, 0 0, 0 0, 0 0;
 }
 
 .admin-section-header {
@@ -5984,10 +5989,12 @@ html[data-theme="day"] body.is-friends-view {
   background-color: #eef2f7 !important;
   background-image:
     radial-gradient(circle, rgba(100, 116, 139, 0.16) 1.1px, transparent 1.25px),
+    var(--zv-dot-accent-pattern),
     radial-gradient(ellipse 105% 44% at 50% -4%, rgba(59, 130, 246, 0.12) 0%, rgba(147, 197, 253, 0.08) 46%, transparent 74%),
     radial-gradient(ellipse 80% 44% at 90% 18%, rgba(14, 165, 233, 0.08) 0%, transparent 60%),
     linear-gradient(180deg, #f3f6fa 0%, #eaeff6 52%, #e3eaf3 100%) !important;
-  background-size: 24px 24px, 100% 100%, 100% 100%, 100% 100% !important;
+  background-size: 24px 24px, 48px 48px, 100% 100%, 100% 100%, 100% 100% !important;
+  background-position: 0 0, 0 0, 0 0, 0 0, 0 0 !important;
   background-attachment: fixed !important;
 }
 
@@ -6809,13 +6816,13 @@ html[data-theme="night"] body.is-friends-view {
   background-color: #05070c;
   background-image:
     radial-gradient(circle, rgba(168, 184, 210, 0.26) 1.2px, transparent 1.35px),
-    radial-gradient(circle, rgba(56, 189, 248, 0.14) 0.9px, transparent 1.1px),
+    var(--zv-dot-accent-pattern),
     radial-gradient(ellipse 105% 44% at 50% -6%, rgba(30, 64, 175, 0.28) 0%, rgba(15, 23, 42, 0.34) 48%, transparent 78%),
     radial-gradient(ellipse 75% 42% at 92% 18%, rgba(14, 165, 233, 0.12) 0%, transparent 64%),
     radial-gradient(ellipse 80% 45% at 8% 72%, rgba(30, 58, 138, 0.14) 0%, transparent 66%),
     linear-gradient(180deg, #05070c 0%, #090e19 48%, #04060b 100%);
-  background-size: 24px 24px, 36px 36px, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
-  background-position: 0 0, 12px 12px, 0 0, 0 0, 0 0, 0 0;
+  background-size: 24px 24px, 48px 48px, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  background-position: 0 0, 0 0, 0 0, 0 0, 0 0, 0 0;
   background-attachment: fixed;
 }
 
@@ -7344,17 +7351,19 @@ html[data-theme="day"] {
   --blue-neon-glow-strong: 0 18px 40px rgba(15, 23, 42, 0.11), 0 4px 12px rgba(15, 23, 42, 0.05), inset 0 1px 0 rgba(255, 255, 255, 1);
   --blue-neon-glow-subtle: 0 6px 18px rgba(15, 23, 42, 0.05), 0 2px 5px rgba(15, 23, 42, 0.025), inset 0 1px 0 rgba(255, 255, 255, 0.95);
   --gold-glow: 0 10px 26px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(15, 23, 42, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  --zv-dot-accent-pattern: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2248%22%20height%3D%2248%22%20viewBox%3D%220%200%2048%2048%22%3E%3Cpath%20d%3D%22M24%2022Q24.42%2023.58%2026%2024Q24.42%2024.42%2024%2026Q23.58%2024.42%2022%2024Q23.58%2023.58%2024%2022Z%22%20fill%3D%22%230284c7%22%20fill-opacity%3D%220.30%22%2F%3E%3Ccircle%20cx%3D%2224%22%20cy%3D%2224%22%20r%3D%220.55%22%20fill%3D%22%237dd3fc%22%20fill-opacity%3D%220.38%22%2F%3E%3Ccircle%20cx%3D%220%22%20cy%3D%2224%22%20r%3D%221.75%22%20fill%3D%22%230891b2%22%20fill-opacity%3D%220.22%22%2F%3E%3Ccircle%20cx%3D%2248%22%20cy%3D%2224%22%20r%3D%221.75%22%20fill%3D%22%230891b2%22%20fill-opacity%3D%220.22%22%2F%3E%3Cpath%20d%3D%22M24%20-2Q24.42%20-0.42%2026%200Q24.42%200.42%2024%202Q23.58%200.42%2022%200Q23.58%20-0.42%2024%20-2Z%22%20fill%3D%22%23b45309%22%20fill-opacity%3D%220.26%22%2F%3E%3Cpath%20d%3D%22M24%2046Q24.42%2047.58%2026%2048Q24.42%2048.42%2024%2050Q23.58%2048.42%2022%2048Q23.58%2047.58%2024%2046Z%22%20fill%3D%22%23b45309%22%20fill-opacity%3D%220.26%22%2F%3E%3Ccircle%20cx%3D%2224%22%20cy%3D%220%22%20r%3D%220.48%22%20fill%3D%22%23fcd34d%22%20fill-opacity%3D%220.34%22%2F%3E%3Ccircle%20cx%3D%2224%22%20cy%3D%2248%22%20r%3D%220.48%22%20fill%3D%22%23fcd34d%22%20fill-opacity%3D%220.34%22%2F%3E%3Ccircle%20cx%3D%220%22%20cy%3D%220%22%20r%3D%221.7%22%20fill%3D%22%2364748b%22%20fill-opacity%3D%220.20%22%2F%3E%3Ccircle%20cx%3D%2248%22%20cy%3D%220%22%20r%3D%221.7%22%20fill%3D%22%2364748b%22%20fill-opacity%3D%220.20%22%2F%3E%3Ccircle%20cx%3D%220%22%20cy%3D%2248%22%20r%3D%221.7%22%20fill%3D%22%2364748b%22%20fill-opacity%3D%220.20%22%2F%3E%3Ccircle%20cx%3D%2248%22%20cy%3D%2248%22%20r%3D%221.7%22%20fill%3D%22%2364748b%22%20fill-opacity%3D%220.20%22%2F%3E%3C%2Fsvg%3E");
 }
 
 html[data-theme="day"] body {
   background-color: #eef2f7;
   background-image:
     radial-gradient(circle, rgba(100, 116, 139, 0.16) 1.1px, transparent 1.25px),
+    var(--zv-dot-accent-pattern),
     radial-gradient(ellipse 95% 42% at 50% -6%, rgba(56, 189, 248, 0.16) 0%, transparent 62%),
     radial-gradient(ellipse 75% 40% at 88% 12%, rgba(96, 165, 250, 0.12) 0%, transparent 58%),
     linear-gradient(180deg, #f3f6fa 0%, #eaeff6 52%, #e3eaf3 100%);
-  background-size: 24px 24px, 100% 100%, 100% 100%, 100% 100%;
-  background-position: 0 0, 0 0, 0 0, 0 0;
+  background-size: 24px 24px, 48px 48px, 100% 100%, 100% 100%, 100% 100%;
+  background-position: 0 0, 0 0, 0 0, 0 0, 0 0;
   background-attachment: fixed;
   color: #0f172a;
 }
@@ -8120,9 +8129,11 @@ html[data-theme="day"] .zenivora-maintenance-overlay {
   background-color: #eef2f7;
   background-image:
     radial-gradient(circle, rgba(100, 116, 139, 0.16) 1.1px, transparent 1.25px),
+    var(--zv-dot-accent-pattern),
     radial-gradient(ellipse 95% 42% at 50% -6%, rgba(56, 189, 248, 0.16) 0%, transparent 62%),
     linear-gradient(180deg, #f3f6fa 0%, #eaeff6 52%, #e3eaf3 100%);
-  background-size: 24px 24px, 100% 100%, 100% 100%;
+  background-size: 24px 24px, 48px 48px, 100% 100%, 100% 100%;
+  background-position: 0 0, 0 0, 0 0, 0 0;
   color: #0f172a;
 }
 
