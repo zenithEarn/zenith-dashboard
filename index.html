@@ -2795,7 +2795,8 @@ button:active {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 10px;
+  width: 100%;
 }
 
 .profile-name-group {
@@ -2816,6 +2817,7 @@ button:active {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
   text-shadow: 0 1px 4px rgba(2, 8, 24, 0.45);
 }
 
@@ -2826,18 +2828,74 @@ button:active {
 .profile-verified-pill {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 9px;
+  gap: 4.5px;
+  padding: 3.5px 9px;
   border-radius: 9999px;
-  background: rgba(16, 21, 31, 0.78);
-  border: 1px solid rgba(148, 163, 184, 0.24);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  color: #e2e8f0;
-  font-size: 11px;
+  background: linear-gradient(155deg, rgba(245, 158, 11, 0.22) 0%, rgba(217, 119, 6, 0.13) 56%, rgba(120, 53, 15, 0.26) 100%);
+  border: 1px solid rgba(252, 211, 77, 0.40);
+  box-shadow:
+    inset 0 1px 0 rgba(254, 243, 199, 0.26),
+    inset 0 -1px 0 rgba(120, 53, 15, 0.34),
+    0 2px 6px rgba(2, 12, 27, 0.28);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #fde68a;
+  font-size: 10.5px;
   font-weight: 700;
-  letter-spacing: 0.1px;
+  letter-spacing: 0.2px;
+  line-height: 1.15;
+  white-space: nowrap;
   flex-shrink: 0;
   margin-left: auto;
+  transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.profile-verified-pill-icon {
+  display: block;
+  flex-shrink: 0;
+}
+
+.profile-verified-pill.is-unverified {
+  background: linear-gradient(155deg, rgba(245, 158, 11, 0.22) 0%, rgba(217, 119, 6, 0.13) 56%, rgba(120, 53, 15, 0.26) 100%);
+  border-color: rgba(252, 211, 77, 0.40);
+  color: #fde68a;
+  box-shadow:
+    inset 0 1px 0 rgba(254, 243, 199, 0.26),
+    inset 0 -1px 0 rgba(120, 53, 15, 0.34),
+    0 2px 6px rgba(2, 12, 27, 0.28);
+}
+
+.profile-verified-pill.is-unverified .profile-verified-pill-icon {
+  color: #fcd34d;
+}
+
+.profile-verified-pill.is-verified {
+  background: linear-gradient(155deg, rgba(16, 185, 129, 0.25) 0%, rgba(5, 150, 105, 0.14) 56%, rgba(6, 78, 59, 0.28) 100%);
+  border-color: rgba(110, 231, 183, 0.44);
+  color: #ecfdf5;
+  box-shadow:
+    inset 0 1px 0 rgba(209, 250, 229, 0.28),
+    inset 0 -1px 0 rgba(6, 78, 59, 0.36),
+    0 2px 6px rgba(2, 12, 27, 0.28);
+}
+
+.profile-verified-pill.is-verified .profile-verified-pill-icon {
+  color: #6ee7b7;
+}
+
+@media (max-width: 360px) {
+  .profile-user-name-row {
+    gap: 6px;
+  }
+  .profile-verified-pill {
+    padding: 3px 7px;
+    font-size: 9.8px;
+    gap: 3.5px;
+  }
+  .profile-verified-pill-icon {
+    width: 11px;
+    height: 11px;
+  }
 }
 
 .profile-handle-row {
@@ -4132,17 +4190,13 @@ button:active {
 
 .deposit-qr-stage {
   width: 100%;
-  display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
+  display: flex;
   align-items: center;
-  justify-items: center;
+  justify-content: center;
   margin-bottom: 12px;
 }
 
 .deposit-qr-box {
-  grid-column: 2;
-  justify-self: center;
-  align-self: center;
   background: #ffffff;
   padding: 9px;
   border-radius: 14px;
@@ -4152,165 +4206,6 @@ button:active {
   display: flex;
   align-items: center;
   justify-content: center;
-}
-
-.deposit-bep20-badge {
-  grid-column: 1;
-  justify-self: center;
-  align-self: center;
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.deposit-usdt-badge {
-  grid-column: 3;
-  justify-self: center;
-  align-self: center;
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.deposit-bep20-orb,
-.deposit-usdt-orb {
-  position: relative;
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.deposit-bep20-halo {
-  position: absolute;
-  inset: -6px;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(243, 186, 47, 0.55) 0%, rgba(240, 185, 11, 0.22) 52%, transparent 74%);
-  will-change: transform, opacity;
-  animation: depositBep20Pulse 2.6s ease-in-out infinite;
-  pointer-events: none;
-}
-
-.deposit-usdt-halo {
-  position: absolute;
-  inset: -6px;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(0, 176, 116, 0.48) 0%, rgba(16, 185, 129, 0.2) 52%, transparent 74%);
-  will-change: transform, opacity;
-  animation: depositBep20Pulse 2.6s ease-in-out infinite;
-  animation-delay: -1.3s;
-  pointer-events: none;
-}
-
-.deposit-bep20-ring {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  background: conic-gradient(from 0deg, rgba(248, 209, 47, 0.92), rgba(240, 185, 11, 0.14), rgba(248, 209, 47, 0.92));
-  will-change: transform;
-  animation: depositBep20Spin 6s linear infinite;
-  pointer-events: none;
-}
-
-.deposit-usdt-ring {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  background: conic-gradient(from 0deg, rgba(16, 185, 129, 0.92), rgba(52, 211, 153, 0.16), rgba(16, 185, 129, 0.92));
-  will-change: transform;
-  animation: depositBep20Spin 6s linear infinite;
-  animation-delay: -3s;
-  pointer-events: none;
-}
-
-.deposit-bep20-core {
-  position: relative;
-  z-index: 2;
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #1e2329 0%, #0b0e11 78%);
-  border: 1.5px solid rgba(243, 186, 47, 0.78);
-  box-shadow: 0 0 12px rgba(243, 186, 47, 0.36), 0 4px 10px rgba(0, 0, 0, 0.4);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.deposit-usdt-core {
-  position: relative;
-  z-index: 2;
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #26a17b 0%, #009366 78%);
-  border: 1.5px solid rgba(110, 231, 183, 0.85);
-  box-shadow: 0 0 12px rgba(16, 185, 129, 0.36), 0 4px 10px rgba(0, 0, 0, 0.38);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.deposit-bep20-label {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 50%;
-  transform: translateX(-50%);
-  white-space: nowrap;
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.6px;
-  color: #e0f2fe;
-  line-height: 1;
-}
-
-@keyframes depositBep20Spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
-@keyframes depositBep20Pulse {
-  0%, 100% { transform: scale(0.92); opacity: 0.6; }
-  50% { transform: scale(1.12); opacity: 1; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .deposit-bep20-ring,
-  .deposit-bep20-halo,
-  .deposit-usdt-ring,
-  .deposit-usdt-halo {
-    animation: none;
-  }
-}
-
-@media (max-width: 340px) {
-  .deposit-bep20-orb,
-  .deposit-usdt-orb {
-    width: 32px;
-    height: 32px;
-  }
-  .deposit-bep20-core,
-  .deposit-usdt-core {
-    width: 28px;
-    height: 28px;
-  }
-  .deposit-bep20-core svg,
-  .deposit-usdt-core svg {
-    width: 17px;
-    height: 17px;
-  }
-  .deposit-bep20-label {
-    font-size: 8.5px;
-    top: calc(100% + 4px);
-  }
 }
 
 .deposit-address-label {
@@ -4371,23 +4266,6 @@ button:active {
   font-weight: 600;
   line-height: 1.38;
   margin-bottom: 9px;
-}
-
-.deposit-lock-info {
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  color: #cbd5e1;
-  border-radius: 12px;
-  padding: 8px 10px;
-  font-size: 11px;
-  font-weight: 600;
-  margin-bottom: 11px;
-  line-height: 1.38;
-}
-
-.deposit-lock-info strong {
-  color: #22d3ee;
-  font-weight: 800;
 }
 
 .deposit-field-group {
@@ -7598,10 +7476,25 @@ html[data-theme="day"] .profit-box .value {
   color: #34d399;
 }
 
-html[data-theme="day"] .profile-verified-pill {
-  background: rgba(6, 20, 54, 0.72);
-  border-color: rgba(147, 197, 253, 0.42);
-  color: #e0f2fe;
+html[data-theme="day"] .profile-verified-pill,
+html[data-theme="day"] .profile-verified-pill.is-unverified {
+  background: linear-gradient(155deg, rgba(245, 158, 11, 0.25) 0%, rgba(217, 119, 6, 0.16) 56%, rgba(120, 53, 15, 0.30) 100%);
+  border-color: rgba(252, 211, 77, 0.46);
+  color: #fef3c7;
+}
+
+html[data-theme="day"] .profile-verified-pill.is-unverified .profile-verified-pill-icon {
+  color: #fcd34d;
+}
+
+html[data-theme="day"] .profile-verified-pill.is-verified {
+  background: linear-gradient(155deg, rgba(16, 185, 129, 0.28) 0%, rgba(5, 150, 105, 0.17) 56%, rgba(6, 78, 59, 0.32) 100%);
+  border-color: rgba(110, 231, 183, 0.48);
+  color: #ecfdf5;
+}
+
+html[data-theme="day"] .profile-verified-pill.is-verified .profile-verified-pill-icon {
+  color: #6ee7b7;
 }
 
 html[data-theme="day"] .profile-uid-pill {
@@ -7887,20 +7780,6 @@ html[data-theme="day"] .deposit-copy-btn,
 html[data-theme="day"] .wallet-paste-btn,
 html[data-theme="day"] .deposit-paste-btn,
 html[data-theme="day"] .zenivora-maint-admin-btn {
-  color: #0062e6;
-}
-
-html[data-theme="day"] .deposit-bep20-label {
-  color: #0c2c66;
-}
-
-html[data-theme="day"] .deposit-lock-info {
-  background: #eff8ff;
-  border-color: rgba(14, 165, 233, 0.42);
-  color: #0c2c66;
-}
-
-html[data-theme="day"] .deposit-lock-info strong {
   color: #0062e6;
 }
 
@@ -12029,16 +11908,17 @@ html[data-theme="day"] .profile-stat-card > .zv-wm {
         <div class="profile-user-name-row">
           <div class="profile-name-group">
             <h2 id="profileDisplayName" class="profile-display-name">Robiul Islam</h2>
-            <svg id="profileVerifiedBadge" class="profile-verified-badge" viewBox="0 0 24 24" width="18" height="18" fill="#38bdf8">
+            <svg id="profileVerifiedBadge" class="profile-verified-badge" viewBox="0 0 24 24" width="18" height="18" fill="#38bdf8" style="display:none;">
               <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/>
             </svg>
           </div>
-
-          <div class="profile-verified-pill" id="profileVerifiedPill">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="20 6 9 17 4 12"></polyline>
+          <div class="profile-verified-pill is-unverified" id="profileVerifiedPill" role="status" aria-live="polite" aria-label="Membership verification status: Unverified">
+            <svg id="profileVerifiedPillIcon" class="profile-verified-pill-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 2.2L4.2 5.4v5.8c0 5.1 3.3 9.7 7.8 11 4.5-1.3 7.8-5.9 7.8-11V5.4L12 2.2z"></path>
+              <line x1="12" y1="8.2" x2="12" y2="12.6"></line>
+              <circle cx="12" cy="15.8" r="0.65" fill="currentColor" stroke="none"></circle>
             </svg>
-            <span>Verified</span>
+            <span id="profileVerifiedPillText">Unverified</span>
           </div>
         </div>
 
@@ -12567,30 +12447,7 @@ html[data-theme="day"] .profile-stat-card > .zv-wm {
 
     <div class="deposit-qr-card">
       <div class="deposit-qr-stage">
-        <div class="deposit-bep20-badge" aria-label="BNB Smart Chain BEP20">
-          <div class="deposit-bep20-orb">
-            <span class="deposit-bep20-halo" aria-hidden="true"></span>
-            <span class="deposit-bep20-ring" aria-hidden="true"></span>
-            <div class="deposit-bep20-core">
-              <svg width="26" height="26" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-                <path d="M16 4.2l4.85 4.85-2.62 2.62L16 9.44l-2.23 2.23-2.62-2.62L16 4.2zm-8.55 8.55l2.62 2.62-2.62 2.62-2.62-2.62 2.62-2.62zm17.1 0l2.62 2.62-2.62 2.62-2.62-2.62 2.62-2.62zM16 13.38l2.62 2.62L16 18.62 13.38 16 16 13.38zm0 9.18l2.23-2.23 2.62 2.62L16 27.8l-4.85-4.85 2.62-2.62L16 22.56z" fill="#F3BA2F"/>
-              </svg>
-            </div>
-          </div>
-          <span class="deposit-bep20-label">BEP20</span>
-        </div>
         <div id="depositQrContainer" class="deposit-qr-box" aria-label="BEP20 Deposit QR Code"></div>
-        <div class="deposit-usdt-badge" aria-label="USDT">
-          <div class="deposit-usdt-orb">
-            <span class="deposit-usdt-halo" aria-hidden="true"></span>
-            <span class="deposit-usdt-ring" aria-hidden="true"></span>
-            <div class="deposit-usdt-core">
-              <svg width="24" height="24" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-                <path d="M17.92 17.37v-.004c-.11.008-.68.042-1.95.042-1.01 0-1.72-.03-1.97-.042v.004c-3.89-.17-6.8-.84-6.8-1.64 0-.8 2.91-1.47 6.8-1.64v2.61c.26.018.99.06 1.99.06 1.2 0 1.8-.05 1.93-.06V14.09c3.88.17 6.78.84 6.78 1.64 0 .8-2.9 1.47-6.78 1.64zm0-3.55v-2.34h5.35V8.1H8.73v3.38h5.35v2.34c-4.4.2-7.71 1.07-7.71 2.11s3.31 1.91 7.71 2.11v7.56h3.84v-7.56c4.39-.2 7.69-1.07 7.69-2.11s-3.3-1.91-7.69-2.11z" fill="#ffffff"/>
-              </svg>
-            </div>
-          </div>
-        </div>
       </div>
       <div class="deposit-address-label">Deposit Wallet Address (BEP20)</div>
       <div class="deposit-address-box" id="depositWalletAddressText">0x3cCe1f7643f8FbB427c2439e712FA95550178Cf1</div>
@@ -12605,10 +12462,6 @@ html[data-theme="day"] .profile-stat-card > .zv-wm {
 
     <div class="deposit-warning-box">
       Send only USDT on BNB Smart Chain (BEP20). Sending other tokens or using another network may result in lost funds.
-    </div>
-
-    <div class="deposit-lock-info">
-      Deposit Will be Processed within 1-10 Minutes. Be Patient.
     </div>
 
     <div class="deposit-field-group">
@@ -13402,11 +13255,12 @@ function applyZenivoraUserAvatar(rawPhotoUrl, expectedUserId) {
       uidElement.textContent = activeUid;
     }
 
-    const isVerified = Boolean((tgUser && tgUser.is_verified) || localStorage.getItem("zenivora_verified") === "true" || (!tgUser));
+    const tgVerified = Boolean(tgUser && tgUser.is_verified);
     const vBadge = document.getElementById("profileVerifiedBadge");
-    const vPill = document.getElementById("profileVerifiedPill");
-    if (vBadge) vBadge.style.display = isVerified ? "inline-block" : "none";
-    if (vPill) vPill.style.display = isVerified ? "inline-flex" : "none";
+    if (vBadge) vBadge.style.display = tgVerified ? "inline-block" : "none";
+    if (typeof updateProfileVerificationBadge === "function") {
+      updateProfileVerificationBadge(typeof referralVerificationState !== "undefined" ? referralVerificationState : null);
+    }
 
     const scopedStoredPhoto = activeUid ? localStorage.getItem("zenivora_photo_url_" + activeUid) : "";
     const legacyPhotoUid = localStorage.getItem("zenivora_photo_uid");
@@ -13992,11 +13846,10 @@ if (window.Telegram && window.Telegram.WebApp) {
       const scopedPhoto = cleanUserId ? localStorage.getItem("zenivora_photo_url_" + cleanUserId) : "";
       applyZenivoraUserAvatar(tgUser.photo_url || scopedPhoto || "", cleanUserId);
 
-      if (tgUser.is_verified || localStorage.getItem("zenivora_verified") === "true") {
-        const vBadge = document.getElementById("profileVerifiedBadge");
-        const vPill = document.getElementById("profileVerifiedPill");
-        if (vBadge) vBadge.style.display = "inline-block";
-        if (vPill) vPill.style.display = "inline-flex";
+      const vBadge = document.getElementById("profileVerifiedBadge");
+      if (vBadge) vBadge.style.display = tgUser.is_verified ? "inline-block" : "none";
+      if (typeof updateProfileVerificationBadge === "function") {
+        updateProfileVerificationBadge(typeof referralVerificationState !== "undefined" ? referralVerificationState : null);
       }
     }
   } catch(e) {
@@ -16304,6 +16157,8 @@ async function startTaskVerification(taskId) {
       }
       if (data.referralVerification && typeof applyReferralVerificationUI === "function") {
         applyReferralVerificationUI(data.referralVerification);
+      } else if (isNotJoined && typeof fetchReferralVerificationStatus === "function") {
+        fetchReferralVerificationStatus();
       }
     }
   } catch (err) {
@@ -17071,11 +16926,12 @@ function populateProfileData() {
       refLinkEl.textContent = "https://t.me/ZenivoraBot?start=" + activeUid;
     }
 
-    const isVerified = Boolean((tgUser && tgUser.is_verified) || localStorage.getItem("zenivora_verified") === "true" || (!tgUser));
+    const tgVerified = Boolean(tgUser && tgUser.is_verified);
     const vBadge = document.getElementById("profileVerifiedBadge");
-    const vPill = document.getElementById("profileVerifiedPill");
-    if (vBadge) vBadge.style.display = isVerified ? "inline-block" : "none";
-    if (vPill) vPill.style.display = isVerified ? "inline-flex" : "none";
+    if (vBadge) vBadge.style.display = tgVerified ? "inline-block" : "none";
+    if (typeof updateProfileVerificationBadge === "function") {
+      updateProfileVerificationBadge(typeof referralVerificationState !== "undefined" ? referralVerificationState : null);
+    }
 
     const savedWallet = localStorage.getItem("zenivora_wallet");
     if (typeof updateProfileWalletUI === "function") {
@@ -17165,6 +17021,7 @@ function switchTab(tab, pushToHistory = true) {
   } else if (tab === "profile") {
     populateProfileData();
     if (typeof refreshProfileAdminAccess === "function") refreshProfileAdminAccess();
+    if (typeof fetchReferralVerificationStatus === "function") fetchReferralVerificationStatus();
   }
   if (tab !== "gift" && typeof stopLiveGiftActivityPolling === "function") {
     stopLiveGiftActivityPolling();
@@ -23002,6 +22859,49 @@ function buildReferralVerificationCardHtml(rv) {
   `;
 }
 
+function isProfileMembershipVerified(rv) {
+  if (!rv || typeof rv !== "object") return false;
+  if (rv.reverificationRequired === true || rv.blockedByRisk === true) return false;
+  if (rv.hasReferrer === true) {
+    return Boolean(
+      rv.verified === true &&
+      rv.status === "verified" &&
+      rv.channel && rv.channel.verified === true &&
+      rv.group && rv.group.verified === true
+    );
+  }
+  return Boolean(
+    rv.channel && rv.channel.joined === true &&
+    rv.group && rv.group.joined === true
+  );
+}
+
+function updateProfileVerificationBadge(rv) {
+  const pill = document.getElementById("profileVerifiedPill");
+  const textEl = document.getElementById("profileVerifiedPillText");
+  const iconEl = document.getElementById("profileVerifiedPillIcon");
+  if (!pill) return;
+
+  const sourceRv = (rv && typeof rv === "object")
+    ? rv
+    : (typeof referralVerificationState !== "undefined" ? referralVerificationState : null);
+  const verified = isProfileMembershipVerified(sourceRv);
+
+  pill.classList.toggle("is-verified", verified);
+  pill.classList.toggle("is-unverified", !verified);
+  pill.style.display = "inline-flex";
+  pill.setAttribute("aria-label", verified ? "Membership verification status: Verified" : "Membership verification status: Unverified");
+  if (textEl) {
+    textEl.textContent = verified ? "Verified" : "Unverified";
+  }
+  if (iconEl) {
+    iconEl.setAttribute("stroke-width", "2.1");
+    iconEl.innerHTML = verified
+      ? '<path d="M12 2.2L4.2 5.4v5.8c0 5.1 3.3 9.7 7.8 11 4.5-1.3 7.8-5.9 7.8-11V5.4L12 2.2z"></path><polyline points="8.6 12.1 10.9 14.4 15.6 9.6"></polyline>'
+      : '<path d="M12 2.2L4.2 5.4v5.8c0 5.1 3.3 9.7 7.8 11 4.5-1.3 7.8-5.9 7.8-11V5.4L12 2.2z"></path><line x1="12" y1="8.2" x2="12" y2="12.6"></line><circle cx="12" cy="15.8" r="0.65" fill="currentColor" stroke="none"></circle>';
+  }
+}
+
 function applyReferralVerificationUI(rv, feedbackOpts = null) {
   if (rv && typeof rv === "object") {
     referralVerificationState = rv;
@@ -23009,6 +22909,7 @@ function applyReferralVerificationUI(rv, feedbackOpts = null) {
   if (feedbackOpts && typeof feedbackOpts === "object") {
     referralVerificationFeedback = feedbackOpts;
   }
+  updateProfileVerificationBadge(referralVerificationState);
 
   const slotIds = ["taskReferralVerifySlot", "friendsReferralVerifySlot"];
   const activeSlotId = getActiveReferralSlotId();
