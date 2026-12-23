@@ -2349,6 +2349,50 @@ button:active {
   white-space: nowrap;
 }
 
+.task-milestone-progress {
+  margin-top: 8px;
+}
+
+.task-milestone-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 700;
+  color: #94a3b8;
+  margin-bottom: 5px;
+}
+
+.task-milestone-count {
+  color: #38bdf8;
+  font-variant-numeric: tabular-nums;
+}
+
+.task-milestone-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 9999px;
+  background: rgba(148, 163, 184, 0.18);
+  overflow: hidden;
+}
+
+.task-milestone-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, #0ea5e9 0%, #22d3ee 55%, #22c55e 100%);
+  transition: width 0.28s ease;
+}
+
+.task-btn-claim.is-locked {
+  background: rgba(148, 163, 184, 0.16);
+  color: #94a3b8;
+  border-color: rgba(148, 163, 184, 0.28);
+  box-shadow: none;
+  animation: none;
+  cursor: not-allowed;
+}
+
 .task-msg-box {
   margin-top: 6px;
   padding: 6px 9px;
@@ -8077,6 +8121,24 @@ html[data-theme="day"] .task-claimed-badge {
   color: #475569;
 }
 
+html[data-theme="day"] .task-milestone-meta {
+  color: #475569;
+}
+
+html[data-theme="day"] .task-milestone-count {
+  color: #0284c7;
+}
+
+html[data-theme="day"] .task-milestone-track {
+  background: #e2e8f0;
+}
+
+html[data-theme="day"] .task-btn-claim.is-locked {
+  background: #e2e8f0;
+  color: #64748b;
+  border-color: #cbd5e1;
+}
+
 html[data-theme="day"] .deposit-status-badge.status-pending-review,
 html[data-theme="day"] .withdraw-status-badge.status-pending,
 html[data-theme="day"] .admin-badge.is-amber {
@@ -11479,6 +11541,69 @@ html[data-theme="day"] .profile-stat-card > .zv-wm {
         <div class="task-actions" id="actions-task_group">
           <button class="task-btn-join" onclick="openTelegramTask('https://t.me/ZenivoraCommunity')">JOIN</button>
           <button class="task-btn-verify" id="btn-verify-task_group" onclick="startTaskVerification('task_group')">VERIFY</button>
+        </div>
+      </div>
+    </div>
+    <!-- TASK 3: 50 VERIFIED DIRECT REFERRALS MILESTONE -->
+    <div class="task-card" id="card-task_ref_50">
+      <div class="task-top">
+        <div class="task-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+            <circle cx="9" cy="7" r="4"></circle>
+            <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
+            <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+          </svg>
+        </div>
+        <div class="task-content">
+          <div class="task-title">50 Verified Direct Referrals</div>
+          <div class="task-desc">Invite 50 verified Level-1 direct referrals who joined both official Zenivora chats.</div>
+          <div class="task-milestone-progress" id="progress-task_ref_50">
+            <div class="task-milestone-meta">
+              <span>Verified Level-1 Referrals</span>
+              <span class="task-milestone-count" id="count-task_ref_50">0/50</span>
+            </div>
+            <div class="task-milestone-track"><div class="task-milestone-fill" id="bar-task_ref_50" style="width:0%;"></div></div>
+          </div>
+          <div class="task-msg-box" id="msg-task_ref_50"></div>
+        </div>
+      </div>
+      <div class="task-bottom">
+        <span class="task-reward">+0.50 USDT</span>
+        <div class="task-actions" id="actions-task_ref_50">
+          <button class="task-btn-claim is-locked" id="btn-claim-task_ref_50" disabled>CLAIM 0.50 USDT</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TASK 4: 100 VERIFIED DIRECT REFERRALS MILESTONE -->
+    <div class="task-card" id="card-task_ref_100">
+      <div class="task-top">
+        <div class="task-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+            <circle cx="9" cy="7" r="4"></circle>
+            <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
+            <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+          </svg>
+        </div>
+        <div class="task-content">
+          <div class="task-title">100 Verified Direct Referrals</div>
+          <div class="task-desc">Invite 100 verified Level-1 direct referrals who joined both official Zenivora chats.</div>
+          <div class="task-milestone-progress" id="progress-task_ref_100">
+            <div class="task-milestone-meta">
+              <span>Verified Level-1 Referrals</span>
+              <span class="task-milestone-count" id="count-task_ref_100">0/100</span>
+            </div>
+            <div class="task-milestone-track"><div class="task-milestone-fill" id="bar-task_ref_100" style="width:0%;"></div></div>
+          </div>
+          <div class="task-msg-box" id="msg-task_ref_100"></div>
+        </div>
+      </div>
+      <div class="task-bottom">
+        <span class="task-reward">+1.00 USDT</span>
+        <div class="task-actions" id="actions-task_ref_100">
+          <button class="task-btn-claim is-locked" id="btn-claim-task_ref_100" disabled>CLAIM 1.00 USDT</button>
         </div>
       </div>
     </div>
@@ -15393,6 +15518,31 @@ var liveAppConfig = {
 };
 const PUBLIC_TURNSTILE_SITE_KEY = "0x4AAAAAAGxS__8eFD3_1xEE";
 
+const BUILTIN_REFERRAL_MILESTONES = [
+  {
+    id: "task_ref_50",
+    title: "50 Verified Direct Referrals",
+    description: "Invite 50 verified Level-1 direct referrals who joined both official Zenivora chats.",
+    url: "",
+    username: "50 Verified Direct Referrals",
+    verificationType: "referral_milestone",
+    requiredCount: 50,
+    reward: "0.50",
+    enabled: true
+  },
+  {
+    id: "task_ref_100",
+    title: "100 Verified Direct Referrals",
+    description: "Invite 100 verified Level-1 direct referrals who joined both official Zenivora chats.",
+    url: "",
+    username: "100 Verified Direct Referrals",
+    verificationType: "referral_milestone",
+    requiredCount: 100,
+    reward: "1.00",
+    enabled: true
+  }
+];
+
 let TELEGRAM_TASKS = {
   task_channel: {
     id: "task_channel",
@@ -15411,12 +15561,16 @@ let TELEGRAM_TASKS = {
     username: "@ZenivoraCommunity",
     verificationType: "telegram_group",
     reward: "0.01"
-  }
+  },
+  task_ref_50: { ...BUILTIN_REFERRAL_MILESTONES[0] },
+  task_ref_100: { ...BUILTIN_REFERRAL_MILESTONES[1] }
 };
 
 const taskClientState = {
   task_channel: { verified: false, claimed: false },
-  task_group: { verified: false, claimed: false }
+  task_group: { verified: false, claimed: false },
+  task_ref_50: { verified: false, claimed: false, currentCount: 0, requiredCount: 50, eligible: false, reward: 0.50 },
+  task_ref_100: { verified: false, claimed: false, currentCount: 0, requiredCount: 100, eligible: false, reward: 1.00 }
 };
 
 function renderHomeMiningTiersFromConfig() {
@@ -15475,6 +15629,14 @@ function renderTaskCardsFromConfig(tasksArray) {
   const nextMap = {};
   tasksArray.forEach(t => {
     if (!t || t.enabled === false) return;
+    const builtinMile = BUILTIN_REFERRAL_MILESTONES.find(m => m.id === t.id);
+    if (builtinMile) {
+      nextMap[t.id] = { ...builtinMile };
+      if (!taskClientState[t.id]) {
+        taskClientState[t.id] = { verified: false, claimed: false, currentCount: 0, requiredCount: builtinMile.requiredCount, eligible: false, reward: Number(builtinMile.reward) };
+      }
+      return;
+    }
     const rewardNum = Number(t.reward);
     const rewardStr = Number.isFinite(rewardNum) ? rewardNum.toFixed(2) : "0.01";
     nextMap[t.id] = {
@@ -15484,10 +15646,19 @@ function renderTaskCardsFromConfig(tasksArray) {
       url: t.url || "#",
       username: t.chatTarget || t.title || "Task",
       verificationType: t.verificationType || "telegram_channel",
+      requiredCount: Number(t.requiredCount) || 0,
       reward: rewardStr
     };
     if (!taskClientState[t.id]) {
       taskClientState[t.id] = { verified: false, claimed: false };
+    }
+  });
+  BUILTIN_REFERRAL_MILESTONES.forEach(m => {
+    if (!nextMap[m.id]) {
+      nextMap[m.id] = { ...m };
+    }
+    if (!taskClientState[m.id]) {
+      taskClientState[m.id] = { verified: false, claimed: false, currentCount: 0, requiredCount: m.requiredCount, eligible: false, reward: Number(m.reward) };
     }
   });
   TELEGRAM_TASKS = nextMap;
@@ -15501,8 +15672,10 @@ function renderTaskCardsFromConfig(tasksArray) {
 
   const tgIconSvg = `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm4.64 6.8c-.15 1.58-.8 5.42-1.13 7.19-.14.75-.42 1-.68 1.03-.58.05-1.02-.38-1.58-.75-.88-.58-1.38-.94-2.23-1.5-.99-.65-.35-1.01.22-1.59.15-.15 2.71-2.48 2.76-2.69a.2.2 0 0 0-.05-.18c-.06-.05-.14-.03-.21-.02-.09.02-1.49.95-4.22 2.79-.4.27-.76.41-1.08.4-.36-.01-1.04-.2-1.55-.37-.63-.2-1.12-.31-1.08-.66.02-.18.27-.36.75-.55 2.92-1.27 4.86-2.11 5.83-2.52 2.78-1.16 3.35-1.36 3.73-1.36.08 0 .27.02.39.12.1.08.13.19.14.27-.01.06.01.24 0 .38z"></path></svg>`;
   const linkIconSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>`;
+  const refMileIconSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>`;
 
   container.innerHTML = enabledList.map(task => {
+    const isMilestone = task.verificationType === "referral_milestone";
     const isLink = task.verificationType === "link_visit" || task.verificationType === "manual";
     const safeId = escapeHtml(task.id);
     const safeUrl = escapeHtml(task.url);
@@ -15513,6 +15686,34 @@ function renderTaskCardsFromConfig(tasksArray) {
     const actionKey = isLink ? "OPEN" : "JOIN";
     const dispAction = (typeof window.zvT === "function") ? window.zvT(actionKey) : actionKey;
     const dispVerify = (typeof window.zvT === "function") ? window.zvT("VERIFY") : "VERIFY";
+    if (isMilestone) {
+      const reqCount = Number(task.requiredCount) || 50;
+      return `
+        <div class="task-card" id="card-${safeId}">
+          <div class="task-top">
+            <div class="task-icon">${refMileIconSvg}</div>
+            <div class="task-content">
+              <div class="task-title" data-i18n-key="${escapeHtml(rawTitle)}">${escapeHtml(dispTitle)}</div>
+              <div class="task-desc" data-i18n-key="${escapeHtml(rawDesc)}">${escapeHtml(dispDesc)}</div>
+              <div class="task-milestone-progress" id="progress-${safeId}">
+                <div class="task-milestone-meta">
+                  <span>Verified Level-1 Referrals</span>
+                  <span class="task-milestone-count" id="count-${safeId}">0/${reqCount}</span>
+                </div>
+                <div class="task-milestone-track"><div class="task-milestone-fill" id="bar-${safeId}" style="width:0%;"></div></div>
+              </div>
+              <div class="task-msg-box" id="msg-${safeId}"></div>
+            </div>
+          </div>
+          <div class="task-bottom">
+            <span class="task-reward">+${escapeHtml(task.reward)} USDT</span>
+            <div class="task-actions" id="actions-${safeId}">
+              <button class="task-btn-claim is-locked" id="btn-claim-${safeId}" disabled>CLAIM ${escapeHtml(task.reward)} USDT</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
     return `
       <div class="task-card" id="card-${safeId}">
         <div class="task-top">
@@ -16141,9 +16342,58 @@ function renderTaskUI(taskId) {
   if (!actionsEl) return;
 
   const rewardStr = escapeHtml(task.reward || "0.01");
+  const isMilestone = task.verificationType === "referral_milestone";
   const isLink = task.verificationType === "link_visit" || task.verificationType === "manual";
   const safeId = escapeHtml(taskId);
   const safeUrl = escapeHtml(task.url || "#").replace(/'/g, "\\'");
+
+  if (isMilestone) {
+    const reqCount = Math.max(1, Number(state.requiredCount || task.requiredCount) || 50);
+    const curCount = Math.max(0, Number(state.currentCount) || 0);
+    const pct = Math.min(100, Math.floor((Math.min(curCount, reqCount) / reqCount) * 100));
+    const countEl = document.getElementById("count-" + taskId);
+    const barEl = document.getElementById("bar-" + taskId);
+    if (countEl) countEl.textContent = `${curCount}/${reqCount}`;
+    if (barEl) barEl.style.width = `${pct}%`;
+
+    if (state.claimed === true) {
+      actionsEl.innerHTML = `
+        <span class="task-claimed-badge" id="badge-claimed-${safeId}">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="20 6 9 17 4 12"></polyline>
+          </svg>
+          CLAIMED
+        </span>
+      `;
+      if (msgEl) {
+        msgEl.className = "task-msg-box success";
+        msgEl.innerHTML = `<strong>✓ Milestone completed</strong> &bull; +${rewardStr} USDT credited`;
+      }
+      return;
+    }
+
+    const eligible = state.eligible === true || curCount >= reqCount;
+    if (eligible) {
+      actionsEl.innerHTML = `
+        <span class="task-badge-verified">✓ Goal Reached</span>
+        <button class="task-btn-claim" id="btn-claim-${safeId}" onclick="claimTaskReward('${safeId}')">CLAIM ${rewardStr} USDT</button>
+      `;
+      if (msgEl) {
+        msgEl.className = "task-msg-box success";
+        msgEl.textContent = `Congratulations! You reached ${curCount}/${reqCount} verified direct referrals.`;
+      }
+      return;
+    }
+
+    actionsEl.innerHTML = `
+      <button class="task-btn-claim is-locked" id="btn-claim-${safeId}" disabled>CLAIM ${rewardStr} USDT</button>
+    `;
+    if (msgEl) {
+      msgEl.className = "task-msg-box";
+      msgEl.innerHTML = "";
+    }
+    return;
+  }
 
   if (state.claimed) {
     actionsEl.innerHTML = `
@@ -16239,9 +16489,29 @@ async function fetchTaskStatuses() {
         if (data.appConfig) {
           applyPublicAppConfig(data.appConfig);
         }
+        if (data.referralMilestones && typeof data.referralMilestones === "object") {
+          BUILTIN_REFERRAL_MILESTONES.forEach(m => {
+            const ms = data.referralMilestones[m.id];
+            if (ms && typeof ms === "object") {
+              taskClientState[m.id] = {
+                ...(taskClientState[m.id] || {}),
+                verified: Boolean(ms.eligible || ms.claimed),
+                eligible: Boolean(ms.eligible),
+                claimed: ms.claimed === true,
+                currentCount: Number(ms.currentCount) || 0,
+                requiredCount: Number(ms.requiredCount) || m.requiredCount,
+                reward: Number(ms.reward) || Number(m.reward)
+              };
+              renderTaskUI(m.id);
+            }
+          });
+        }
         if (data.tasks) {
           Object.keys(data.tasks).forEach(taskId => {
-            taskClientState[taskId] = data.tasks[taskId];
+            const isMile = BUILTIN_REFERRAL_MILESTONES.some(m => m.id === taskId);
+            taskClientState[taskId] = isMile
+              ? { ...(taskClientState[taskId] || {}), ...data.tasks[taskId] }
+              : data.tasks[taskId];
             renderTaskUI(taskId);
           });
           try {
@@ -16503,6 +16773,22 @@ async function claimTaskReward(taskId) {
     const isClaimSuccess = (data.success === true && data.claimed === true) || (data.ok && data.claimed);
 
     if (isClaimSuccess) {
+      if (data.referralMilestones && typeof data.referralMilestones === "object") {
+        BUILTIN_REFERRAL_MILESTONES.forEach(m => {
+          const ms = data.referralMilestones[m.id];
+          if (ms && typeof ms === "object") {
+            taskClientState[m.id] = {
+              ...(taskClientState[m.id] || {}),
+              verified: Boolean(ms.eligible || ms.claimed),
+              eligible: Boolean(ms.eligible),
+              claimed: ms.claimed === true,
+              currentCount: Number(ms.currentCount) || 0,
+              requiredCount: Number(ms.requiredCount) || m.requiredCount,
+              reward: Number(ms.reward) || Number(m.reward)
+            };
+          }
+        });
+      }
       taskClientState[taskId].claimed = true;
       taskClientState[taskId].verified = true;
       renderTaskUI(taskId);
@@ -16511,10 +16797,10 @@ async function claimTaskReward(taskId) {
         localStorage.setItem("zenivora_tasks_" + userId, JSON.stringify(taskClientState));
       } catch (e) {}
 
-      const credited = typeof data.reward === "number" ? data.reward : rewardNum;
+      const credited = typeof data.reward === "number" ? data.reward : (data.alreadyClaimed ? 0 : rewardNum);
       if (typeof data.newBalance === "number") {
         updateDisplayedBalance(data.newBalance, data.totalBalance);
-      } else {
+      } else if (credited > 0) {
         const cur = parseFloat(currentBalanceVal) || 0;
         updateDisplayedBalance(cur + credited);
       }
@@ -16534,7 +16820,9 @@ async function claimTaskReward(taskId) {
 
       if (msgEl) {
         msgEl.className = "task-msg-box success";
-        msgEl.innerHTML = `<strong>✓ Claimed! +${credited.toFixed(2)} USDT credited to your balance.</strong>`;
+        msgEl.innerHTML = data.alreadyClaimed
+          ? `<strong>✓ Already claimed.</strong>`
+          : `<strong>✓ Claimed! +${credited.toFixed(2)} USDT credited to your balance.</strong>`;
       }
     } else {
       if (claimBtn) {
@@ -20685,9 +20973,16 @@ async function loadAdminReferrals() {
 
       <div class="admin-panel-card">
         <div class="admin-panel-card-title">
-          <span>Anti-Fraud &amp; CAPTCHA Security</span>
+          <span>Referral Verification Policy &amp; Security</span>
           ${tsBadge}
         </div>
+        <div class="admin-muted-text is-sm" style="margin-bottom:10px;">
+          Referrals auto-verify automatically when both <strong>@ZenivoraUpdate</strong> and <strong>@ZenivoraCommunity</strong> memberships are confirmed by Telegram. Manual referral approval is not required. Multiple distinct Telegram accounts sharing an IP or device are allowed. Only hard security flags appear below.
+        </div>
+        <div class="admin-action-row" style="margin-bottom:12px;">
+          <button type="button" class="admin-btn-sm admin-btn-blue" onclick="runAdminReferralReconcileDryRun()">Check Pending Referrals (Dry Run)</button>
+        </div>
+        <div id="adminReconcilePreviewBox" class="admin-muted-text is-sm" style="margin-bottom:10px;"></div>
         ${fraudData ? `
           <div class="admin-kpi-grid">
             <div class="admin-kpi-card">
@@ -20749,13 +21044,13 @@ async function loadAdminReferrals() {
                 ${reviewHist.length ? `<div class="admin-fraud-meta">Reviews: ${reviewHist.slice(-3).map(h => `${escapeHtml(h.decision || "")} by ${escapeHtml(h.adminId || "admin")} (${h.decidedAt ? new Date(Number(h.decidedAt)).toISOString().slice(0, 10) : ""})`).join(" · ")}</div>` : ""}
                 ${canDecide ? `
                   <div class="admin-action-row" style="margin-top:8px;">
-                    <button type="button" class="admin-btn-sm admin-btn-green" onclick="submitAdminAntiFraudDecision('${escapeHtml(item.userId)}', 'approved')">Approve Referral</button>
-                    <button type="button" class="admin-btn-sm admin-btn-red" onclick="submitAdminAntiFraudDecision('${escapeHtml(item.userId)}', 'rejected')">Reject Referral</button>
+                    <button type="button" class="admin-btn-sm admin-btn-green" onclick="submitAdminAntiFraudDecision('${escapeHtml(item.userId)}', 'approved')">Override Hold</button>
+                    <button type="button" class="admin-btn-sm admin-btn-red" onclick="submitAdminAntiFraudDecision('${escapeHtml(item.userId)}', 'rejected')">Reject Security Flag</button>
                   </div>
                 ` : ""}
               </div>
             `;
-          }).join("") : `<div class="admin-muted-text is-sm">No suspicious or high-risk referrals awaiting review.</div>`}
+          }).join("") : `<div class="admin-muted-text is-sm">No hard security flags awaiting review.</div>`}
           ${heldCommList.length ? `
             <div style="margin-top:14px;padding-top:12px;border-top:1px solid rgba(148,163,184,0.2);">
               <div class="admin-panel-card-title" style="margin-bottom:8px;"><span>Held Referral Commissions</span></div>
@@ -22483,7 +22778,7 @@ function renderFriendsSummaryAndChart(data) {
     const lvlData = levels.find(item => Number(item.level) === i);
     const tabCountEl = document.getElementById("friendsTabCount" + i);
     if (tabCountEl) {
-      const displayCount = i === 1 && lvlData && typeof lvlData.totalHistoryMembers === "number"
+      const displayCount = lvlData && typeof lvlData.totalHistoryMembers === "number"
         ? lvlData.totalHistoryMembers
         : (lvlData ? (lvlData.verifiedMembers || 0) : 0);
       tabCountEl.textContent = String(displayCount);
@@ -22533,14 +22828,14 @@ function renderFriendsMembersList(levelNum) {
       const isReverify = !isVerified && m.status === "reverification_required";
       const isRejected = !isVerified && (m.status === "rejected_risk" || m.status === "rejected" || m.statusLabel === "Rejected");
       const isOnHold = !isVerified && (m.status === "flagged_high_risk" || m.status === "on_hold" || m.status === "suspicious" || m.statusLabel === "On Hold");
-      const statusLabelText = isRejected ? "Rejected" : (isOnHold ? "On Hold" : "Pending");
+      const statusLabelText = isRejected ? "Rejected" : (isOnHold ? "On Hold" : "Not Verified");
       const hasPhoto = typeof m.photoUrl === "string" && /^https:\/\/[^\s"'<>]+$/.test(m.photoUrl);
       const avatarImg = hasPhoto
         ? `<img class="friends-avatar-img" src="${escapeHtml(m.photoUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">`
         : "";
       const statusBadge = isVerified
         ? `<span class="friends-member-verified-icon" title="Verified" aria-label="Verified"><svg viewBox="0 0 24 24" width="16" height="16" fill="none"><circle cx="12" cy="12" r="10" fill="#1d85f5"/><path d="M8 12.4l2.7 2.7 5.5-5.7" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`
-        : `<span class="friends-member-unverified-pill" title="${isRejected ? "Referral rejected" : (isOnHold ? "Referral on hold for review" : (isReverify ? "Re-verification required" : "Pending verification"))}">${escapeHtml(window.zvT(statusLabelText))}</span>`;
+        : `<span class="friends-member-unverified-pill" title="${isRejected ? "Referral rejected" : (isOnHold ? "Security hold" : (isReverify ? "Membership re-check needed" : "Waiting for @ZenivoraUpdate and @ZenivoraCommunity membership"))}">${escapeHtml(window.zvT(statusLabelText))}</span>`;
 
       return `
         <div class="friends-member-row">
@@ -22585,8 +22880,7 @@ async function fetchFriendsMembersPage(levelNum, pageNum = 1, append = false) {
   renderFriendsMembersList(levelNum);
 
   try {
-    const pendingFlag = Number(levelNum) === 1 ? "&includePending=1" : "";
-    const url = `${API_BASE}/api/referrals/members?userId=${encodeURIComponent(userId)}&level=${encodeURIComponent(levelNum)}&page=${encodeURIComponent(pageNum)}&limit=10${pendingFlag}`;
+    const url = `${API_BASE}/api/referrals/members?userId=${encodeURIComponent(userId)}&level=${encodeURIComponent(levelNum)}&page=${encodeURIComponent(pageNum)}&limit=10&includePending=1`;
     const res = await fetch(url, {
       cache: "no-store",
       headers: buildReferralRequestHeaders()
@@ -23361,9 +23655,36 @@ function applyReferralVerificationUI(rv, feedbackOpts = null) {
   }
 }
 
-async function fetchReferralVerificationStatus() {
+let _lastReferralStatusFetchAt = 0;
+let _referralStatusFetchInFlight = null;
+
+async function runAdminReferralReconcileDryRun() {
+  const box = document.getElementById("adminReconcilePreviewBox");
+  if (box) box.textContent = "Checking first batch of pending referrals (dry run)...";
+  try {
+    const data = await adminApiFetch("/api/admin/referrals/reconcile", {
+      method: "POST",
+      body: JSON.stringify({ dryRun: true, cursor: 0, batchSize: 25 })
+    });
+    const st = data?.stats || {};
+    if (box) {
+      box.textContent = `Dry run batch (${data.processed || 0}/${data.totalUsers || 0}): Would verify ${st.wouldVerify || 0} (would award ${st.packsWouldAward || 0} Gift Packs), Remain Not Verified ${st.unverified || 0}, API Errors skipped ${st.skippedApiError || 0}, Already Verified ${st.skippedAlreadyVerified || 0}.`;
+    }
+  } catch (err) {
+    if (box) box.textContent = err?.message || "Unable to run reconciliation dry run.";
+  }
+}
+
+async function fetchReferralVerificationStatus(force = false) {
   const userId = getActiveTelegramUserId();
   if (!userId || userId === "anonymous") return;
+  const nowMs = Date.now();
+  if (!force && _lastReferralStatusFetchAt > 0 && (nowMs - _lastReferralStatusFetchAt) < 20000) {
+    return;
+  }
+  if (_referralStatusFetchInFlight) return _referralStatusFetchInFlight;
+  _lastReferralStatusFetchAt = nowMs;
+  _referralStatusFetchInFlight = (async () => {
   try {
     const res = await fetch(`${API_BASE}/api/referrals/verification-status?userId=${encodeURIComponent(userId)}`, {
       cache: "no-store",
@@ -23416,7 +23737,11 @@ async function fetchReferralVerificationStatus() {
       type: "error",
       text: "Network error while checking Telegram membership. Please tap Re-check."
     });
+  } finally {
+    _referralStatusFetchInFlight = null;
   }
+  })();
+  return _referralStatusFetchInFlight;
 }
 
 async function verifyReferralMembership(options = {}) {

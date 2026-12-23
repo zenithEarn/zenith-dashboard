@@ -1058,8 +1058,8 @@
       "hourlyReward": 0.003125,
       "monthlyReward": 2.25,
       "activatedAt": 1796985301762,
-      "lastAccruedAt": 1797686152431,
-      "pendingAccrued": 0.540923,
+      "lastAccruedAt": 1798024075177,
+      "pendingAccrued": 0.834258,
       "totalEarned": 0.14,
       "activatedDepositIds": [
         "DEP-STARTER-UI-1"
@@ -1122,6 +1122,7 @@
         "periodEnd": 1797072595271
       }
     ],
+    "heldCommissions": [],
     "balanceAdjustments": [],
     "redeemedGiftCodes": [],
     "withdrawals": [],
@@ -1163,10 +1164,10 @@
       "referredBy": null,
       "referrals": []
     },
-    "giftPacksAvailable": 1,
+    "giftPacksAvailable": 2,
     "welcomePackGranted": true,
     "giftPackStats": {
-      "totalAwarded": 1,
+      "totalAwarded": 2,
       "totalOpened": 0,
       "totalWonUsd": 0,
       "awardedReferralIds": [],
@@ -1175,6 +1176,10 @@
       "welcomePackGranted": true,
       "welcomePackGrantedAt": 1797080368551,
       "welcomePackGrantId": "WELCOME_888999777",
+      "dailyDepositBonusDate": "2026-12-23",
+      "dailyDepositBonusCount": 1,
+      "dailyDepositBonusGrantedAt": 1798023577277,
+      "dailyOpenUtcDate": null,
       "dailyOpenDate": null,
       "dailyOpenCount": 0,
       "lastOpenedAt": null,
@@ -2146,8 +2151,8 @@
       "hourlyReward": 0.003125,
       "monthlyReward": 2.25,
       "activatedAt": 1796985301762,
-      "lastAccruedAt": 1797686152431,
-      "pendingAccrued": 0.540923,
+      "lastAccruedAt": 1798024075177,
+      "pendingAccrued": 0.834258,
       "totalEarned": 0.14,
       "activatedDepositIds": [
         "DEP-STARTER-UI-1"
@@ -2210,6 +2215,7 @@
         "periodEnd": 1797072595271
       }
     ],
+    "heldCommissions": [],
     "balanceAdjustments": [],
     "redeemedGiftCodes": [],
     "withdrawals": [],
@@ -2251,10 +2257,10 @@
       "referredBy": null,
       "referrals": []
     },
-    "giftPacksAvailable": 1,
+    "giftPacksAvailable": 2,
     "welcomePackGranted": true,
     "giftPackStats": {
-      "totalAwarded": 1,
+      "totalAwarded": 2,
       "totalOpened": 0,
       "totalWonUsd": 0,
       "awardedReferralIds": [],
@@ -2263,6 +2269,10 @@
       "welcomePackGranted": true,
       "welcomePackGrantedAt": 1797080368551,
       "welcomePackGrantId": "WELCOME_888999777",
+      "dailyDepositBonusDate": "2026-12-23",
+      "dailyDepositBonusCount": 1,
+      "dailyDepositBonusGrantedAt": 1798023577277,
+      "dailyOpenUtcDate": null,
       "dailyOpenDate": null,
       "dailyOpenCount": 0,
       "lastOpenedAt": null,
@@ -3372,5 +3382,84 @@
         "claimed": false
       }
     }
+  },
+  "zenivora:notify:mystery_pack:888999777:deposit_bonus:DAILY_DEP_BONUS_888999777_2026-12-23": {
+    "eventId": "mystery_pack:888999777:deposit_bonus:DAILY_DEP_BONUS_888999777_2026-12-23",
+    "eventType": "mystery_pack_available",
+    "source": "deposit_bonus",
+    "userId": "888999777",
+    "text": "🎁 Mystery Pack Available!\nYou have received a new Mystery Pack. Open Zenivora and enjoy your reward!",
+    "replyMarkup": {
+      "inline_keyboard": [
+        [
+          {
+            "text": "🎁 Open Zenivora",
+            "web_app": {
+              "url": "https://ais-dev-ej2vssrtmlmxuotllnbgo2-831138237031.asia-east1.run.app"
+            }
+          }
+        ]
+      ]
+    },
+    "status": "permanent_failure",
+    "attempts": 1,
+    "createdAt": 1798023577277,
+    "startedAt": 1798023577277,
+    "updatedAt": 1798023577277,
+    "lastError": "Bad Request: chat not found",
+    "failureReason": "UNREACHABLE_PRIVATE_CHAT"
+  },
+  "zenivora:notify:retry:queue": [],
+  "zenivora:notify:daily_profit:888999777:1797074582076": {
+    "eventId": "daily_profit:888999777:1797074582076",
+    "eventType": "daily_profit_ready",
+    "source": null,
+    "userId": "888999777",
+    "text": "🎉 Your Daily Profit Is Ready!\nYour daily profit is now available. Open Zenivora and claim your reward!",
+    "replyMarkup": {
+      "inline_keyboard": [
+        [
+          {
+            "text": "🚀 Open Zenivora",
+            "web_app": {
+              "url": "https://ais-dev-ej2vssrtmlmxuotllnbgo2-831138237031.asia-east1.run.app"
+            }
+          }
+        ]
+      ]
+    },
+    "status": "permanent_failure",
+    "attempts": 1,
+    "createdAt": 1798023577277,
+    "startedAt": 1798023577277,
+    "updatedAt": 1798023577277,
+    "lastError": "Bad Request: chat not found",
+    "failureReason": "UNREACHABLE_PRIVATE_CHAT"
+  },
+  "zenivora:notify:daily_profit:363361802:1797253644447": {
+    "eventId": "daily_profit:363361802:1797253644447",
+    "eventType": "daily_profit_ready",
+    "source": null,
+    "userId": "363361802",
+    "text": "🎉 Your Daily Profit Is Ready!\nYour daily profit is now available. Open Zenivora and claim your reward!",
+    "replyMarkup": {
+      "inline_keyboard": [
+        [
+          {
+            "text": "🚀 Open Zenivora",
+            "web_app": {
+              "url": "https://ais-dev-ej2vssrtmlmxuotllnbgo2-831138237031.asia-east1.run.app"
+            }
+          }
+        ]
+      ]
+    },
+    "status": "permanent_failure",
+    "attempts": 1,
+    "createdAt": 1798023577277,
+    "startedAt": 1798023577277,
+    "updatedAt": 1798023577277,
+    "lastError": "Bad Request: chat not found",
+    "failureReason": "UNREACHABLE_PRIVATE_CHAT"
   }
 }

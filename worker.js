@@ -112,7 +112,19 @@ const DEPOSIT_INDEX_KEY = 'zenivora:deposits:index';
 const DEPOSIT_LOCKED_INDEX_KEY = 'zenivora:deposits:locked';
 const ALLOWED_DEPOSIT_STATUSES = ['Pending Review', 'Locked (120h)', 'Completed', 'Rejected'];
 const QUALIFIED_DEPOSIT_STATUSES = Object.freeze(['Locked (120h)', 'Completed']);
+const FREE_LIFETIME_WITHDRAWAL_LIMIT = 3;
 const LIFETIME_WITHDRAWAL_COUNTED_STATUSES = Object.freeze(['Pending', 'Approved', 'Paid']);
+const ELIGIBLE_MILESTONE_LEDGER_STATUSES = new Set(['completed', 'credited', 'claimed']);
+const EXCLUDED_MILESTONE_LEDGER_STATUSES = new Set([
+  'pending',
+  'unclaimed',
+  'reversed',
+  'revoked',
+  'failed',
+  'rejected',
+  'cancelled',
+  'expired'
+]);
 const FREE_COMMISSION_SOURCE_TYPES = new Set([
   'free',
   'free_mining',
@@ -147,7 +159,7 @@ function hasQualifyingDeposit(userState, minAmount = MIN_DEPOSIT_AMOUNT) {
   });
 }
 
-function countActiveLifetimeWithdrawals(userState, globalWithdrawals = null) {
+function mergeUserWithdrawals(userState, globalWithdrawals = null) {
   const userId = cleanUserIdStr(userState?.userId);
   const byId = new Map();
 
@@ -180,8 +192,13 @@ function countActiveLifetimeWithdrawals(userState, globalWithdrawals = null) {
     }
   }
 
+  return Array.from(byId.values());
+}
+
+function countActiveLifetimeWithdrawals(userState, globalWithdrawals = null) {
+  const merged = mergeUserWithdrawals(userState, globalWithdrawals);
   let count = 0;
-  for (const w of byId.values()) {
+  for (const w of merged) {
     const status = typeof w.status === 'string' ? w.status.trim() : '';
     if (LIFETIME_WITHDRAWAL_COUNTED_STATUSES.includes(status)) {
       count += 1;
@@ -190,9 +207,189 @@ function countActiveLifetimeWithdrawals(userState, globalWithdrawals = null) {
   return count;
 }
 
+function countActiveFreeWithdrawals(userState, globalWithdrawals = null) {
+  const merged = mergeUserWithdrawals(userState, globalWithdrawals);
+  let count = 0;
+  for (const w of merged) {
+    const status = typeof w.status === 'string' ? w.status.trim() : '';
+    if (!LIFETIME_WITHDRAWAL_COUNTED_STATUSES.includes(status)) continue;
+    if (w.withdrawalSource === 'referral_milestone') continue;
+    if (w.consumesFreeWithdrawal === false) continue;
+    count += 1;
+  }
+  return count;
+}
+
+function getMilestoneRewardWithdrawalAccounting(userState, globalWithdrawals = null) {
+  const earnedByTask = {};
+  const consumedByTask = {};
+  const remainingByTask = {};
+  for (const m of REFERRAL_MILESTONE_TASKS) {
+    earnedByTask[m.id] = 0;
+    consumedByTask[m.id] = 0;
+    remainingByTask[m.id] = 0;
+  }
+
+  const userId = cleanUserIdStr(userState?.userId);
+  if (!/^\d+$/.test(userId)) {
+    return {
+      earnedByTask,
+      consumedByTask,
+      remainingByTask,
+      earnedMilestoneTotal: 0,
+      consumedMilestoneTotal: 0,
+      remainingMilestoneTotal: 0,
+      withdrawableMilestoneBalance: 0
+    };
+  }
+
+  const history = Array.isArray(userState?.rewardHistory) ? userState.rewardHistory : [];
+  const tasksMap = userState?.tasks && typeof userState.tasks === 'object' ? userState.tasks : {};
+
+  for (const m of REFERRAL_MILESTONE_TASKS) {
+    const taskState = tasksMap[m.id] && typeof tasksMap[m.id] === 'object' ? tasksMap[m.id] : null;
+    if (taskState) {
+      const taskStatus = typeof taskState.status === 'string' ? taskState.status.trim().toLowerCase() : '';
+      if (
+        taskState.reversed === true ||
+        taskState.revoked === true ||
+        taskState.claimed === false ||
+        (taskStatus && EXCLUDED_MILESTONE_LEDGER_STATUSES.has(taskStatus))
+      ) {
+        continue;
+      }
+    }
+
+    const expectedTxId = `TASK_MILE:${m.id}:${userId}`;
+    let revoked = false;
+    let creditedAmount = 0;
+
+    for (const entry of history) {
+      if (!entry || typeof entry !== 'object') continue;
+      if (String(entry.id || '').trim() !== expectedTxId) continue;
+      if (String(entry.type || '').trim() !== 'task_milestone') continue;
+      if (String(entry.taskId || '').trim() !== m.id) continue;
+
+      const entryStatus = entry.status !== undefined && entry.status !== null
+        ? String(entry.status).trim().toLowerCase()
+        : '';
+
+      if (
+        entry.reversed === true ||
+        entry.revoked === true ||
+        entry.failed === true ||
+        entry.refunded === true ||
+        (entryStatus && EXCLUDED_MILESTONE_LEDGER_STATUSES.has(entryStatus))
+      ) {
+        if (entry.reversed === true || entry.revoked === true || entryStatus === 'reversed' || entryStatus === 'revoked') {
+          revoked = true;
+        }
+        continue;
+      }
+      if (entry.claimed === false) continue;
+      if (entryStatus && !ELIGIBLE_MILESTONE_LEDGER_STATUSES.has(entryStatus)) continue;
+
+      const amt = roundUsd(entry.amount);
+      if (amt > 0 && creditedAmount === 0) {
+        creditedAmount = roundUsd(Math.min(amt, roundUsd(m.reward)));
+      }
+    }
+
+    earnedByTask[m.id] = revoked ? 0 : creditedAmount;
+  }
+
+  const mergedWithdrawals = mergeUserWithdrawals(userState, globalWithdrawals);
+  for (const w of mergedWithdrawals) {
+    const status = typeof w.status === 'string' ? w.status.trim() : '';
+    if (!LIFETIME_WITHDRAWAL_COUNTED_STATUSES.includes(status)) continue;
+
+    if (Array.isArray(w.milestoneRewardAllocations) && w.milestoneRewardAllocations.length > 0) {
+      for (const alloc of w.milestoneRewardAllocations) {
+        if (!alloc || typeof alloc !== 'object') continue;
+        const tid = String(alloc.taskId || '').trim();
+        const amt = roundUsd(alloc.amount);
+        if (Object.prototype.hasOwnProperty.call(consumedByTask, tid) && amt > 0) {
+          consumedByTask[tid] = roundUsd(consumedByTask[tid] + amt);
+        }
+      }
+    } else if (roundUsd(w.milestoneRewardUsed) > 0) {
+      let rem = roundUsd(w.milestoneRewardUsed);
+      for (const m of REFERRAL_MILESTONE_TASKS) {
+        if (rem <= 0) break;
+        const avail = roundUsd(Math.max(0, earnedByTask[m.id] - consumedByTask[m.id]));
+        if (avail <= 0) continue;
+        const take = roundUsd(Math.min(rem, avail));
+        consumedByTask[m.id] = roundUsd(consumedByTask[m.id] + take);
+        rem = roundUsd(Math.max(0, rem - take));
+      }
+    }
+  }
+
+  let earnedMilestoneTotal = 0;
+  let consumedMilestoneTotal = 0;
+  let remainingMilestoneTotal = 0;
+  for (const m of REFERRAL_MILESTONE_TASKS) {
+    const earned = roundUsd(earnedByTask[m.id]);
+    const consumedClamped = roundUsd(Math.min(earned, consumedByTask[m.id]));
+    const remaining = roundUsd(Math.max(0, earned - consumedClamped));
+    consumedByTask[m.id] = consumedClamped;
+    remainingByTask[m.id] = remaining;
+    earnedMilestoneTotal = roundUsd(earnedMilestoneTotal + earned);
+    consumedMilestoneTotal = roundUsd(consumedMilestoneTotal + consumedClamped);
+    remainingMilestoneTotal = roundUsd(remainingMilestoneTotal + remaining);
+  }
+
+  const withdrawableBalance = calculateUserBalances(userState).withdrawableBalance;
+  const withdrawableMilestoneBalance = roundUsd(Math.max(0, Math.min(remainingMilestoneTotal, withdrawableBalance)));
+
+  return {
+    earnedByTask,
+    consumedByTask,
+    remainingByTask,
+    earnedMilestoneTotal,
+    consumedMilestoneTotal,
+    remainingMilestoneTotal,
+    withdrawableMilestoneBalance
+  };
+}
+
+function allocateMilestoneWithdrawal(accounting, amount) {
+  const reqAmount = roundUsd(amount);
+  const availTotal = roundUsd(Math.max(0, Number(accounting?.withdrawableMilestoneBalance) || 0));
+  if (!(reqAmount > 0) || reqAmount > availTotal) {
+    return { ok: false, milestoneRewardUsed: 0, allocations: [] };
+  }
+  const allocations = [];
+  let rem = reqAmount;
+  for (const m of REFERRAL_MILESTONE_TASKS) {
+    if (rem <= 0) break;
+    const taskAvail = roundUsd(Math.max(0, Number(accounting?.remainingByTask?.[m.id]) || 0));
+    if (taskAvail <= 0) continue;
+    const take = roundUsd(Math.min(rem, taskAvail));
+    if (take > 0) {
+      allocations.push({ taskId: m.id, amount: take });
+      rem = roundUsd(Math.max(0, rem - take));
+    }
+  }
+  if (rem > 0) {
+    return { ok: false, milestoneRewardUsed: 0, allocations: [] };
+  }
+  return { ok: true, milestoneRewardUsed: reqAmount, allocations };
+}
+
 function getWithdrawalEligibility(userState, globalWithdrawals = null, minDeposit = MIN_DEPOSIT_AMOUNT, options = {}) {
   const qualified = hasQualifyingDeposit(userState, minDeposit);
   const usedLifetimeWithdrawals = countActiveLifetimeWithdrawals(userState, globalWithdrawals);
+  const usedFreeWithdrawals = countActiveFreeWithdrawals(userState, globalWithdrawals);
+  const milestoneAccounting = getMilestoneRewardWithdrawalAccounting(userState, globalWithdrawals);
+  const milestoneFields = {
+    milestoneRewardEarned: milestoneAccounting.earnedMilestoneTotal,
+    milestoneRewardUsedTotal: milestoneAccounting.consumedMilestoneTotal,
+    milestoneRewardRemaining: milestoneAccounting.remainingMilestoneTotal,
+    milestoneRewardWithdrawable: milestoneAccounting.withdrawableMilestoneBalance,
+    milestoneRewardBreakdown: milestoneAccounting.remainingByTask
+  };
+
   if (qualified) {
     return {
       hasQualifiedDeposit: true,
@@ -201,9 +398,11 @@ function getWithdrawalEligibility(userState, globalWithdrawals = null, minDeposi
       withdrawalUnlockSource: 'personal_deposit',
       withdrawalLimit: null,
       usedLifetimeWithdrawals,
+      usedFreeWithdrawals,
       remainingFreeWithdrawals: null,
       canWithdraw: true,
-      reason: 'UNLIMITED_DEPOSITED_USER'
+      reason: 'UNLIMITED_DEPOSITED_USER',
+      ...milestoneFields
     };
   }
 
@@ -216,24 +415,32 @@ function getWithdrawalEligibility(userState, globalWithdrawals = null, minDeposi
       withdrawalUnlockSource: 'direct_referral_deposit',
       withdrawalLimit: null,
       usedLifetimeWithdrawals,
+      usedFreeWithdrawals,
       remainingFreeWithdrawals: null,
       canWithdraw: true,
-      reason: 'UNLIMITED_DIRECT_REFERRAL_DEPOSIT'
+      reason: 'UNLIMITED_DIRECT_REFERRAL_DEPOSIT',
+      ...milestoneFields
     };
   }
 
-  const remainingFreeWithdrawals = Math.max(0, 1 - usedLifetimeWithdrawals);
-  const canWithdraw = usedLifetimeWithdrawals < 1;
+  const remainingFreeWithdrawals = Math.max(0, FREE_LIFETIME_WITHDRAWAL_LIMIT - usedFreeWithdrawals);
+  const hasFreeAllowance = usedFreeWithdrawals < FREE_LIFETIME_WITHDRAWAL_LIMIT;
+  const hasMilestoneWithdrawable = milestoneAccounting.withdrawableMilestoneBalance > 0;
+  const canWithdraw = hasFreeAllowance || hasMilestoneWithdrawable;
   return {
     hasQualifiedDeposit: false,
     hasQualifiedDirectReferralDeposit: false,
     withdrawalUnlocked: false,
     withdrawalUnlockSource: null,
-    withdrawalLimit: 1,
+    withdrawalLimit: FREE_LIFETIME_WITHDRAWAL_LIMIT,
     usedLifetimeWithdrawals,
+    usedFreeWithdrawals,
     remainingFreeWithdrawals,
     canWithdraw,
-    reason: canWithdraw ? 'FREE_LIFETIME_WITHDRAWAL_AVAILABLE' : 'FREE_WITHDRAWAL_LIMIT_REACHED'
+    reason: hasFreeAllowance
+      ? 'FREE_LIFETIME_WITHDRAWAL_AVAILABLE'
+      : (hasMilestoneWithdrawable ? 'MILESTONE_REWARD_WITHDRAWAL_AVAILABLE' : 'FREE_WITHDRAWAL_LIMIT_REACHED'),
+    ...milestoneFields
   };
 }
 
@@ -2565,16 +2772,24 @@ function normalizeMiningTiers(tiers) {
     .sort((a, b) => a.minAmount - b.minAmount);
 }
 
+const CONFIG_CACHE_TTL_MS = 30 * 1000;
+const _appConfigCacheByKv = new WeakMap();
+const _tasksConfigCacheByKv = new WeakMap();
+
 async function getAppConfig(env) {
   const kv = getKV(env);
   const base = getDefaultAppConfig(env);
   if (!kv) return base;
+  const cached = _appConfigCacheByKv.get(kv);
+  if (cached && cached.expiresAt > Date.now() && cached.value) {
+    return cached.value;
+  }
   try {
     const raw = await kv.get(APP_CONFIG_KEY);
     if (!raw) return base;
     const saved = typeof raw === 'string' ? JSON.parse(raw) : raw;
     if (!saved || typeof saved !== 'object') return base;
-    return {
+    const result = {
       ...base,
       ...saved,
       minDeposit: Number.isFinite(Number(saved.minDeposit)) && Number(saved.minDeposit) > 0 ? roundUsd(saved.minDeposit) : base.minDeposit,
@@ -2606,6 +2821,8 @@ async function getAppConfig(env) {
         updatedAt: saved.announcement?.updatedAt ? Number(saved.announcement.updatedAt) : null
       }
     };
+    _appConfigCacheByKv.set(kv, { value: result, expiresAt: Date.now() + CONFIG_CACHE_TTL_MS });
+    return result;
   } catch (e) {
     return base;
   }
@@ -2616,6 +2833,7 @@ async function saveAppConfig(nextConfig, env) {
   if (!kv) throw new Error('KV_NOT_BOUND');
   const payload = { ...nextConfig, updatedAt: Date.now() };
   await kv.put(APP_CONFIG_KEY, JSON.stringify(payload));
+  _appConfigCacheByKv.delete(kv);
   return payload;
 }
 
@@ -2637,7 +2855,7 @@ function normalizeTaskList(list) {
       description: String(t.description || '').trim(),
       reward: roundUsd(Number(t.reward) >= 0 ? Number(t.reward) : 0.01),
       url: String(t.url || '').trim(),
-      verificationType: ['telegram_channel', 'telegram_group', 'link_visit', 'manual'].includes(t.verificationType)
+      verificationType: ['telegram_channel', 'telegram_group', 'link_visit', 'manual', 'referral_milestone'].includes(t.verificationType)
         ? t.verificationType
         : 'telegram_channel',
       chatTarget: String(t.chatTarget || extractChatTargetFromUrl(t.url) || '').trim(),
@@ -2649,16 +2867,23 @@ function normalizeTaskList(list) {
 
 async function getTasksConfig(env) {
   const kv = getKV(env);
-  if (!kv) return INITIAL_TASKS.map(t => ({ ...t }));
+  if (!kv) return mergeReferralMilestoneTasks(INITIAL_TASKS.map(t => ({ ...t })));
+  const cached = _tasksConfigCacheByKv.get(kv);
+  if (cached && cached.expiresAt > Date.now() && Array.isArray(cached.value)) {
+    return cached.value;
+  }
   const raw = await kv.get(TASKS_CONFIG_KEY);
   if (!raw) {
-    const seeded = INITIAL_TASKS.map(t => ({ ...t }));
+    const seeded = mergeReferralMilestoneTasks(INITIAL_TASKS.map(t => ({ ...t })));
     await kv.put(TASKS_CONFIG_KEY, JSON.stringify(seeded));
+    _tasksConfigCacheByKv.set(kv, { value: seeded, expiresAt: Date.now() + CONFIG_CACHE_TTL_MS });
     return seeded;
   }
   const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-  if (!Array.isArray(parsed)) return INITIAL_TASKS.map(t => ({ ...t }));
-  return normalizeTaskList(parsed);
+  if (!Array.isArray(parsed)) return mergeReferralMilestoneTasks(INITIAL_TASKS.map(t => ({ ...t })));
+  const normalized = mergeReferralMilestoneTasks(normalizeTaskList(parsed));
+  _tasksConfigCacheByKv.set(kv, { value: normalized, expiresAt: Date.now() + CONFIG_CACHE_TTL_MS });
+  return normalized;
 }
 
 async function saveTasksConfig(list, env) {
@@ -2666,6 +2891,7 @@ async function saveTasksConfig(list, env) {
   if (!kv) throw new Error('KV_NOT_BOUND');
   const normalized = normalizeTaskList(list);
   await kv.put(TASKS_CONFIG_KEY, JSON.stringify(normalized));
+  _tasksConfigCacheByKv.delete(kv);
   return normalized;
 }
 
@@ -2850,6 +3076,14 @@ function normalizeWithdrawals(list) {
         ? item.principalReductions
             .filter(r => r && r.depositId && Number(r.amount) > 0)
             .map(r => ({ depositId: String(r.depositId), amount: roundUsd(r.amount) }))
+        : [],
+      withdrawalSource: item.withdrawalSource ? String(item.withdrawalSource) : null,
+      consumesFreeWithdrawal: typeof item.consumesFreeWithdrawal === 'boolean' ? item.consumesFreeWithdrawal : null,
+      milestoneRewardUsed: roundUsd(Math.max(0, Number(item.milestoneRewardUsed) || 0)),
+      milestoneRewardAllocations: Array.isArray(item.milestoneRewardAllocations)
+        ? item.milestoneRewardAllocations
+            .filter(a => a && a.taskId && Number(a.amount) > 0)
+            .map(a => ({ taskId: String(a.taskId), amount: roundUsd(a.amount) }))
         : []
     }))
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
@@ -5388,6 +5622,359 @@ async function saveWithdrawalRecord(record, env) {
   await kv.put(WITHDRAWAL_INDEX_KEY, JSON.stringify(list));
 }
 
+async function executeWithdrawalRequestCore(params, env, doStorage = null) {
+  const cfg = await getAppConfig(env);
+  if (cfg.maintenanceMode) {
+    return {
+      status: 503,
+      body: { ok: false, success: false, error: 'MAINTENANCE_MODE', message: cfg.maintenanceMessage }
+    };
+  }
+
+  const cleanId = cleanUserIdStr(params?.userId);
+  if (!cleanId || cleanId === 'anonymous' || cleanId === 'undefined' || cleanId === 'null') {
+    return {
+      status: 400,
+      body: { ok: false, success: false, error: 'INVALID_USER_ID', message: 'Valid Telegram user ID is required.' }
+    };
+  }
+
+  const state = await getUserState(cleanId, env);
+  if (state.status === 'suspended') {
+    return {
+      status: 403,
+      body: { ok: false, success: false, error: 'USER_SUSPENDED', message: 'Your account is suspended. Withdrawals are disabled.' }
+    };
+  }
+
+  const initDataStr = typeof params?.initData === 'string' ? params.initData : '';
+  if (initDataStr) {
+    const reqLike = {
+      headers: {
+        get: (name) => (String(name || '').toLowerCase() === 'x-telegram-init-data' ? initDataStr : null)
+      }
+    };
+    await syncUserProfileFromRequest(reqLike, state, env, initDataStr);
+  }
+
+  const nowPre = Date.now();
+  await unlockMatureDepositsForUser(state, env, nowPre);
+  await syncDepositMiningForUser(state, env, cfg, nowPre, { accrueOnly: true });
+  const minWithdrawal = cfg.minWithdrawal;
+  const withdrawalFee = cfg.withdrawalFee;
+  const cleanRequestId = params?.requestId ? String(params.requestId).trim().slice(0, 80) : null;
+
+  const kvGlobalWithdrawals = await getGlobalWithdrawals(env);
+  const doLedger = doStorage ? ((await doStorage.get('active_wd_ledger')) || {}) : null;
+  const globalWithdrawals = [...kvGlobalWithdrawals];
+  const seenIds = new Set([
+    ...state.withdrawals.map(w => String(w?.id || w?.referenceId || '').trim()).filter(Boolean),
+    ...kvGlobalWithdrawals
+      .filter(w => cleanUserIdStr(w?.userId) === cleanId)
+      .map(w => String(w?.id || w?.referenceId || '').trim())
+      .filter(Boolean)
+  ]);
+
+  let hasUnpropagatedUserWithdrawal = false;
+  if (doLedger && typeof doLedger === 'object') {
+    const stateIds = new Set(state.withdrawals.map(w => String(w?.id || w?.referenceId || '').trim()).filter(Boolean));
+    for (const [lid, lrec] of Object.entries(doLedger)) {
+      if (!lrec || typeof lrec !== 'object') continue;
+      if (cleanUserIdStr(lrec.userId) !== cleanId) continue;
+      if (!seenIds.has(lid)) {
+        globalWithdrawals.push(lrec);
+        seenIds.add(lid);
+      }
+      if (!stateIds.has(lid) && LIFETIME_WITHDRAWAL_COUNTED_STATUSES.includes(String(lrec.status || '').trim())) {
+        hasUnpropagatedUserWithdrawal = true;
+      }
+    }
+  }
+
+  if (cleanRequestId) {
+    const existingByReq = state.withdrawals.find(w => w.requestId && w.requestId === cleanRequestId)
+      || globalWithdrawals.find(w => w.requestId && w.requestId === cleanRequestId && cleanUserIdStr(w.userId) === cleanId);
+    if (existingByReq) {
+      const balances = calculateUserBalances(state);
+      const snapDup = calculateDepositMiningSnapshot(state, cfg, nowPre);
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          success: true,
+          duplicate: true,
+          message: 'Withdrawal request already submitted.',
+          balance: balances.withdrawableBalance,
+          withdrawableBalance: balances.withdrawableBalance,
+          lockedBalance: balances.lockedBalance,
+          totalBalance: balances.totalBalance,
+          lockedDeposits: getActiveLockedDeposits(state.deposits),
+          serverTime: nowPre,
+          reservedBalance: state.reservedBalance || 0.00,
+          miningPower: state.miningPower || 0.00,
+          depositMining: snapDup.depositMining,
+          miningSummary: snapDup.miningSummary,
+          minWithdrawal,
+          withdrawalFee,
+          withdrawal: existingByReq,
+          withdrawals: normalizeWithdrawals(state.withdrawals)
+        }
+      };
+    }
+  }
+
+  if (hasUnpropagatedUserWithdrawal) {
+    return {
+      status: 429,
+      body: {
+        ok: false,
+        success: false,
+        error: 'WITHDRAWAL_SYNC_PENDING',
+        message: 'A recent withdrawal is still syncing. Please wait a moment and try again.'
+      }
+    };
+  }
+
+  const eligibility = await getWithdrawalEligibilityKV(state, globalWithdrawals, env, MIN_DEPOSIT_AMOUNT);
+  if (!eligibility.canWithdraw) {
+    return {
+      status: 403,
+      body: {
+        ok: false,
+        success: false,
+        error: 'FREE_WITHDRAWAL_LIMIT_REACHED',
+        message: `Free accounts can withdraw up to ${FREE_LIFETIME_WITHDRAWAL_LIMIT} times in their lifetime (plus lifetime withdrawals of earned referral milestone rewards). Complete a successful deposit of at least $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT or have a direct Level-1 referral complete a successful deposit of at least $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT to unlock unlimited withdrawals.`,
+        hasQualifiedDeposit: false,
+        hasQualifiedDirectReferralDeposit: false,
+        withdrawalUnlocked: false,
+        withdrawalUnlockSource: null,
+        withdrawalLimit: FREE_LIFETIME_WITHDRAWAL_LIMIT,
+        usedLifetimeWithdrawals: eligibility.usedLifetimeWithdrawals,
+        usedFreeWithdrawals: eligibility.usedFreeWithdrawals,
+        remainingFreeWithdrawals: 0,
+        milestoneRewardEarned: eligibility.milestoneRewardEarned,
+        milestoneRewardUsedTotal: eligibility.milestoneRewardUsedTotal,
+        milestoneRewardRemaining: eligibility.milestoneRewardRemaining,
+        milestoneRewardWithdrawable: eligibility.milestoneRewardWithdrawable,
+        milestoneRewardBreakdown: eligibility.milestoneRewardBreakdown,
+        canWithdraw: false
+      }
+    };
+  }
+
+  const trimmedWallet = typeof params?.wallet === 'string' ? params.wallet.trim() : '';
+  if (!/^0x[a-fA-F0-9]{40}$/.test(trimmedWallet)) {
+    return {
+      status: 400,
+      body: { ok: false, success: false, error: 'INVALID_WALLET', message: 'Invalid BEP20 wallet address. Must start with 0x and be 42 characters long.' }
+    };
+  }
+
+  const balancesPre = calculateUserBalances(state);
+  const parsedAmount = Number(params?.amount);
+  if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+    return {
+      status: 400,
+      body: { ok: false, success: false, error: 'INVALID_AMOUNT', message: 'Please enter a valid withdrawal amount.' }
+    };
+  }
+
+  const amount = roundUsd(parsedAmount);
+  if (Math.abs(parsedAmount - amount) > 0.0001) {
+    return {
+      status: 400,
+      body: { ok: false, success: false, error: 'INVALID_AMOUNT_PRECISION', message: 'Withdrawal amount can have at most 2 decimal places.' }
+    };
+  }
+  if (amount < minWithdrawal) {
+    return {
+      status: 400,
+      body: { ok: false, success: false, error: 'BELOW_MINIMUM', message: `Minimum withdrawal amount is $${minWithdrawal.toFixed(2)} USDT.` }
+    };
+  }
+  if (amount <= withdrawalFee) {
+    return {
+      status: 400,
+      body: { ok: false, success: false, error: 'AMOUNT_TOO_LOW', message: `Withdrawal amount must exceed the $${withdrawalFee.toFixed(2)} USDT fee.` }
+    };
+  }
+  if (amount > balancesPre.withdrawableBalance) {
+    return {
+      status: 400,
+      body: {
+        ok: false,
+        success: false,
+        error: 'INSUFFICIENT_BALANCE',
+        message: `Insufficient available balance. Available: $${balancesPre.withdrawableBalance.toFixed(2)} USDT.`,
+        balance: balancesPre.withdrawableBalance,
+        withdrawableBalance: balancesPre.withdrawableBalance,
+        lockedBalance: balancesPre.lockedBalance,
+        totalBalance: balancesPre.totalBalance,
+        lockedDeposits: getActiveLockedDeposits(state.deposits),
+        serverTime: nowPre
+      }
+    };
+  }
+
+  // Strictly server-authoritative funding source selection (never trust client labels).
+  const milestoneAccounting = getMilestoneRewardWithdrawalAccounting(state, globalWithdrawals);
+  let withdrawalSource = 'free_allowance';
+  let consumesFreeWithdrawal = true;
+  let milestoneRewardUsed = 0;
+  let milestoneRewardAllocations = [];
+
+  if (eligibility.withdrawalUnlocked) {
+    withdrawalSource = eligibility.withdrawalUnlockSource || 'personal_deposit';
+    consumesFreeWithdrawal = false;
+  } else {
+    const milestoneAlloc = allocateMilestoneWithdrawal(milestoneAccounting, amount);
+    if (milestoneAlloc.ok) {
+      withdrawalSource = 'referral_milestone';
+      consumesFreeWithdrawal = false;
+      milestoneRewardUsed = milestoneAlloc.milestoneRewardUsed;
+      milestoneRewardAllocations = milestoneAlloc.allocations;
+    } else if (eligibility.remainingFreeWithdrawals > 0) {
+      withdrawalSource = 'free_allowance';
+      consumesFreeWithdrawal = true;
+    } else {
+      return {
+        status: 403,
+        body: {
+          ok: false,
+          success: false,
+          error: 'FREE_WITHDRAWAL_LIMIT_REACHED',
+          message: `Free withdrawal limit (${FREE_LIFETIME_WITHDRAWAL_LIMIT}) reached. Your remaining withdrawable referral milestone reward balance is $${milestoneAccounting.withdrawableMilestoneBalance.toFixed(2)} USDT. Complete a qualifying $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT deposit to unlock unlimited withdrawals.`,
+          hasQualifiedDeposit: false,
+          hasQualifiedDirectReferralDeposit: false,
+          withdrawalUnlocked: false,
+          withdrawalUnlockSource: null,
+          withdrawalLimit: FREE_LIFETIME_WITHDRAWAL_LIMIT,
+          usedLifetimeWithdrawals: eligibility.usedLifetimeWithdrawals,
+          usedFreeWithdrawals: eligibility.usedFreeWithdrawals,
+          remainingFreeWithdrawals: 0,
+          milestoneRewardEarned: milestoneAccounting.earnedMilestoneTotal,
+          milestoneRewardUsedTotal: milestoneAccounting.consumedMilestoneTotal,
+          milestoneRewardRemaining: milestoneAccounting.remainingMilestoneTotal,
+          milestoneRewardWithdrawable: milestoneAccounting.withdrawableMilestoneBalance,
+          milestoneRewardBreakdown: milestoneAccounting.remainingByTask,
+          canWithdraw: milestoneAccounting.withdrawableMilestoneBalance > 0
+        }
+      };
+    }
+  }
+
+  const now = Date.now();
+  const rapidDup = state.withdrawals.find(w =>
+    w.status === 'Pending' &&
+    w.amount === amount &&
+    w.wallet.toLowerCase() === trimmedWallet.toLowerCase() &&
+    (now - w.createdAt) < 10000
+  );
+  if (rapidDup) {
+    return {
+      status: 409,
+      body: { ok: false, success: false, error: 'DUPLICATE_WITHDRAWAL', message: 'A matching pending withdrawal was just submitted. Please wait before retrying.', withdrawal: rapidDup }
+    };
+  }
+
+  await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
+
+  const netAmount = roundUsd(amount - withdrawalFee);
+  const existingWithdrawalIds = new Set(globalWithdrawals.map(w => w.referenceId || w.id));
+  const withdrawalRefId = generateTransactionReferenceIdKV('withdraw', now, existingWithdrawalIds);
+  state.balance = roundBalanceUsd(state.balance - amount);
+  state.reservedBalance = roundUsd((state.reservedBalance || 0) + amount);
+
+  const principalReduction = applyWithdrawalPrincipalReduction(state, state.balance);
+  const miningSync = await syncDepositMiningForUser(state, env, cfg, now, {
+    accrueOnly: true,
+    forceCommitAccrual: true,
+    skipSave: true
+  });
+
+  const withdrawal = {
+    id: withdrawalRefId,
+    referenceId: withdrawalRefId,
+    requestId: cleanRequestId,
+    userId: state.userId,
+    amount,
+    fee: withdrawalFee,
+    netAmount,
+    wallet: trimmedWallet,
+    status: 'Pending',
+    txHash: null,
+    adminNote: null,
+    createdAt: now,
+    updatedAt: now,
+    paidAt: null,
+    refunded: false,
+    withdrawnPrincipalDelta: principalReduction.reducedTotal || 0,
+    principalReductions: principalReduction.reductions || [],
+    withdrawalSource,
+    consumesFreeWithdrawal,
+    milestoneRewardUsed,
+    milestoneRewardAllocations
+  };
+
+  if (!state.wallet) state.wallet = trimmedWallet;
+  state.withdrawals = [withdrawal, ...normalizeWithdrawals(state.withdrawals)];
+
+  await saveUserState(cleanId, state, env);
+  await saveWithdrawalRecord(withdrawal, env);
+  if (doStorage) {
+    const nextLedger = { ...(doLedger || {}), [withdrawal.id]: withdrawal };
+    await doStorage.put('active_wd_ledger', nextLedger);
+  }
+
+  const balances = calculateUserBalances(state);
+  const postEligibility = getWithdrawalEligibility(state, [...globalWithdrawals, withdrawal], MIN_DEPOSIT_AMOUNT, {
+    hasQualifiedDirectReferralDeposit: eligibility.hasQualifiedDirectReferralDeposit
+  });
+
+  return {
+    status: 201,
+    body: {
+      ok: true,
+      success: true,
+      message: 'Withdrawal request submitted and pending review.',
+      balance: balances.withdrawableBalance,
+      withdrawableBalance: balances.withdrawableBalance,
+      lockedBalance: balances.lockedBalance,
+      totalBalance: balances.totalBalance,
+      lockedDeposits: getActiveLockedDeposits(state.deposits),
+      serverTime: now,
+      reservedBalance: state.reservedBalance,
+      miningPower: state.miningPower || 0.00,
+      depositMining: miningSync.depositMining,
+      miningSummary: miningSync.miningSummary,
+      wallet: state.wallet,
+      minWithdrawal,
+      withdrawalFee,
+      hasQualifiedDeposit: postEligibility.hasQualifiedDeposit,
+      hasQualifiedDirectReferralDeposit: postEligibility.hasQualifiedDirectReferralDeposit,
+      withdrawalUnlocked: postEligibility.withdrawalUnlocked,
+      withdrawalUnlockSource: postEligibility.withdrawalUnlockSource,
+      withdrawalLimit: postEligibility.withdrawalLimit,
+      usedLifetimeWithdrawals: postEligibility.usedLifetimeWithdrawals,
+      usedFreeWithdrawals: postEligibility.usedFreeWithdrawals,
+      remainingFreeWithdrawals: postEligibility.remainingFreeWithdrawals,
+      canWithdraw: postEligibility.canWithdraw,
+      withdrawalEligibilityReason: postEligibility.reason,
+      milestoneRewardEarned: postEligibility.milestoneRewardEarned,
+      milestoneRewardUsedTotal: postEligibility.milestoneRewardUsedTotal,
+      milestoneRewardRemaining: postEligibility.milestoneRewardRemaining,
+      milestoneRewardWithdrawable: postEligibility.milestoneRewardWithdrawable,
+      milestoneRewardBreakdown: postEligibility.milestoneRewardBreakdown,
+      withdrawal,
+      withdrawals: state.withdrawals,
+      notification: {
+        sent: false,
+        reason: 'PENDING_NOTIFICATIONS_DISABLED'
+      }
+    }
+  };
+}
+
 async function getGlobalDeposits(env) {
   const kv = getKV(env);
   if (!kv) throw new Error('KV_NOT_BOUND: Cloudflare KV binding ZENIVORA_KV is unavailable.');
@@ -6483,58 +7070,33 @@ function buildReferralTreeForUser(currentUserId, graphOrUsers, maxLevels = MAX_R
     : buildReferralGraph(graphOrUsers);
 
   const levels = {};
-  for (let lvl = 1; lvl <= maxLevels; lvl++) levels[lvl] = [];
+  const allLevels = {};
+  for (let lvl = 1; lvl <= maxLevels; lvl++) {
+    levels[lvl] = [];
+    allLevels[lvl] = [];
+  }
 
   if (!isValidNumericUserId(cleanRoot)) {
     return {
       userId: cleanRoot,
       levels,
+      allLevels,
       directHistory: [],
       totalReferrals: 0,
       totalVerifiedReferrals: 0,
       directReferrals: 0,
       verifiedDirectReferrals: 0,
       totalPendingDirectReferrals: 0,
+      totalPendingReferrals: 0,
       totalDirectHistoryReferrals: 0,
+      totalHistoryReferrals: 0,
       lifetimeTotalReferrals: 0
     };
   }
 
-  const directHistory = [];
-  const directBucket = graph.childrenByParent.get(cleanRoot);
-  if (directBucket) {
-    const seenDirect = new Set([cleanRoot]);
-    for (const edge of directBucket.values()) {
-      if (!edge || !edge.childId || seenDirect.has(edge.childId)) continue;
-      seenDirect.add(edge.childId);
-      const displayName = sanitizePublicDisplayName({
-        firstName: edge.childUser?.firstName || edge.entryMeta?.firstName,
-        username: edge.childUser?.username || edge.entryMeta?.username
-      });
-      const username = sanitizePublicUsername({
-        username: edge.childUser?.username || edge.entryMeta?.username
-      });
-      const photoUrl = sanitizePublicPhotoUrl({
-        photoUrl: edge.childUser?.photoUrl || edge.childUser?.photo_url || edge.entryMeta?.photoUrl
-      });
-      const statusMeta = resolveReferralHistoryStatus(edge);
-      directHistory.push({
-        _internalId: edge.childId,
-        level: 1,
-        displayName,
-        username,
-        photoUrl,
-        referredAt: edge.referredAt || edge.joinedAt || null,
-        verifiedAt: edge.verifiedAt || null,
-        joinedAt: edge.joinedAt || edge.referredAt || null,
-        verified: Boolean(edge.verified),
-        status: statusMeta.status,
-        statusLabel: statusMeta.statusLabel
-      });
-    }
-    directHistory.sort((a, b) => (b.joinedAt || b.referredAt || 0) - (a.joinedAt || a.referredAt || 0) || a.displayName.localeCompare(b.displayName));
-  }
-
+  // Traverse ALL valid non-circular edges through Levels 1..maxLevels so an
+  // unverified intermediate referral never hides L2..L5 descendants, while
+  // keeping `levels[lvl]` and `totalVerifiedReferrals` strictly verified-only.
   const visited = new Set([cleanRoot]);
   let frontier = [cleanRoot];
 
@@ -6544,10 +7106,8 @@ function buildReferralTreeForUser(currentUserId, graphOrUsers, maxLevels = MAX_R
       const bucket = graph.childrenByParent.get(parentId);
       if (!bucket) continue;
       for (const edge of bucket.values()) {
-        if (visited.has(edge.childId)) continue;
+        if (!edge || !edge.childId || visited.has(edge.childId)) continue;
         visited.add(edge.childId);
-
-        if (!edge.verified) continue;
 
         const displayName = sanitizePublicDisplayName({
           firstName: edge.childUser?.firstName || edge.entryMeta?.firstName,
@@ -6559,8 +7119,8 @@ function buildReferralTreeForUser(currentUserId, graphOrUsers, maxLevels = MAX_R
         const photoUrl = sanitizePublicPhotoUrl({
           photoUrl: edge.childUser?.photoUrl || edge.childUser?.photo_url || edge.entryMeta?.photoUrl
         });
-
-        levels[lvl].push({
+        const statusMeta = resolveReferralHistoryStatus(edge);
+        const record = {
           _internalId: edge.childId,
           level: lvl,
           displayName,
@@ -6568,41 +7128,61 @@ function buildReferralTreeForUser(currentUserId, graphOrUsers, maxLevels = MAX_R
           photoUrl,
           referredAt: edge.referredAt || edge.joinedAt || null,
           verifiedAt: edge.verifiedAt || null,
-          joinedAt: edge.joinedAt || null,
-          verified: true,
-          status: 'verified',
-          statusLabel: 'Verified'
-        });
+          joinedAt: edge.joinedAt || edge.referredAt || null,
+          verified: Boolean(edge.verified),
+          status: statusMeta.status,
+          statusLabel: statusMeta.statusLabel
+        };
+
+        allLevels[lvl].push(record);
+        if (edge.verified) {
+          levels[lvl].push({
+            ...record,
+            joinedAt: edge.joinedAt || null,
+            verified: true,
+            status: 'verified',
+            statusLabel: 'Verified'
+          });
+        }
 
         if (!edge.childUser || edge.childUser.status !== 'suspended') {
           nextFrontier.push(edge.childId);
         }
       }
     }
+    allLevels[lvl].sort((a, b) => (b.joinedAt || b.referredAt || 0) - (a.joinedAt || a.referredAt || 0) || a.displayName.localeCompare(b.displayName));
     levels[lvl].sort((a, b) => (b.joinedAt || 0) - (a.joinedAt || 0) || a.displayName.localeCompare(b.displayName));
     frontier = nextFrontier;
     if (frontier.length === 0) break;
   }
 
+  const directHistory = allLevels[1];
+
   let totalVerifiedReferrals = 0;
+  let totalHistoryReferrals = 0;
   for (let lvl = 1; lvl <= maxLevels; lvl++) {
     totalVerifiedReferrals += levels[lvl].length;
+    totalHistoryReferrals += allLevels[lvl].length;
   }
   const verifiedDirectReferrals = levels[1].length;
   const totalDirectHistoryReferrals = directHistory.length;
   const totalPendingDirectReferrals = directHistory.filter(m => !m.verified).length;
-  const lifetimeTotalReferrals = totalVerifiedReferrals + totalPendingDirectReferrals;
+  const totalPendingReferrals = Math.max(0, totalHistoryReferrals - totalVerifiedReferrals);
+  const lifetimeTotalReferrals = totalHistoryReferrals;
 
   return {
     userId: cleanRoot,
     levels,
+    allLevels,
     directHistory,
     totalReferrals: totalVerifiedReferrals,
     totalVerifiedReferrals,
     directReferrals: verifiedDirectReferrals,
     verifiedDirectReferrals,
     totalPendingDirectReferrals,
+    totalPendingReferrals,
     totalDirectHistoryReferrals,
+    totalHistoryReferrals,
     lifetimeTotalReferrals
   };
 }
@@ -7001,18 +7581,19 @@ function buildReferralDashboardPayload(state, allUsers, config = {}, options = {
   const levels = [];
   for (let lvl = 1; lvl <= MAX_REFERRAL_LEVELS; lvl++) {
     const members = tree.levels[lvl] || [];
+    const allMembers = tree.allLevels?.[lvl] || members;
+    const verifiedMembers = members.filter(m => m.verified).length;
+    const pendingMembers = Math.max(0, allMembers.length - verifiedMembers);
     const item = {
       level: lvl,
       name: `Level ${lvl}`,
       rate: ledger.rates[`level${lvl}`],
       totalMembers: members.length,
-      verifiedMembers: members.filter(m => m.verified).length,
+      verifiedMembers,
+      totalHistoryMembers: allMembers.length,
+      pendingMembers,
       totalCommission: ledger.levelTotals[lvl] || 0
     };
-    if (lvl === 1) {
-      item.totalHistoryMembers = tree.totalDirectHistoryReferrals;
-      item.pendingMembers = tree.totalPendingDirectReferrals;
-    }
     levels.push(item);
   }
 
@@ -7039,6 +7620,8 @@ function buildReferralDashboardPayload(state, allUsers, config = {}, options = {
       lifetimeDirectReferrals: tree.totalDirectHistoryReferrals,
       totalDirectHistoryReferrals: tree.totalDirectHistoryReferrals,
       totalPendingDirectReferrals: tree.totalPendingDirectReferrals,
+      totalPendingReferrals: tree.totalPendingReferrals ?? tree.totalPendingDirectReferrals,
+      totalHistoryReferrals: tree.totalHistoryReferrals ?? tree.lifetimeTotalReferrals,
       totalCommissionEarned: ledger.totalCommissionEarned,
       availableReferralCommissionSupported: false,
       availableReferralCommission: null,
@@ -7072,12 +7655,14 @@ function buildReferralMembersPagePayload(currentUserId, allUsers, options = {}) 
 
   const page = Math.max(1, parseInt(options.page, 10) || 1);
   const limit = Math.min(50, Math.max(1, parseInt(options.limit, 10) || 10));
-  const includePending = levelNum === 1 && (options.includePending === true || options.includePending === '1' || options.includePending === 'true');
+  const includePending = options.includePending === true || options.includePending === '1' || options.includePending === 'true';
   const graph = options.graph || buildReferralGraph(allUsers);
   const tree = buildReferralTreeForUser(cleanUid, graph, MAX_REFERRAL_LEVELS);
   const rates = normalizeReferralRates(options.config?.referralRates);
 
-  const levelMembers = includePending ? (tree.directHistory || []) : (tree.levels[levelNum] || []);
+  const levelMembers = includePending
+    ? (tree.allLevels?.[levelNum] || (levelNum === 1 ? (tree.directHistory || []) : (tree.levels[levelNum] || [])))
+    : (tree.levels[levelNum] || []);
   const total = levelMembers.length;
   const verifiedMembers = levelMembers.filter(m => m.verified).length;
   const pendingMembers = includePending ? levelMembers.filter(m => !m.verified).length : 0;
@@ -7221,7 +7806,7 @@ function authFailResponse(auth) {
   }, auth.status);
 }
 
-async function verifyTelegramMembershipWithBot(channelUsername, userId, botToken) {
+async function verifyTelegramMembershipWithBot(channelUsername, userId, botToken, options = {}) {
   const cleanToken = String(botToken || '').trim().replace(/^["']+|["']+$/g, '').trim();
   if (!cleanToken) {
     return {
@@ -7259,55 +7844,82 @@ async function verifyTelegramMembershipWithBot(channelUsername, userId, botToken
     ? rawChat
     : `@${rawChat.replace(/^@+/, '')}`;
 
-  try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 8000);
+  const maxRetries = Number.isInteger(options.maxRetries) ? Math.max(0, Math.min(3, options.maxRetries)) : 2;
+  const baseDelayMs = Number.isFinite(Number(options.retryDelayMs)) ? Math.max(0, Number(options.retryDelayMs)) : 250;
+  const sleep = (ms) => ms > 0 ? new Promise(r => setTimeout(r, ms)) : Promise.resolve();
+  const url = `https://api.telegram.org/bot${cleanToken}/getChatMember?chat_id=${encodeURIComponent(targetChat)}&user_id=${encodeURIComponent(cleanUserId)}`;
 
-    const url = `https://api.telegram.org/bot${cleanToken}/getChatMember?chat_id=${encodeURIComponent(targetChat)}&user_id=${encodeURIComponent(cleanUserId)}`;
-    const response = await fetch(url, { signal: controller.signal });
-    clearTimeout(timeout);
-
-    let data = null;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
-      data = await response.json();
-    } catch (parseError) {
-      return {
-        ok: false,
-        joined: false,
-        status: 'TELEGRAM_ERROR',
-        error: 'TELEGRAM_ERROR',
-        message: 'Telegram verification failed: Invalid response from Telegram',
-        details: `HTTP ${response.status}`
-      };
-    }
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 8000);
+      let response;
+      try {
+        response = await fetch(url, { signal: controller.signal });
+      } finally {
+        clearTimeout(timeout);
+      }
 
-    const evalRes = evaluateTelegramChatMemberResponse(data, response.ok, response.status);
-    if (evalRes.status === 'NOT_JOINED' && !evalRes.message) {
-      return {
-        ...evalRes,
-        message: 'Please join the Telegram destination first.'
-      };
-    }
-    return evalRes;
-  } catch (err) {
-    if (err.name === 'AbortError') {
+      let data = null;
+      try {
+        data = await response.json();
+      } catch (parseError) {
+        if ((response.status === 429 || response.status >= 500) && attempt < maxRetries) {
+          await sleep(baseDelayMs * Math.pow(2, attempt));
+          continue;
+        }
+        return {
+          ok: false,
+          joined: false,
+          status: 'TELEGRAM_ERROR',
+          error: 'TELEGRAM_ERROR',
+          message: 'Telegram verification failed: Invalid response from Telegram',
+          details: `HTTP ${response.status}`
+        };
+      }
+
+      // Transient HTTP 429 / 5xx retry with backoff (never retry 400/403 perm errors)
+      if ((response.status === 429 || response.status >= 500) && attempt < maxRetries) {
+        const retryAfterSec = Number(data?.parameters?.retry_after);
+        const waitMs = Number.isFinite(retryAfterSec) && retryAfterSec > 0
+          ? Math.min(2500, Math.round(retryAfterSec * 1000))
+          : Math.min(2000, baseDelayMs * Math.pow(2, attempt));
+        await sleep(waitMs);
+        continue;
+      }
+
+      const evalRes = evaluateTelegramChatMemberResponse(data, response.ok, response.status);
+      if (evalRes.status === 'NOT_JOINED' && !evalRes.message) {
+        return {
+          ...evalRes,
+          message: 'Please join the Telegram destination first.'
+        };
+      }
+      return evalRes;
+    } catch (err) {
+      if (attempt < maxRetries) {
+        await sleep(Math.min(2000, baseDelayMs * Math.pow(2, attempt)));
+        continue;
+      }
+      if (err.name === 'AbortError') {
+        return {
+          ok: false,
+          joined: false,
+          status: 'TELEGRAM_ERROR',
+          error: 'TIMEOUT',
+          message: 'Telegram API request timed out. Please try again.',
+          details: 'Connection to Telegram API timed out after 8s'
+        };
+      }
       return {
         ok: false,
         joined: false,
         status: 'TELEGRAM_ERROR',
-        error: 'TIMEOUT',
-        message: 'Telegram API request timed out. Please try again.',
-        details: 'Connection to Telegram API timed out after 8s'
+        error: 'NETWORK_ERROR',
+        message: 'Failed to connect to Telegram API. Please try again.',
+        details: redactTelegramSecrets(err.message || 'Network error')
       };
     }
-    return {
-      ok: false,
-      joined: false,
-      status: 'TELEGRAM_ERROR',
-      error: 'NETWORK_ERROR',
-      message: 'Failed to connect to Telegram API. Please try again.',
-      details: redactTelegramSecrets(err.message || 'Network error')
-    };
   }
 }
 
@@ -8196,6 +8808,7 @@ function assessReferralRiskKV({
   requireCaptchaForLowRisk = true,
   captchaVerified = false,
   freshInteractiveChallenge = false,
+  allowMultiAccount = false,
   failedCaptchaAttempts = 0,
   rateLimited = false,
   selfReferral = false,
@@ -8262,41 +8875,52 @@ function assessReferralRiskKV({
   const deviceAccountCount = deviceAccounts.length;
   const devRecent1hCount = deviceAccounts.filter(a => (nowMs - (Number(a.createdAt) || 0)) <= cfg.ipVelocityWindowMs).length;
 
-  if (deviceAccountCount >= cfg.deviceHighThreshold) {
-    riskScore += 65; forceHigh = true; signals.push('duplicate_device_high');
-    reasons.push(`Multiple accounts linked to the same device (${deviceAccountCount} accounts).`);
-  } else if (deviceAccountCount >= cfg.deviceMediumThreshold) {
-    riskScore += 30; forceMedium = true; signals.push('duplicate_device');
-    reasons.push(`Shared device detected across ${deviceAccountCount} accounts.`);
-  }
-  if (devRecent1hCount >= 3) {
-    riskScore += 35; forceHigh = true; signals.push('device_velocity_burst');
-    reasons.push(`Rapid multi-account activity on same device (${devRecent1hCount} in 1h).`);
-  }
-
   const ipBucket = (ipHash && ipHash !== 'unknown' && store?.ipBuckets?.[ipHash]) ? store.ipBuckets[ipHash] : null;
   const ipAccounts = ipBucket?.accountIds || [];
   const ipAccountCount = ipAccounts.length;
   const ipRecent1hCount = ipAccounts.filter(a => (nowMs - (Number(a.createdAt) || 0)) <= cfg.ipVelocityWindowMs).length;
-  const hasCorroboratingAbuseSignal = deviceAccountCount >= cfg.deviceMediumThreshold || totalFailedCaptcha >= cfg.failedCaptchaMediumThreshold || identityConflict || Boolean(rateLimited);
 
-  if (ipRecent1hCount >= cfg.ipVelocityHighThreshold) {
-    if (hasCorroboratingAbuseSignal || ipRecent1hCount >= cfg.ipVelocityHighThreshold + 2) {
-      riskScore += 60; forceHigh = true; signals.push('ip_velocity_high');
-      reasons.push(`High registration burst from same network (${ipRecent1hCount} in 1h).`);
-    } else {
-      riskScore += 30; forceMedium = true; signals.push('ip_velocity_medium');
-      reasons.push(`Elevated short-term activity on shared network (${ipRecent1hCount} in 1h).`);
+  if (allowMultiAccount) {
+    // Platform owner policy: multiple distinct Telegram accounts on the same device/IP are allowed.
+    // Record signals strictly as informational observability without blocking, holding, or challenging.
+    if (deviceAccountCount >= cfg.deviceHighThreshold) signals.push('duplicate_device_high');
+    else if (deviceAccountCount >= cfg.deviceMediumThreshold) signals.push('duplicate_device');
+    if (devRecent1hCount >= 3) signals.push('device_velocity_burst');
+    if (ipRecent1hCount >= cfg.ipVelocityHighThreshold) signals.push('ip_velocity_high');
+    else if (ipAccountCount >= cfg.ipSharedMediumThreshold) signals.push('shared_ip_observed');
+  } else {
+    if (deviceAccountCount >= cfg.deviceHighThreshold) {
+      riskScore += 65; forceHigh = true; signals.push('duplicate_device_high');
+      reasons.push(`Multiple accounts linked to the same device (${deviceAccountCount} accounts).`);
+    } else if (deviceAccountCount >= cfg.deviceMediumThreshold) {
+      riskScore += 30; forceMedium = true; signals.push('duplicate_device');
+      reasons.push(`Shared device detected across ${deviceAccountCount} accounts.`);
     }
-  } else if (ipAccountCount >= cfg.ipSharedMediumThreshold) {
-    const hasOnlySharedIp = deviceAccountCount <= 1 && totalFailedCaptcha < cfg.failedCaptchaMediumThreshold && !rateLimited && !identityConflict;
-    if (hasOnlySharedIp && freshInteractiveChallenge && captchaVerified) {
-      riskScore += 10; signals.push('shared_ip_cleared_with_captcha');
-    } else if (!freshInteractiveChallenge) {
-      riskScore += 25; forceMedium = true; signals.push('shared_ip_activity');
-      reasons.push(`Shared network activity (${ipAccountCount} accounts); extra CAPTCHA confirmation requested.`);
-    } else {
-      riskScore += 15; signals.push('shared_ip_observed');
+    if (devRecent1hCount >= 3) {
+      riskScore += 35; forceHigh = true; signals.push('device_velocity_burst');
+      reasons.push(`Rapid multi-account activity on same device (${devRecent1hCount} in 1h).`);
+    }
+
+    const hasCorroboratingAbuseSignal = deviceAccountCount >= cfg.deviceMediumThreshold || totalFailedCaptcha >= cfg.failedCaptchaMediumThreshold || identityConflict || Boolean(rateLimited);
+
+    if (ipRecent1hCount >= cfg.ipVelocityHighThreshold) {
+      if (hasCorroboratingAbuseSignal || ipRecent1hCount >= cfg.ipVelocityHighThreshold + 2) {
+        riskScore += 60; forceHigh = true; signals.push('ip_velocity_high');
+        reasons.push(`High registration burst from same network (${ipRecent1hCount} in 1h).`);
+      } else {
+        riskScore += 30; forceMedium = true; signals.push('ip_velocity_medium');
+        reasons.push(`Elevated short-term activity on shared network (${ipRecent1hCount} in 1h).`);
+      }
+    } else if (ipAccountCount >= cfg.ipSharedMediumThreshold) {
+      const hasOnlySharedIp = deviceAccountCount <= 1 && totalFailedCaptcha < cfg.failedCaptchaMediumThreshold && !rateLimited && !identityConflict;
+      if (hasOnlySharedIp && freshInteractiveChallenge && captchaVerified) {
+        riskScore += 10; signals.push('shared_ip_cleared_with_captcha');
+      } else if (!freshInteractiveChallenge) {
+        riskScore += 25; forceMedium = true; signals.push('shared_ip_activity');
+        reasons.push(`Shared network activity (${ipAccountCount} accounts); extra CAPTCHA confirmation requested.`);
+      } else {
+        riskScore += 15; signals.push('shared_ip_observed');
+      }
     }
   }
 
@@ -8401,6 +9025,7 @@ async function tryAutoVerifyPendingReferralKV(referredState, env, {
       requireCaptchaForLowRisk: false,
       captchaVerified,
       freshInteractiveChallenge,
+      allowMultiAccount: true,
       botAccount: trustedSignals.botAccount,
       identityConflict: trustedSignals.identityConflict,
       unusualChainPattern: trustedSignals.unusualChainPattern,
@@ -8447,59 +9072,266 @@ async function tryAutoVerifyPendingReferralKV(referredState, env, {
       return { autoVerified: false, requiresAdditionalCaptcha: true, risk, reason: 'CAPTCHA_ADDITIONAL_REQUIRED', message: 'Please complete an additional security check to finalize referral verification.' };
     }
 
-    const giftIdempKey = `zenivora:idemp:ref_gift:${cleanId}`;
-    const existingGiftIdemp = kv ? await kv.get(giftIdempKey) : null;
-
-    const outcome = verifyMandatoryReferralMembership(
-      referrerState,
-      referredState,
-      {
-        channel: { ok: true, joined: true, telegramStatus: mt.channel.telegramStatus },
-        group: { ok: true, joined: true, telegramStatus: mt.group.telegramStatus }
+    const atomicResult = await awardReferralGiftAtomicallyKV({
+      env,
+      referredId: cleanId,
+      referrerId,
+      source: 'auto_verify',
+      now,
+      fallbackReferredState: referredState,
+      operation: {
+        type: 'verify_membership',
+        membershipResult: {
+          channel: { ok: true, joined: true, telegramStatus: mt.channel.telegramStatus },
+          group: { ok: true, joined: true, telegramStatus: mt.group.telegramStatus }
+        },
+        clearBlockedByRisk: true,
+        requireNewlyVerifiedForPersist: false
       },
-      { now }
-    );
+      afterPersist: async ({ packsAwarded, outcome: resOutcome }) => {
+        if (resOutcome.ok && resOutcome.verified && referrerId) {
+          await refreshReferrerTotalCountBestEffortKV(referrerId, env);
+        }
+        if (packsAwarded > 0) {
+          await triggerMysteryPackNotificationKV({
+            userId: referrerId,
+            source: 'referral',
+            grantId: cleanId,
+            env,
+            now,
+            queueOnly: true
+          });
+        }
+      }
+    });
 
-    if (existingGiftIdemp && outcome.newlyVerified && Number(outcome.packsAwarded) > 0 && referrerState) {
-      referrerState.giftPacksAvailable = Math.max(0, (Number(referrerState.giftPacksAvailable) || 0) - Number(outcome.packsAwarded));
-      referrerState.giftPackStats.totalAwarded = Math.max(0, (Number(referrerState.giftPackStats.totalAwarded) || 0) - Number(outcome.packsAwarded));
-      outcome.packsAwarded = 0;
-      outcome.credited = false;
-      outcome.newlyVerified = false;
-      outcome.alreadyVerified = true;
+    if (!atomicResult.ok) {
+      await saveSecurityStateKV(store, env, now);
+      return {
+        autoVerified: false,
+        ok: false,
+        statusCode: atomicResult.statusCode || 503,
+        error: atomicResult.error,
+        reason: atomicResult.error,
+        inProgress: Boolean(atomicResult.inProgress),
+        message: atomicResult.message
+      };
     }
 
-    referredState.referralData.blockedByRisk = false;
-    await saveUserState(cleanId, referredState, env);
-    if (referrerState && (outcome.newlyVerified || (outcome.ok && outcome.verified))) {
-      if (outcome.newlyVerified && Number(outcome.packsAwarded) > 0 && kv && !existingGiftIdemp) {
-        await kv.put(giftIdempKey, JSON.stringify({
-          referrerId,
-          referredId: cleanId,
-          packsAwarded: Number(outcome.packsAwarded),
-          awardedAt: now
-        }));
-      }
-      const updatedUsers = await listAllUsersFromKV(env);
-      const updatedTree = buildReferralTreeForUser(referrerId, updatedUsers);
-      referrerState.totalReferrals = updatedTree.totalVerifiedReferrals;
-      await saveUserState(referrerId, referrerState, env);
-      if (outcome.newlyVerified && Number(outcome.packsAwarded) > 0 && !existingGiftIdemp) {
-        await triggerMysteryPackNotificationKV({
-          userId: referrerId,
-          source: 'referral',
-          grantId: cleanId,
-          env,
-          now,
-          queueOnly: true
-        });
-      }
+    const outcome = atomicResult.outcome;
+    if (atomicResult.referredState) {
+      referredState.referralData = atomicResult.referredState.referralData;
     }
     await saveSecurityStateKV(store, env, now);
-    return { autoVerified: Boolean(outcome.ok && outcome.verified), outcome, risk };
+    return { autoVerified: Boolean(outcome?.ok && outcome?.verified), outcome, risk };
   } finally {
     if (cleanId) referralRegisterLocks.delete(cleanId);
   }
+}
+
+async function reconcilePendingReferralsBatchKV(env, {
+  cursor = 0,
+  batchSize = 25,
+  dryRun = true,
+  includeFlagged = true,
+  now = Date.now(),
+  membershipVerifier = null
+} = {}) {
+  const kv = getKV(env);
+  if (!kv) {
+    return { ok: false, error: 'KV_NOT_BOUND', message: 'KV storage is not available.' };
+  }
+  if (!dryRun && !getReferralGiftCoordinatorStub(env, 'health')) {
+    return {
+      ok: false,
+      success: false,
+      statusCode: 503,
+      error: 'ATOMIC_COORDINATOR_UNAVAILABLE',
+      message: 'Atomic referral Gift Pack coordinator (REFERRAL_GIFT_DO) is not configured. Live reconciliation refused to prevent duplicate rewards.'
+    };
+  }
+  const tasksConfig = await getTasksConfig(env);
+  const allUsers = await listAllUsersFromKV(env);
+  const safeCursor = Math.max(0, parseInt(cursor, 10) || 0);
+  const safeBatchSize = Math.min(50, Math.max(1, parseInt(batchSize, 10) || 25));
+  const slice = allUsers.slice(safeCursor, safeCursor + safeBatchSize);
+  const verifyFn = typeof membershipVerifier === 'function'
+    ? membershipVerifier
+    : (uid) => verifyBothMandatoryTelegramMembershipsKV(tasksConfig, uid, env);
+
+  const hardSignals = new Set([
+    'bot_account_detected', 'self_referral', 'circular_referral', 'invalid_telegram_auth',
+    'identity_conflict', 'unusual_referral_chain', 'abnormal_reward_claim_frequency_high',
+    'repeated_failed_captcha_high', 'repeated_duplicate_referral_attempts'
+  ]);
+
+  const stats = {
+    verified: 0,
+    wouldVerify: 0,
+    unverified: 0,
+    skippedAlreadyVerified: 0,
+    skippedNoReferrer: 0,
+    skippedApiError: 0,
+    skippedHardRisk: 0,
+    skippedRejected: 0,
+    skippedInProgress: 0,
+    packsAwarded: 0,
+    packsWouldAward: 0
+  };
+  const items = [];
+  const dirtyReferrers = new Set();
+
+  for (const userState of slice) {
+    const cleanId = cleanUserIdStr(userState?.userId);
+    const referrerId = cleanUserIdStr(userState?.referralData?.referredBy);
+    if (!cleanId || !referrerId || !/^\d+$/.test(referrerId)) {
+      stats.skippedNoReferrer += 1;
+      continue;
+    }
+    const status = String(userState?.referralData?.status || '').toLowerCase();
+    if (status === 'rejected_risk' || status === 'rejected') {
+      stats.skippedRejected += 1;
+      continue;
+    }
+    if (userState?.referralData?.verified === true && status !== 'reverification_required') {
+      stats.skippedAlreadyVerified += 1;
+      continue;
+    }
+    if (status === 'flagged_high_risk' && !includeFlagged) {
+      stats.skippedHardRisk += 1;
+      continue;
+    }
+
+    const membershipApiCheck = await verifyFn(cleanId);
+    if (!membershipApiCheck || !membershipApiCheck.ok || membershipApiCheck.channel?.ok === false || membershipApiCheck.group?.ok === false) {
+      stats.skippedApiError += 1;
+      items.push({ userId: cleanId, referrerId, action: 'skipped_api_error', error: membershipApiCheck?.error || 'TELEGRAM_ERROR' });
+      continue;
+    }
+
+    const chJoined = membershipApiCheck.channel?.joined === true;
+    const grJoined = membershipApiCheck.group?.joined === true;
+    if (!chJoined || !grJoined) {
+      stats.unverified += 1;
+      items.push({ userId: cleanId, referrerId, action: 'remain_unverified', channelJoined: chJoined, groupJoined: grJoined });
+      continue;
+    }
+
+    const chainNodes = await loadReferralChainNodesKV(referrerId, cleanId, kv);
+    const referrerRaw = await kv.get(getCanonicalUserKey(referrerId));
+    const referrerState = referrerRaw ? await getUserState(referrerId, env, false) : null;
+    if (referrerState) chainNodes.set(referrerId, referrerState);
+    const circular = Boolean(referrerState && await hasCircularReferralAncestorKV(referrerId, cleanId, kv));
+    const signals = collectTrustedRiskSignalsKV({
+      userState,
+      membershipCheck: membershipApiCheck,
+      expectedReferrerId: referrerId,
+      chainNodes,
+      circularReferral: circular,
+      nowMs: now
+    });
+    const storedSignals = Array.isArray(userState?.security?.riskSignals) ? userState.security.riskSignals : [];
+    const hasHardRisk =
+      signals.botAccount ||
+      signals.identityConflict ||
+      signals.unusualChainPattern ||
+      signals.circularReferral ||
+      signals.rewardClaimCount >= DEFAULT_ANTI_FRAUD_CONFIG.rewardClaimHighThreshold ||
+      cleanId === referrerId ||
+      storedSignals.some(s => hardSignals.has(s) && s !== 'invalid_telegram_auth');
+
+    if (hasHardRisk) {
+      stats.skippedHardRisk += 1;
+      items.push({ userId: cleanId, referrerId, action: 'skipped_hard_risk' });
+      continue;
+    }
+
+    const giftIdempKey = buildReferralGiftIdempKey(cleanId);
+    const existingGiftIdemp = giftIdempKey ? await kv.get(giftIdempKey) : null;
+    const alreadyAwarded = Boolean(
+      existingGiftIdemp ||
+      userState?.referralData?.packAwarded === true ||
+      userState?.referralData?.giftPackAwarded === true ||
+      hasReferrerRecordedGiftAward(referrerState, cleanId)
+    );
+    const canAwardPack = Boolean(referrerState && !alreadyAwarded);
+
+    if (dryRun) {
+      stats.wouldVerify += 1;
+      if (canAwardPack) stats.packsWouldAward += 1;
+      items.push({ userId: cleanId, referrerId, action: 'would_verify', wouldAwardPack: canAwardPack ? 1 : 0 });
+      continue;
+    }
+
+    const atomicResult = await awardReferralGiftAtomicallyKV({
+      env,
+      referredId: cleanId,
+      referrerId,
+      source: 'reconcile_backfill',
+      now,
+      fallbackReferredState: userState,
+      operation: {
+        type: 'verify_membership',
+        membershipResult: { channel: membershipApiCheck.channel, group: membershipApiCheck.group },
+        clearBlockedByRisk: true,
+        forceLowRisk: true,
+        onlyPersistOnVerified: true,
+        allowPackOnAlreadyVerifiedFalse: false
+      }
+    });
+
+    if (!atomicResult.ok) {
+      if (atomicResult.statusCode === 503 && atomicResult.error === 'ATOMIC_COORDINATOR_UNAVAILABLE') {
+        return { ok: false, success: false, statusCode: 503, error: atomicResult.error, message: atomicResult.message };
+      }
+      if (atomicResult.inProgress) {
+        stats.skippedInProgress += 1;
+        items.push({ userId: cleanId, referrerId, action: 'skipped_in_progress', error: atomicResult.error });
+        continue;
+      }
+      stats.skippedApiError += 1;
+      items.push({ userId: cleanId, referrerId, action: 'skipped_error', error: atomicResult.error || 'ATOMIC_ERROR' });
+      continue;
+    }
+
+    const outcome = atomicResult.outcome;
+    const packsAwarded = Number(atomicResult.packsAwarded) || 0;
+    if (outcome?.ok && outcome?.verified) {
+      if (packsAwarded > 0) stats.packsAwarded += packsAwarded;
+      if (referrerId) dirtyReferrers.add(referrerId);
+      stats.verified += 1;
+      items.push({
+        userId: cleanId,
+        referrerId,
+        action: atomicResult.alreadyAwarded ? 'already_verified' : 'verified',
+        packsAwarded
+      });
+    } else {
+      stats.unverified += 1;
+      items.push({ userId: cleanId, referrerId, action: 'remain_unverified', error: outcome?.error || null });
+    }
+  }
+
+  if (!dryRun && dirtyReferrers.size > 0) {
+    for (const rId of dirtyReferrers) {
+      await refreshReferrerTotalCountBestEffortKV(rId, env);
+    }
+  }
+
+  const nextCursor = safeCursor + slice.length;
+  return {
+    ok: true,
+    success: true,
+    dryRun: Boolean(dryRun),
+    cursor: safeCursor,
+    nextCursor,
+    batchSize: safeBatchSize,
+    totalUsers: allUsers.length,
+    processed: slice.length,
+    hasMore: nextCursor < allUsers.length,
+    stats,
+    items
+  };
 }
 
 function buildAdminAntiFraudSummaryKV(allUsers = [], store = {}, nowMs = Date.now()) {
@@ -8679,12 +9511,1474 @@ async function buildPublicAppConfigPayload(env, activeHostname = null) {
   };
 }
 
+const REFERRAL_MILESTONE_TASKS = Object.freeze([
+  Object.freeze({
+    id: 'task_ref_50',
+    title: '50 Verified Direct Referrals',
+    description: 'Invite 50 verified Level-1 direct referrals who joined both official Zenivora chats.',
+    reward: 0.50,
+    requiredCount: 50,
+    level: 1,
+    verificationType: 'referral_milestone',
+    enabled: true,
+    url: '',
+    chatTarget: ''
+  }),
+  Object.freeze({
+    id: 'task_ref_100',
+    title: '100 Verified Direct Referrals',
+    description: 'Invite 100 verified Level-1 direct referrals who joined both official Zenivora chats.',
+    reward: 1.00,
+    requiredCount: 100,
+    level: 1,
+    verificationType: 'referral_milestone',
+    enabled: true,
+    url: '',
+    chatTarget: ''
+  })
+]);
+
+function getReferralMilestoneTask(taskId) {
+  const clean = String(taskId || '').trim();
+  const found = REFERRAL_MILESTONE_TASKS.find(t => t.id === clean);
+  return found ? { ...found } : null;
+}
+
+function isReferralMilestoneTaskId(taskId) {
+  return Boolean(getReferralMilestoneTask(taskId));
+}
+
+function mergeReferralMilestoneTasks(tasksList) {
+  const base = Array.isArray(tasksList) ? tasksList.filter(t => t && typeof t === 'object' && t.id) : [];
+  const merged = [];
+  const seen = new Set();
+  for (const t of base) {
+    const milestone = getReferralMilestoneTask(t.id);
+    if (milestone) {
+      merged.push({ ...t, ...milestone });
+    } else {
+      merged.push({ ...t });
+    }
+    seen.add(String(t.id));
+  }
+  for (const m of REFERRAL_MILESTONE_TASKS) {
+    if (!seen.has(m.id)) {
+      merged.push({ ...m });
+    }
+  }
+  return merged;
+}
+
+function buildReferralMilestoneIdempKey(userId, taskId) {
+  const cleanId = cleanReferralUserId(userId);
+  const milestone = getReferralMilestoneTask(taskId);
+  if (!isValidNumericUserId(cleanId) || !milestone) return null;
+  return `zenivora:idemp:task_milestone:${cleanId}:${milestone.id}`;
+}
+
+const STRICT_EXCLUDED_REFERRAL_STATUS_RE = /^(unverified|pending|rejected|rejected_risk|flagged_high_risk|on_hold|suspicious|fake|suspended|reverification_required)$/i;
+
+function countStrictVerifiedDirectReferrals(parentUserId, allUsers = []) {
+  const cleanParent = cleanReferralUserId(parentUserId);
+  if (!isValidNumericUserId(cleanParent)) return 0;
+
+  const usersById = new Map();
+  const list = Array.isArray(allUsers) ? allUsers : [];
+  for (const u of list) {
+    if (!u || typeof u !== 'object') continue;
+    const uid = cleanReferralUserId(u.userId);
+    if (!isValidNumericUserId(uid)) continue;
+    if (!usersById.has(uid)) {
+      usersById.set(uid, u);
+    }
+  }
+
+  const parentUser = usersById.get(cleanParent) || null;
+  const entryMetaByChild = new Map();
+  const parentEntries = parentUser?.referralData?.referrals;
+  if (Array.isArray(parentEntries)) {
+    for (const entry of parentEntries) {
+      if (!entry || typeof entry !== 'object') continue;
+      const cid = cleanReferralUserId(entry.userId);
+      if (!isValidNumericUserId(cid) || cid === cleanParent) continue;
+      if (!entryMetaByChild.has(cid)) {
+        entryMetaByChild.set(cid, entry);
+      }
+    }
+  }
+
+  const verifiedDirectIds = new Set();
+  for (const [childId, childUser] of usersById.entries()) {
+    if (childId === cleanParent) continue;
+    if (childUser.status === 'suspended') continue;
+
+    const sec = childUser.security && typeof childUser.security === 'object' ? childUser.security : {};
+    if (sec.telegramIsBot === true) continue;
+
+    const rd = childUser.referralData && typeof childUser.referralData === 'object' ? childUser.referralData : {};
+    if (cleanReferralUserId(rd.referredBy) !== cleanParent) continue;
+
+    const entryMeta = entryMetaByChild.get(childId) || null;
+    if (entryMeta) {
+      if (entryMeta.verified === false || entryMeta.rejected === true || entryMeta.fake === true) continue;
+      if (typeof entryMeta.status === 'string' && STRICT_EXCLUDED_REFERRAL_STATUS_RE.test(entryMeta.status.trim())) continue;
+    }
+
+    if (rd.verified !== true) continue;
+    if (rd.fake === true) continue;
+    if (rd.blockedByRisk === true && rd.riskOverriddenByAdmin !== true) continue;
+    if (sec.blockedByRisk === true && rd.riskOverriddenByAdmin !== true) continue;
+    if (typeof rd.status === 'string' && STRICT_EXCLUDED_REFERRAL_STATUS_RE.test(rd.status.trim())) continue;
+
+    const mt = rd.mandatoryTasks && typeof rd.mandatoryTasks === 'object' ? rd.mandatoryTasks : {};
+    if (hasConfirmedTelegramJoin(mt.channel) !== true) continue;
+    if (hasConfirmedTelegramJoin(mt.group) !== true) continue;
+
+    verifiedDirectIds.add(childId);
+  }
+
+  return verifiedDirectIds.size;
+}
+
+function buildReferralMilestoneStatus(userState, allUsers = []) {
+  const userId = cleanReferralUserId(userState?.userId);
+  const currentCount = isValidNumericUserId(userId)
+    ? countStrictVerifiedDirectReferrals(userId, allUsers)
+    : 0;
+  const claimedList = Array.isArray(userState?.claimedTasks) ? userState.claimedTasks : [];
+  const existingTasks = userState?.tasks && typeof userState.tasks === 'object' ? userState.tasks : {};
+  const milestones = {};
+  const tasksPatch = {};
+
+  for (const m of REFERRAL_MILESTONE_TASKS) {
+    const taskState = existingTasks[m.id] && typeof existingTasks[m.id] === 'object' ? existingTasks[m.id] : {};
+    const claimed = Boolean(taskState.claimed === true || claimedList.includes(m.id));
+    const eligible = currentCount >= m.requiredCount;
+    const progressPct = Math.min(100, Math.floor((Math.min(currentCount, m.requiredCount) / m.requiredCount) * 100));
+    milestones[m.id] = {
+      id: m.id,
+      title: m.title,
+      description: m.description,
+      level: m.level,
+      requiredCount: m.requiredCount,
+      reward: m.reward,
+      currentCount,
+      eligible,
+      claimed,
+      claimedAt: taskState.claimedAt || null,
+      progressPct
+    };
+    tasksPatch[m.id] = {
+      ...taskState,
+      verified: eligible || claimed,
+      claimed,
+      currentCount,
+      requiredCount: m.requiredCount,
+      reward: m.reward
+    };
+  }
+
+  return {
+    verifiedDirectReferralCount: currentCount,
+    milestones,
+    tasksPatch
+  };
+}
+
 async function resolveTaskDefinition(rawKey, env) {
   const key = String(rawKey || '').trim();
   const aliasMap = { '1': 'task_channel', '2': 'task_group' };
   const resolvedId = aliasMap[key] || key || 'task_channel';
+  const milestoneDef = getReferralMilestoneTask(resolvedId);
+  if (milestoneDef) return milestoneDef;
   const tasks = await getTasksConfig(env);
   return tasks.find(t => t.id === resolvedId) || null;
+}
+
+const REFERRAL_GIFT_LEASE_MS = 60 * 1000;
+
+function buildReferralGiftIdempKey(referredId) {
+  const cleanId = cleanReferralUserId(referredId);
+  if (!isValidNumericUserId(cleanId)) return null;
+  return `zenivora:idemp:ref_gift:${cleanId}`;
+}
+
+function createReferralGiftReservationRecord({
+  referrerId,
+  referredId,
+  claimToken,
+  epoch = 1,
+  now = Date.now(),
+  source = 'unknown'
+} = {}) {
+  const cleanReferred = cleanReferralUserId(referredId);
+  const cleanReferrer = cleanReferralUserId(referrerId);
+  const ts = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+  return {
+    version: 2,
+    status: 'reserved',
+    referrerId: cleanReferrer || null,
+    referredId: cleanReferred || null,
+    claimToken: String(claimToken || ''),
+    epoch: Math.max(1, Number(epoch) || 1),
+    source: String(source || 'unknown'),
+    reservedAt: ts,
+    updatedAt: ts,
+    completedAt: null,
+    packsAwarded: 0
+  };
+}
+
+function createReferralGiftCompletedRecord(reservation, {
+  now = Date.now(),
+  packsAwarded = 0,
+  source = null,
+  recovered = false
+} = {}) {
+  const ts = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+  const base = reservation && typeof reservation === 'object' ? reservation : {};
+  const count = Math.max(0, Number(packsAwarded) || 0);
+  return {
+    version: 2,
+    status: 'completed',
+    referrerId: cleanReferralUserId(base.referrerId) || null,
+    referredId: cleanReferralUserId(base.referredId) || null,
+    claimToken: String(base.claimToken || ''),
+    epoch: Math.max(0, Number(base.epoch) || 0),
+    source: String(source || base.source || 'unknown'),
+    reservedAt: Number.isFinite(Number(base.reservedAt)) ? Number(base.reservedAt) : ts,
+    updatedAt: ts,
+    completedAt: ts,
+    awardedAt: ts,
+    packsAwarded: count,
+    recovered: Boolean(recovered)
+  };
+}
+
+function hasReferrerRecordedGiftAward(referrerState, referredId) {
+  const cleanReferred = cleanReferralUserId(referredId);
+  if (!isValidNumericUserId(cleanReferred)) return false;
+  const list = referrerState?.giftPackStats?.awardedReferralIds;
+  if (!Array.isArray(list)) return false;
+  return list.some(id => cleanReferralUserId(id) === cleanReferred);
+}
+
+function rollbackAwardedGiftPackOnReferrerKV(referrerState, referredId, packsToRollback, removeAwardId = false) {
+  const count = Math.max(0, Number(packsToRollback) || 0);
+  if (!referrerState || count <= 0) return;
+  referrerState.giftPacksAvailable = Math.max(0, (Number(referrerState.giftPacksAvailable) || 0) - count);
+  if (referrerState.giftPackStats && typeof referrerState.giftPackStats === 'object') {
+    referrerState.giftPackStats.totalAwarded = Math.max(0, (Number(referrerState.giftPackStats.totalAwarded) || 0) - count);
+    if (removeAwardId && Array.isArray(referrerState.giftPackStats.awardedReferralIds)) {
+      const target = cleanReferralUserId(referredId);
+      referrerState.giftPackStats.awardedReferralIds = referrerState.giftPackStats.awardedReferralIds
+        .filter(id => cleanReferralUserId(id) !== target);
+    }
+  }
+}
+
+function generateReferralClaimToken() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `clm_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+}
+
+function getReferralGiftCoordinatorStub(env, referredId) {
+  const ns = env?.REFERRAL_GIFT_DO;
+  if (!ns || typeof ns.idFromName !== 'function' || typeof ns.get !== 'function') {
+    return null;
+  }
+  const key = `ref_gift:${String(referredId || '').trim()}`;
+  const id = ns.idFromName(key);
+  return ns.get(id);
+}
+
+function getReferrerCoordinatorStub(env, referrerId) {
+  const ns = env?.REFERRAL_GIFT_DO;
+  if (!ns || typeof ns.idFromName !== 'function' || typeof ns.get !== 'function') {
+    return null;
+  }
+  const cleanRef = cleanUserIdStr(referrerId);
+  if (!cleanRef || !/^\d+$/.test(cleanRef)) return null;
+  const key = `referrer:${cleanRef}`;
+  const id = ns.idFromName(key);
+  return ns.get(id);
+}
+
+async function callReferralGiftDO(stub, path, payload = {}) {
+  const res = await stub.fetch(new Request(`https://referral-gift-coordinator.internal${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  }));
+  const data = await res.json().catch(() => ({}));
+  return { status: res.status, data };
+}
+
+async function refreshReferrerTotalCountBestEffortKV(referrerId, env) {
+  try {
+    const cleanRef = cleanUserIdStr(referrerId);
+    if (!cleanRef || !/^\d+$/.test(cleanRef)) return;
+    const kv = getKV(env);
+    if (!kv) return;
+    const refStub = getReferrerCoordinatorStub(env, cleanRef);
+    if (!refStub) {
+      // Fail closed on unprotected direct KV write to referrer record.
+      return;
+    }
+    const raw = await kv.get(getCanonicalUserKey(cleanRef));
+    if (!raw) return;
+    const refreshedUsers = await listAllUsersFromKV(env);
+    const updatedTree = buildReferralTreeForUser(cleanRef, refreshedUsers);
+    await callReferralGiftDO(refStub, '/referrer/update-total-referrals', {
+      referrerId: cleanRef,
+      totalReferrals: updatedTree.totalVerifiedReferrals
+    });
+  } catch (err) {
+    console.warn('[Referral totalReferrals refresh skipped]:', err?.message || err);
+  }
+}
+
+const ALLOWED_SAFE_REFERRER_PATCH_KEYS = new Set([
+  'username', 'firstName', 'lastName', 'photoUrl', 'wallet', 'languageCode', 'lastSeenAt', 'uiPrefs', 'note'
+]);
+
+export class ReferralGiftCoordinator {
+  constructor(state, env) {
+    this.state = state;
+    this.env = env;
+    this._mutexTail = Promise.resolve();
+  }
+
+  runExclusive(fn) {
+    const run = async () => fn();
+    const p = this._mutexTail.then(run, run);
+    this._mutexTail = p.catch(() => {});
+    return p;
+  }
+
+  async runTxn(fn) {
+    const storage = this.state?.storage;
+    if (!storage) {
+      throw new Error('DO_STORAGE_UNAVAILABLE');
+    }
+    if (typeof storage.transaction === 'function') {
+      return storage.transaction(fn);
+    }
+    return fn(storage);
+  }
+
+  jsonRes(data, status = 200) {
+    return new Response(JSON.stringify(data), {
+      status,
+      headers: { 'Content-Type': 'application/json' }
+    });
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    const path = url.pathname;
+    const body = request.method === 'POST' ? await request.json().catch(() => ({})) : {};
+
+    // =====================================================
+    // PER-REFERRAL IDEMPOTENCY ENDPOINTS (`ref_gift:<referredId>`)
+    // =====================================================
+    if (path === '/status') {
+      const existing = await this.state.storage.get('record');
+      const epoch = Number(await this.state.storage.get('epoch')) || 0;
+      return this.jsonRes({ ok: true, record: existing || null, epoch }, 200);
+    }
+
+    if (path === '/claim') {
+      const now = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+      const staleMs = Number.isFinite(Number(body.staleMs)) && Number(body.staleMs) > 0
+        ? Number(body.staleMs)
+        : REFERRAL_GIFT_LEASE_MS;
+      const result = await this.runTxn(async (txn) => {
+        const existing = await txn.get('record');
+        if (existing && existing.status === 'completed') {
+          return { ok: true, allowed: false, alreadyAwarded: true, status: 'completed', epoch: Number(existing.epoch) || 0, record: existing };
+        }
+        if (existing && existing.status === 'reserved') {
+          const age = now - (Number(existing.reservedAt) || 0);
+          return {
+            ok: true,
+            allowed: false,
+            inProgress: true,
+            stale: age >= staleMs,
+            status: 'reserved',
+            epoch: Number(existing.epoch) || 0,
+            record: existing
+          };
+        }
+        const prevEpoch = Number(await txn.get('epoch')) || 0;
+        const nextEpoch = prevEpoch + 1;
+        await txn.put('epoch', nextEpoch);
+        const reservation = createReferralGiftReservationRecord({
+          referrerId: body.referrerId,
+          referredId: body.referredId,
+          claimToken: body.claimToken,
+          epoch: nextEpoch,
+          now,
+          source: body.source
+        });
+        await txn.put('record', reservation);
+        return {
+          ok: true,
+          allowed: true,
+          status: 'reserved',
+          claimToken: reservation.claimToken,
+          epoch: nextEpoch,
+          record: reservation
+        };
+      });
+      return this.jsonRes(result, 200);
+    }
+
+    if (path === '/verify-lease') {
+      const reqToken = String(body.claimToken || '');
+      const hasEpoch = body.epoch !== undefined && body.epoch !== null && Number.isFinite(Number(body.epoch));
+      const reqEpoch = hasEpoch ? Number(body.epoch) : null;
+      const existing = await this.state.storage.get('record');
+      const currentEpoch = Number(await this.state.storage.get('epoch')) || 0;
+      if (existing && existing.status === 'completed') {
+        return this.jsonRes({
+          ok: true,
+          active: false,
+          completed: true,
+          status: 'completed',
+          currentEpoch,
+          record: existing
+        }, 200);
+      }
+      if (
+        existing &&
+        existing.status === 'reserved' &&
+        reqToken &&
+        existing.claimToken === reqToken &&
+        (!hasEpoch || Number(existing.epoch) === reqEpoch)
+      ) {
+        return this.jsonRes({
+          ok: true,
+          active: true,
+          status: 'reserved',
+          epoch: Number(existing.epoch) || 0,
+          record: existing
+        }, 200);
+      }
+      return this.jsonRes({
+        ok: true,
+        active: false,
+        stale: true,
+        error: 'STALE_CLAIM_TOKEN',
+        status: existing?.status || null,
+        currentEpoch
+      }, 200);
+    }
+
+    if (path === '/reconcile-stale') {
+      const now = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+      const staleMs = Number.isFinite(Number(body.staleMs)) && Number(body.staleMs) > 0
+        ? Number(body.staleMs)
+        : REFERRAL_GIFT_LEASE_MS;
+      const rewardAlreadyPresent = Boolean(body.rewardAlreadyPresent);
+      const resObj = await this.runTxn(async (txn) => {
+        const existing = await txn.get('record');
+        if (existing && existing.status === 'completed') {
+          return { status: 200, body: { ok: true, allowed: false, alreadyAwarded: true, status: 'completed', epoch: Number(existing.epoch) || 0, record: existing } };
+        }
+        if (existing && existing.status === 'reserved') {
+          if (rewardAlreadyPresent) {
+            const completed = createReferralGiftCompletedRecord(existing, {
+              now,
+              packsAwarded: 0,
+              source: body.source || existing.source,
+              recovered: true
+            });
+            await txn.put('record', completed);
+            return {
+              status: 200,
+              body: { ok: true, allowed: false, alreadyAwarded: true, recovered: 'completed', status: 'completed', epoch: Number(completed.epoch) || 0, record: completed }
+            };
+          }
+          const age = now - (Number(existing.reservedAt) || 0);
+          if (age < staleMs) {
+            return {
+              status: 200,
+              body: { ok: true, allowed: false, inProgress: true, stale: false, status: 'reserved', epoch: Number(existing.epoch) || 0, record: existing }
+            };
+          }
+          const prevEpoch = Math.max(Number(await txn.get('epoch')) || 0, Number(existing.epoch) || 0);
+          const nextEpoch = prevEpoch + 1;
+          await txn.put('epoch', nextEpoch);
+          const replacement = createReferralGiftReservationRecord({
+            referrerId: body.referrerId || existing.referrerId,
+            referredId: body.referredId || existing.referredId,
+            claimToken: body.claimToken,
+            epoch: nextEpoch,
+            now,
+            source: body.source || existing.source
+          });
+          await txn.put('record', replacement);
+          return {
+            status: 200,
+            body: { ok: true, allowed: true, recovered: 'reclaimed', status: 'reserved', claimToken: replacement.claimToken, epoch: nextEpoch, record: replacement }
+          };
+        }
+        const prevEpoch = Number(await txn.get('epoch')) || 0;
+        const nextEpoch = prevEpoch + 1;
+        await txn.put('epoch', nextEpoch);
+        const reservation = createReferralGiftReservationRecord({
+          referrerId: body.referrerId,
+          referredId: body.referredId,
+          claimToken: body.claimToken,
+          epoch: nextEpoch,
+          now,
+          source: body.source
+        });
+        await txn.put('record', reservation);
+        return {
+          status: 200,
+          body: { ok: true, allowed: true, status: 'reserved', claimToken: reservation.claimToken, epoch: nextEpoch, record: reservation }
+        };
+      });
+      return this.jsonRes(resObj.body, resObj.status);
+    }
+
+    if (path === '/commit') {
+      const now = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+      const allowRecovery = Boolean(body.allowRecovery);
+      const hasEpoch = body.epoch !== undefined && body.epoch !== null && Number.isFinite(Number(body.epoch));
+      const reqEpoch = hasEpoch ? Number(body.epoch) : null;
+      const resObj = await this.runTxn(async (txn) => {
+        const existing = await txn.get('record');
+        if (existing && existing.status === 'completed') {
+          return { status: 200, body: { ok: true, alreadyCompleted: true, record: existing } };
+        }
+        if (existing && existing.status === 'reserved') {
+          const tokenMatches = existing.claimToken === String(body.claimToken || '');
+          const epochMatches = !hasEpoch || Number(existing.epoch) === reqEpoch;
+          if ((!tokenMatches || !epochMatches) && !allowRecovery) {
+            return { status: 409, body: { ok: false, error: 'STALE_CLAIM_TOKEN', status: 'reserved', currentEpoch: Number(existing.epoch) || 0 } };
+          }
+          const completed = createReferralGiftCompletedRecord(existing, {
+            now,
+            packsAwarded: Number(body.packsAwarded) || 0,
+            source: body.source || existing.source,
+            recovered: Boolean(allowRecovery && (!tokenMatches || !epochMatches))
+          });
+          await txn.put('record', completed);
+          return { status: 200, body: { ok: true, committed: true, record: completed } };
+        }
+        if (!existing && allowRecovery) {
+          const prevEpoch = Number(await txn.get('epoch')) || 0;
+          const completed = createReferralGiftCompletedRecord({
+            referrerId: body.referrerId,
+            referredId: body.referredId,
+            claimToken: body.claimToken,
+            epoch: prevEpoch,
+            source: body.source,
+            reservedAt: now
+          }, {
+            now,
+            packsAwarded: Number(body.packsAwarded) || 0,
+            source: body.source,
+            recovered: true
+          });
+          await txn.put('record', completed);
+          return { status: 200, body: { ok: true, committed: true, recoveredFromMissing: true, record: completed } };
+        }
+        return { status: 409, body: { ok: false, error: 'RESERVATION_NOT_FOUND' } };
+      });
+      return this.jsonRes(resObj.body, resObj.status);
+    }
+
+    if (path === '/release') {
+      const hasEpoch = body.epoch !== undefined && body.epoch !== null && Number.isFinite(Number(body.epoch));
+      const reqEpoch = hasEpoch ? Number(body.epoch) : null;
+      const result = await this.runTxn(async (txn) => {
+        const existing = await txn.get('record');
+        if (
+          existing &&
+          existing.status === 'reserved' &&
+          existing.claimToken === String(body.claimToken || '') &&
+          (!hasEpoch || Number(existing.epoch) === reqEpoch)
+        ) {
+          await txn.delete('record');
+          return { ok: true, released: true };
+        }
+        return { ok: true, released: false, status: existing?.status || null };
+      });
+      return this.jsonRes(result, 200);
+    }
+
+    // =====================================================
+    // PER-REFERRER COORDINATOR ENDPOINTS (`referrer:<referrerId>`)
+    // Strict acyclic lock order: caller holds `ref_gift:<referredId>` lease,
+    // invokes `referrer:<referrerId>` which performs read-only `/verify-lease`.
+    // =====================================================
+    if (path === '/referrer/status') {
+      const appliedAwards = (await this.state.storage.get('applied_awards')) || {};
+      const m50 = await this.state.storage.get('milestone_claim:task_ref_50');
+      const m100 = await this.state.storage.get('milestone_claim:task_ref_100');
+      return this.jsonRes({
+        ok: true,
+        appliedAwards,
+        milestones: { task_ref_50: m50 || null, task_ref_100: m100 || null }
+      }, 200);
+    }
+
+    if (path === '/referrer/apply-gift-award') {
+      return this.runExclusive(async () => {
+        const cleanRefId = cleanUserIdStr(body.referrerId);
+        const cleanReferredId = cleanUserIdStr(body.referredId);
+        const now = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+        const kv = getKV(this.env);
+        if (!kv) {
+          return this.jsonRes({ ok: false, error: 'KV_NOT_BOUND', message: 'KV storage is not available.' }, 503);
+        }
+        if (!cleanRefId || !/^\d+$/.test(cleanRefId) || !cleanReferredId || !/^\d+$/.test(cleanReferredId)) {
+          return this.jsonRes({ ok: false, error: 'INVALID_USER_ID', message: 'Valid numeric user IDs are required.' }, 400);
+        }
+
+        const verifyActiveLease = async () => {
+          if (!body.claimToken) return { ok: true, active: true };
+          const refGiftStub = getReferralGiftCoordinatorStub(this.env, cleanReferredId);
+          if (!refGiftStub) {
+            return { ok: false, error: 'ATOMIC_COORDINATOR_UNAVAILABLE', status: 503 };
+          }
+          const leaseRes = await callReferralGiftDO(refGiftStub, '/verify-lease', {
+            claimToken: body.claimToken,
+            epoch: body.epoch
+          });
+          if (!leaseRes.data?.ok) {
+            return { ok: false, error: 'LEASE_CHECK_FAILED', status: 503 };
+          }
+          if (leaseRes.data.completed) {
+            return { ok: true, active: false, completed: true };
+          }
+          if (!leaseRes.data.active) {
+            return { ok: true, active: false, stale: true, status: 409, error: 'STALE_CLAIM_TOKEN' };
+          }
+          return { ok: true, active: true };
+        };
+
+        // Fencing check #1 before reading/mutating anything
+        const leaseBefore = await verifyActiveLease();
+        if (!leaseBefore.ok) {
+          return this.jsonRes({ ok: false, error: leaseBefore.error, message: 'Could not verify active claim lease.' }, leaseBefore.status || 503);
+        }
+        if (leaseBefore.completed) {
+          return this.jsonRes({ ok: true, alreadyAwarded: true, packsAwarded: 0, shouldPersistReferred: false, shouldPersistReferrer: false }, 200);
+        }
+        if (!leaseBefore.active) {
+          return this.jsonRes({ ok: false, staleLease: true, error: 'STALE_CLAIM_TOKEN', message: 'Claim lease expired or was reclaimed before mutation.' }, 409);
+        }
+
+        const appliedAwards = (await this.state.storage.get('applied_awards')) || {};
+        const alreadyInDoLedger = Boolean(appliedAwards[cleanReferredId]);
+
+        const [freshReferred, rawReferrer] = await Promise.all([
+          getUserState(cleanReferredId, this.env, false),
+          kv.get(getCanonicalUserKey(cleanRefId))
+        ]);
+        const freshReferrer = rawReferrer ? await getUserState(cleanRefId, this.env, false) : null;
+
+        if (body.fallbackMandatoryTasks && (!freshReferred.referralData?.mandatoryTasks || !freshReferred.referralData.mandatoryTasks.channel?.lastCheckedAt)) {
+          freshReferred.referralData.mandatoryTasks = body.fallbackMandatoryTasks;
+        }
+        if (body.referredSecurityPatch && typeof body.referredSecurityPatch === 'object') {
+          freshReferred.security = { ...(freshReferred.security || {}), ...body.referredSecurityPatch };
+        }
+        if (body.referredTasksPatch && typeof body.referredTasksPatch === 'object') {
+          freshReferred.tasks = body.referredTasksPatch;
+        }
+
+        const giftIdempKey = buildReferralGiftIdempKey(cleanReferredId);
+        const existingMirror = giftIdempKey ? await kv.get(giftIdempKey) : null;
+        const rewardRecorded = Boolean(
+          body.suppressPackAward === true ||
+          alreadyInDoLedger ||
+          existingMirror ||
+          freshReferred?.referralData?.packAwarded === true ||
+          freshReferred?.referralData?.giftPackAwarded === true ||
+          hasReferrerRecordedGiftAward(freshReferrer, cleanReferredId)
+        );
+
+        const op = body.operation && typeof body.operation === 'object' ? body.operation : { type: 'verify_membership' };
+        let resOutcome;
+        let shouldPersistReferred = false;
+        let shouldPersistReferrer = false;
+
+        if (op.type === 'admin_approve') {
+          resOutcome = adminResolveFlaggedReferral(freshReferrer, freshReferred, op.decision || 'approve', {
+            now,
+            adminId: op.adminId,
+            reason: op.reason
+          });
+          if (resOutcome.ok) {
+            shouldPersistReferred = true;
+            shouldPersistReferrer = Boolean(freshReferrer && (resOutcome.newlyVerified || resOutcome.decision === 'approved'));
+          }
+        } else {
+          resOutcome = verifyMandatoryReferralMembership(
+            freshReferrer,
+            freshReferred,
+            op.membershipResult || { channel: { ok: true, joined: true }, group: { ok: true, joined: true } },
+            { now }
+          );
+          if (resOutcome.ok && resOutcome.verified) {
+            if (!freshReferred.referralData || typeof freshReferred.referralData !== 'object') {
+              freshReferred.referralData = {};
+            }
+            if (op.clearBlockedByRisk !== false) {
+              freshReferred.referralData.blockedByRisk = false;
+            }
+            if (op.forceLowRisk === true) {
+              if (!freshReferred.security || typeof freshReferred.security !== 'object') {
+                freshReferred.security = {};
+              }
+              freshReferred.security.blockedByRisk = false;
+              freshReferred.security.requiresAdditionalCaptcha = false;
+              freshReferred.security.riskLevel = 'LOW';
+            }
+          }
+          shouldPersistReferred = op.onlyPersistOnVerified ? Boolean(resOutcome.ok && resOutcome.verified) : true;
+          shouldPersistReferrer = Boolean(
+            freshReferrer && (
+              op.onlyPersistOnVerified
+                ? (resOutcome.ok && resOutcome.verified)
+                : (resOutcome.newlyVerified || (resOutcome.ok && resOutcome.verified))
+            )
+          );
+        }
+
+        let packsAwarded = Number(resOutcome?.packsAwarded) || 0;
+        if (rewardRecorded && packsAwarded > 0 && freshReferrer) {
+          rollbackAwardedGiftPackOnReferrerKV(freshReferrer, cleanReferredId, packsAwarded);
+          packsAwarded = 0;
+          resOutcome.packsAwarded = 0;
+          resOutcome.credited = false;
+          resOutcome.newlyVerified = false;
+          if (op.type !== 'admin_approve') {
+            resOutcome.alreadyVerified = true;
+          }
+        }
+        const effectivePacks = (
+          (op.type === 'admin_approve' ? resOutcome?.newlyVerified : (op.onlyPersistOnVerified ? (resOutcome?.ok && resOutcome?.verified) : resOutcome?.newlyVerified)) &&
+          packsAwarded > 0
+        ) ? packsAwarded : 0;
+
+        if (shouldPersistReferrer && freshReferrer) {
+          // Fencing check #2 immediately BEFORE calling kv.put(referrerKey)!
+          // Guarantees expired/reclaimed claimToken/epoch NEVER overwrites KV.
+          const leaseBeforeWrite = await verifyActiveLease();
+          if (!leaseBeforeWrite.ok) {
+            return this.jsonRes({ ok: false, error: leaseBeforeWrite.error, message: 'Lease verification failed prior to referrer write.' }, leaseBeforeWrite.status || 503);
+          }
+          if (leaseBeforeWrite.completed) {
+            return this.jsonRes({ ok: true, alreadyAwarded: true, packsAwarded: 0, shouldPersistReferred: false, shouldPersistReferrer: false }, 200);
+          }
+          if (!leaseBeforeWrite.active) {
+            return this.jsonRes({ ok: false, staleLease: true, error: 'STALE_CLAIM_TOKEN', message: 'Claim lease expired or was reclaimed before writing referrer state.' }, 409);
+          }
+
+          await saveUserState(cleanRefId, freshReferrer, this.env);
+
+          if (effectivePacks > 0 || (resOutcome?.ok && resOutcome?.verified && !appliedAwards[cleanReferredId])) {
+            await this.runTxn(async (txn) => {
+              const cur = (await txn.get('applied_awards')) || {};
+              cur[cleanReferredId] = {
+                referredId: cleanReferredId,
+                packsAwarded: cur[cleanReferredId]?.packsAwarded || effectivePacks,
+                appliedAt: cur[cleanReferredId]?.appliedAt || now,
+                source: String(body.source || 'unknown')
+              };
+              await txn.put('applied_awards', cur);
+            });
+          }
+        }
+
+        return this.jsonRes({
+          ok: true,
+          alreadyAwarded: rewardRecorded,
+          rewardPersisted: Boolean(shouldPersistReferrer && freshReferrer && effectivePacks > 0),
+          packsAwarded: effectivePacks,
+          outcome: resOutcome,
+          shouldPersistReferred,
+          shouldPersistReferrer,
+          referredState: freshReferred,
+          referrerState: freshReferrer
+        }, 200);
+      });
+    }
+
+    if (path === '/referrer/update-total-referrals') {
+      return this.runExclusive(async () => {
+        const cleanRefId = cleanUserIdStr(body.referrerId);
+        const kv = getKV(this.env);
+        if (!kv) return this.jsonRes({ ok: false, error: 'KV_NOT_BOUND' }, 503);
+        if (!cleanRefId || !/^\d+$/.test(cleanRefId)) {
+          return this.jsonRes({ ok: false, error: 'INVALID_USER_ID' }, 400);
+        }
+        const nextTotal = Number(body.totalReferrals);
+        if (!Number.isFinite(nextTotal) || nextTotal < 0) {
+          return this.jsonRes({ ok: false, error: 'INVALID_TOTAL' }, 400);
+        }
+        const raw = await kv.get(getCanonicalUserKey(cleanRefId));
+        if (!raw) return this.jsonRes({ ok: false, error: 'REFERRER_NOT_FOUND' }, 404);
+        const rState = await getUserState(cleanRefId, this.env, false);
+        const safeTotal = Math.floor(nextTotal);
+        if (Number(rState.totalReferrals) !== safeTotal) {
+          rState.totalReferrals = safeTotal;
+          await saveUserState(cleanRefId, rState, this.env);
+          return this.jsonRes({ ok: true, updated: true, totalReferrals: safeTotal }, 200);
+        }
+        return this.jsonRes({ ok: true, updated: false, totalReferrals: safeTotal }, 200);
+      });
+    }
+
+    if (path === '/referrer/apply-patch') {
+      return this.runExclusive(async () => {
+        const cleanRefId = cleanUserIdStr(body.referrerId);
+        const kv = getKV(this.env);
+        if (!kv) return this.jsonRes({ ok: false, error: 'KV_NOT_BOUND' }, 503);
+        if (!cleanRefId || !/^\d+$/.test(cleanRefId)) {
+          return this.jsonRes({ ok: false, error: 'INVALID_USER_ID' }, 400);
+        }
+        const patch = body.patch && typeof body.patch === 'object' ? body.patch : {};
+        const raw = await kv.get(getCanonicalUserKey(cleanRefId));
+        if (!raw) return this.jsonRes({ ok: false, error: 'REFERRER_NOT_FOUND' }, 404);
+        const rState = await getUserState(cleanRefId, this.env, false);
+        let changed = false;
+        for (const [k, v] of Object.entries(patch)) {
+          if (!ALLOWED_SAFE_REFERRER_PATCH_KEYS.has(k)) continue;
+          rState[k] = v;
+          changed = true;
+        }
+        if (changed) {
+          await saveUserState(cleanRefId, rState, this.env);
+        }
+        return this.jsonRes({ ok: true, updated: changed, userState: rState }, 200);
+      });
+    }
+
+    if (path === '/referrer/claim-milestone') {
+      return this.runExclusive(async () => {
+        const cleanId = cleanUserIdStr(body.userId);
+        const now = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+        const taskDef = getReferralMilestoneTask(body.taskId);
+        const kv = getKV(this.env);
+        if (!kv) return this.jsonRes({ ok: false, claimed: false, error: 'KV_NOT_BOUND', message: 'KV storage is not available.' }, 503);
+        if (!cleanId || !/^\d+$/.test(cleanId)) {
+          return this.jsonRes({ ok: false, claimed: false, error: 'INVALID_USER_ID', message: 'Valid Telegram user ID is required.' }, 400);
+        }
+        if (!taskDef) {
+          return this.jsonRes({ ok: false, claimed: false, error: 'INVALID_TASK', message: 'Invalid referral milestone task.' }, 400);
+        }
+
+        const markerKey = `milestone_claim:${taskDef.id}`;
+        const idempKvKey = buildReferralMilestoneIdempKey(cleanId, taskDef.id);
+        const rewardTxId = `TASK_MILE:${taskDef.id}:${cleanId}`;
+
+        const rawUser = await kv.get(getCanonicalUserKey(cleanId));
+        if (!rawUser) {
+          return this.jsonRes({ ok: false, claimed: false, error: 'USER_NOT_FOUND', message: 'User account not found.' }, 404);
+        }
+        const state = await getUserState(cleanId, this.env, false);
+        if (state.status === 'suspended') {
+          return this.jsonRes({ ok: false, claimed: false, error: 'USER_SUSPENDED', message: 'Your account is suspended.' }, 403);
+        }
+
+        const existingMarker = await this.state.storage.get(markerKey);
+        const existingKvMirror = idempKvKey ? await kv.get(idempKvKey) : null;
+        if (!Array.isArray(state.claimedTasks)) state.claimedTasks = [];
+        if (!state.tasks || typeof state.tasks !== 'object') state.tasks = {};
+        if (!Array.isArray(state.rewardHistory)) state.rewardHistory = [];
+
+        const rewardAlreadyOnUser = Boolean(
+          state.tasks[taskDef.id]?.claimed === true ||
+          state.claimedTasks.includes(taskDef.id) ||
+          state.rewardHistory.some(r => r && r.id === rewardTxId) ||
+          existingKvMirror
+        );
+
+        if (existingMarker?.status === 'completed' || rewardAlreadyOnUser) {
+          if (existingMarker?.status !== 'completed') {
+            await this.runTxn(async (txn) => {
+              await txn.put(markerKey, {
+                status: 'completed',
+                userId: cleanId,
+                taskId: taskDef.id,
+                reward: taskDef.reward,
+                recovered: true,
+                completedAt: now
+              });
+            });
+          }
+          if (idempKvKey && !existingKvMirror) {
+            await kv.put(idempKvKey, JSON.stringify({
+              userId: cleanId,
+              taskId: taskDef.id,
+              reward: taskDef.reward,
+              status: 'completed',
+              completedAt: now,
+              recovered: true
+            }));
+          }
+          if (!state.tasks[taskDef.id]?.claimed) {
+            state.tasks[taskDef.id] = { ...(state.tasks[taskDef.id] || {}), verified: true, claimed: true, claimedAt: state.tasks[taskDef.id]?.claimedAt || now };
+          }
+          if (!state.claimedTasks.includes(taskDef.id)) {
+            state.claimedTasks.push(taskDef.id);
+          }
+          return this.jsonRes({
+            ok: true,
+            claimed: true,
+            alreadyClaimed: true,
+            recovered: Boolean(existingMarker?.status !== 'completed'),
+            reward: 0,
+            userState: state,
+            message: 'Task reward has already been claimed.'
+          }, 200);
+        }
+
+        // Strict server-side Level-1 verified direct referral count (ignores any client input)
+        const allUsers = await listAllUsersFromKV(this.env);
+        const verifiedDirectCount = countStrictVerifiedDirectReferrals(cleanId, allUsers);
+        if (verifiedDirectCount < taskDef.requiredCount) {
+          return this.jsonRes({
+            ok: false,
+            claimed: false,
+            error: 'MILESTONE_NOT_REACHED',
+            currentCount: verifiedDirectCount,
+            requiredCount: taskDef.requiredCount,
+            message: `You need ${taskDef.requiredCount} verified direct Level-1 referrals to claim this reward (currently ${verifiedDirectCount}/${taskDef.requiredCount}).`
+          }, 400);
+        }
+
+        const claimToken = generateReferralClaimToken();
+        const reserved = await this.runTxn(async (txn) => {
+          const cur = await txn.get(markerKey);
+          if (cur && cur.status === 'completed') {
+            return { ok: false, alreadyCompleted: true };
+          }
+          const epoch = (Number(cur?.epoch) || 0) + 1;
+          const record = {
+            status: 'reserved',
+            userId: cleanId,
+            taskId: taskDef.id,
+            reward: taskDef.reward,
+            claimToken,
+            epoch,
+            reservedAt: now
+          };
+          await txn.put(markerKey, record);
+          return { ok: true, epoch, record };
+        });
+
+        if (!reserved.ok) {
+          return this.jsonRes({
+            ok: true,
+            claimed: true,
+            alreadyClaimed: true,
+            reward: 0,
+            userState: state,
+            message: 'Task reward has already been claimed.'
+          }, 200);
+        }
+
+        let persistedUser = false;
+        try {
+          const reward = roundUsd(taskDef.reward);
+          state.tasks[taskDef.id] = {
+            ...(state.tasks[taskDef.id] || {}),
+            verified: true,
+            claimed: true,
+            claimedAt: now,
+            verifiedDirectCount,
+            requiredCount: taskDef.requiredCount,
+            reward
+          };
+          if (!state.claimedTasks.includes(taskDef.id)) {
+            state.claimedTasks.push(taskDef.id);
+          }
+          state.balance = roundBalanceUsd((Number(state.balance) || 0) + reward);
+          state.totalEarned = roundBalanceUsd((Number(state.totalEarned) || 0) + reward);
+          state.rewardHistory.push({
+            id: rewardTxId,
+            type: 'task_milestone',
+            taskId: taskDef.id,
+            level: 1,
+            requiredCount: taskDef.requiredCount,
+            verifiedDirectCount,
+            amount: reward,
+            claimedAt: now
+          });
+
+          // Persist user state FIRST so crash recovery never double-credits!
+          await saveUserState(cleanId, state, this.env);
+          persistedUser = true;
+
+          if (idempKvKey) {
+            await kv.put(idempKvKey, JSON.stringify({
+              userId: cleanId,
+              taskId: taskDef.id,
+              reward,
+              verifiedDirectCount,
+              status: 'completed',
+              completedAt: now
+            }));
+          }
+
+          await this.runTxn(async (txn) => {
+            await txn.put(markerKey, {
+              status: 'completed',
+              userId: cleanId,
+              taskId: taskDef.id,
+              reward,
+              verifiedDirectCount,
+              claimToken,
+              epoch: reserved.epoch,
+              reservedAt: now,
+              completedAt: now
+            });
+          });
+
+          return this.jsonRes({
+            ok: true,
+            claimed: true,
+            alreadyClaimed: false,
+            reward,
+            verifiedDirectCount,
+            userState: state
+          }, 200);
+        } catch (err) {
+          // Only release reservation if user state was NOT persisted!
+          if (!persistedUser) {
+            await this.runTxn(async (txn) => {
+              const cur = await txn.get(markerKey);
+              if (cur && cur.status === 'reserved' && cur.claimToken === claimToken && Number(cur.epoch) === Number(reserved.epoch)) {
+                await txn.delete(markerKey);
+              }
+            }).catch(() => {});
+          }
+          return this.jsonRes({
+            ok: false,
+            claimed: false,
+            error: 'MILESTONE_CLAIM_FAILED',
+            message: err?.message || 'Failed to finalize milestone claim. Please retry.'
+          }, 500);
+        }
+      });
+    }
+
+    if (path === '/withdraw/execute') {
+      return this.runExclusive(async () => {
+        const result = await executeWithdrawalRequestCore(body, this.env, this.state.storage);
+        return this.jsonRes(result.body, result.status);
+      });
+    }
+
+    if (path === '/withdraw/status-sync') {
+      return this.runExclusive(async () => {
+        const wd = body.withdrawal && typeof body.withdrawal === 'object' ? body.withdrawal : null;
+        if (!wd || !wd.id) {
+          return this.jsonRes({ ok: false, error: 'INVALID_WITHDRAWAL' }, 400);
+        }
+        await this.runTxn(async (txn) => {
+          const ledger = (await txn.get('active_wd_ledger')) || {};
+          if (wd.status === 'Rejected') {
+            delete ledger[wd.id];
+          } else {
+            ledger[wd.id] = wd;
+          }
+          await txn.put('active_wd_ledger', ledger);
+        });
+        return this.jsonRes({ ok: true }, 200);
+      });
+    }
+
+    return this.jsonRes({ ok: false, error: 'NOT_FOUND' }, 404);
+  }
+}
+
+async function awardReferralGiftAtomicallyKV({
+  env,
+  referredId,
+  referrerId,
+  source = 'unknown',
+  now = Date.now(),
+  fallbackReferredState = null,
+  operation = null,
+  referredSecurityPatch = null,
+  referredTasksPatch = null,
+  mutate = null,
+  afterPersist = null
+}) {
+  const cleanId = cleanUserIdStr(referredId);
+  const cleanRefId = cleanUserIdStr(referrerId);
+  const kv = getKV(env);
+  if (!kv) {
+    return { ok: false, statusCode: 503, error: 'KV_NOT_BOUND', message: 'KV storage is not available.' };
+  }
+  const stub = getReferralGiftCoordinatorStub(env, cleanId);
+  const refStub = cleanRefId ? getReferrerCoordinatorStub(env, cleanRefId) : null;
+  if (!stub || (cleanRefId && !refStub)) {
+    return {
+      ok: false,
+      statusCode: 503,
+      error: 'ATOMIC_COORDINATOR_UNAVAILABLE',
+      message: 'Atomic referral Gift Pack coordinator (REFERRAL_GIFT_DO) is not configured. Referral Gift Pack award refused to prevent duplicate rewards.'
+    };
+  }
+
+  const giftIdempKey = buildReferralGiftIdempKey(cleanId);
+  let claimToken = generateReferralClaimToken();
+  let claimEpoch = 0;
+  let acquired = false;
+  let alreadyAwarded = false;
+
+  const inspectRewardAlreadyRecorded = async () => {
+    const [existingMirror, freshReferred, freshReferrerRaw] = await Promise.all([
+      giftIdempKey ? kv.get(giftIdempKey) : Promise.resolve(null),
+      getUserState(cleanId, env, false),
+      (cleanRefId && /^\d+$/.test(cleanRefId)) ? kv.get(getCanonicalUserKey(cleanRefId)) : Promise.resolve(null)
+    ]);
+    const freshReferrer = freshReferrerRaw ? await getUserState(cleanRefId, env, false) : null;
+    const rewardRecorded = Boolean(
+      existingMirror ||
+      freshReferred?.referralData?.packAwarded === true ||
+      freshReferred?.referralData?.giftPackAwarded === true ||
+      hasReferrerRecordedGiftAward(freshReferrer, cleanId)
+    );
+    return { existingMirror, freshReferred, freshReferrer, rewardRecorded };
+  };
+
+  let claimRes;
+  try {
+    claimRes = await callReferralGiftDO(stub, '/claim', {
+      referrerId: cleanRefId,
+      referredId: cleanId,
+      claimToken,
+      source,
+      now,
+      staleMs: REFERRAL_GIFT_LEASE_MS
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      statusCode: 503,
+      error: 'ATOMIC_COORDINATOR_UNAVAILABLE',
+      message: 'Atomic referral Gift Pack coordinator could not be reached. Award refused to prevent duplicate rewards.'
+    };
+  }
+
+  if (!claimRes.data?.ok) {
+    return {
+      ok: false,
+      statusCode: 503,
+      error: claimRes.data?.error || 'ATOMIC_COORDINATOR_ERROR',
+      message: 'Atomic referral Gift Pack coordinator rejected the claim request.'
+    };
+  }
+
+  if (claimRes.data.allowed) {
+    acquired = true;
+    claimEpoch = Number(claimRes.data.epoch) || 0;
+  } else if (claimRes.data.alreadyAwarded) {
+    alreadyAwarded = true;
+  } else if (claimRes.data.inProgress) {
+    const inspection = await inspectRewardAlreadyRecorded();
+    if (inspection.rewardRecorded) {
+      try {
+        await callReferralGiftDO(stub, '/commit', {
+          referrerId: cleanRefId,
+          referredId: cleanId,
+          claimToken: claimRes.data.record?.claimToken || '',
+          epoch: claimRes.data.record?.epoch,
+          packsAwarded: 0,
+          source,
+          now,
+          allowRecovery: true
+        });
+      } catch (e) {
+        // Best-effort commit recovery; durable reward record already prevents duplicates.
+      }
+      alreadyAwarded = true;
+    } else if (claimRes.data.stale) {
+      claimToken = generateReferralClaimToken();
+      const reclaimRes = await callReferralGiftDO(stub, '/reconcile-stale', {
+        referrerId: cleanRefId,
+        referredId: cleanId,
+        claimToken,
+        rewardAlreadyPresent: false,
+        source,
+        now,
+        staleMs: REFERRAL_GIFT_LEASE_MS
+      });
+      if (reclaimRes.data?.allowed) {
+        acquired = true;
+        claimEpoch = Number(reclaimRes.data.epoch) || 0;
+      } else if (reclaimRes.data?.alreadyAwarded) {
+        alreadyAwarded = true;
+      } else {
+        return {
+          ok: false,
+          statusCode: 409,
+          inProgress: true,
+          error: 'AWARD_IN_PROGRESS',
+          packsAwarded: 0,
+          message: 'Referral Gift Pack award is already in progress. Please retry shortly.'
+        };
+      }
+    } else {
+      return {
+        ok: false,
+        statusCode: 409,
+        inProgress: true,
+        error: 'AWARD_IN_PROGRESS',
+        packsAwarded: 0,
+        message: 'Referral Gift Pack award is already in progress. Please retry shortly.'
+      };
+    }
+  }
+
+  if (alreadyAwarded) {
+    if (operation && refStub) {
+      const refRes = await callReferralGiftDO(refStub, '/referrer/apply-gift-award', {
+        referrerId: cleanRefId,
+        referredId: cleanId,
+        source,
+        now,
+        suppressPackAward: true,
+        fallbackMandatoryTasks: fallbackReferredState?.referralData?.mandatoryTasks || null,
+        referredSecurityPatch,
+        referredTasksPatch,
+        operation
+      });
+      if (refRes.data?.ok) {
+        if (giftIdempKey && !(await kv.get(giftIdempKey))) {
+          await kv.put(giftIdempKey, JSON.stringify({
+            referrerId: cleanRefId || null,
+            referredId: cleanId,
+            packsAwarded: 0,
+            source,
+            awardedAt: now,
+            status: 'completed'
+          }));
+        }
+        if (refRes.data.shouldPersistReferred && refRes.data.referredState) {
+          await saveUserState(cleanId, refRes.data.referredState, env);
+        }
+        return {
+          ok: true,
+          alreadyAwarded: true,
+          packsAwarded: 0,
+          outcome: refRes.data.outcome,
+          referredState: refRes.data.referredState,
+          referrerState: refRes.data.referrerState
+        };
+      }
+    }
+
+    const freshReferred = await getUserState(cleanId, env, false);
+    const freshReferrerRaw = (cleanRefId && /^\d+$/.test(cleanRefId)) ? await kv.get(getCanonicalUserKey(cleanRefId)) : null;
+    const freshReferrer = freshReferrerRaw ? await getUserState(cleanRefId, env, false) : null;
+    if (giftIdempKey && !(await kv.get(giftIdempKey))) {
+      await kv.put(giftIdempKey, JSON.stringify({
+        referrerId: cleanRefId || null,
+        referredId: cleanId,
+        packsAwarded: 0,
+        source,
+        awardedAt: now,
+        status: 'completed'
+      }));
+    }
+    const mutated = typeof mutate === 'function'
+      ? mutate({ freshReferredState: freshReferred, freshReferrerState: freshReferrer, suppressPackAward: true })
+      : { outcome: { ok: true, verified: Boolean(freshReferred?.referralData?.verified), alreadyVerified: true, packsAwarded: 0, credited: false }, shouldPersistReferred: false, shouldPersistReferrer: false, packsAwarded: 0 };
+    if (mutated.outcome && Number(mutated.outcome.packsAwarded) > 0 && freshReferrer) {
+      rollbackAwardedGiftPackOnReferrerKV(freshReferrer, cleanId, mutated.outcome.packsAwarded);
+      mutated.outcome.packsAwarded = 0;
+      mutated.outcome.credited = false;
+      mutated.outcome.newlyVerified = false;
+      mutated.outcome.alreadyVerified = true;
+    }
+    if (mutated.shouldPersistReferred) {
+      await saveUserState(cleanId, freshReferred, env);
+    }
+    return {
+      ok: true,
+      alreadyAwarded: true,
+      packsAwarded: 0,
+      outcome: mutated.outcome,
+      referredState: freshReferred,
+      referrerState: freshReferrer
+    };
+  }
+
+  // Inside exclusive DO reservation lease (`claimToken` + monotonic `claimEpoch`)
+  let rewardPersisted = false;
+  try {
+    let resOutcome;
+    let packsAwarded = 0;
+    let rewardRecorded = false;
+    let shouldPersistReferred = false;
+    let freshReferred = null;
+    let freshReferrer = null;
+
+    if (operation && refStub) {
+      const refRes = await callReferralGiftDO(refStub, '/referrer/apply-gift-award', {
+        referrerId: cleanRefId,
+        referredId: cleanId,
+        claimToken,
+        epoch: claimEpoch,
+        source,
+        now,
+        fallbackMandatoryTasks: fallbackReferredState?.referralData?.mandatoryTasks || null,
+        referredSecurityPatch,
+        referredTasksPatch,
+        operation
+      });
+
+      if (refRes.status === 409 || refRes.data?.staleLease) {
+        return {
+          ok: false,
+          statusCode: 409,
+          inProgress: true,
+          staleLease: true,
+          error: 'STALE_CLAIM_TOKEN',
+          packsAwarded: 0,
+          message: 'Claim lease expired or was reclaimed before referrer mutation. Please retry.'
+        };
+      }
+      if (!refRes.data?.ok) {
+        return {
+          ok: false,
+          statusCode: refRes.status || 503,
+          error: refRes.data?.error || 'REFERRER_COORDINATOR_ERROR',
+          message: refRes.data?.message || 'Referrer coordinator failed to apply Gift Pack award.'
+        };
+      }
+
+      resOutcome = refRes.data.outcome || { ok: false, packsAwarded: 0 };
+      packsAwarded = Math.max(0, Number(refRes.data.packsAwarded) || 0);
+      rewardRecorded = Boolean(refRes.data.alreadyAwarded);
+      rewardPersisted = Boolean(refRes.data.rewardPersisted);
+      shouldPersistReferred = Boolean(refRes.data.shouldPersistReferred);
+      freshReferred = refRes.data.referredState;
+      freshReferrer = refRes.data.referrerState;
+    } else {
+      const insp = await inspectRewardAlreadyRecorded();
+      freshReferred = insp.freshReferred;
+      freshReferrer = insp.freshReferrer;
+      rewardRecorded = insp.rewardRecorded;
+      if (fallbackReferredState?.referralData?.mandatoryTasks && (!freshReferred.referralData?.mandatoryTasks || !freshReferred.referralData.mandatoryTasks.channel?.lastCheckedAt)) {
+        freshReferred.referralData.mandatoryTasks = fallbackReferredState.referralData.mandatoryTasks;
+      }
+      const mutated = typeof mutate === 'function'
+        ? mutate({ freshReferredState: freshReferred, freshReferrerState: freshReferrer, suppressPackAward: rewardRecorded })
+        : { outcome: { ok: true, verified: false, packsAwarded: 0 }, shouldPersistReferred: false, shouldPersistReferrer: false, packsAwarded: 0 };
+      resOutcome = mutated.outcome || { ok: false, packsAwarded: 0 };
+      packsAwarded = rewardRecorded ? 0 : Math.max(0, Number(mutated.packsAwarded ?? resOutcome.packsAwarded) || 0);
+      if (rewardRecorded && Number(resOutcome.packsAwarded) > 0 && freshReferrer) {
+        rollbackAwardedGiftPackOnReferrerKV(freshReferrer, cleanId, resOutcome.packsAwarded);
+        resOutcome.packsAwarded = 0;
+        resOutcome.credited = false;
+        resOutcome.newlyVerified = false;
+        resOutcome.alreadyVerified = true;
+        packsAwarded = 0;
+      }
+      shouldPersistReferred = Boolean(mutated.shouldPersistReferred);
+      if (mutated.shouldPersistReferrer && freshReferrer) {
+        // Fencing check right before direct fallback write
+        const leaseCheck = await callReferralGiftDO(stub, '/verify-lease', { claimToken, epoch: claimEpoch });
+        if (!leaseCheck.data?.active) {
+          return {
+            ok: false,
+            statusCode: 409,
+            inProgress: true,
+            staleLease: true,
+            error: 'STALE_CLAIM_TOKEN',
+            packsAwarded: 0,
+            message: 'Claim lease expired or was reclaimed before referrer mutation. Please retry.'
+          };
+        }
+        await saveUserState(cleanRefId, freshReferrer, env);
+        if (packsAwarded > 0) rewardPersisted = true;
+      }
+    }
+
+    if (giftIdempKey && (packsAwarded > 0 || rewardRecorded)) {
+      await kv.put(giftIdempKey, JSON.stringify({
+        referrerId: cleanRefId || null,
+        referredId: cleanId,
+        packsAwarded,
+        source,
+        awardedAt: now,
+        status: 'completed'
+      }));
+    }
+
+    if (shouldPersistReferred && freshReferred) {
+      await saveUserState(cleanId, freshReferred, env);
+    }
+
+    // Only commit DO once durable reward & state writes succeeded.
+    const commitRes = await callReferralGiftDO(stub, '/commit', {
+      referrerId: cleanRefId,
+      referredId: cleanId,
+      claimToken,
+      epoch: claimEpoch,
+      packsAwarded,
+      source,
+      now,
+      allowRecovery: false
+    });
+    if (!commitRes.data?.ok) {
+      if (commitRes.status === 409) {
+        return {
+          ok: false,
+          statusCode: 409,
+          inProgress: true,
+          staleLease: true,
+          error: commitRes.data?.error || 'STALE_CLAIM_TOKEN',
+          packsAwarded: 0,
+          message: 'Claim lease expired before commit.'
+        };
+      }
+      throw new Error(commitRes.data?.error || 'DO_COMMIT_FAILED');
+    }
+
+    if (typeof afterPersist === 'function') {
+      try {
+        await afterPersist({ freshReferredState: freshReferred, freshReferrerState: freshReferrer, outcome: resOutcome, packsAwarded });
+      } catch (postErr) {
+        console.warn('[Referral post-commit hook skipped]:', postErr?.message || postErr);
+      }
+    }
+
+    return {
+      ok: true,
+      alreadyAwarded: rewardRecorded,
+      packsAwarded,
+      outcome: resOutcome,
+      referredState: freshReferred,
+      referrerState: freshReferrer
+    };
+  } catch (err) {
+    // Only release DO reservation if the reward was NOT persisted yet!
+    if (acquired && !rewardPersisted) {
+      try {
+        await callReferralGiftDO(stub, '/release', { claimToken, epoch: claimEpoch });
+      } catch (releaseErr) {
+        console.warn('[Referral DO release failed]:', releaseErr?.message || releaseErr);
+      }
+    }
+    throw err;
+  }
 }
 
 export default {
@@ -8913,6 +11207,8 @@ export default {
           getTasksConfig(env)
         ]);
         const refTreeForUser = buildReferralTreeForUser(state.userId, allUsersForTasks);
+        const milestoneStatus = buildReferralMilestoneStatus(state, allUsersForTasks);
+        const mergedTasksForResponse = { ...(state.tasks || {}), ...milestoneStatus.tasksPatch };
         const referralVerification = getReferralVerificationStatusPayload(state, tasksConfigList, {
           botConfigured: Boolean(resolveTelegramBotToken(env)),
           turnstileEnabled: resolveTurnstileConfig(env).enabled
@@ -8926,7 +11222,9 @@ export default {
           photoUrl: sanitizePublicPhotoUrl(state),
           status: state.status,
           miningDisabled: state.miningDisabled,
-          tasks: state.tasks,
+          tasks: mergedTasksForResponse,
+          verifiedDirectReferralCount: milestoneStatus.verifiedDirectReferralCount,
+          referralMilestones: milestoneStatus.milestones,
           balance: balances.withdrawableBalance,
           withdrawableBalance: balances.withdrawableBalance,
           lockedBalance: balances.lockedBalance,
@@ -9818,6 +12116,7 @@ export default {
             tgVerified: Boolean(tgUser?.ok || !botToken),
             turnstileConfigured: tsCfg.enabled,
             captchaVerified: Boolean(referredState.security.captchaVerified),
+            allowMultiAccount: true,
             duplicateReferralAttempt: Boolean(result.duplicateAttempt || result.error === 'ALREADY_REFERRED'),
             botAccount: regSignals.botAccount,
             identityConflict: regSignals.identityConflict,
@@ -9975,6 +12274,7 @@ export default {
               tgVerified: auth.verifiedTelegram,
               turnstileConfigured: tsCfg.enabled,
               captchaVerified: false,
+              allowMultiAccount: true,
               botAccount: failSignals.botAccount,
               identityConflict: failSignals.identityConflict,
               unusualChainPattern: failSignals.unusualChainPattern,
@@ -10029,6 +12329,7 @@ export default {
           turnstileConfigured: tsCfg.enabled,
           captchaVerified: true,
           freshInteractiveChallenge: interactive,
+          allowMultiAccount: true,
           botAccount: capSignals.botAccount,
           identityConflict: capSignals.identityConflict,
           unusualChainPattern: capSignals.unusualChainPattern,
@@ -10173,20 +12474,31 @@ export default {
           state.referralData.mandatoryTasks = {};
         }
         const prevRefVerified = Boolean(hasRef && (state.referralData.verified === true || Number(state.referralData.verifiedAt) > 0));
+        const prevCh = state.referralData.mandatoryTasks.channel || {};
+        const prevGr = state.referralData.mandatoryTasks.group || {};
+        const prevRdStatus = state.referralData.status;
+        const prevRdVerified = state.referralData.verified;
+        const prevRdCommEligible = state.referralData.commissionEligible;
+        const nextChStatus = chJoined ? ((hasRef && !state.referralData.verified) ? 'joined' : 'verified') : 'not_joined';
+        const nextChVerified = chJoined ? (hasRef ? Boolean(state.referralData.verified) : true) : false;
+        const nextChTgStatus = membershipApiCheck.channel?.telegramStatus || (chJoined ? 'member' : 'left');
+        const nextGrStatus = grJoined ? ((hasRef && !state.referralData.verified) ? 'joined' : 'verified') : 'not_joined';
+        const nextGrVerified = grJoined ? (hasRef ? Boolean(state.referralData.verified) : true) : false;
+        const nextGrTgStatus = membershipApiCheck.group?.telegramStatus || (grJoined ? 'member' : 'left');
         state.referralData.mandatoryTasks.channel = {
-          ...(state.referralData.mandatoryTasks.channel || {}),
-          status: chJoined ? ((hasRef && !state.referralData.verified) ? 'joined' : 'verified') : 'not_joined',
+          ...prevCh,
+          status: nextChStatus,
           joined: chJoined,
-          verified: chJoined ? (hasRef ? Boolean(state.referralData.verified) : true) : false,
-          telegramStatus: membershipApiCheck.channel?.telegramStatus || (chJoined ? 'member' : 'left'),
+          verified: nextChVerified,
+          telegramStatus: nextChTgStatus,
           checkedAt: now
         };
         state.referralData.mandatoryTasks.group = {
-          ...(state.referralData.mandatoryTasks.group || {}),
-          status: grJoined ? ((hasRef && !state.referralData.verified) ? 'joined' : 'verified') : 'not_joined',
+          ...prevGr,
+          status: nextGrStatus,
           joined: grJoined,
-          verified: grJoined ? (hasRef ? Boolean(state.referralData.verified) : true) : false,
-          telegramStatus: membershipApiCheck.group?.telegramStatus || (grJoined ? 'member' : 'left'),
+          verified: nextGrVerified,
+          telegramStatus: nextGrTgStatus,
           checkedAt: now
         };
         if (hasRef && (!chJoined || !grJoined)) {
@@ -10199,7 +12511,13 @@ export default {
             state.referralData.commissionEligible = false;
           }
         }
-        await saveUserState(auth.userId, state, env);
+        const stateChanged =
+          prevCh.status !== nextChStatus || prevCh.joined !== chJoined || prevCh.verified !== nextChVerified || prevCh.telegramStatus !== nextChTgStatus ||
+          prevGr.status !== nextGrStatus || prevGr.joined !== grJoined || prevGr.verified !== nextGrVerified || prevGr.telegramStatus !== nextGrTgStatus ||
+          prevRdStatus !== state.referralData.status || prevRdVerified !== state.referralData.verified || prevRdCommEligible !== state.referralData.commissionEligible;
+        if (stateChanged) {
+          await saveUserState(auth.userId, state, env);
+        }
 
         const referralVerification = getReferralVerificationStatusPayload(state, tasksConfig, {
           botConfigured,
@@ -10355,6 +12673,7 @@ export default {
               requireCaptchaForLowRisk: false,
               captchaVerified: Boolean(referredState.security.captchaVerified),
               freshInteractiveChallenge: Boolean(body.interactive),
+              allowMultiAccount: true,
               botAccount: verifySignals.botAccount,
               identityConflict: verifySignals.identityConflict,
               unusualChainPattern: verifySignals.unusualChainPattern,
@@ -10401,8 +12720,8 @@ export default {
             }
           }
 
-          const kv = getKV(env);
           const referrerId = cleanUserIdStr(referredState.referralData?.referredBy);
+          const kv = getKV(env);
           const referrerRaw = (referrerId && kv) ? await kv.get(getCanonicalUserKey(referrerId)) : null;
           const referrerState = referrerRaw ? await getUserState(referrerId, env, false) : null;
 
@@ -10411,58 +12730,77 @@ export default {
             return jsonResponse({ ok: false, success: false, verified: false, error: 'CIRCULAR_REFERRAL', message: 'Circular referral chains are not allowed.' }, 400);
           }
 
-          const giftIdempKey = `zenivora:idemp:ref_gift:${cleanId}`;
-          const existingGiftIdemp = kv ? await kv.get(giftIdempKey) : null;
+          let outcome;
+          let finalReferredState = referredState;
 
-          const outcome = verifyMandatoryReferralMembership(
-            referrerState,
-            referredState,
-            {
-              channel: membershipApiCheck.channel,
-              group: membershipApiCheck.group
-            },
-            { now }
-          );
+          if (referrerId && bothJoined) {
+            const atomicResult = await awardReferralGiftAtomicallyKV({
+              env,
+              referredId: cleanId,
+              referrerId,
+              source: 'verify_membership',
+              now,
+              fallbackReferredState: referredState,
+              referredSecurityPatch: referredState.security || null,
+              referredTasksPatch: referredState.tasks || null,
+              operation: {
+                type: 'verify_membership',
+                membershipResult: {
+                  channel: membershipApiCheck.channel,
+                  group: membershipApiCheck.group
+                },
+                clearBlockedByRisk: true
+              },
+              afterPersist: async ({ packsAwarded, outcome: resOutcome }) => {
+                if (resOutcome.ok && resOutcome.verified && referrerId) {
+                  await refreshReferrerTotalCountBestEffortKV(referrerId, env);
+                }
+                if (packsAwarded > 0) {
+                  await triggerMysteryPackNotificationKV({
+                    userId: referrerId,
+                    source: 'referral',
+                    grantId: cleanId,
+                    env,
+                    ctx,
+                    now
+                  });
+                }
+              }
+            });
 
-          // Durable KV idempotency guard for instant single referral Gift Pack reward
-          if (existingGiftIdemp && outcome.newlyVerified && Number(outcome.packsAwarded) > 0 && referrerState) {
-            referrerState.giftPacksAvailable = Math.max(0, (Number(referrerState.giftPacksAvailable) || 0) - Number(outcome.packsAwarded));
-            referrerState.giftPackStats.totalAwarded = Math.max(0, (Number(referrerState.giftPackStats.totalAwarded) || 0) - Number(outcome.packsAwarded));
-            outcome.packsAwarded = 0;
-            outcome.credited = false;
-            outcome.newlyVerified = false;
-            outcome.alreadyVerified = true;
+            if (!atomicResult.ok) {
+              await saveSecurityStateKV(secStore, env, now);
+              return jsonResponse({
+                ok: false,
+                success: false,
+                verified: false,
+                inProgress: Boolean(atomicResult.inProgress),
+                error: atomicResult.error,
+                message: atomicResult.message
+              }, atomicResult.statusCode || 503);
+            }
+
+            outcome = atomicResult.outcome;
+            finalReferredState = atomicResult.referredState || referredState;
+            await saveSecurityStateKV(secStore, env, now);
+          } else {
+            outcome = verifyMandatoryReferralMembership(
+              referrerState,
+              referredState,
+              {
+                channel: membershipApiCheck.channel,
+                group: membershipApiCheck.group
+              },
+              { now }
+            );
+            if (outcome.ok && outcome.verified) {
+              referredState.referralData.blockedByRisk = false;
+            }
+            await saveUserState(cleanId, referredState, env);
+            await saveSecurityStateKV(secStore, env, now);
           }
 
-          await saveUserState(cleanId, referredState, env);
-          await saveSecurityStateKV(secStore, env, now);
-
-          if (referrerState && (outcome.newlyVerified || (outcome.ok && outcome.verified))) {
-            if (outcome.newlyVerified && Number(outcome.packsAwarded) > 0 && kv && !existingGiftIdemp) {
-              await kv.put(giftIdempKey, JSON.stringify({
-                referrerId,
-                referredId: cleanId,
-                packsAwarded: Number(outcome.packsAwarded),
-                awardedAt: now
-              }));
-            }
-            const updatedUsers = await listAllUsersFromKV(env);
-            const updatedTree = buildReferralTreeForUser(referrerId, updatedUsers);
-            referrerState.totalReferrals = updatedTree.totalVerifiedReferrals;
-            await saveUserState(referrerId, referrerState, env);
-            if (outcome.newlyVerified && Number(outcome.packsAwarded) > 0 && !existingGiftIdemp) {
-              await triggerMysteryPackNotificationKV({
-                userId: referrerId,
-                source: 'referral',
-                grantId: cleanId,
-                env,
-                ctx,
-                now
-              });
-            }
-          }
-
-          const referralVerification = getReferralVerificationStatusPayload(referredState, tasksConfig, {
+          const referralVerification = getReferralVerificationStatusPayload(finalReferredState, tasksConfig, {
             botConfigured,
             turnstileEnabled: tsCfg.enabled,
             liveChecked: true,
@@ -10472,8 +12810,8 @@ export default {
           return jsonResponse({
             ...outcome,
             success: outcome.ok,
-            tasks: referredState.tasks,
-            giftPacks: getGiftPackStatus(referredState, now, cfg.giftPackConfig),
+            tasks: finalReferredState.tasks,
+            giftPacks: getGiftPackStatus(finalReferredState, now, cfg.giftPackConfig),
             referralVerification,
             serverTime: now
           }, outcome.statusCode || 200);
@@ -10687,9 +13025,15 @@ export default {
           withdrawalUnlockSource: eligibility.withdrawalUnlockSource,
           withdrawalLimit: eligibility.withdrawalLimit,
           usedLifetimeWithdrawals: eligibility.usedLifetimeWithdrawals,
+          usedFreeWithdrawals: eligibility.usedFreeWithdrawals,
           remainingFreeWithdrawals: eligibility.remainingFreeWithdrawals,
           canWithdraw: eligibility.canWithdraw,
           withdrawalEligibilityReason: eligibility.reason,
+          milestoneRewardEarned: eligibility.milestoneRewardEarned,
+          milestoneRewardUsedTotal: eligibility.milestoneRewardUsedTotal,
+          milestoneRewardRemaining: eligibility.milestoneRewardRemaining,
+          milestoneRewardWithdrawable: eligibility.milestoneRewardWithdrawable,
+          milestoneRewardBreakdown: eligibility.milestoneRewardBreakdown,
           withdrawals: normalizeWithdrawals(state.withdrawals)
         }, 200);
       }
@@ -10702,10 +13046,30 @@ export default {
         }
 
         const body = await request.json().catch(() => ({}));
-        const { userId, amount: rawAmount, wallet: rawWallet, requestId } = body;
-        const cleanId = cleanUserIdStr(userId);
+        const cleanId = cleanUserIdStr(body?.userId);
         if (!cleanId || cleanId === 'anonymous' || cleanId === 'undefined' || cleanId === 'null') {
           return jsonResponse({ ok: false, success: false, error: 'INVALID_USER_ID', message: 'Valid Telegram user ID is required.' }, 400);
+        }
+
+        const initDataHeader = request.headers.get('X-Telegram-Init-Data') || request.headers.get('x-telegram-init-data') || body?.initData || '';
+        const payload = {
+          userId: cleanId,
+          amount: body?.amount,
+          wallet: body?.wallet,
+          requestId: body?.requestId,
+          initData: initDataHeader
+        };
+
+        const doNs = env && env.REFERRAL_GIFT_DO;
+        if (doNs && typeof doNs.idFromName === 'function' && typeof doNs.get === 'function') {
+          const stub = doNs.get(doNs.idFromName(`withdraw:${cleanId}`));
+          const doRes = await stub.fetch(new Request('https://referral-coordinator.internal/withdraw/execute', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload)
+          }));
+          const data = await doRes.json().catch(() => ({ ok: false, success: false, error: 'WITHDRAWAL_COORDINATOR_ERROR', message: 'Failed to process withdrawal request.' }));
+          return jsonResponse(data, doRes.status || 500);
         }
 
         if (activeWithdrawalRequests.has(cleanId)) {
@@ -10714,191 +13078,8 @@ export default {
 
         activeWithdrawalRequests.add(cleanId);
         try {
-          const state = await getUserState(cleanId, env);
-          if (state.status === 'suspended') {
-            return jsonResponse({ ok: false, success: false, error: 'USER_SUSPENDED', message: 'Your account is suspended. Withdrawals are disabled.' }, 403);
-          }
-          await syncUserProfileFromRequest(request, state, env, body.initData);
-          const nowPre = Date.now();
-          await unlockMatureDepositsForUser(state, env, nowPre);
-          await syncDepositMiningForUser(state, env, cfg, nowPre, { accrueOnly: true });
-          const minWithdrawal = cfg.minWithdrawal;
-          const withdrawalFee = cfg.withdrawalFee;
-          const cleanRequestId = requestId ? String(requestId).trim().slice(0, 80) : null;
-
-          const globalWithdrawals = await getGlobalWithdrawals(env);
-          if (cleanRequestId) {
-            const existingByReq = state.withdrawals.find(w => w.requestId && w.requestId === cleanRequestId)
-              || globalWithdrawals.find(w => w.requestId && w.requestId === cleanRequestId && cleanUserIdStr(w.userId) === cleanId);
-            if (existingByReq) {
-              const balances = calculateUserBalances(state);
-              const snapDup = calculateDepositMiningSnapshot(state, cfg, nowPre);
-              return jsonResponse({
-                ok: true,
-                success: true,
-                duplicate: true,
-                message: 'Withdrawal request already submitted.',
-                balance: balances.withdrawableBalance,
-                withdrawableBalance: balances.withdrawableBalance,
-                lockedBalance: balances.lockedBalance,
-                totalBalance: balances.totalBalance,
-                lockedDeposits: getActiveLockedDeposits(state.deposits),
-                serverTime: nowPre,
-                reservedBalance: state.reservedBalance || 0.00,
-                miningPower: state.miningPower || 0.00,
-                depositMining: snapDup.depositMining,
-                miningSummary: snapDup.miningSummary,
-                minWithdrawal,
-                withdrawalFee,
-                withdrawal: existingByReq,
-                withdrawals: normalizeWithdrawals(state.withdrawals)
-              }, 200);
-            }
-          }
-
-          const eligibility = await getWithdrawalEligibilityKV(state, globalWithdrawals, env, MIN_DEPOSIT_AMOUNT);
-          if (!eligibility.canWithdraw) {
-            return jsonResponse({
-              ok: false,
-              success: false,
-              error: 'FREE_WITHDRAWAL_LIMIT_REACHED',
-              message: `Free accounts can withdraw only once in their lifetime. Complete a successful deposit of at least $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT or have a direct Level-1 referral complete a successful deposit of at least $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT to unlock unlimited withdrawals.`,
-              hasQualifiedDeposit: false,
-              hasQualifiedDirectReferralDeposit: false,
-              withdrawalUnlocked: false,
-              withdrawalUnlockSource: null,
-              withdrawalLimit: 1,
-              usedLifetimeWithdrawals: eligibility.usedLifetimeWithdrawals,
-              remainingFreeWithdrawals: 0,
-              canWithdraw: false
-            }, 403);
-          }
-
-          const trimmedWallet = typeof rawWallet === 'string' ? rawWallet.trim() : '';
-          if (!/^0x[a-fA-F0-9]{40}$/.test(trimmedWallet)) {
-            return jsonResponse({ ok: false, success: false, error: 'INVALID_WALLET', message: 'Invalid BEP20 wallet address. Must start with 0x and be 42 characters long.' }, 400);
-          }
-
-          const balancesPre = calculateUserBalances(state);
-          const parsedAmount = Number(rawAmount);
-          if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-            return jsonResponse({ ok: false, success: false, error: 'INVALID_AMOUNT', message: 'Please enter a valid withdrawal amount.' }, 400);
-          }
-
-          const amount = roundUsd(parsedAmount);
-          if (Math.abs(parsedAmount - amount) > 0.0001) {
-            return jsonResponse({ ok: false, success: false, error: 'INVALID_AMOUNT_PRECISION', message: 'Withdrawal amount can have at most 2 decimal places.' }, 400);
-          }
-          if (amount < minWithdrawal) {
-            return jsonResponse({ ok: false, success: false, error: 'BELOW_MINIMUM', message: `Minimum withdrawal amount is $${minWithdrawal.toFixed(2)} USDT.` }, 400);
-          }
-          if (amount <= withdrawalFee) {
-            return jsonResponse({ ok: false, success: false, error: 'AMOUNT_TOO_LOW', message: `Withdrawal amount must exceed the $${withdrawalFee.toFixed(2)} USDT fee.` }, 400);
-          }
-          if (amount > balancesPre.withdrawableBalance) {
-            return jsonResponse({
-              ok: false,
-              success: false,
-              error: 'INSUFFICIENT_BALANCE',
-              message: `Insufficient available balance. Available: $${balancesPre.withdrawableBalance.toFixed(2)} USDT.`,
-              balance: balancesPre.withdrawableBalance,
-              withdrawableBalance: balancesPre.withdrawableBalance,
-              lockedBalance: balancesPre.lockedBalance,
-              totalBalance: balancesPre.totalBalance,
-              lockedDeposits: getActiveLockedDeposits(state.deposits),
-              serverTime: nowPre
-            }, 400);
-          }
-
-          const now = Date.now();
-          const rapidDup = state.withdrawals.find(w =>
-            w.status === 'Pending' &&
-            w.amount === amount &&
-            w.wallet.toLowerCase() === trimmedWallet.toLowerCase() &&
-            (now - w.createdAt) < 10000
-          );
-          if (rapidDup) {
-            return jsonResponse({ ok: false, success: false, error: 'DUPLICATE_WITHDRAWAL', message: 'A matching pending withdrawal was just submitted. Please wait before retrying.', withdrawal: rapidDup }, 409);
-          }
-
-          await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
-
-          const netAmount = roundUsd(amount - withdrawalFee);
-          const existingWithdrawalIds = new Set(globalWithdrawals.map(w => w.referenceId || w.id));
-          const withdrawalRefId = generateTransactionReferenceIdKV('withdraw', now, existingWithdrawalIds);
-          state.balance = roundBalanceUsd(state.balance - amount);
-          state.reservedBalance = roundUsd((state.reservedBalance || 0) + amount);
-
-          const principalReduction = applyWithdrawalPrincipalReduction(state, state.balance);
-          const miningSync = await syncDepositMiningForUser(state, env, cfg, now, {
-            accrueOnly: true,
-            forceCommitAccrual: true,
-            skipSave: true
-          });
-
-          const withdrawal = {
-            id: withdrawalRefId,
-            referenceId: withdrawalRefId,
-            requestId: cleanRequestId,
-            userId: state.userId,
-            amount,
-            fee: withdrawalFee,
-            netAmount,
-            wallet: trimmedWallet,
-            status: 'Pending',
-            txHash: null,
-            adminNote: null,
-            createdAt: now,
-            updatedAt: now,
-            paidAt: null,
-            refunded: false,
-            withdrawnPrincipalDelta: principalReduction.reducedTotal || 0,
-            principalReductions: principalReduction.reductions || []
-          };
-
-          if (!state.wallet) state.wallet = trimmedWallet;
-          state.withdrawals = [withdrawal, ...normalizeWithdrawals(state.withdrawals)];
-
-          await saveUserState(cleanId, state, env);
-          await saveWithdrawalRecord(withdrawal, env);
-          const balances = calculateUserBalances(state);
-          const postEligibility = getWithdrawalEligibility(state, [...globalWithdrawals, withdrawal], MIN_DEPOSIT_AMOUNT, {
-            hasQualifiedDirectReferralDeposit: eligibility.hasQualifiedDirectReferralDeposit
-          });
-
-          return jsonResponse({
-            ok: true,
-            success: true,
-            message: 'Withdrawal request submitted and pending review.',
-            balance: balances.withdrawableBalance,
-            withdrawableBalance: balances.withdrawableBalance,
-            lockedBalance: balances.lockedBalance,
-            totalBalance: balances.totalBalance,
-            lockedDeposits: getActiveLockedDeposits(state.deposits),
-            serverTime: now,
-            reservedBalance: state.reservedBalance,
-            miningPower: state.miningPower || 0.00,
-            depositMining: miningSync.depositMining,
-            miningSummary: miningSync.miningSummary,
-            wallet: state.wallet,
-            minWithdrawal,
-            withdrawalFee,
-            hasQualifiedDeposit: postEligibility.hasQualifiedDeposit,
-            hasQualifiedDirectReferralDeposit: postEligibility.hasQualifiedDirectReferralDeposit,
-            withdrawalUnlocked: postEligibility.withdrawalUnlocked,
-            withdrawalUnlockSource: postEligibility.withdrawalUnlockSource,
-            withdrawalLimit: postEligibility.withdrawalLimit,
-            usedLifetimeWithdrawals: postEligibility.usedLifetimeWithdrawals,
-            remainingFreeWithdrawals: postEligibility.remainingFreeWithdrawals,
-            canWithdraw: postEligibility.canWithdraw,
-            withdrawalEligibilityReason: postEligibility.reason,
-            withdrawal,
-            withdrawals: state.withdrawals,
-            notification: {
-              sent: false,
-              reason: 'PENDING_NOTIFICATIONS_DISABLED'
-            }
-          }, 201);
+          const execRes = await executeWithdrawalRequestCore(payload, env, null);
+          return jsonResponse(execRes.body, execRes.status);
         } finally {
           activeWithdrawalRequests.delete(cleanId);
         }
@@ -11468,6 +13649,59 @@ export default {
         const taskDef = await resolveTaskDefinition(taskId || (task_id ? String(task_id) : 'task_channel'), env);
         if (!taskDef || !taskDef.enabled) {
           return jsonResponse({ success: false, claimed: false, error: 'INVALID_TASK', message: 'Task not found or disabled.' }, 400);
+        }
+
+        // Level-1 verified referral milestone tasks: ALWAYS coordinate atomically via per-referrer DO.
+        // Strictly ignore any client-supplied referral count, reward amount, or claim status.
+        if (isReferralMilestoneTaskId(taskDef.id)) {
+          const refStub = getReferrerCoordinatorStub(env, verifiedUserId);
+          if (!refStub) {
+            return jsonResponse({
+              success: false,
+              claimed: false,
+              ok: false,
+              error: 'ATOMIC_COORDINATOR_UNAVAILABLE',
+              message: 'Atomic milestone claim coordinator (REFERRAL_GIFT_DO) is not configured. Claim refused to prevent duplicate rewards.'
+            }, 503);
+          }
+          const mileRes = await callReferralGiftDO(refStub, '/referrer/claim-milestone', {
+            userId: verifiedUserId,
+            taskId: taskDef.id,
+            now: Date.now()
+          });
+          if (!mileRes.data?.ok) {
+            return jsonResponse({
+              success: false,
+              claimed: false,
+              ok: false,
+              error: mileRes.data?.error || 'MILESTONE_CLAIM_FAILED',
+              currentCount: mileRes.data?.currentCount,
+              requiredCount: mileRes.data?.requiredCount,
+              message: mileRes.data?.message || 'Unable to claim milestone reward.'
+            }, mileRes.status || 400);
+          }
+          const updatedState = mileRes.data.userState || await getUserState(verifiedUserId, env, false);
+          const allUsersAfter = await listAllUsersFromKV(env);
+          const milestoneStatus = buildReferralMilestoneStatus(updatedState, allUsersAfter);
+          const balances = calculateUserBalances(updatedState);
+          return jsonResponse({
+            success: true,
+            ok: true,
+            claimed: true,
+            alreadyClaimed: Boolean(mileRes.data.alreadyClaimed),
+            reward: Number(mileRes.data.reward) || 0,
+            verifiedDirectReferralCount: milestoneStatus.verifiedDirectReferralCount,
+            referralMilestones: milestoneStatus.milestones,
+            newBalance: balances.withdrawableBalance,
+            balance: balances.withdrawableBalance,
+            withdrawableBalance: balances.withdrawableBalance,
+            lockedBalance: balances.lockedBalance,
+            totalBalance: balances.totalBalance,
+            totalEarned: updatedState.totalEarned,
+            tasks: { ...(updatedState.tasks || {}), ...milestoneStatus.tasksPatch },
+            claimedTasks: updatedState.claimedTasks || [],
+            message: mileRes.data.alreadyClaimed ? 'Task reward has already been claimed.' : `Milestone reward of $${roundUsd(taskDef.reward).toFixed(2)} credited!`
+          }, 200);
         }
 
         const state = await getUserState(verifiedUserId, env, true);
@@ -12281,6 +14515,16 @@ export default {
           await saveUserState(record.userId, state, env);
           await saveWithdrawalRecord(updatedRecord, env);
 
+          const wdDoNs = env && env.REFERRAL_GIFT_DO;
+          if (wdDoNs && typeof wdDoNs.idFromName === 'function' && typeof wdDoNs.get === 'function') {
+            const wdStub = wdDoNs.get(wdDoNs.idFromName(`withdraw:${cleanUserIdStr(record.userId)}`));
+            await wdStub.fetch(new Request('https://referral-coordinator.internal/withdraw/status-sync', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ withdrawal: updatedRecord })
+            })).catch(() => {});
+          }
+
           await appendAuditLog({
             adminId: auth.adminId,
             authMethod: auth.authMethod,
@@ -12688,6 +14932,31 @@ export default {
         return jsonResponse({ ok: true, success: true, ...outcome }, 200);
       }
 
+      if (pathname === '/api/admin/referrals/reconcile' && request.method === 'POST') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+        const body = await request.json().catch(() => ({}));
+        const dryRun = body.dryRun !== false;
+        const result = await reconcilePendingReferralsBatchKV(env, {
+          cursor: body.cursor,
+          batchSize: body.batchSize,
+          dryRun,
+          includeFlagged: body.includeFlagged !== false,
+          now: Date.now()
+        });
+        if (!dryRun && result.ok) {
+          await appendAuditLog({
+            adminId: auth.adminId,
+            authMethod: auth.authMethod,
+            action: 'REFERRAL_BATCH_RECONCILE',
+            target: 'referrals',
+            newValue: { cursor: result.cursor, processed: result.processed, stats: result.stats },
+            reason: body.reason || 'Batched pending referral reconciliation'
+          }, env);
+        }
+        return jsonResponse(result, result.ok ? 200 : 503);
+      }
+
       if (pathname === '/api/admin/anti-fraud/decision' && request.method === 'POST') {
         const auth = await verifyAdminRequest(request, env);
         if (!auth.ok) return authFailResponse(auth);
@@ -12709,44 +14978,63 @@ export default {
         const referrerRaw = referrerId ? await kv.get(getCanonicalUserKey(referrerId)) : null;
         const referrerState = referrerRaw ? await getUserState(referrerId, env, false) : null;
 
-        const giftIdempKey = `zenivora:idemp:ref_gift:${cleanUid}`;
-        const existingGiftIdemp = kv ? await kv.get(giftIdempKey) : null;
+        const rawDecision = String(body.decision || '').trim().toLowerCase();
+        const isApproveDecision = rawDecision === 'approve' || rawDecision === 'approved';
+        let outcome;
 
-        const outcome = adminResolveFlaggedReferral(referrerState, referredState, body.decision, {
-          now,
-          adminId: auth.adminId,
-          reason: body.reason
-        });
-        if (!outcome.ok) {
-          return jsonResponse({ ok: false, success: false, error: outcome.error, message: outcome.message }, outcome.statusCode || 400);
-        }
-
-        if (existingGiftIdemp && outcome.newlyVerified && Number(outcome.packsAwarded) > 0 && referrerState) {
-          referrerState.giftPacksAvailable = Math.max(0, (Number(referrerState.giftPacksAvailable) || 0) - Number(outcome.packsAwarded));
-          referrerState.giftPackStats.totalAwarded = Math.max(0, (Number(referrerState.giftPackStats.totalAwarded) || 0) - Number(outcome.packsAwarded));
-          outcome.packsAwarded = 0;
-          outcome.newlyVerified = false;
-        }
-
-        await saveUserState(cleanUid, referredState, env);
-        if (referrerState && (outcome.newlyVerified || outcome.decision === 'approved')) {
-          if (outcome.newlyVerified && Number(outcome.packsAwarded) > 0 && kv && !existingGiftIdemp) {
-            await kv.put(giftIdempKey, JSON.stringify({ referrerId, referredId: cleanUid, packsAwarded: Number(outcome.packsAwarded), awardedAt: now }));
+        if (isApproveDecision && referrerId) {
+          const atomicResult = await awardReferralGiftAtomicallyKV({
+            env,
+            referredId: cleanUid,
+            referrerId,
+            source: 'admin_approve',
+            now,
+            fallbackReferredState: referredState,
+            operation: {
+              type: 'admin_approve',
+              decision: body.decision,
+              adminId: auth.adminId,
+              reason: body.reason
+            },
+            afterPersist: async ({ packsAwarded, outcome: resOutcome }) => {
+              if (resOutcome.ok && resOutcome.decision === 'approved' && referrerId) {
+                await refreshReferrerTotalCountBestEffortKV(referrerId, env);
+              }
+              if (packsAwarded > 0) {
+                await triggerMysteryPackNotificationKV({
+                  userId: referrerId,
+                  source: 'referral',
+                  grantId: cleanUid,
+                  env,
+                  ctx,
+                  now
+                });
+              }
+            }
+          });
+          if (!atomicResult.ok) {
+            return jsonResponse({
+              ok: false,
+              success: false,
+              error: atomicResult.error,
+              inProgress: Boolean(atomicResult.inProgress),
+              message: atomicResult.message
+            }, atomicResult.statusCode || 503);
           }
-          const updatedUsers = await listAllUsersFromKV(env);
-          const updatedTree = buildReferralTreeForUser(referrerId, updatedUsers);
-          referrerState.totalReferrals = updatedTree.totalVerifiedReferrals;
-          await saveUserState(referrerId, referrerState, env);
-          if (outcome.newlyVerified && Number(outcome.packsAwarded) > 0 && !existingGiftIdemp) {
-            await triggerMysteryPackNotificationKV({
-              userId: referrerId,
-              source: 'referral',
-              grantId: cleanUid,
-              env,
-              ctx,
-              now
-            });
+          outcome = atomicResult.outcome;
+          if (!outcome.ok) {
+            return jsonResponse({ ok: false, success: false, error: outcome.error, message: outcome.message }, outcome.statusCode || 400);
           }
+        } else {
+          outcome = adminResolveFlaggedReferral(referrerState, referredState, body.decision, {
+            now,
+            adminId: auth.adminId,
+            reason: body.reason
+          });
+          if (!outcome.ok) {
+            return jsonResponse({ ok: false, success: false, error: outcome.error, message: outcome.message }, outcome.statusCode || 400);
+          }
+          await saveUserState(cleanUid, referredState, env);
         }
 
         await appendAuditLog({
