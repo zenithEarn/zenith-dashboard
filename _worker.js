@@ -112,7 +112,19 @@ const DEPOSIT_INDEX_KEY = 'zenivora:deposits:index';
 const DEPOSIT_LOCKED_INDEX_KEY = 'zenivora:deposits:locked';
 const ALLOWED_DEPOSIT_STATUSES = ['Pending Review', 'Locked (120h)', 'Completed', 'Rejected'];
 const QUALIFIED_DEPOSIT_STATUSES = Object.freeze(['Locked (120h)', 'Completed']);
+const FREE_LIFETIME_WITHDRAWAL_LIMIT = 3;
 const LIFETIME_WITHDRAWAL_COUNTED_STATUSES = Object.freeze(['Pending', 'Approved', 'Paid']);
+const ELIGIBLE_MILESTONE_LEDGER_STATUSES = new Set(['completed', 'credited', 'claimed']);
+const EXCLUDED_MILESTONE_LEDGER_STATUSES = new Set([
+  'pending',
+  'unclaimed',
+  'reversed',
+  'revoked',
+  'failed',
+  'rejected',
+  'cancelled',
+  'expired'
+]);
 const FREE_COMMISSION_SOURCE_TYPES = new Set([
   'free',
   'free_mining',
@@ -147,7 +159,7 @@ function hasQualifyingDeposit(userState, minAmount = MIN_DEPOSIT_AMOUNT) {
   });
 }
 
-function countActiveLifetimeWithdrawals(userState, globalWithdrawals = null) {
+function mergeUserWithdrawals(userState, globalWithdrawals = null) {
   const userId = cleanUserIdStr(userState?.userId);
   const byId = new Map();
 
@@ -180,8 +192,13 @@ function countActiveLifetimeWithdrawals(userState, globalWithdrawals = null) {
     }
   }
 
+  return Array.from(byId.values());
+}
+
+function countActiveLifetimeWithdrawals(userState, globalWithdrawals = null) {
+  const merged = mergeUserWithdrawals(userState, globalWithdrawals);
   let count = 0;
-  for (const w of byId.values()) {
+  for (const w of merged) {
     const status = typeof w.status === 'string' ? w.status.trim() : '';
     if (LIFETIME_WITHDRAWAL_COUNTED_STATUSES.includes(status)) {
       count += 1;
@@ -190,9 +207,189 @@ function countActiveLifetimeWithdrawals(userState, globalWithdrawals = null) {
   return count;
 }
 
+function countActiveFreeWithdrawals(userState, globalWithdrawals = null) {
+  const merged = mergeUserWithdrawals(userState, globalWithdrawals);
+  let count = 0;
+  for (const w of merged) {
+    const status = typeof w.status === 'string' ? w.status.trim() : '';
+    if (!LIFETIME_WITHDRAWAL_COUNTED_STATUSES.includes(status)) continue;
+    if (w.withdrawalSource === 'referral_milestone') continue;
+    if (w.consumesFreeWithdrawal === false) continue;
+    count += 1;
+  }
+  return count;
+}
+
+function getMilestoneRewardWithdrawalAccounting(userState, globalWithdrawals = null) {
+  const earnedByTask = {};
+  const consumedByTask = {};
+  const remainingByTask = {};
+  for (const m of REFERRAL_MILESTONE_TASKS) {
+    earnedByTask[m.id] = 0;
+    consumedByTask[m.id] = 0;
+    remainingByTask[m.id] = 0;
+  }
+
+  const userId = cleanUserIdStr(userState?.userId);
+  if (!/^\d+$/.test(userId)) {
+    return {
+      earnedByTask,
+      consumedByTask,
+      remainingByTask,
+      earnedMilestoneTotal: 0,
+      consumedMilestoneTotal: 0,
+      remainingMilestoneTotal: 0,
+      withdrawableMilestoneBalance: 0
+    };
+  }
+
+  const history = Array.isArray(userState?.rewardHistory) ? userState.rewardHistory : [];
+  const tasksMap = userState?.tasks && typeof userState.tasks === 'object' ? userState.tasks : {};
+
+  for (const m of REFERRAL_MILESTONE_TASKS) {
+    const taskState = tasksMap[m.id] && typeof tasksMap[m.id] === 'object' ? tasksMap[m.id] : null;
+    if (taskState) {
+      const taskStatus = typeof taskState.status === 'string' ? taskState.status.trim().toLowerCase() : '';
+      if (
+        taskState.reversed === true ||
+        taskState.revoked === true ||
+        taskState.claimed === false ||
+        (taskStatus && EXCLUDED_MILESTONE_LEDGER_STATUSES.has(taskStatus))
+      ) {
+        continue;
+      }
+    }
+
+    const expectedTxId = `TASK_MILE:${m.id}:${userId}`;
+    let revoked = false;
+    let creditedAmount = 0;
+
+    for (const entry of history) {
+      if (!entry || typeof entry !== 'object') continue;
+      if (String(entry.id || '').trim() !== expectedTxId) continue;
+      if (String(entry.type || '').trim() !== 'task_milestone') continue;
+      if (String(entry.taskId || '').trim() !== m.id) continue;
+
+      const entryStatus = entry.status !== undefined && entry.status !== null
+        ? String(entry.status).trim().toLowerCase()
+        : '';
+
+      if (
+        entry.reversed === true ||
+        entry.revoked === true ||
+        entry.failed === true ||
+        entry.refunded === true ||
+        (entryStatus && EXCLUDED_MILESTONE_LEDGER_STATUSES.has(entryStatus))
+      ) {
+        if (entry.reversed === true || entry.revoked === true || entryStatus === 'reversed' || entryStatus === 'revoked') {
+          revoked = true;
+        }
+        continue;
+      }
+      if (entry.claimed === false) continue;
+      if (entryStatus && !ELIGIBLE_MILESTONE_LEDGER_STATUSES.has(entryStatus)) continue;
+
+      const amt = roundUsd(entry.amount);
+      if (amt > 0 && creditedAmount === 0) {
+        creditedAmount = roundUsd(Math.min(amt, roundUsd(m.reward)));
+      }
+    }
+
+    earnedByTask[m.id] = revoked ? 0 : creditedAmount;
+  }
+
+  const mergedWithdrawals = mergeUserWithdrawals(userState, globalWithdrawals);
+  for (const w of mergedWithdrawals) {
+    const status = typeof w.status === 'string' ? w.status.trim() : '';
+    if (!LIFETIME_WITHDRAWAL_COUNTED_STATUSES.includes(status)) continue;
+
+    if (Array.isArray(w.milestoneRewardAllocations) && w.milestoneRewardAllocations.length > 0) {
+      for (const alloc of w.milestoneRewardAllocations) {
+        if (!alloc || typeof alloc !== 'object') continue;
+        const tid = String(alloc.taskId || '').trim();
+        const amt = roundUsd(alloc.amount);
+        if (Object.prototype.hasOwnProperty.call(consumedByTask, tid) && amt > 0) {
+          consumedByTask[tid] = roundUsd(consumedByTask[tid] + amt);
+        }
+      }
+    } else if (roundUsd(w.milestoneRewardUsed) > 0) {
+      let rem = roundUsd(w.milestoneRewardUsed);
+      for (const m of REFERRAL_MILESTONE_TASKS) {
+        if (rem <= 0) break;
+        const avail = roundUsd(Math.max(0, earnedByTask[m.id] - consumedByTask[m.id]));
+        if (avail <= 0) continue;
+        const take = roundUsd(Math.min(rem, avail));
+        consumedByTask[m.id] = roundUsd(consumedByTask[m.id] + take);
+        rem = roundUsd(Math.max(0, rem - take));
+      }
+    }
+  }
+
+  let earnedMilestoneTotal = 0;
+  let consumedMilestoneTotal = 0;
+  let remainingMilestoneTotal = 0;
+  for (const m of REFERRAL_MILESTONE_TASKS) {
+    const earned = roundUsd(earnedByTask[m.id]);
+    const consumedClamped = roundUsd(Math.min(earned, consumedByTask[m.id]));
+    const remaining = roundUsd(Math.max(0, earned - consumedClamped));
+    consumedByTask[m.id] = consumedClamped;
+    remainingByTask[m.id] = remaining;
+    earnedMilestoneTotal = roundUsd(earnedMilestoneTotal + earned);
+    consumedMilestoneTotal = roundUsd(consumedMilestoneTotal + consumedClamped);
+    remainingMilestoneTotal = roundUsd(remainingMilestoneTotal + remaining);
+  }
+
+  const withdrawableBalance = calculateUserBalances(userState).withdrawableBalance;
+  const withdrawableMilestoneBalance = roundUsd(Math.max(0, Math.min(remainingMilestoneTotal, withdrawableBalance)));
+
+  return {
+    earnedByTask,
+    consumedByTask,
+    remainingByTask,
+    earnedMilestoneTotal,
+    consumedMilestoneTotal,
+    remainingMilestoneTotal,
+    withdrawableMilestoneBalance
+  };
+}
+
+function allocateMilestoneWithdrawal(accounting, amount) {
+  const reqAmount = roundUsd(amount);
+  const availTotal = roundUsd(Math.max(0, Number(accounting?.withdrawableMilestoneBalance) || 0));
+  if (!(reqAmount > 0) || reqAmount > availTotal) {
+    return { ok: false, milestoneRewardUsed: 0, allocations: [] };
+  }
+  const allocations = [];
+  let rem = reqAmount;
+  for (const m of REFERRAL_MILESTONE_TASKS) {
+    if (rem <= 0) break;
+    const taskAvail = roundUsd(Math.max(0, Number(accounting?.remainingByTask?.[m.id]) || 0));
+    if (taskAvail <= 0) continue;
+    const take = roundUsd(Math.min(rem, taskAvail));
+    if (take > 0) {
+      allocations.push({ taskId: m.id, amount: take });
+      rem = roundUsd(Math.max(0, rem - take));
+    }
+  }
+  if (rem > 0) {
+    return { ok: false, milestoneRewardUsed: 0, allocations: [] };
+  }
+  return { ok: true, milestoneRewardUsed: reqAmount, allocations };
+}
+
 function getWithdrawalEligibility(userState, globalWithdrawals = null, minDeposit = MIN_DEPOSIT_AMOUNT, options = {}) {
   const qualified = hasQualifyingDeposit(userState, minDeposit);
   const usedLifetimeWithdrawals = countActiveLifetimeWithdrawals(userState, globalWithdrawals);
+  const usedFreeWithdrawals = countActiveFreeWithdrawals(userState, globalWithdrawals);
+  const milestoneAccounting = getMilestoneRewardWithdrawalAccounting(userState, globalWithdrawals);
+  const milestoneFields = {
+    milestoneRewardEarned: milestoneAccounting.earnedMilestoneTotal,
+    milestoneRewardUsedTotal: milestoneAccounting.consumedMilestoneTotal,
+    milestoneRewardRemaining: milestoneAccounting.remainingMilestoneTotal,
+    milestoneRewardWithdrawable: milestoneAccounting.withdrawableMilestoneBalance,
+    milestoneRewardBreakdown: milestoneAccounting.remainingByTask
+  };
+
   if (qualified) {
     return {
       hasQualifiedDeposit: true,
@@ -201,9 +398,11 @@ function getWithdrawalEligibility(userState, globalWithdrawals = null, minDeposi
       withdrawalUnlockSource: 'personal_deposit',
       withdrawalLimit: null,
       usedLifetimeWithdrawals,
+      usedFreeWithdrawals,
       remainingFreeWithdrawals: null,
       canWithdraw: true,
-      reason: 'UNLIMITED_DEPOSITED_USER'
+      reason: 'UNLIMITED_DEPOSITED_USER',
+      ...milestoneFields
     };
   }
 
@@ -216,24 +415,32 @@ function getWithdrawalEligibility(userState, globalWithdrawals = null, minDeposi
       withdrawalUnlockSource: 'direct_referral_deposit',
       withdrawalLimit: null,
       usedLifetimeWithdrawals,
+      usedFreeWithdrawals,
       remainingFreeWithdrawals: null,
       canWithdraw: true,
-      reason: 'UNLIMITED_DIRECT_REFERRAL_DEPOSIT'
+      reason: 'UNLIMITED_DIRECT_REFERRAL_DEPOSIT',
+      ...milestoneFields
     };
   }
 
-  const remainingFreeWithdrawals = Math.max(0, 1 - usedLifetimeWithdrawals);
-  const canWithdraw = usedLifetimeWithdrawals < 1;
+  const remainingFreeWithdrawals = Math.max(0, FREE_LIFETIME_WITHDRAWAL_LIMIT - usedFreeWithdrawals);
+  const hasFreeAllowance = usedFreeWithdrawals < FREE_LIFETIME_WITHDRAWAL_LIMIT;
+  const hasMilestoneWithdrawable = milestoneAccounting.withdrawableMilestoneBalance > 0;
+  const canWithdraw = hasFreeAllowance || hasMilestoneWithdrawable;
   return {
     hasQualifiedDeposit: false,
     hasQualifiedDirectReferralDeposit: false,
     withdrawalUnlocked: false,
     withdrawalUnlockSource: null,
-    withdrawalLimit: 1,
+    withdrawalLimit: FREE_LIFETIME_WITHDRAWAL_LIMIT,
     usedLifetimeWithdrawals,
+    usedFreeWithdrawals,
     remainingFreeWithdrawals,
     canWithdraw,
-    reason: canWithdraw ? 'FREE_LIFETIME_WITHDRAWAL_AVAILABLE' : 'FREE_WITHDRAWAL_LIMIT_REACHED'
+    reason: hasFreeAllowance
+      ? 'FREE_LIFETIME_WITHDRAWAL_AVAILABLE'
+      : (hasMilestoneWithdrawable ? 'MILESTONE_REWARD_WITHDRAWAL_AVAILABLE' : 'FREE_WITHDRAWAL_LIMIT_REACHED'),
+    ...milestoneFields
   };
 }
 
@@ -1002,10 +1209,13 @@ function verifyAndCreditReferral(referrerState, referredState, options = {}) {
   } else {
     referrerState.referralData.referrals.unshift(verifiedEntryRecord);
   }
-  referrerState.totalReferrals = Math.max(
-    Number(referrerState.totalReferrals) || 0,
-    referrerState.referralData.referrals.length
-  );
+  const verifiedEntryCount = referrerState.referralData.referrals.filter((entry) => {
+    if (!entry || typeof entry !== 'object') return false;
+    if (entry.verified !== true) return false;
+    const st = typeof entry.status === 'string' ? entry.status.trim().toLowerCase() : '';
+    return !/^(unverified|pending|rejected|rejected_risk|flagged_high_risk|on_hold|fake|suspended|reverification_required)$/i.test(st);
+  }).length;
+  referrerState.totalReferrals = verifiedEntryCount;
 
   referrerState.giftPacksAvailable += 1;
   referrerState.giftPackStats.awardedReferralIds.push(referredId);
@@ -2869,6 +3079,14 @@ function normalizeWithdrawals(list) {
         ? item.principalReductions
             .filter(r => r && r.depositId && Number(r.amount) > 0)
             .map(r => ({ depositId: String(r.depositId), amount: roundUsd(r.amount) }))
+        : [],
+      withdrawalSource: item.withdrawalSource ? String(item.withdrawalSource) : null,
+      consumesFreeWithdrawal: typeof item.consumesFreeWithdrawal === 'boolean' ? item.consumesFreeWithdrawal : null,
+      milestoneRewardUsed: roundUsd(Math.max(0, Number(item.milestoneRewardUsed) || 0)),
+      milestoneRewardAllocations: Array.isArray(item.milestoneRewardAllocations)
+        ? item.milestoneRewardAllocations
+            .filter(a => a && a.taskId && Number(a.amount) > 0)
+            .map(a => ({ taskId: String(a.taskId), amount: roundUsd(a.amount) }))
         : []
     }))
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
@@ -4606,29 +4824,35 @@ async function processScheduledUserNotifications(env, { now = Date.now(), batchL
 
     // 2a. UTC Daily Deposit Bonus Mystery Pack (idempotent per UTC date key, NEVER Asia/Dhaka midnight)
     try {
-      const bonusRes = ensureDailyDepositGiftPackBonus(user, { now });
-      if (bonusRes && bonusRes.granted) {
-        await saveUserState(cleanUid, user, env);
-        summary.depositBonusGranted += 1;
-        const packPayload = buildMysteryPackNotificationPayloadKV({
-          userId: cleanUid,
-          source: 'deposit_bonus',
-          grantId: bonusRes.grantId || `${cleanUid}_${bonusRes.utcDate}`,
-          env
+      const checkBonus = hasQualifyingDeposit(user) && user.giftPackStats?.dailyDepositBonusDate !== getUtcDateKey(now);
+      if (checkBonus) {
+        const patchRes = await mutateUserStateSerializedKV(cleanUid, env, {
+          op: 'daily_deposit_bonus',
+          now
         });
-        if (packPayload) {
-          if (remainingBudget > 0) {
-            const existingPackRec = await readNotifyRecordKV(kv, packPayload.eventId);
-            if (!existingPackRec || !['sent', 'permanent_failure', 'retry_pending', 'ambiguous_timeout'].includes(existingPackRec.status)) {
-              remainingBudget -= 1;
-              const sendRes = await dispatchUserEventNotificationKV(packPayload, env, { now });
-              if (sendRes.sent) summary.mysteryPacksSent += 1;
-              else if (sendRes.duplicate) summary.skippedDuplicates += 1;
-              else summary.failures += 1;
+        const bonusRes = patchRes?.meta?.bonusRes || null;
+        if (bonusRes && bonusRes.granted) {
+          summary.depositBonusGranted += 1;
+          const packPayload = buildMysteryPackNotificationPayloadKV({
+            userId: cleanUid,
+            source: 'deposit_bonus',
+            grantId: bonusRes.grantId || `${cleanUid}_${bonusRes.utcDate}`,
+            env
+          });
+          if (packPayload) {
+            if (remainingBudget > 0) {
+              const existingPackRec = await readNotifyRecordKV(kv, packPayload.eventId);
+              if (!existingPackRec || !['sent', 'permanent_failure', 'retry_pending', 'ambiguous_timeout'].includes(existingPackRec.status)) {
+                remainingBudget -= 1;
+                const sendRes = await dispatchUserEventNotificationKV(packPayload, env, { now });
+                if (sendRes.sent) summary.mysteryPacksSent += 1;
+                else if (sendRes.duplicate) summary.skippedDuplicates += 1;
+                else summary.failures += 1;
+              }
+            } else {
+              await enqueueUserEventNotificationKV(packPayload, env, now);
+              summary.deferred += 1;
             }
-          } else {
-            await enqueueUserEventNotificationKV(packPayload, env, now);
-            summary.deferred += 1;
           }
         }
       }
@@ -5407,6 +5631,359 @@ async function saveWithdrawalRecord(record, env) {
   await kv.put(WITHDRAWAL_INDEX_KEY, JSON.stringify(list));
 }
 
+async function executeWithdrawalRequestCore(params, env, doStorage = null) {
+  const cfg = await getAppConfig(env);
+  if (cfg.maintenanceMode) {
+    return {
+      status: 503,
+      body: { ok: false, success: false, error: 'MAINTENANCE_MODE', message: cfg.maintenanceMessage }
+    };
+  }
+
+  const cleanId = cleanUserIdStr(params?.userId);
+  if (!cleanId || cleanId === 'anonymous' || cleanId === 'undefined' || cleanId === 'null') {
+    return {
+      status: 400,
+      body: { ok: false, success: false, error: 'INVALID_USER_ID', message: 'Valid Telegram user ID is required.' }
+    };
+  }
+
+  const state = await getUserState(cleanId, env);
+  if (state.status === 'suspended') {
+    return {
+      status: 403,
+      body: { ok: false, success: false, error: 'USER_SUSPENDED', message: 'Your account is suspended. Withdrawals are disabled.' }
+    };
+  }
+
+  const initDataStr = typeof params?.initData === 'string' ? params.initData : '';
+  if (initDataStr) {
+    const reqLike = {
+      headers: {
+        get: (name) => (String(name || '').toLowerCase() === 'x-telegram-init-data' ? initDataStr : null)
+      }
+    };
+    await syncUserProfileFromRequest(reqLike, state, env, initDataStr, { insideUserDO: Boolean(doStorage) });
+  }
+
+  const nowPre = Date.now();
+  await unlockMatureDepositsForUser(state, env, nowPre);
+  await syncDepositMiningForUser(state, env, cfg, nowPre, { accrueOnly: true, skipSave: true });
+  const minWithdrawal = cfg.minWithdrawal;
+  const withdrawalFee = cfg.withdrawalFee;
+  const cleanRequestId = params?.requestId ? String(params.requestId).trim().slice(0, 80) : null;
+
+  const kvGlobalWithdrawals = await getGlobalWithdrawals(env);
+  const doLedger = doStorage ? ((await doStorage.get('active_wd_ledger')) || {}) : null;
+  const globalWithdrawals = [...kvGlobalWithdrawals];
+  const seenIds = new Set([
+    ...state.withdrawals.map(w => String(w?.id || w?.referenceId || '').trim()).filter(Boolean),
+    ...kvGlobalWithdrawals
+      .filter(w => cleanUserIdStr(w?.userId) === cleanId)
+      .map(w => String(w?.id || w?.referenceId || '').trim())
+      .filter(Boolean)
+  ]);
+
+  let hasUnpropagatedUserWithdrawal = false;
+  if (doLedger && typeof doLedger === 'object') {
+    const stateIds = new Set(state.withdrawals.map(w => String(w?.id || w?.referenceId || '').trim()).filter(Boolean));
+    for (const [lid, lrec] of Object.entries(doLedger)) {
+      if (!lrec || typeof lrec !== 'object') continue;
+      if (cleanUserIdStr(lrec.userId) !== cleanId) continue;
+      if (!seenIds.has(lid)) {
+        globalWithdrawals.push(lrec);
+        seenIds.add(lid);
+      }
+      if (!stateIds.has(lid) && LIFETIME_WITHDRAWAL_COUNTED_STATUSES.includes(String(lrec.status || '').trim())) {
+        hasUnpropagatedUserWithdrawal = true;
+      }
+    }
+  }
+
+  if (cleanRequestId) {
+    const existingByReq = state.withdrawals.find(w => w.requestId && w.requestId === cleanRequestId)
+      || globalWithdrawals.find(w => w.requestId && w.requestId === cleanRequestId && cleanUserIdStr(w.userId) === cleanId);
+    if (existingByReq) {
+      const balances = calculateUserBalances(state);
+      const snapDup = calculateDepositMiningSnapshot(state, cfg, nowPre);
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          success: true,
+          duplicate: true,
+          message: 'Withdrawal request already submitted.',
+          balance: balances.withdrawableBalance,
+          withdrawableBalance: balances.withdrawableBalance,
+          lockedBalance: balances.lockedBalance,
+          totalBalance: balances.totalBalance,
+          lockedDeposits: getActiveLockedDeposits(state.deposits),
+          serverTime: nowPre,
+          reservedBalance: state.reservedBalance || 0.00,
+          miningPower: state.miningPower || 0.00,
+          depositMining: snapDup.depositMining,
+          miningSummary: snapDup.miningSummary,
+          minWithdrawal,
+          withdrawalFee,
+          withdrawal: existingByReq,
+          withdrawals: normalizeWithdrawals(state.withdrawals)
+        }
+      };
+    }
+  }
+
+  if (hasUnpropagatedUserWithdrawal) {
+    return {
+      status: 429,
+      body: {
+        ok: false,
+        success: false,
+        error: 'WITHDRAWAL_SYNC_PENDING',
+        message: 'A recent withdrawal is still syncing. Please wait a moment and try again.'
+      }
+    };
+  }
+
+  const eligibility = await getWithdrawalEligibilityKV(state, globalWithdrawals, env, MIN_DEPOSIT_AMOUNT);
+  if (!eligibility.canWithdraw) {
+    return {
+      status: 403,
+      body: {
+        ok: false,
+        success: false,
+        error: 'FREE_WITHDRAWAL_LIMIT_REACHED',
+        message: `Free accounts can withdraw up to ${FREE_LIFETIME_WITHDRAWAL_LIMIT} times in their lifetime (plus lifetime withdrawals of earned referral milestone rewards). Complete a successful deposit of at least $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT or have a direct Level-1 referral complete a successful deposit of at least $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT to unlock unlimited withdrawals.`,
+        hasQualifiedDeposit: false,
+        hasQualifiedDirectReferralDeposit: false,
+        withdrawalUnlocked: false,
+        withdrawalUnlockSource: null,
+        withdrawalLimit: FREE_LIFETIME_WITHDRAWAL_LIMIT,
+        usedLifetimeWithdrawals: eligibility.usedLifetimeWithdrawals,
+        usedFreeWithdrawals: eligibility.usedFreeWithdrawals,
+        remainingFreeWithdrawals: 0,
+        milestoneRewardEarned: eligibility.milestoneRewardEarned,
+        milestoneRewardUsedTotal: eligibility.milestoneRewardUsedTotal,
+        milestoneRewardRemaining: eligibility.milestoneRewardRemaining,
+        milestoneRewardWithdrawable: eligibility.milestoneRewardWithdrawable,
+        milestoneRewardBreakdown: eligibility.milestoneRewardBreakdown,
+        canWithdraw: false
+      }
+    };
+  }
+
+  const trimmedWallet = typeof params?.wallet === 'string' ? params.wallet.trim() : '';
+  if (!/^0x[a-fA-F0-9]{40}$/.test(trimmedWallet)) {
+    return {
+      status: 400,
+      body: { ok: false, success: false, error: 'INVALID_WALLET', message: 'Invalid BEP20 wallet address. Must start with 0x and be 42 characters long.' }
+    };
+  }
+
+  const balancesPre = calculateUserBalances(state);
+  const parsedAmount = Number(params?.amount);
+  if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+    return {
+      status: 400,
+      body: { ok: false, success: false, error: 'INVALID_AMOUNT', message: 'Please enter a valid withdrawal amount.' }
+    };
+  }
+
+  const amount = roundUsd(parsedAmount);
+  if (Math.abs(parsedAmount - amount) > 0.0001) {
+    return {
+      status: 400,
+      body: { ok: false, success: false, error: 'INVALID_AMOUNT_PRECISION', message: 'Withdrawal amount can have at most 2 decimal places.' }
+    };
+  }
+  if (amount < minWithdrawal) {
+    return {
+      status: 400,
+      body: { ok: false, success: false, error: 'BELOW_MINIMUM', message: `Minimum withdrawal amount is $${minWithdrawal.toFixed(2)} USDT.` }
+    };
+  }
+  if (amount <= withdrawalFee) {
+    return {
+      status: 400,
+      body: { ok: false, success: false, error: 'AMOUNT_TOO_LOW', message: `Withdrawal amount must exceed the $${withdrawalFee.toFixed(2)} USDT fee.` }
+    };
+  }
+  if (amount > balancesPre.withdrawableBalance) {
+    return {
+      status: 400,
+      body: {
+        ok: false,
+        success: false,
+        error: 'INSUFFICIENT_BALANCE',
+        message: `Insufficient available balance. Available: $${balancesPre.withdrawableBalance.toFixed(2)} USDT.`,
+        balance: balancesPre.withdrawableBalance,
+        withdrawableBalance: balancesPre.withdrawableBalance,
+        lockedBalance: balancesPre.lockedBalance,
+        totalBalance: balancesPre.totalBalance,
+        lockedDeposits: getActiveLockedDeposits(state.deposits),
+        serverTime: nowPre
+      }
+    };
+  }
+
+  // Strictly server-authoritative funding source selection (never trust client labels).
+  const milestoneAccounting = getMilestoneRewardWithdrawalAccounting(state, globalWithdrawals);
+  let withdrawalSource = 'free_allowance';
+  let consumesFreeWithdrawal = true;
+  let milestoneRewardUsed = 0;
+  let milestoneRewardAllocations = [];
+
+  if (eligibility.withdrawalUnlocked) {
+    withdrawalSource = eligibility.withdrawalUnlockSource || 'personal_deposit';
+    consumesFreeWithdrawal = false;
+  } else {
+    const milestoneAlloc = allocateMilestoneWithdrawal(milestoneAccounting, amount);
+    if (milestoneAlloc.ok) {
+      withdrawalSource = 'referral_milestone';
+      consumesFreeWithdrawal = false;
+      milestoneRewardUsed = milestoneAlloc.milestoneRewardUsed;
+      milestoneRewardAllocations = milestoneAlloc.allocations;
+    } else if (eligibility.remainingFreeWithdrawals > 0) {
+      withdrawalSource = 'free_allowance';
+      consumesFreeWithdrawal = true;
+    } else {
+      return {
+        status: 403,
+        body: {
+          ok: false,
+          success: false,
+          error: 'FREE_WITHDRAWAL_LIMIT_REACHED',
+          message: `Free withdrawal limit (${FREE_LIFETIME_WITHDRAWAL_LIMIT}) reached. Your remaining withdrawable referral milestone reward balance is $${milestoneAccounting.withdrawableMilestoneBalance.toFixed(2)} USDT. Complete a qualifying $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT deposit to unlock unlimited withdrawals.`,
+          hasQualifiedDeposit: false,
+          hasQualifiedDirectReferralDeposit: false,
+          withdrawalUnlocked: false,
+          withdrawalUnlockSource: null,
+          withdrawalLimit: FREE_LIFETIME_WITHDRAWAL_LIMIT,
+          usedLifetimeWithdrawals: eligibility.usedLifetimeWithdrawals,
+          usedFreeWithdrawals: eligibility.usedFreeWithdrawals,
+          remainingFreeWithdrawals: 0,
+          milestoneRewardEarned: milestoneAccounting.earnedMilestoneTotal,
+          milestoneRewardUsedTotal: milestoneAccounting.consumedMilestoneTotal,
+          milestoneRewardRemaining: milestoneAccounting.remainingMilestoneTotal,
+          milestoneRewardWithdrawable: milestoneAccounting.withdrawableMilestoneBalance,
+          milestoneRewardBreakdown: milestoneAccounting.remainingByTask,
+          canWithdraw: milestoneAccounting.withdrawableMilestoneBalance > 0
+        }
+      };
+    }
+  }
+
+  const now = Date.now();
+  const rapidDup = state.withdrawals.find(w =>
+    w.status === 'Pending' &&
+    w.amount === amount &&
+    w.wallet.toLowerCase() === trimmedWallet.toLowerCase() &&
+    (now - w.createdAt) < 10000
+  );
+  if (rapidDup) {
+    return {
+      status: 409,
+      body: { ok: false, success: false, error: 'DUPLICATE_WITHDRAWAL', message: 'A matching pending withdrawal was just submitted. Please wait before retrying.', withdrawal: rapidDup }
+    };
+  }
+
+  await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
+
+  const netAmount = roundUsd(amount - withdrawalFee);
+  const existingWithdrawalIds = new Set(globalWithdrawals.map(w => w.referenceId || w.id));
+  const withdrawalRefId = generateTransactionReferenceIdKV('withdraw', now, existingWithdrawalIds);
+  state.balance = roundBalanceUsd(state.balance - amount);
+  state.reservedBalance = roundUsd((state.reservedBalance || 0) + amount);
+
+  const principalReduction = applyWithdrawalPrincipalReduction(state, state.balance);
+  const miningSync = await syncDepositMiningForUser(state, env, cfg, now, {
+    accrueOnly: true,
+    forceCommitAccrual: true,
+    skipSave: true
+  });
+
+  const withdrawal = {
+    id: withdrawalRefId,
+    referenceId: withdrawalRefId,
+    requestId: cleanRequestId,
+    userId: state.userId,
+    amount,
+    fee: withdrawalFee,
+    netAmount,
+    wallet: trimmedWallet,
+    status: 'Pending',
+    txHash: null,
+    adminNote: null,
+    createdAt: now,
+    updatedAt: now,
+    paidAt: null,
+    refunded: false,
+    withdrawnPrincipalDelta: principalReduction.reducedTotal || 0,
+    principalReductions: principalReduction.reductions || [],
+    withdrawalSource,
+    consumesFreeWithdrawal,
+    milestoneRewardUsed,
+    milestoneRewardAllocations
+  };
+
+  if (!state.wallet) state.wallet = trimmedWallet;
+  state.withdrawals = [withdrawal, ...normalizeWithdrawals(state.withdrawals)];
+
+  await saveUserState(cleanId, state, env);
+  await saveWithdrawalRecord(withdrawal, env);
+  if (doStorage) {
+    const nextLedger = { ...(doLedger || {}), [withdrawal.id]: withdrawal };
+    await doStorage.put('active_wd_ledger', nextLedger);
+  }
+
+  const balances = calculateUserBalances(state);
+  const postEligibility = getWithdrawalEligibility(state, [...globalWithdrawals, withdrawal], MIN_DEPOSIT_AMOUNT, {
+    hasQualifiedDirectReferralDeposit: eligibility.hasQualifiedDirectReferralDeposit
+  });
+
+  return {
+    status: 201,
+    body: {
+      ok: true,
+      success: true,
+      message: 'Withdrawal request submitted and pending review.',
+      balance: balances.withdrawableBalance,
+      withdrawableBalance: balances.withdrawableBalance,
+      lockedBalance: balances.lockedBalance,
+      totalBalance: balances.totalBalance,
+      lockedDeposits: getActiveLockedDeposits(state.deposits),
+      serverTime: now,
+      reservedBalance: state.reservedBalance,
+      miningPower: state.miningPower || 0.00,
+      depositMining: miningSync.depositMining,
+      miningSummary: miningSync.miningSummary,
+      wallet: state.wallet,
+      minWithdrawal,
+      withdrawalFee,
+      hasQualifiedDeposit: postEligibility.hasQualifiedDeposit,
+      hasQualifiedDirectReferralDeposit: postEligibility.hasQualifiedDirectReferralDeposit,
+      withdrawalUnlocked: postEligibility.withdrawalUnlocked,
+      withdrawalUnlockSource: postEligibility.withdrawalUnlockSource,
+      withdrawalLimit: postEligibility.withdrawalLimit,
+      usedLifetimeWithdrawals: postEligibility.usedLifetimeWithdrawals,
+      usedFreeWithdrawals: postEligibility.usedFreeWithdrawals,
+      remainingFreeWithdrawals: postEligibility.remainingFreeWithdrawals,
+      canWithdraw: postEligibility.canWithdraw,
+      withdrawalEligibilityReason: postEligibility.reason,
+      milestoneRewardEarned: postEligibility.milestoneRewardEarned,
+      milestoneRewardUsedTotal: postEligibility.milestoneRewardUsedTotal,
+      milestoneRewardRemaining: postEligibility.milestoneRewardRemaining,
+      milestoneRewardWithdrawable: postEligibility.milestoneRewardWithdrawable,
+      milestoneRewardBreakdown: postEligibility.milestoneRewardBreakdown,
+      withdrawal,
+      withdrawals: state.withdrawals,
+      notification: {
+        sent: false,
+        reason: 'PENDING_NOTIFICATIONS_DISABLED'
+      }
+    }
+  };
+}
+
 async function getGlobalDeposits(env) {
   const kv = getKV(env);
   if (!kv) throw new Error('KV_NOT_BOUND: Cloudflare KV binding ZENIVORA_KV is unavailable.');
@@ -5438,14 +6015,33 @@ async function saveDepositRecord(record, env) {
   await kv.put(DEPOSIT_LOCKED_INDEX_KEY, JSON.stringify(lockedItems));
 }
 
-async function unlockMatureDepositsForUser(state, env, now = Date.now()) {
+async function flushDepositUnlockGuardsKV(pendingUnlocks, env) {
+  if (!Array.isArray(pendingUnlocks) || pendingUnlocks.length === 0) return;
+  const kv = getKV(env);
+  if (!kv) return;
+  for (const item of pendingUnlocks) {
+    if (!item || !item.unlockGuardKey || !item.updatedDep) continue;
+    await kv.put(item.unlockGuardKey, JSON.stringify({
+      depositId: item.updatedDep.id,
+      userId: item.userId,
+      amount: item.unlockAmount,
+      unlockedAt: item.unlockedAt
+    }));
+    await saveDepositRecord(item.updatedDep, env);
+  }
+}
+
+async function unlockMatureDepositsForUser(state, env, now = Date.now(), options = {}) {
   if (!state || !Array.isArray(state.deposits) || state.deposits.length === 0) {
     return false;
   }
   const kv = getKV(env);
   if (!kv) return false;
+  const insideUserDO = options && options.insideUserDO === true;
+  const pendingUnlocks = Array.isArray(options?.pendingUnlocks) ? options.pendingUnlocks : [];
 
   let changed = false;
+  const unlockedUpdates = [];
   for (let i = 0; i < state.deposits.length; i++) {
     const dep = state.deposits[i];
     const effectiveUnlockAt = getDepositUnlockAt(dep);
@@ -5457,14 +6053,14 @@ async function unlockMatureDepositsForUser(state, env, now = Date.now()) {
       effectiveUnlockAt > 0 &&
       now >= effectiveUnlockAt
     ) {
-      if (activeDepositUnlockLocks.has(dep.id)) continue;
-      activeDepositUnlockLocks.add(dep.id);
+      if (!insideUserDO && activeDepositUnlockLocks.has(dep.id)) continue;
+      if (!insideUserDO) activeDepositUnlockLocks.add(dep.id);
       try {
         const originalAmount = roundUsd(dep.verifiedAmount ?? dep.amount);
         const withdrawnAmount = roundUsd(Math.max(0, Math.min(originalAmount, Number(dep.withdrawnPrincipal) || 0)));
         const unlockAmount = roundUsd(Math.max(0, originalAmount - withdrawnAmount));
         if (!(unlockAmount > 0)) {
-          state.deposits[i] = {
+          const updatedDep = {
             ...dep,
             status: 'Completed',
             unlocked: true,
@@ -5472,9 +6068,19 @@ async function unlockMatureDepositsForUser(state, env, now = Date.now()) {
             unlockedAt: dep.unlockedAt || now,
             updatedAt: now
           };
+          state.deposits[i] = updatedDep;
           const remainingLocked = getActiveLockedDeposits(state.deposits)
             .reduce((sum, item) => sum + item.amount, 0);
           state.lockedBalance = roundBalanceUsd(Math.max(0, remainingLocked));
+          unlockedUpdates.push({
+            id: updatedDep.id,
+            status: updatedDep.status,
+            unlocked: true,
+            unlockAt: updatedDep.unlockAt,
+            unlockedAt: updatedDep.unlockedAt,
+            updatedAt: updatedDep.updatedAt,
+            creditedAmount: 0
+          });
           changed = true;
           continue;
         }
@@ -5486,7 +6092,7 @@ async function unlockMatureDepositsForUser(state, env, now = Date.now()) {
           try {
             guardObj = typeof alreadyUnlockedRaw === 'string' ? JSON.parse(alreadyUnlockedRaw) : alreadyUnlockedRaw;
           } catch (e) {}
-          state.deposits[i] = {
+          const updatedDep = {
             ...dep,
             status: 'Completed',
             unlocked: true,
@@ -5494,9 +6100,19 @@ async function unlockMatureDepositsForUser(state, env, now = Date.now()) {
             unlockedAt: dep.unlockedAt || (guardObj && Number(guardObj.unlockedAt)) || now,
             updatedAt: now
           };
+          state.deposits[i] = updatedDep;
           const remainingLocked = getActiveLockedDeposits(state.deposits)
             .reduce((sum, item) => sum + item.amount, 0);
           state.lockedBalance = roundBalanceUsd(Math.max(0, remainingLocked));
+          unlockedUpdates.push({
+            id: updatedDep.id,
+            status: updatedDep.status,
+            unlocked: true,
+            unlockAt: updatedDep.unlockAt,
+            unlockedAt: updatedDep.unlockedAt,
+            updatedAt: updatedDep.updatedAt,
+            creditedAmount: 0
+          });
           changed = true;
           continue;
         }
@@ -5510,27 +6126,49 @@ async function unlockMatureDepositsForUser(state, env, now = Date.now()) {
           updatedAt: now
         };
 
-        await kv.put(unlockGuardKey, JSON.stringify({
-          depositId: dep.id,
-          userId: state.userId,
-          amount: unlockAmount,
-          unlockedAt: now
-        }));
-
         state.deposits[i] = updatedDep;
         state.lockedBalance = roundBalanceUsd(Math.max(0, (state.lockedBalance || 0) - unlockAmount));
         state.balance = roundBalanceUsd((state.balance || 0) + unlockAmount);
-
-        await saveDepositRecord(updatedDep, env);
+        unlockedUpdates.push({
+          id: updatedDep.id,
+          status: updatedDep.status,
+          unlocked: true,
+          unlockAt: updatedDep.unlockAt,
+          unlockedAt: updatedDep.unlockedAt,
+          updatedAt: updatedDep.updatedAt,
+          creditedAmount: unlockAmount
+        });
+        // Defer KV guard & global deposit record write until AFTER user state is durably persisted
+        // so a mid-flight crash can never permanently consume/skip unlocked principal.
+        pendingUnlocks.push({
+          unlockGuardKey,
+          userId: state.userId,
+          unlockAmount,
+          unlockedAt: now,
+          updatedDep
+        });
         changed = true;
       } finally {
-        activeDepositUnlockLocks.delete(dep.id);
+        if (!insideUserDO) activeDepositUnlockLocks.delete(dep.id);
       }
     }
   }
 
-  if (changed) {
-    await saveUserState(state.userId, state, env);
+  if (changed && !insideUserDO && unlockedUpdates.length > 0) {
+    const patched = await mutateUserStateSerializedKV(state.userId, env, {
+      op: 'unlock_mature_deposits',
+      unlockedDepositUpdates: unlockedUpdates,
+      now
+    });
+    if (patched?.userState) {
+      state.deposits = patched.userState.deposits;
+      state.balance = patched.userState.balance;
+      state.withdrawableBalance = patched.userState.withdrawableBalance;
+      state.lockedBalance = patched.userState.lockedBalance;
+      state.totalBalance = patched.userState.totalBalance;
+      // Only persist unlock guard keys after user state update succeeded durably.
+      await flushDepositUnlockGuardsKV(pendingUnlocks, env);
+    }
   }
   return changed;
 }
@@ -5901,36 +6539,50 @@ async function appendGiftActivityEventToKV(env, userState, entry) {
   return pending;
 }
 
-async function syncUserProfileFromRequest(request, state, env, bodyInitData) {
+async function syncUserProfileFromRequest(request, state, env, bodyInitData, options = {}) {
   const initDataHeader = request.headers.get('X-Telegram-Init-Data') || request.headers.get('x-telegram-init-data') || bodyInitData;
   const botToken = String(env?.TELEGRAM_BOT_TOKEN || env?.BOT_TOKEN || '').trim();
   if (!initDataHeader || !botToken) return false;
   const tg = await verifyTelegramInitData(initDataHeader, botToken);
-  if (!tg.ok || tg.userId !== state.userId) return false;
+  if (!tg.ok || !state || tg.userId !== state.userId) return false;
   let changed = false;
+  const patch = {};
   if (!state.security || typeof state.security !== 'object') state.security = {};
   if (!state.security.boundTelegramUserId) {
     state.security.boundTelegramUserId = tg.userId;
+    patch.boundTelegramUserId = tg.userId;
     changed = true;
   }
   if (tg.username && tg.username !== state.username) {
     state.username = tg.username;
+    patch.username = tg.username;
     changed = true;
   }
   if (tg.firstName && tg.firstName !== state.firstName) {
     state.firstName = tg.firstName;
+    patch.firstName = tg.firstName;
     changed = true;
   }
   if (tg.lastName && tg.lastName !== state.lastName) {
     state.lastName = tg.lastName;
+    patch.lastName = tg.lastName;
     changed = true;
   }
   if (tg.photoUrl && tg.photoUrl !== state.photoUrl) {
     state.photoUrl = tg.photoUrl;
+    patch.photoUrl = tg.photoUrl;
     changed = true;
   }
-  if (changed) {
-    await saveUserState(state.userId, state, env);
+  if (changed && !options.skipSave) {
+    if (options.insideUserDO) {
+      await saveUserState(state.userId, state, env);
+    } else {
+      await mutateUserStateSerializedKV(state.userId, env, {
+        op: 'profile_sync',
+        overwrite: true,
+        ...patch
+      }).catch(() => {});
+    }
   }
   return changed;
 }
@@ -6121,8 +6773,25 @@ function resolveMandatoryReferralDestinations(tasksConfig = []) {
 
 function evaluateTelegramChatMemberResponse(apiJson, httpOk = true, httpStatus = 200) {
   const redact = (txt) => String(txt || 'Unknown Telegram API error').replace(/bot\d+:[a-zA-Z0-9_-]+/gi, 'bot[REDACTED]');
+  const statusNum = Number(httpStatus) || 0;
 
-  if (apiJson && apiJson.ok && apiJson.result && typeof apiJson.result === 'object') {
+  if (statusNum === 429 || statusNum >= 500) {
+    const isRateLimit = statusNum === 429;
+    return {
+      ok: false,
+      joined: false,
+      retryable: true,
+      statusCode: isRateLimit ? 429 : 502,
+      status: isRateLimit ? 'RATE_LIMITED' : 'TELEGRAM_ERROR',
+      error: isRateLimit ? 'RATE_LIMITED' : 'TELEGRAM_ERROR',
+      message: isRateLimit
+        ? 'Telegram API rate limit reached. Please try again shortly.'
+        : 'Telegram membership verification is temporarily unavailable.',
+      details: redact(apiJson?.description || `HTTP ${statusNum}`)
+    };
+  }
+
+  if (apiJson && typeof apiJson === 'object' && apiJson.ok === true && apiJson.result && typeof apiJson.result === 'object') {
     const returnedTgUserId = apiJson.result.user && apiJson.result.user.id !== undefined && apiJson.result.user.id !== null
       ? cleanReferralUserId(apiJson.result.user.id)
       : null;
@@ -6140,7 +6809,9 @@ function evaluateTelegramChatMemberResponse(apiJson, httpOk = true, httpStatus =
       };
     }
 
-    const rawStatus = String(apiJson.result.status || '').toLowerCase();
+    const rawStatus = typeof apiJson.result.status === 'string'
+      ? apiJson.result.status.trim().toLowerCase()
+      : '';
     const joined =
       rawStatus === 'creator' ||
       rawStatus === 'administrator' ||
@@ -6151,27 +6822,54 @@ function evaluateTelegramChatMemberResponse(apiJson, httpOk = true, httpStatus =
       return { ok: true, joined: true, isBot: false, ...(safeTgUserId ? { telegramUserId: safeTgUserId } : {}), status: 'SUCCESS', telegramStatus: rawStatus };
     }
 
+    const authoritativeLeft =
+      rawStatus === 'left' ||
+      rawStatus === 'kicked' ||
+      (rawStatus === 'restricted' && apiJson.result.is_member === false);
+
+    if (authoritativeLeft) {
+      return {
+        ok: true,
+        joined: false,
+        isBot: false,
+        ...(safeTgUserId ? { telegramUserId: safeTgUserId } : {}),
+        status: 'NOT_JOINED',
+        telegramStatus: rawStatus === 'restricted' ? 'restricted_left' : rawStatus,
+        error: 'NOT_JOINED'
+      };
+    }
+
     return {
-      ok: true,
+      ok: false,
       joined: false,
-      isBot: false,
+      retryable: true,
       ...(safeTgUserId ? { telegramUserId: safeTgUserId } : {}),
-      status: 'NOT_JOINED',
-      telegramStatus: rawStatus === 'restricted' ? 'restricted_left' : (rawStatus || 'left'),
-      error: 'NOT_JOINED'
+      status: 'TELEGRAM_ERROR',
+      error: 'UNKNOWN_MEMBERSHIP_STATUS',
+      message: 'Telegram returned an unrecognized membership status. Please try again.',
+      details: rawStatus ? `Unexpected member status: ${redact(rawStatus)}` : 'Missing member status'
     };
   }
 
   if (apiJson && typeof apiJson === 'object' && apiJson.ok === false) {
+    const errCode = Number(apiJson.error_code) || 0;
     const safeDesc = redact(apiJson.description || 'Unknown Telegram API error');
     const lower = safeDesc.toLowerCase();
-    if (
-      lower.includes('user not found') ||
-      lower.includes('participant') ||
-      lower.includes('not a member') ||
-      lower.includes('user_not_participant')
-    ) {
-      return { ok: true, joined: false, status: 'NOT_JOINED', telegramStatus: 'not_found', error: 'NOT_JOINED' };
+
+    if (errCode === 429 || errCode >= 500) {
+      const isRateLimit = errCode === 429;
+      return {
+        ok: false,
+        joined: false,
+        retryable: true,
+        statusCode: isRateLimit ? 429 : 502,
+        status: isRateLimit ? 'RATE_LIMITED' : 'TELEGRAM_ERROR',
+        error: isRateLimit ? 'RATE_LIMITED' : 'TELEGRAM_ERROR',
+        message: isRateLimit
+          ? 'Telegram API rate limit reached. Please try again shortly.'
+          : 'Telegram membership verification is temporarily unavailable.',
+        details: safeDesc
+      };
     }
 
     if (
@@ -6193,9 +6891,22 @@ function evaluateTelegramChatMemberResponse(apiJson, httpOk = true, httpStatus =
       };
     }
 
+    const authoritativeNotMemberDesc =
+      lower.includes('user not found') ||
+      lower.includes('user_not_participant') ||
+      lower.includes('not a member') ||
+      lower.includes('user is not a participant') ||
+      lower.includes('participant not found') ||
+      lower.includes('participant_id_invalid');
+
+    if (authoritativeNotMemberDesc) {
+      return { ok: true, joined: false, status: 'NOT_JOINED', telegramStatus: 'not_found', error: 'NOT_JOINED' };
+    }
+
     return {
       ok: false,
       joined: false,
+      retryable: true,
       status: 'TELEGRAM_ERROR',
       error: 'TELEGRAM_ERROR',
       message: 'Telegram membership verification failed.',
@@ -6206,6 +6917,7 @@ function evaluateTelegramChatMemberResponse(apiJson, httpOk = true, httpStatus =
   return {
     ok: false,
     joined: false,
+    retryable: true,
     status: 'TELEGRAM_ERROR',
     error: 'TELEGRAM_ERROR',
     message: 'Telegram verification failed: Invalid response from Telegram.',
@@ -6224,7 +6936,7 @@ function isReferralVerified(parentId, childUser, entryMeta = null) {
     if (entryMeta.verified === false || entryMeta.rejected === true || entryMeta.fake === true) {
       return false;
     }
-    if (typeof entryMeta.status === 'string' && /^(unverified|pending|rejected|fake|suspended)$/i.test(entryMeta.status.trim())) {
+    if (typeof entryMeta.status === 'string' && /^(unverified|pending|rejected|rejected_risk|flagged_high_risk|on_hold|suspicious|fake|suspended|reverification_required)$/i.test(entryMeta.status.trim())) {
       return false;
     }
   }
@@ -6233,7 +6945,7 @@ function isReferralVerified(parentId, childUser, entryMeta = null) {
     const rd = childUser.referralData && typeof childUser.referralData === 'object' ? childUser.referralData : {};
     if (rd.verified === false || rd.fake === true) return false;
     if (rd.blockedByRisk === true && rd.riskOverriddenByAdmin !== true) return false;
-    if (typeof rd.status === 'string' && /^(unverified|pending|rejected|rejected_risk|flagged_high_risk|on_hold|suspicious|fake|suspended)$/i.test(rd.status.trim())) {
+    if (typeof rd.status === 'string' && /^(unverified|pending|rejected|rejected_risk|flagged_high_risk|on_hold|suspicious|fake|suspended|reverification_required)$/i.test(rd.status.trim())) {
       return false;
     }
     const sec = childUser.security && typeof childUser.security === 'object' ? childUser.security : {};
@@ -6300,6 +7012,158 @@ function hasConfirmedTelegramJoin(record) {
 
 function syncMandatoryTasksFromVerifiedTasks() {
   return false;
+}
+
+const HARD_REVOCABLE_FRAUD_SIGNALS = new Set([
+  'bot_account_detected',
+  'self_referral',
+  'circular_referral',
+  'identity_conflict'
+]);
+
+function isReferralAdminOrRiskHeld(state) {
+  if (!state || typeof state !== 'object') return false;
+  if (state.status === 'suspended') return true;
+  const rd = state.referralData && typeof state.referralData === 'object' ? state.referralData : {};
+  const sec = state.security && typeof state.security === 'object' ? state.security : {};
+  const rdStatus = typeof rd.status === 'string' ? rd.status.trim().toLowerCase() : '';
+  if (
+    rdStatus === 'rejected_risk' ||
+    rdStatus === 'rejected' ||
+    rdStatus === 'flagged_high_risk' ||
+    rdStatus === 'on_hold'
+  ) {
+    return true;
+  }
+  if (rd.commissionRevokedByAdmin === true) return true;
+  if (rd.commissionHold === true || sec.commissionHold === true) return true;
+  if (rd.riskOverriddenByAdmin !== true && (rd.blockedByRisk === true || sec.blockedByRisk === true)) {
+    return true;
+  }
+  return false;
+}
+
+function canRiskDowngradeVerifiedReferral(risk) {
+  if (!risk || !risk.blockedByRisk) return false;
+  const signals = Array.isArray(risk.signals) ? risk.signals : [];
+  return signals.some((s) => HARD_REVOCABLE_FRAUD_SIGNALS.has(String(s || '').trim()));
+}
+
+function applyReferralMembershipCheckToState(state, membershipResult, now = Date.now()) {
+  if (!state || typeof state !== 'object') return { changed: false, skipped: true };
+  const ch = membershipResult?.channel;
+  const gr = membershipResult?.group;
+  if (!ch || !gr || ch.ok === false || gr.ok === false) {
+    return { changed: false, skipped: true };
+  }
+
+  if (!state.referralData || typeof state.referralData !== 'object') {
+    state.referralData = { referredBy: null, referrals: [] };
+  }
+  if (!state.referralData.mandatoryTasks || typeof state.referralData.mandatoryTasks !== 'object') {
+    state.referralData.mandatoryTasks = {};
+  }
+
+  const rd = state.referralData;
+  const chJoined = ch.joined === true;
+  const grJoined = gr.joined === true;
+  const hasRef = isValidNumericUserId(rd.referredBy);
+  const prevRefVerified = Boolean(hasRef && (rd.verified === true || Number(rd.verifiedAt) > 0));
+  const adminOrRiskHeld = isReferralAdminOrRiskHeld(state);
+
+  const prevCh = rd.mandatoryTasks.channel || {};
+  const prevGr = rd.mandatoryTasks.group || {};
+  const prevRdStatus = rd.status;
+  const prevRdVerified = rd.verified;
+  const prevRdCommEligible = rd.commissionEligible;
+  const prevRevokedAt = rd.membershipRevokedAt || null;
+
+  let restored = false;
+  let revoked = false;
+
+  if (hasRef && chJoined && grJoined && prevRefVerified && !adminOrRiskHeld) {
+    const canRestore =
+      rd.status === 'reverification_required' ||
+      (rd.verified !== true && Number(rd.verifiedAt) > 0 && rd.status !== 'pending') ||
+      (rd.commissionEligible === false && Number(rd.membershipRevokedAt) > 0);
+    if (canRestore) {
+      rd.verified = true;
+      rd.status = 'verified';
+      rd.commissionEligible = true;
+      rd.membershipRevokedAt = null;
+      if (!Number(rd.verifiedAt)) rd.verifiedAt = now;
+      restored = true;
+    }
+  }
+
+  const effectiveRefVerified = Boolean(
+    hasRef &&
+    !adminOrRiskHeld &&
+    rd.status !== 'reverification_required' &&
+    rd.verified === true
+  );
+  const nextChStatus = chJoined ? ((hasRef && !effectiveRefVerified) ? 'joined' : 'verified') : 'not_joined';
+  const nextChVerified = chJoined ? (hasRef ? effectiveRefVerified : true) : false;
+  const nextChTgStatus = ch.telegramStatus || (chJoined ? 'member' : 'left');
+  const nextGrStatus = grJoined ? ((hasRef && !effectiveRefVerified) ? 'joined' : 'verified') : 'not_joined';
+  const nextGrVerified = grJoined ? (hasRef ? effectiveRefVerified : true) : false;
+  const nextGrTgStatus = gr.telegramStatus || (grJoined ? 'member' : 'left');
+
+  rd.mandatoryTasks.channel = {
+    ...prevCh,
+    status: nextChStatus,
+    joined: chJoined,
+    verified: nextChVerified,
+    telegramStatus: nextChTgStatus,
+    checkedAt: now
+  };
+  rd.mandatoryTasks.group = {
+    ...prevGr,
+    status: nextGrStatus,
+    joined: grJoined,
+    verified: nextGrVerified,
+    telegramStatus: nextGrTgStatus,
+    checkedAt: now
+  };
+
+  if (hasRef && (!chJoined || !grJoined)) {
+    if (prevRefVerified) {
+      if (!adminOrRiskHeld) {
+        rd.status = 'reverification_required';
+      }
+      rd.commissionEligible = false;
+      rd.membershipRevokedAt = rd.membershipRevokedAt || now;
+      revoked = true;
+    } else if (rd.status !== 'rejected_risk' && rd.status !== 'flagged_high_risk' && rd.status !== 'on_hold') {
+      rd.verified = false;
+      rd.commissionEligible = false;
+    }
+  }
+
+  const changed =
+    prevCh.status !== nextChStatus || prevCh.joined !== chJoined || prevCh.verified !== nextChVerified || prevCh.telegramStatus !== nextChTgStatus ||
+    prevGr.status !== nextGrStatus || prevGr.joined !== grJoined || prevGr.verified !== nextGrVerified || prevGr.telegramStatus !== nextGrTgStatus ||
+    prevRdStatus !== rd.status || prevRdVerified !== rd.verified || prevRdCommEligible !== rd.commissionEligible ||
+    (prevRevokedAt || null) !== (rd.membershipRevokedAt || null);
+
+  return { changed, restored, revoked, skipped: false };
+}
+
+function mergeMandatoryTasksIfNewer(targetRd, fallbackMt) {
+  if (!targetRd || typeof targetRd !== 'object' || !fallbackMt || typeof fallbackMt !== 'object') return;
+  if (!targetRd.mandatoryTasks || typeof targetRd.mandatoryTasks !== 'object') {
+    targetRd.mandatoryTasks = {};
+  }
+  for (const kind of ['channel', 'group']) {
+    const fb = fallbackMt[kind];
+    if (!fb || typeof fb !== 'object') continue;
+    const cur = targetRd.mandatoryTasks[kind];
+    const fbTs = Number(fb.checkedAt || fb.lastCheckedAt) || 0;
+    const curTs = Number(cur?.checkedAt || cur?.lastCheckedAt) || 0;
+    if (!cur || curTs === 0 || (fbTs > 0 && fbTs > curTs)) {
+      targetRd.mandatoryTasks[kind] = { ...fb, checkedAt: fbTs || curTs || null };
+    }
+  }
 }
 
 function getReferralVerificationStatusPayload(state, tasksConfig = [], options = {}) {
@@ -6384,7 +7248,9 @@ function getReferralVerificationStatusPayload(state, tasksConfig = [], options =
         ? 'Rejected'
         : (effectiveStatus === 'flagged_high_risk' || effectiveStatus === 'on_hold'
             ? 'On Hold'
-            : (effectiveStatus === 'none' ? 'None' : 'Pending')));
+            : (effectiveStatus === 'reverification_required'
+                ? 'Re-verify'
+                : (effectiveStatus === 'none' ? 'None' : 'Pending'))));
 
   return {
     hasReferrer,
@@ -6484,7 +7350,7 @@ function resolveReferralHistoryStatus(edge) {
   const childRdStatus = String(edge?.childUser?.referralData?.status || '').trim().toLowerCase();
   const metaStatus = String(edge?.entryMeta?.status || '').trim().toLowerCase();
   if (childRdStatus === 'reverification_required' || metaStatus === 'reverification_required') {
-    return { status: 'reverification_required', statusLabel: 'Pending' };
+    return { status: 'reverification_required', statusLabel: 'Re-verify' };
   }
   if (childRdStatus === 'rejected_risk' || childRdStatus === 'rejected' || metaStatus === 'rejected') {
     return { status: 'rejected_risk', statusLabel: 'Rejected' };
@@ -6582,8 +7448,8 @@ function buildReferralTreeForUser(currentUserId, graphOrUsers, maxLevels = MAX_R
         }
       }
     }
-    allLevels[lvl].sort((a, b) => (b.joinedAt || b.referredAt || 0) - (a.joinedAt || a.referredAt || 0) || a.displayName.localeCompare(b.displayName));
-    levels[lvl].sort((a, b) => (b.joinedAt || 0) - (a.joinedAt || 0) || a.displayName.localeCompare(b.displayName));
+    allLevels[lvl].sort((a, b) => (b.joinedAt || b.referredAt || 0) - (a.joinedAt || a.referredAt || 0) || a.displayName.localeCompare(b.displayName) || String(a._internalId || '').localeCompare(String(b._internalId || '')));
+    levels[lvl].sort((a, b) => (b.joinedAt || 0) - (a.joinedAt || 0) || a.displayName.localeCompare(b.displayName) || String(a._internalId || '').localeCompare(String(b._internalId || '')));
     frontier = nextFrontier;
     if (frontier.length === 0) break;
   }
@@ -6924,16 +7790,57 @@ async function distributeReferralCommissionsForUserEventKV(sourceUserId, baseAmo
   );
 
   if (outcome.ok && Array.isArray(outcome.credits)) {
+    let anyDoUnavailable = false;
+    let totalCreditedActual = 0;
+    let totalHeldActual = 0;
     for (const credit of outcome.credits) {
       if (!credit.duplicated && (credit.amount > 0 || credit.held) && usersMap.has(credit.recipientId)) {
-        const idempKey = `zenivora:idemp:ref_comm:${cleanTxId}:L${credit.level}:${credit.recipientId}`;
-        await kv.put(idempKey, JSON.stringify({
-          status: credit.held ? 'on_hold' : 'credited',
-          amount: credit.held ? credit.heldAmount : credit.amount,
-          at: now
-        }));
-        await saveUserState(credit.recipientId, usersMap.get(credit.recipientId), env);
+        const recipStub = getUserCoordinatorStub(env, credit.recipientId);
+        if (!recipStub) {
+          anyDoUnavailable = true;
+          credit.status = 'deferred_coordinator_unavailable';
+          credit.deferred = true;
+          continue;
+        }
+        const commRes = await callReferralGiftDO(recipStub, '/user/commission-credit', {
+          recipientId: credit.recipientId,
+          commissionId: credit.commissionId,
+          sourceUserId: cleanSourceId,
+          sourceTxId: cleanTxId,
+          level: credit.level,
+          rate: credit.rate,
+          amount: credit.held ? 0 : credit.amount,
+          heldAmount: credit.held ? credit.heldAmount : 0,
+          held: Boolean(credit.held),
+          holdReason: credit.held ? (commHoldReason || outcome.heldCredits?.find(h => h.commissionId === credit.commissionId)?.reason || 'Held for admin anti-fraud review.') : null,
+          now
+        });
+        if (!commRes.data?.ok) {
+          credit.status = 'failed';
+          credit.error = commRes.data?.error || 'COMMISSION_CREDIT_FAILED';
+          continue;
+        }
+        if (commRes.data.duplicated) {
+          credit.duplicated = true;
+          credit.status = 'duplicate';
+          credit.amount = 0;
+          if (credit.held) credit.heldAmount = 0;
+        } else if (commRes.data.skippedSuspended) {
+          credit.status = 'skipped_suspended';
+          credit.amount = 0;
+        } else if (commRes.data.held) {
+          totalHeldActual = roundBalanceUsd(totalHeldActual + (Number(commRes.data.heldAmount) || 0));
+        } else {
+          totalCreditedActual = roundBalanceUsd(totalCreditedActual + (Number(commRes.data.amount) || 0));
+        }
       }
+    }
+    outcome.totalCredited = totalCreditedActual;
+    outcome.totalHeld = totalHeldActual;
+    if (anyDoUnavailable) {
+      outcome.ok = false;
+      outcome.error = 'ATOMIC_COORDINATOR_UNAVAILABLE';
+      outcome.message = 'Atomic per-user coordinator (REFERRAL_GIFT_DO) is unavailable for referral commission credits.';
     }
   }
   return outcome;
@@ -7303,8 +8210,10 @@ async function verifyTelegramMembershipWithBot(channelUsername, userId, botToken
         return {
           ok: false,
           joined: false,
-          status: 'TELEGRAM_ERROR',
-          error: 'TELEGRAM_ERROR',
+          retryable: true,
+          statusCode: response.status === 429 ? 429 : 502,
+          status: response.status === 429 ? 'RATE_LIMITED' : 'TELEGRAM_ERROR',
+          error: response.status === 429 ? 'RATE_LIMITED' : 'TELEGRAM_ERROR',
           message: 'Telegram verification failed: Invalid response from Telegram',
           details: `HTTP ${response.status}`
         };
@@ -8468,7 +9377,20 @@ async function tryAutoVerifyPendingReferralKV(referredState, env, {
 
     applyRiskAssessmentToUserStateKV(referredState, risk, secCtx, now);
 
-    if (risk.blockedByRisk) {
+    const alreadyVerifiedForRisk = Boolean(
+      referredState.referralData?.verified === true ||
+      (Number(referredState.referralData?.verifiedAt) > 0 && referredState.referralData?.status !== 'pending')
+    );
+
+    if (risk.blockedByRisk && (!alreadyVerifiedForRisk || canRiskDowngradeVerifiedReferral(risk))) {
+      await mutateUserStateSerializedKV(cleanId, env, {
+        op: 'referral_risk_update',
+        securityPatch: referredState.security || {},
+        riskDecision: 'blocked',
+        riskSignals: risk.signals || [],
+        allowVerifiedDowngrade: canRiskDowngradeVerifiedReferral(risk),
+        now
+      });
       referredState.referralData.verified = false;
       referredState.referralData.status = 'flagged_high_risk';
       referredState.referralData.commissionEligible = false;
@@ -8482,15 +9404,22 @@ async function tryAutoVerifyPendingReferralKV(referredState, env, {
         reason: risk.reasons.join('; ')
       }, now);
       await saveSecurityStateKV(store, env, now);
-      await saveUserState(cleanId, referredState, env);
       return { autoVerified: false, blockedByRisk: true, risk, reason: 'RISK_BLOCKED', message: 'Your referral is under security review by an administrator.' };
     }
 
-    if (risk.requiresAdditionalCaptcha) {
+    if (risk.requiresAdditionalCaptcha && !alreadyVerifiedForRisk) {
+      referredState.security.captchaVerified = false;
+      await mutateUserStateSerializedKV(cleanId, env, {
+        op: 'referral_risk_update',
+        securityPatch: referredState.security || {},
+        riskDecision: 'challenge',
+        riskSignals: risk.signals || [],
+        allowVerifiedDowngrade: false,
+        now
+      });
       referredState.referralData.verified = false;
       referredState.referralData.status = 'pending';
       referredState.referralData.commissionEligible = false;
-      referredState.security.captchaVerified = false;
       appendSecurityAuditEventKV(store, {
         type: 'referral_medium_challenge',
         userId: cleanId,
@@ -8500,7 +9429,6 @@ async function tryAutoVerifyPendingReferralKV(referredState, env, {
         reason: risk.reasons.join('; ')
       }, now);
       await saveSecurityStateKV(store, env, now);
-      await saveUserState(cleanId, referredState, env);
       return { autoVerified: false, requiresAdditionalCaptcha: true, risk, reason: 'CAPTCHA_ADDITIONAL_REQUIRED', message: 'Please complete an additional security check to finalize referral verification.' };
     }
 
@@ -9238,6 +10166,413 @@ function getReferrerCoordinatorStub(env, referrerId) {
   return ns.get(id);
 }
 
+function getUserCoordinatorStub(env, userId) {
+  const ns = env?.REFERRAL_GIFT_DO;
+  if (!ns || typeof ns.idFromName !== 'function' || typeof ns.get !== 'function') {
+    return null;
+  }
+  const cleanUid = cleanUserIdStr(userId);
+  if (!cleanUid || !/^\d+$/.test(cleanUid)) return null;
+  const key = `user:${cleanUid}`;
+  const id = ns.idFromName(key);
+  return ns.get(id);
+}
+
+function getDepositTxCoordinatorStub(env, txid) {
+  const ns = env?.REFERRAL_GIFT_DO;
+  if (!ns || typeof ns.idFromName !== 'function' || typeof ns.get !== 'function') {
+    return null;
+  }
+  const cleanTx = String(txid || '').trim().toLowerCase();
+  if (!cleanTx) return null;
+  const key = `tx_dep:${cleanTx}`;
+  const id = ns.idFromName(key);
+  return ns.get(id);
+}
+
+function getGiftCodeCoordinatorStub(env, code) {
+  const ns = env?.REFERRAL_GIFT_DO;
+  if (!ns || typeof ns.idFromName !== 'function' || typeof ns.get !== 'function') {
+    return null;
+  }
+  const cleanCode = String(code || '').trim().toUpperCase();
+  if (!cleanCode) return null;
+  const key = `gift_code:${cleanCode}`;
+  const id = ns.idFromName(key);
+  return ns.get(id);
+}
+
+const DEPOSIT_TX_LEASE_MS = 60 * 1000;
+const GIFT_CODE_LEASE_MS = 60 * 1000;
+
+const localUserMutationTails = new Map();
+
+function runLocalUserExclusive(userId, fn) {
+  const cleanUid = cleanUserIdStr(userId);
+  const prev = localUserMutationTails.get(cleanUid) || Promise.resolve();
+  const next = prev.then(fn, fn);
+  const tail = next.catch(() => {});
+  localUserMutationTails.set(cleanUid, tail);
+  tail.finally(() => {
+    if (localUserMutationTails.get(cleanUid) === tail) {
+      localUserMutationTails.delete(cleanUid);
+    }
+  });
+  return next;
+}
+
+function applyScopedUserPatchToState(state, body = {}) {
+  const op = String(body.op || '').trim();
+  const now = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+  let changed = false;
+  let meta = {};
+
+  if (op === 'daily_deposit_bonus') {
+    const bonusRes = ensureDailyDepositGiftPackBonus(state, { now });
+    changed = Boolean(bonusRes && bonusRes.granted);
+    meta = { bonusRes };
+  } else if (op === 'referral_membership_check') {
+    const res = applyReferralMembershipCheckToState(state, body.membershipResult, now);
+    changed = Boolean(res.changed);
+    meta = res;
+  } else if (op === 'task_mandatory_update') {
+    const mandatoryKind = body.mandatoryKind === 'channel' || body.mandatoryKind === 'group' ? body.mandatoryKind : null;
+    const taskId = typeof body.taskId === 'string' && body.taskId ? body.taskId : (mandatoryKind === 'group' ? 'task_group' : 'task_channel');
+    if (mandatoryKind) {
+      if (!state.tasks || typeof state.tasks !== 'object') state.tasks = {};
+      if (!state.referralData || typeof state.referralData !== 'object') state.referralData = { referredBy: null, referrals: [] };
+      if (!state.referralData.mandatoryTasks || typeof state.referralData.mandatoryTasks !== 'object') state.referralData.mandatoryTasks = {};
+      const rd = state.referralData;
+      const hasRef = isValidNumericUserId(rd.referredBy);
+      const prevRefVerified = Boolean(hasRef && (rd.verified === true || Number(rd.verifiedAt) > 0));
+      const adminOrRiskHeld = isReferralAdminOrRiskHeld(state);
+
+      if (body.joined === true) {
+        if (body.markTaskVerified === true) {
+          state.tasks[taskId] = { ...(state.tasks[taskId] || {}), verified: true };
+        }
+        const taskVerifiedFlag = hasRef
+          ? Boolean(!adminOrRiskHeld && rd.status !== 'reverification_required' && (rd.verified === true || (Number(rd.verifiedAt) > 0 && rd.status === 'verified')))
+          : true;
+        rd.mandatoryTasks[mandatoryKind] = {
+          ...(rd.mandatoryTasks[mandatoryKind] || {}),
+          status: taskVerifiedFlag ? 'verified' : 'joined',
+          joined: true,
+          verified: taskVerifiedFlag,
+          telegramStatus: body.telegramStatus || 'member',
+          checkedAt: now
+        };
+        changed = true;
+      } else if (body.joined === false && body.authoritativeNotJoined === true) {
+        if (body.clearTaskVerified === true && !state.tasks[taskId]?.claimed) {
+          state.tasks[taskId] = { ...(state.tasks[taskId] || {}), verified: false };
+        }
+        rd.mandatoryTasks[mandatoryKind] = {
+          ...(rd.mandatoryTasks[mandatoryKind] || {}),
+          status: 'not_joined',
+          joined: false,
+          verified: false,
+          telegramStatus: body.telegramStatus || 'left',
+          checkedAt: now
+        };
+        if (hasRef && prevRefVerified) {
+          if (!adminOrRiskHeld) {
+            rd.status = 'reverification_required';
+          }
+          rd.commissionEligible = false;
+          rd.membershipRevokedAt = rd.membershipRevokedAt || now;
+        }
+        changed = true;
+      }
+    }
+  } else if (op === 'referral_risk_update') {
+    if (!state.security || typeof state.security !== 'object') state.security = {};
+    if (body.securityPatch && typeof body.securityPatch === 'object') {
+      const sp = body.securityPatch;
+      const keepVerifiedCaptcha = body.riskDecision === 'challenge' && Boolean(
+        state.referralData?.verified === true && state.referralData?.status !== 'pending'
+      );
+      state.security = {
+        ...state.security,
+        ...sp,
+        ...(keepVerifiedCaptcha ? { captchaVerified: state.security.captchaVerified } : {})
+      };
+      changed = true;
+    }
+    if (!state.referralData || typeof state.referralData !== 'object') {
+      state.referralData = { referredBy: null, referrals: [] };
+    }
+    const rd = state.referralData;
+    const isAlreadyVerified = Boolean(
+      rd.verified === true &&
+      rd.status !== 'pending' &&
+      rd.status !== 'rejected_risk' &&
+      rd.status !== 'flagged_high_risk'
+    );
+    if (body.riskDecision === 'blocked') {
+      if (!isAlreadyVerified || body.allowVerifiedDowngrade === true) {
+        rd.verified = false;
+        rd.status = 'flagged_high_risk';
+        rd.commissionEligible = false;
+        rd.blockedByRisk = true;
+        changed = true;
+        meta = { downgraded: true };
+      } else {
+        meta = { downgraded: false, protectedVerified: true };
+      }
+    } else if (body.riskDecision === 'challenge') {
+      if (!isAlreadyVerified) {
+        rd.verified = false;
+        rd.status = 'pending';
+        rd.commissionEligible = false;
+        state.security.captchaVerified = false;
+        changed = true;
+        meta = { downgraded: true };
+      } else {
+        meta = { downgraded: false, protectedVerified: true };
+      }
+    }
+  } else if (op === 'profile_sync') {
+    const overwrite = Boolean(body.overwrite);
+    if (body.boundTelegramUserId && !state.security?.boundTelegramUserId) {
+      if (!state.security || typeof state.security !== 'object') state.security = {};
+      state.security.boundTelegramUserId = cleanUserIdStr(body.boundTelegramUserId);
+      changed = true;
+    }
+    if (body.username && (overwrite || !state.username)) {
+      const nextU = String(body.username).replace(/^@/, '').slice(0, 48);
+      if (nextU !== state.username) {
+        state.username = nextU;
+        changed = true;
+      }
+    }
+    if (body.firstName && (overwrite || !state.firstName)) {
+      const nextF = String(body.firstName).slice(0, 64);
+      if (nextF !== state.firstName) {
+        state.firstName = nextF;
+        changed = true;
+      }
+    }
+    if (body.lastName && (overwrite || !state.lastName)) {
+      const nextL = String(body.lastName).slice(0, 64);
+      if (nextL !== state.lastName) {
+        state.lastName = nextL;
+        changed = true;
+      }
+    }
+    if (body.photoUrl && (overwrite || !state.photoUrl) && /^https:\/\/[^\s"'<>]+$/.test(String(body.photoUrl).trim())) {
+      const nextP = String(body.photoUrl).trim().slice(0, 512);
+      if (nextP !== state.photoUrl) {
+        state.photoUrl = nextP;
+        changed = true;
+      }
+    }
+  } else if (op === 'referral_register_merge') {
+    if (!state.referralData || typeof state.referralData !== 'object') {
+      state.referralData = { referredBy: null, referrals: [] };
+    }
+    const existingParent = cleanUserIdStr(state.referralData.referredBy);
+    const incomingRd = body.referralData && typeof body.referralData === 'object' ? body.referralData : null;
+    if (incomingRd && !existingParent && isValidNumericUserId(incomingRd.referredBy)) {
+      state.referralData = {
+        ...state.referralData,
+        referredBy: cleanUserIdStr(incomingRd.referredBy),
+        referredAt: incomingRd.referredAt || now,
+        verified: false,
+        verifiedAt: null,
+        status: incomingRd.status || 'pending',
+        commissionEligible: false,
+        blockedByRisk: Boolean(incomingRd.blockedByRisk),
+        mandatoryTasks: incomingRd.mandatoryTasks || {
+          channel: { status: 'not_joined', joined: false, verified: false, checkedAt: null },
+          group: { status: 'not_joined', joined: false, verified: false, checkedAt: null }
+        },
+        referrals: Array.isArray(state.referralData.referrals) ? state.referralData.referrals : []
+      };
+      changed = true;
+    } else if (incomingRd) {
+      if (Number(incomingRd.duplicateReferralAttempts) > (Number(state.referralData.duplicateReferralAttempts) || 0)) {
+        state.referralData.duplicateReferralAttempts = Number(incomingRd.duplicateReferralAttempts);
+        state.referralData.lastDuplicateAttemptAt = incomingRd.lastDuplicateAttemptAt || now;
+        changed = true;
+      }
+      if (incomingRd.blockedByRisk === true && state.referralData.verified !== true) {
+        state.referralData.status = 'flagged_high_risk';
+        state.referralData.blockedByRisk = true;
+        changed = true;
+      }
+    }
+    if (body.securityPatch && typeof body.securityPatch === 'object') {
+      if (!state.security || typeof state.security !== 'object') state.security = {};
+      state.security = { ...state.security, ...body.securityPatch };
+      changed = true;
+    }
+    if (body.username && !state.username) {
+      state.username = String(body.username).replace(/^@/, '').slice(0, 48);
+      changed = true;
+    }
+    if (body.firstName && !state.firstName) {
+      state.firstName = String(body.firstName).slice(0, 64);
+      changed = true;
+    }
+  } else if (op === 'merge_referred_state') {
+    const incomingRd = body.referralData && typeof body.referralData === 'object' ? body.referralData : null;
+    if (incomingRd) {
+      if (!state.referralData || typeof state.referralData !== 'object') {
+        state.referralData = { referredBy: null, referrals: [] };
+      }
+      const existingRefs = Array.isArray(state.referralData.referrals) ? state.referralData.referrals : [];
+      const curMt = state.referralData.mandatoryTasks && typeof state.referralData.mandatoryTasks === 'object'
+        ? { ...state.referralData.mandatoryTasks }
+        : {};
+      state.referralData = {
+        ...state.referralData,
+        ...incomingRd,
+        referrals: existingRefs,
+        mandatoryTasks: curMt
+      };
+      if (incomingRd.mandatoryTasks && typeof incomingRd.mandatoryTasks === 'object') {
+        mergeMandatoryTasksIfNewer(state.referralData, incomingRd.mandatoryTasks);
+      }
+      changed = true;
+    }
+    if (body.tasksPatch && typeof body.tasksPatch === 'object') {
+      if (!state.tasks || typeof state.tasks !== 'object') state.tasks = {};
+      for (const tk of ['task_channel', 'task_group']) {
+        if (body.tasksPatch[tk] && typeof body.tasksPatch[tk] === 'object') {
+          const prevTask = state.tasks[tk] && typeof state.tasks[tk] === 'object' ? state.tasks[tk] : {};
+          state.tasks[tk] = {
+            ...prevTask,
+            verified: Boolean(prevTask.verified || body.tasksPatch[tk].verified),
+            claimed: Boolean(prevTask.claimed || body.tasksPatch[tk].claimed)
+          };
+        }
+      }
+      changed = true;
+    }
+    if (body.securityPatch && typeof body.securityPatch === 'object') {
+      if (!state.security || typeof state.security !== 'object') state.security = {};
+      state.security = { ...state.security, ...body.securityPatch };
+      changed = true;
+    }
+  } else if (op === 'unlock_mature_deposits') {
+    const updates = Array.isArray(body.unlockedDepositUpdates) ? body.unlockedDepositUpdates : [];
+    if (Array.isArray(state.deposits) && updates.length > 0) {
+      let totalCredit = 0;
+      for (const upd of updates) {
+        if (!upd || !upd.id) continue;
+        const idx = state.deposits.findIndex((d) => d && d.id === upd.id);
+        if (idx < 0) continue;
+        if (state.deposits[idx].unlocked === true && state.deposits[idx].status === 'Completed') continue;
+        state.deposits[idx] = {
+          ...state.deposits[idx],
+          status: 'Completed',
+          unlocked: true,
+          unlockAt: upd.unlockAt ?? state.deposits[idx].unlockAt,
+          unlockedAt: upd.unlockedAt ?? now,
+          updatedAt: upd.updatedAt ?? now
+        };
+        const amt = roundUsd(Number(upd.creditedAmount) || 0);
+        if (amt > 0) totalCredit = roundBalanceUsd(totalCredit + amt);
+        changed = true;
+      }
+      if (changed) {
+        const remainingLocked = getActiveLockedDeposits(state.deposits).reduce((sum, item) => sum + item.amount, 0);
+        state.lockedBalance = roundBalanceUsd(Math.max(0, remainingLocked));
+        if (totalCredit > 0) {
+          state.balance = roundBalanceUsd((Number(state.balance) || 0) + totalCredit);
+        }
+      }
+    }
+  } else if (op === 'wallet_update') {
+    if (state.status === 'suspended') {
+      meta = { suspended: true };
+    } else if (typeof body.wallet === 'string' && /^0x[a-fA-F0-9]{40}$/.test(body.wallet.trim())) {
+      state.wallet = body.wallet.trim();
+      changed = true;
+    } else {
+      meta = { invalidWallet: true };
+    }
+  } else if (op === 'security_failed_captcha') {
+    if (!state.security || typeof state.security !== 'object') state.security = {};
+    const incoming = body.securityPatch && typeof body.securityPatch === 'object' ? body.securityPatch : {};
+    const nextFailed = Math.max(Number(state.security.failedCaptchas) || 0, Number(incoming.failedCaptchas) || 0);
+    state.security = {
+      ...state.security,
+      ...incoming,
+      failedCaptchas: nextFailed
+    };
+    changed = true;
+  } else if (op === 'security_patch_merge') {
+    if (!state.security || typeof state.security !== 'object') state.security = {};
+    if (body.securityPatch && typeof body.securityPatch === 'object') {
+      state.security = { ...state.security, ...body.securityPatch };
+      changed = true;
+    }
+  } else if (op === 'task_verified_flag') {
+    const taskId = typeof body.taskId === 'string' ? body.taskId.trim() : '';
+    if (taskId) {
+      if (!state.tasks || typeof state.tasks !== 'object') state.tasks = {};
+      if (!state.tasks[taskId] || typeof state.tasks[taskId] !== 'object') {
+        state.tasks[taskId] = { verified: false, claimed: false };
+      }
+      state.tasks[taskId].verified = Boolean(body.verified !== false);
+      changed = true;
+    }
+  } else if (op === 'admin_user_status') {
+    const previous = { status: state.status, miningDisabled: Boolean(state.miningDisabled) };
+    if (body.status === 'active' || body.status === 'suspended') {
+      state.status = body.status;
+      changed = true;
+    }
+    if (body.miningDisabled !== undefined) {
+      state.miningDisabled = Boolean(body.miningDisabled);
+      changed = true;
+    }
+    meta = { previous, next: { status: state.status, miningDisabled: Boolean(state.miningDisabled) } };
+  } else if (op === 'admin_fraud_reject') {
+    const outcome = adminResolveFlaggedReferral(null, state, body.decision, {
+      now,
+      adminId: body.adminId,
+      reason: body.reason
+    });
+    changed = Boolean(outcome && outcome.ok);
+    meta = { outcome };
+  }
+
+  return { changed, meta };
+}
+
+async function mutateUserStateSerializedKV(userId, env, payload = {}) {
+  const cleanUid = cleanUserIdStr(userId);
+  if (!cleanUid || !/^\d+$/.test(cleanUid)) {
+    return { ok: false, error: 'INVALID_USER_ID', userState: null };
+  }
+  const userStub = getUserCoordinatorStub(env, cleanUid);
+  if (userStub) {
+    try {
+      const res = await callReferralGiftDO(userStub, '/user/patch', {
+        ...payload,
+        userId: cleanUid
+      });
+      if (res.data?.ok) {
+        return res.data;
+      }
+    } catch (err) {
+      console.warn('[User DO patch fallback]:', err?.message || err);
+    }
+  }
+  // Single-isolate fallback when REFERRAL_GIFT_DO is unbound (tests/non-DO environments).
+  return runLocalUserExclusive(cleanUid, async () => {
+    const state = await getUserState(cleanUid, env, Boolean(payload.createIfMissing));
+    const { changed, meta } = applyScopedUserPatchToState(state, payload);
+    if (changed) {
+      await saveUserState(cleanUid, state, env);
+    }
+    return { ok: true, updated: changed, meta, userState: state };
+  });
+}
+
 async function callReferralGiftDO(stub, path, payload = {}) {
   const res = await stub.fetch(new Request(`https://referral-gift-coordinator.internal${path}`, {
     method: 'POST',
@@ -9617,14 +10952,27 @@ export class ReferralGiftCoordinator {
         ]);
         const freshReferrer = rawReferrer ? await getUserState(cleanRefId, this.env, false) : null;
 
-        if (body.fallbackMandatoryTasks && (!freshReferred.referralData?.mandatoryTasks || !freshReferred.referralData.mandatoryTasks.channel?.lastCheckedAt)) {
-          freshReferred.referralData.mandatoryTasks = body.fallbackMandatoryTasks;
+        if (body.fallbackMandatoryTasks) {
+          if (!freshReferred.referralData || typeof freshReferred.referralData !== 'object') {
+            freshReferred.referralData = { referredBy: null, referrals: [] };
+          }
+          mergeMandatoryTasksIfNewer(freshReferred.referralData, body.fallbackMandatoryTasks);
         }
         if (body.referredSecurityPatch && typeof body.referredSecurityPatch === 'object') {
           freshReferred.security = { ...(freshReferred.security || {}), ...body.referredSecurityPatch };
         }
         if (body.referredTasksPatch && typeof body.referredTasksPatch === 'object') {
-          freshReferred.tasks = body.referredTasksPatch;
+          if (!freshReferred.tasks || typeof freshReferred.tasks !== 'object') freshReferred.tasks = {};
+          for (const tk of ['task_channel', 'task_group']) {
+            if (body.referredTasksPatch[tk] && typeof body.referredTasksPatch[tk] === 'object') {
+              const prevTk = freshReferred.tasks[tk] && typeof freshReferred.tasks[tk] === 'object' ? freshReferred.tasks[tk] : {};
+              freshReferred.tasks[tk] = {
+                ...prevTk,
+                verified: Boolean(prevTk.verified || body.referredTasksPatch[tk].verified),
+                claimed: Boolean(prevTk.claimed || body.referredTasksPatch[tk].claimed)
+              };
+            }
+          }
         }
 
         const giftIdempKey = buildReferralGiftIdempKey(cleanReferredId);
@@ -9768,6 +11116,47 @@ export class ReferralGiftCoordinator {
           return this.jsonRes({ ok: true, updated: true, totalReferrals: safeTotal }, 200);
         }
         return this.jsonRes({ ok: true, updated: false, totalReferrals: safeTotal }, 200);
+      });
+    }
+
+    if (path === '/referrer/sync-entry-status') {
+      return this.runExclusive(async () => {
+        const cleanRefId = cleanUserIdStr(body.referrerId);
+        const cleanChildId = cleanUserIdStr(body.referredId);
+        const kv = getKV(this.env);
+        if (!kv) return this.jsonRes({ ok: false, error: 'KV_NOT_BOUND' }, 503);
+        if (!cleanRefId || !/^\d+$/.test(cleanRefId) || !cleanChildId || !/^\d+$/.test(cleanChildId)) {
+          return this.jsonRes({ ok: false, error: 'INVALID_USER_ID' }, 400);
+        }
+        const raw = await kv.get(getCanonicalUserKey(cleanRefId));
+        if (!raw) return this.jsonRes({ ok: false, error: 'REFERRER_NOT_FOUND' }, 404);
+        const rState = await getUserState(cleanRefId, this.env, false);
+        if (!rState.referralData || typeof rState.referralData !== 'object') {
+          return this.jsonRes({ ok: true, updated: false }, 200);
+        }
+        const entries = Array.isArray(rState.referralData.referrals) ? rState.referralData.referrals : [];
+        const idx = entries.findIndex(e => e && cleanReferralUserId(typeof e === 'object' ? e.userId : e) === cleanChildId);
+        if (idx < 0) return this.jsonRes({ ok: true, updated: false }, 200);
+        const cur = typeof entries[idx] === 'object' ? entries[idx] : { userId: cleanChildId };
+        const nextEntry = {
+          ...cur,
+          verified: Boolean(body.verified),
+          status: String(body.status || (body.verified ? 'verified' : 'reverification_required')),
+          commissionEligible: body.commissionEligible !== false,
+          membershipRevokedAt: body.membershipRevokedAt || null
+        };
+        const changed =
+          cur.verified !== nextEntry.verified ||
+          cur.status !== nextEntry.status ||
+          cur.commissionEligible !== nextEntry.commissionEligible ||
+          (cur.membershipRevokedAt || null) !== (nextEntry.membershipRevokedAt || null);
+        if (changed) {
+          entries[idx] = nextEntry;
+          rState.referralData.referrals = entries;
+          // Intentionally does NOT modify giftPacksAvailable or awardedReferralIds.
+          await saveUserState(cleanRefId, rState, this.env);
+        }
+        return this.jsonRes({ ok: true, updated: changed }, 200);
       });
     }
 
@@ -10006,6 +11395,1352 @@ export class ReferralGiftCoordinator {
       });
     }
 
+    if (path === '/withdraw/execute') {
+      return this.runExclusive(async () => {
+        const result = await executeWithdrawalRequestCore(body, this.env, this.state.storage);
+        return this.jsonRes(result.body, result.status);
+      });
+    }
+
+    if (path === '/withdraw/status-sync') {
+      return this.runExclusive(async () => {
+        const wd = body.withdrawal && typeof body.withdrawal === 'object' ? body.withdrawal : null;
+        if (!wd || !wd.id) {
+          return this.jsonRes({ ok: false, error: 'INVALID_WITHDRAWAL' }, 400);
+        }
+        await this.runTxn(async (txn) => {
+          const ledger = (await txn.get('active_wd_ledger')) || {};
+          if (wd.status === 'Rejected') {
+            delete ledger[wd.id];
+          } else {
+            ledger[wd.id] = wd;
+          }
+          await txn.put('active_wd_ledger', ledger);
+        });
+        return this.jsonRes({ ok: true }, 200);
+      });
+    }
+
+    if (path === '/user/patch') {
+      return this.runExclusive(async () => {
+        const cleanUid = cleanUserIdStr(body.userId);
+        const kv = getKV(this.env);
+        if (!kv) return this.jsonRes({ ok: false, error: 'KV_NOT_BOUND' }, 503);
+        if (!cleanUid || !/^\d+$/.test(cleanUid)) {
+          return this.jsonRes({ ok: false, error: 'INVALID_USER_ID' }, 400);
+        }
+        const state = await getUserState(cleanUid, this.env, Boolean(body.createIfMissing));
+        const { changed, meta } = applyScopedUserPatchToState(state, body);
+        if (changed) {
+          await saveUserState(cleanUid, state, this.env);
+        }
+        return this.jsonRes({ ok: true, updated: changed, meta, userState: state }, 200);
+      });
+    }
+
+    // =====================================================
+    // PER-TXID DEPOSIT LEASE COORDINATOR (`tx_dep:<txid>`)
+    // =====================================================
+    if (path === '/deposit-tx/status') {
+      const record = await this.state.storage.get('dep_tx_record');
+      const epoch = Number(await this.state.storage.get('dep_tx_epoch')) || 0;
+      return this.jsonRes({ ok: true, record: record || null, epoch }, 200);
+    }
+
+    if (path === '/deposit-tx/claim') {
+      const now = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+      const staleMs = Number.isFinite(Number(body.staleMs)) && Number(body.staleMs) > 0
+        ? Number(body.staleMs)
+        : DEPOSIT_TX_LEASE_MS;
+      const allowFromPending = Boolean(body.allowFromPending);
+      const claimToken = body.claimToken ? String(body.claimToken) : generateReferralClaimToken();
+      const result = await this.runTxn(async (txn) => {
+        const existing = await txn.get('dep_tx_record');
+        if (existing && existing.status === 'completed') {
+          return { ok: true, allowed: false, alreadyCredited: true, status: 'completed', epoch: Number(existing.epoch) || 0, record: existing };
+        }
+        if (existing && existing.status === 'pending_review' && !allowFromPending) {
+          return { ok: true, allowed: false, duplicateTxid: true, status: 'pending_review', epoch: Number(existing.epoch) || 0, record: existing };
+        }
+        if (existing && existing.status === 'rejected' && !allowFromPending) {
+          return { ok: true, allowed: false, duplicateTxid: true, status: 'rejected', epoch: Number(existing.epoch) || 0, record: existing };
+        }
+        if (existing && existing.status === 'reserved') {
+          const age = now - (Number(existing.reservedAt) || 0);
+          if (age < staleMs) {
+            return { ok: true, allowed: false, inProgress: true, status: 'reserved', epoch: Number(existing.epoch) || 0, record: existing };
+          }
+        }
+        const prevEpoch = Math.max(Number(await txn.get('dep_tx_epoch')) || 0, Number(existing?.epoch) || 0);
+        const nextEpoch = prevEpoch + 1;
+        await txn.put('dep_tx_epoch', nextEpoch);
+        const record = {
+          txid: String(body.txid || '').trim().toLowerCase(),
+          userId: cleanUserIdStr(body.userId || existing?.userId || ''),
+          depositId: body.depositId || existing?.depositId || null,
+          source: String(body.source || 'deposit'),
+          status: 'reserved',
+          prevStatus: existing?.status || null,
+          claimToken,
+          epoch: nextEpoch,
+          reservedAt: now,
+          recovered: Boolean(existing && existing.status === 'reserved')
+        };
+        await txn.put('dep_tx_record', record);
+        return { ok: true, allowed: true, status: 'reserved', claimToken, epoch: nextEpoch, recovered: record.recovered, record };
+      });
+      return this.jsonRes(result, 200);
+    }
+
+    if (path === '/deposit-tx/commit') {
+      const now = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+      const nextStatus = String(body.nextStatus || 'completed');
+      const allowRecovery = Boolean(body.allowRecovery);
+      const reqToken = String(body.claimToken || '');
+      const hasEpoch = body.epoch !== undefined && body.epoch !== null && Number.isFinite(Number(body.epoch));
+      const reqEpoch = hasEpoch ? Number(body.epoch) : null;
+      const resObj = await this.runTxn(async (txn) => {
+        const existing = await txn.get('dep_tx_record');
+        if (existing && existing.status === 'completed' && nextStatus === 'completed') {
+          return { status: 200, body: { ok: true, alreadyCompleted: true, record: existing } };
+        }
+        if (existing && existing.status === 'reserved') {
+          const match = existing.claimToken === reqToken && (!hasEpoch || Number(existing.epoch) === reqEpoch);
+          if (!match && !allowRecovery) {
+            return { status: 409, body: { ok: false, error: 'STALE_CLAIM_TOKEN', status: 'reserved' } };
+          }
+          const updated = {
+            ...existing,
+            status: nextStatus,
+            depositId: body.depositId || existing.depositId || null,
+            userId: cleanUserIdStr(body.userId || existing.userId || ''),
+            amount: Number.isFinite(Number(body.amount)) ? Number(body.amount) : (existing.amount ?? null),
+            completedAt: now,
+            updatedAt: now
+          };
+          await txn.put('dep_tx_record', updated);
+          return { status: 200, body: { ok: true, committed: true, record: updated } };
+        }
+        if (allowRecovery) {
+          const prevEpoch = Number(await txn.get('dep_tx_epoch')) || 0;
+          const updated = {
+            txid: String(body.txid || existing?.txid || '').trim().toLowerCase(),
+            userId: cleanUserIdStr(body.userId || existing?.userId || ''),
+            depositId: body.depositId || existing?.depositId || null,
+            status: nextStatus,
+            amount: Number.isFinite(Number(body.amount)) ? Number(body.amount) : (existing?.amount ?? null),
+            epoch: prevEpoch,
+            completedAt: now,
+            updatedAt: now,
+            recovered: true
+          };
+          await txn.put('dep_tx_record', updated);
+          return { status: 200, body: { ok: true, committed: true, recovered: true, record: updated } };
+        }
+        return { status: 409, body: { ok: false, error: 'RESERVATION_NOT_FOUND' } };
+      });
+      return this.jsonRes(resObj.body, resObj.status);
+    }
+
+    if (path === '/deposit-tx/release') {
+      const reqToken = String(body.claimToken || '');
+      const hasEpoch = body.epoch !== undefined && body.epoch !== null && Number.isFinite(Number(body.epoch));
+      const reqEpoch = hasEpoch ? Number(body.epoch) : null;
+      const result = await this.runTxn(async (txn) => {
+        const existing = await txn.get('dep_tx_record');
+        if (
+          existing &&
+          existing.status === 'reserved' &&
+          existing.claimToken === reqToken &&
+          (!hasEpoch || Number(existing.epoch) === reqEpoch)
+        ) {
+          if (existing.prevStatus === 'pending_review') {
+            await txn.put('dep_tx_record', { ...existing, status: 'pending_review', claimToken: null });
+          } else {
+            await txn.delete('dep_tx_record');
+          }
+          return { ok: true, released: true };
+        }
+        return { ok: true, released: false, status: existing?.status || null };
+      });
+      return this.jsonRes(result, 200);
+    }
+
+    // =====================================================
+    // PER-GIFT-CODE COORDINATOR (`gift_code:<code>`)
+    // Enforces global maxUses and per-user single redemption durably.
+    // =====================================================
+    if (path === '/gift-code/reserve') {
+      return this.runExclusive(async () => {
+        const cleanCode = String(body.code || '').trim().toUpperCase();
+        const cleanUid = cleanUserIdStr(body.userId);
+        const now = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+        const staleMs = Number.isFinite(Number(body.staleMs)) && Number(body.staleMs) > 0
+          ? Number(body.staleMs)
+          : GIFT_CODE_LEASE_MS;
+        if (!cleanCode || !cleanUid || !/^\d+$/.test(cleanUid)) {
+          return this.jsonRes({ ok: false, error: 'INVALID_INPUT', message: 'Valid gift code and userId are required.' }, 400);
+        }
+        const gifts = await getGiftsConfig(this.env);
+        const gift = gifts.find(g => g.code === cleanCode);
+        if (!gift) {
+          return this.jsonRes({ ok: false, error: 'GIFT_NOT_FOUND', message: 'Gift code not found.' }, 404);
+        }
+        if (!gift.enabled) {
+          return this.jsonRes({ ok: false, error: 'GIFT_DISABLED', message: 'This gift code is no longer active.' }, 400);
+        }
+        if (gift.expiresAt && now > gift.expiresAt) {
+          return this.jsonRes({ ok: false, error: 'GIFT_EXPIRED', message: 'This gift code has expired.' }, 400);
+        }
+        const reserveToken = generateReferralClaimToken();
+        const result = await this.runTxn(async (txn) => {
+          const redeemedUsers = (await txn.get('gc_redeemed_users')) || {};
+          const reservations = (await txn.get('gc_reservations')) || {};
+          const storedUsed = Number(await txn.get('gc_used_count')) || 0;
+
+          // Prune expired reservations so crashed callers do not permanently consume maxUses
+          let activeReservations = 0;
+          for (const [uid, resRec] of Object.entries(reservations)) {
+            if (!resRec || (now - (Number(resRec.reservedAt) || 0)) >= staleMs) {
+              delete reservations[uid];
+            } else {
+              activeReservations += 1;
+            }
+          }
+
+          // Hydrate already-redeemed users from KV gift record
+          const kvRedeemedArr = Array.isArray(gift.redeemedBy) ? gift.redeemedBy : [];
+          for (const entry of kvRedeemedArr) {
+            const ruid = cleanUserIdStr(entry?.userId);
+            if (ruid && !redeemedUsers[ruid]) {
+              redeemedUsers[ruid] = { amount: Number(entry.amount) || gift.reward, redeemedAt: Number(entry.redeemedAt) || now };
+            }
+          }
+          const kvUsedCount = Math.max(Number(gift.usedCount) || 0, kvRedeemedArr.length);
+          const durableUsed = Math.max(storedUsed, Object.keys(redeemedUsers).length, kvUsedCount);
+
+          if (redeemedUsers[cleanUid]) {
+            return { status: 409, body: { ok: false, error: 'ALREADY_REDEEMED', message: 'You have already redeemed this gift code.' } };
+          }
+          if (reservations[cleanUid]) {
+            return { status: 429, body: { ok: false, error: 'REDEEM_IN_PROGRESS', message: 'Redemption already in progress. Please wait.' } };
+          }
+          if (durableUsed + activeReservations >= gift.maxUses) {
+            return { status: 400, body: { ok: false, error: 'GIFT_LIMIT_REACHED', message: 'This gift code has reached its maximum redemptions.' } };
+          }
+
+          reservations[cleanUid] = { userId: cleanUid, token: reserveToken, reservedAt: now };
+          await txn.put('gc_redeemed_users', redeemedUsers);
+          await txn.put('gc_reservations', reservations);
+          await txn.put('gc_used_count', durableUsed);
+          return {
+            status: 200,
+            body: {
+              ok: true,
+              code: cleanCode,
+              reward: roundUsd(gift.reward),
+              reserveToken,
+              usedCount: durableUsed
+            }
+          };
+        });
+        return this.jsonRes(result.body, result.status);
+      });
+    }
+
+    if (path === '/gift-code/commit') {
+      return this.runExclusive(async () => {
+        const cleanCode = String(body.code || '').trim().toUpperCase();
+        const cleanUid = cleanUserIdStr(body.userId);
+        const now = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+        const reward = roundUsd(Number(body.reward) || 0);
+        const result = await this.runTxn(async (txn) => {
+          const redeemedUsers = (await txn.get('gc_redeemed_users')) || {};
+          const reservations = (await txn.get('gc_reservations')) || {};
+          const storedUsed = Number(await txn.get('gc_used_count')) || 0;
+          delete reservations[cleanUid];
+          let usedCount = storedUsed;
+          if (!redeemedUsers[cleanUid]) {
+            redeemedUsers[cleanUid] = {
+              userId: cleanUid,
+              username: body.username || null,
+              amount: reward,
+              redeemedAt: now
+            };
+            usedCount = Math.max(storedUsed + 1, Object.keys(redeemedUsers).length);
+          }
+          await txn.put('gc_redeemed_users', redeemedUsers);
+          await txn.put('gc_reservations', reservations);
+          await txn.put('gc_used_count', usedCount);
+          return { ok: true, usedCount, redeemedCount: Object.keys(redeemedUsers).length };
+        });
+
+        // Best-effort mirror to global gifts config KV (DO remains source of truth for concurrency)
+        try {
+          const gifts = await getGiftsConfig(this.env);
+          const idx = gifts.findIndex(g => g.code === cleanCode);
+          if (idx >= 0) {
+            const g = gifts[idx];
+            if (!Array.isArray(g.redeemedBy)) g.redeemedBy = [];
+            if (!g.redeemedBy.some(r => String(r.userId) === cleanUid)) {
+              g.redeemedBy.unshift({ userId: cleanUid, username: body.username || null, amount: reward, redeemedAt: now });
+            }
+            g.usedCount = Math.max(Number(g.usedCount) || 0, result.usedCount, g.redeemedBy.length);
+            g.updatedAt = now;
+            gifts[idx] = g;
+            await saveGiftsConfig(gifts, this.env);
+          }
+        } catch (err) {
+          console.warn('[Gift code KV mirror deferred]:', err?.message || err);
+        }
+        return this.jsonRes({ ok: true, usedCount: result.usedCount }, 200);
+      });
+    }
+
+    if (path === '/gift-code/release') {
+      const cleanUid = cleanUserIdStr(body.userId);
+      const reqToken = String(body.reserveToken || '');
+      const result = await this.runTxn(async (txn) => {
+        const reservations = (await txn.get('gc_reservations')) || {};
+        if (reservations[cleanUid] && (!reqToken || reservations[cleanUid].token === reqToken)) {
+          delete reservations[cleanUid];
+          await txn.put('gc_reservations', reservations);
+          return { ok: true, released: true };
+        }
+        return { ok: true, released: false };
+      });
+      return this.jsonRes(result, 200);
+    }
+
+    // =====================================================
+    // UNIFIED PER-USER FINANCIAL ENDPOINTS (`user:<userId>`)
+    // Strict invariant: `user:<id>` NEVER calls another DO.
+    // =====================================================
+    if (path === '/withdraw/admin-status') {
+      return this.runExclusive(async () => {
+        const kv = getKV(this.env);
+        if (!kv) return this.jsonRes({ ok: false, success: false, error: 'KV_NOT_BOUND' }, 503);
+        const cleanWithdrawalId = String(body.withdrawalId || '').trim();
+        const nextStatus = String(body.status || '').trim();
+        const noteStr = String(body.noteStr || '').trim();
+        const cleanTxHash = String(body.txHash || '').trim();
+        const cleanUserId = cleanUserIdStr(body.userId);
+        const now = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+
+        let record = null;
+        const directRaw = await kv.get(`zenivora:withdrawal:${cleanWithdrawalId}`);
+        if (directRaw) record = typeof directRaw === 'string' ? JSON.parse(directRaw) : directRaw;
+        else record = (await getGlobalWithdrawals(this.env)).find(w => w.id === cleanWithdrawalId || w.referenceId === cleanWithdrawalId) || null;
+        if (!record) {
+          return this.jsonRes({ ok: false, success: false, error: 'WITHDRAWAL_NOT_FOUND', message: 'Withdrawal request not found.' }, 404);
+        }
+        if (cleanUserId && cleanUserIdStr(record.userId) !== cleanUserId) {
+          return this.jsonRes({ ok: false, success: false, error: 'USER_MISMATCH', message: 'Withdrawal does not belong to specified user.' }, 409);
+        }
+
+        const state = await getUserState(record.userId, this.env);
+        const userRec = state.withdrawals.find(w =>
+          w.id === record.id ||
+          w.id === cleanWithdrawalId ||
+          (record.referenceId && w.referenceId === record.referenceId)
+        );
+        const authoritativeRecord = userRec
+          ? { ...record, ...userRec, status: userRec.status || record.status, refunded: Boolean(userRec.refunded || record.refunded) }
+          : record;
+
+        const allowedNext = WITHDRAWAL_TRANSITIONS[authoritativeRecord.status] || [];
+        if (!allowedNext.includes(nextStatus)) {
+          return this.jsonRes({
+            ok: false,
+            success: false,
+            error: 'INVALID_STATUS_TRANSITION',
+            message: `Cannot change withdrawal status from ${authoritativeRecord.status} to ${nextStatus}.`
+          }, 400);
+        }
+
+        const prevStatus = authoritativeRecord.status;
+        const prevBal = state.balance;
+        const prevRes = state.reservedBalance;
+        const refundMarkerKey = `wd_refunded:${authoritativeRecord.id}`;
+        const paidMarkerKey = `wd_paid:${authoritativeRecord.id}`;
+        const alreadyRefunded = Boolean(authoritativeRecord.refunded || await this.state.storage.get(refundMarkerKey));
+        const alreadyPaidSettled = Boolean(await this.state.storage.get(paidMarkerKey));
+
+        const updatedRecord = {
+          ...authoritativeRecord,
+          status: nextStatus,
+          txHash: cleanTxHash || (authoritativeRecord.txHash || null),
+          adminNote: noteStr || (authoritativeRecord.adminNote || null),
+          updatedAt: now,
+          paidAt: nextStatus === 'Paid' ? now : (authoritativeRecord.paidAt || null)
+        };
+
+        const cfgWd = await getAppConfig(this.env);
+        let miningSyncWd = null;
+        if (nextStatus === 'Rejected') {
+          if (!alreadyRefunded) {
+            await syncDepositMiningForUser(state, this.env, cfgWd, now, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
+            state.balance = roundBalanceUsd(state.balance + roundUsd(updatedRecord.amount));
+            state.reservedBalance = roundUsd(Math.max(0, (state.reservedBalance || 0) - roundUsd(updatedRecord.amount)));
+            updatedRecord.refunded = true;
+            restoreWithdrawalPrincipalReductions(state, updatedRecord);
+            miningSyncWd = await syncDepositMiningForUser(state, this.env, cfgWd, now, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
+          } else {
+            updatedRecord.refunded = true;
+          }
+        } else if (nextStatus === 'Paid') {
+          if (!alreadyPaidSettled) {
+            state.reservedBalance = roundUsd(Math.max(0, (state.reservedBalance || 0) - roundUsd(updatedRecord.amount)));
+          }
+        }
+
+        const userIdx = state.withdrawals.findIndex(w =>
+          w.id === authoritativeRecord.id ||
+          w.id === cleanWithdrawalId ||
+          (authoritativeRecord.referenceId && w.referenceId === authoritativeRecord.referenceId)
+        );
+        if (userIdx >= 0) state.withdrawals[userIdx] = updatedRecord;
+        else state.withdrawals.unshift(updatedRecord);
+
+        await saveUserState(record.userId, state, this.env);
+        await saveWithdrawalRecord(updatedRecord, this.env);
+        await this.runTxn(async (txn) => {
+          const ledger = (await txn.get('active_wd_ledger')) || {};
+          if (updatedRecord.status === 'Rejected') {
+            delete ledger[updatedRecord.id];
+            await txn.put(refundMarkerKey, { at: now, amount: roundUsd(updatedRecord.amount) });
+          } else {
+            ledger[updatedRecord.id] = updatedRecord;
+            if (updatedRecord.status === 'Paid') {
+              await txn.put(paidMarkerKey, { at: now, amount: roundUsd(updatedRecord.amount) });
+            }
+          }
+          await txn.put('active_wd_ledger', ledger);
+        });
+
+        const balances = calculateUserBalances(state);
+        const dmSnapshot = miningSyncWd || calculateDepositMiningSnapshot(state, cfgWd, now);
+        return this.jsonRes({
+          ok: true,
+          success: true,
+          withdrawal: updatedRecord,
+          previousStatus: prevStatus,
+          previousBalance: prevBal,
+          previousReservedBalance: prevRes,
+          userState: state,
+          userBalance: balances.withdrawableBalance,
+          userWithdrawableBalance: balances.withdrawableBalance,
+          userLockedBalance: balances.lockedBalance,
+          userTotalBalance: balances.totalBalance,
+          userReservedBalance: state.reservedBalance,
+          userMiningPower: state.miningPower || 0.00,
+          depositMining: dmSnapshot.depositMining,
+          miningSummary: dmSnapshot.miningSummary
+        }, 200);
+      });
+    }
+
+    if (path === '/withdraw/admin-txhash') {
+      return this.runExclusive(async () => {
+        const kv = getKV(this.env);
+        if (!kv) return this.jsonRes({ ok: false, success: false, error: 'KV_NOT_BOUND' }, 503);
+        const cleanWdId = String(body.withdrawalId || '').trim();
+        const cleanTxHash = String(body.txHash || '').trim();
+        const now = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+
+        let record = null;
+        const directRaw = await kv.get(`zenivora:withdrawal:${cleanWdId}`);
+        if (directRaw) record = typeof directRaw === 'string' ? JSON.parse(directRaw) : directRaw;
+        else record = (await getGlobalWithdrawals(this.env)).find(w => w.id === cleanWdId || w.referenceId === cleanWdId) || null;
+        if (!record) {
+          return this.jsonRes({ ok: false, success: false, error: 'WITHDRAWAL_NOT_FOUND', message: 'Withdrawal not found.' }, 404);
+        }
+
+        const state = await getUserState(record.userId, this.env);
+        const userIdx = state.withdrawals.findIndex(w => w.id === cleanWdId || (record.referenceId && w.referenceId === record.referenceId));
+        const baseRec = userIdx >= 0 ? { ...record, ...state.withdrawals[userIdx] } : record;
+        const prevHash = baseRec.txHash || null;
+        const updatedRecord = { ...baseRec, txHash: cleanTxHash || null, updatedAt: now };
+        if (userIdx >= 0) state.withdrawals[userIdx] = updatedRecord;
+        await saveUserState(record.userId, state, this.env);
+        await saveWithdrawalRecord(updatedRecord, this.env);
+        await this.runTxn(async (txn) => {
+          const ledger = (await txn.get('active_wd_ledger')) || {};
+          if (updatedRecord.status !== 'Rejected') {
+            ledger[updatedRecord.id] = updatedRecord;
+            await txn.put('active_wd_ledger', ledger);
+          }
+        });
+        return this.jsonRes({ ok: true, success: true, previousHash: prevHash, withdrawal: updatedRecord, userState: state }, 200);
+      });
+    }
+
+    if (path === '/user/mining-claim') {
+      return this.runExclusive(async () => {
+        const cleanId = cleanUserIdStr(body.userId);
+        if (!cleanId || !/^\d+$/.test(cleanId)) {
+          return this.jsonRes({ success: false, ok: false, claimed: false, error: 'INVALID_USER_ID', message: 'Valid Telegram user ID is required to claim mining rewards.' }, 400);
+        }
+        const cfg = await getAppConfig(this.env);
+        if (cfg.maintenanceMode) {
+          return this.jsonRes({ success: false, ok: false, claimed: false, error: 'MAINTENANCE_MODE', message: cfg.maintenanceMessage }, 503);
+        }
+
+        const state = await getUserState(cleanId, this.env);
+        if (state.status === 'suspended') {
+          return this.jsonRes({ success: false, ok: false, claimed: false, error: 'USER_SUSPENDED', message: 'Your account is suspended. Please contact support.' }, 403);
+        }
+        if (!cfg.miningEnabled || state.miningDisabled) {
+          return this.jsonRes({ success: false, ok: false, claimed: false, error: 'MINING_DISABLED', message: 'Mining is currently paused.' }, 403);
+        }
+
+        const now = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+        const pendingUnlocks = [];
+        const unlockedChanged = await unlockMatureDepositsForUser(state, this.env, now, { insideUserDO: true, pendingUnlocks });
+
+        // Deterministic cycle key anchored to previous claim timestamp (guarantees 1 commission tx ID per 24h cycle)
+        const prevClaimAnchor = Number(state.lastFreeMiningClaimAt) > 0 ? String(Number(state.lastFreeMiningClaimAt)) : 'initial';
+        const commissionTxId = `MINING-DEP-${cleanId}-${prevClaimAnchor}`;
+
+        const preCheck = calculateFreeMiningAccrual(state, cfg, now);
+        if (!preCheck.eligible || preCheck.remainingSeconds > 0) {
+          if (unlockedChanged) {
+            await saveUserState(cleanId, state, this.env);
+            await flushDepositUnlockGuardsKV(pendingUnlocks, this.env);
+          }
+          const passiveSync = await syncDepositMiningForUser(state, this.env, cfg, now, { accrueOnly: true, skipSave: true });
+          const balances = calculateUserBalances(state);
+          const pendingAccrued = Number(passiveSync.depositMining?.pendingAccrued || 0);
+          const cdStr = formatHms(preCheck.remainingSeconds);
+          const cooldownMsg = passiveSync.depositMining?.active
+            ? `Daily mining is on cooldown (${cdStr} left). Accrued deposit earnings ($${pendingAccrued.toFixed(4)}) stay saved for your next claim.`
+            : `Daily mining is on cooldown. Next claim available in ${cdStr}.`;
+          return this.jsonRes({
+            success: false,
+            ok: false,
+            claimed: false,
+            error: 'COOLDOWN_ACTIVE',
+            message: cooldownMsg,
+            freeClaimed: 0,
+            depositClaimed: 0,
+            freeAccrued: preCheck.accrued,
+            depositPendingAccrued: pendingAccrued,
+            balance: balances.withdrawableBalance,
+            withdrawableBalance: balances.withdrawableBalance,
+            lockedBalance: balances.lockedBalance,
+            totalBalance: balances.totalBalance,
+            lockedDeposits: getActiveLockedDeposits(state.deposits),
+            totalEarned: roundBalanceUsd(state.totalEarned || 0),
+            miningEarnings: roundBalanceUsd(state.miningEarnings || 0),
+            miningPower: state.miningPower || 0.00,
+            depositMining: passiveSync.depositMining,
+            miningSummary: passiveSync.miningSummary,
+            nextFreeMiningClaimAt: preCheck.nextFreeMiningClaimAt,
+            lastFreeMiningClaimAt: preCheck.lastFreeMiningClaimAt,
+            remainingSeconds: preCheck.remainingSeconds,
+            canClaim: false,
+            serverTime: now
+          }, 429);
+        }
+
+        const miningSync = await syncDepositMiningForUser(state, this.env, cfg, now, { forceCommitAccrual: true, skipSave: true });
+        const depositClaimed = roundBalanceUsd(miningSync.settledAmount || 0);
+        const freeClaimed = roundBalanceUsd(preCheck.claimable || 0);
+        if (freeClaimed > 0) {
+          state.balance = roundBalanceUsd((Number(state.balance) || 0) + freeClaimed);
+          state.totalEarned = roundBalanceUsd((Number(state.totalEarned) || 0) + freeClaimed);
+          state.miningEarnings = roundBalanceUsd((Number(state.miningEarnings) || 0) + freeClaimed);
+          if (!Array.isArray(state.rewardHistory)) state.rewardHistory = [];
+          state.rewardHistory.push({
+            id: `MINING-FREE-${cleanId}-${prevClaimAnchor}`,
+            type: 'free_mining',
+            taskId: 'free_mining',
+            amount: freeClaimed,
+            claimedAt: now,
+            nextClaimAt: now + FREE_MINING_COOLDOWN_MS
+          });
+          recordRewardClaimTimestampKV(state, now);
+        } else if (depositClaimed > 0) {
+          recordRewardClaimTimestampKV(state, now);
+        }
+
+        const totalClaimed = roundBalanceUsd(freeClaimed + depositClaimed);
+        if (!(totalClaimed > 0)) {
+          const freshUnmutated = await getUserState(cleanId, this.env, false);
+          const balances = calculateUserBalances(freshUnmutated);
+          const snap = calculateDepositMiningSnapshot(freshUnmutated, cfg, now);
+          return this.jsonRes({
+            success: false,
+            ok: false,
+            claimed: false,
+            error: 'NO_CLAIMABLE_REWARDS',
+            message: 'No accrued mining rewards are ready to claim yet.',
+            freeClaimed: 0,
+            depositClaimed: 0,
+            balance: balances.withdrawableBalance,
+            withdrawableBalance: balances.withdrawableBalance,
+            lockedBalance: balances.lockedBalance,
+            totalBalance: balances.totalBalance,
+            lockedDeposits: getActiveLockedDeposits(freshUnmutated.deposits),
+            totalEarned: roundBalanceUsd(freshUnmutated.totalEarned || 0),
+            miningEarnings: roundBalanceUsd(freshUnmutated.miningEarnings || 0),
+            miningPower: freshUnmutated.miningPower || 0.00,
+            depositMining: snap.depositMining,
+            miningSummary: snap.miningSummary,
+            nextFreeMiningClaimAt: preCheck.nextFreeMiningClaimAt,
+            lastFreeMiningClaimAt: preCheck.lastFreeMiningClaimAt,
+            remainingSeconds: preCheck.remainingSeconds,
+            canClaim: false,
+            serverTime: now
+          }, 429);
+        }
+
+        state.lastFreeMiningClaimAt = now;
+        state.nextFreeMiningClaimAt = now + FREE_MINING_COOLDOWN_MS;
+        await saveUserState(cleanId, state, this.env);
+        await flushDepositUnlockGuardsKV(pendingUnlocks, this.env);
+        await this.state.storage.put('last_mining_claim', {
+          commissionTxId,
+          claimedAt: now,
+          freeClaimed,
+          depositClaimed
+        });
+
+        const timing = getFreeMiningTiming(state, now, cfg);
+        const balances = calculateUserBalances(state);
+        const snap = calculateDepositMiningSnapshot(state, cfg, now);
+        const qualifiedForCommission = Boolean(depositClaimed > 0 && hasQualifyingDeposit(state, MIN_DEPOSIT_AMOUNT));
+        return this.jsonRes({
+          success: true,
+          ok: true,
+          claimed: true,
+          reward: totalClaimed,
+          freeClaimed,
+          depositClaimed,
+          commissionTxId: qualifiedForCommission ? commissionTxId : null,
+          commissionEligible: qualifiedForCommission,
+          newBalance: balances.withdrawableBalance,
+          balance: balances.withdrawableBalance,
+          withdrawableBalance: balances.withdrawableBalance,
+          lockedBalance: balances.lockedBalance,
+          totalBalance: balances.totalBalance,
+          lockedDeposits: getActiveLockedDeposits(state.deposits),
+          serverTime: now,
+          totalEarned: roundBalanceUsd(state.totalEarned || 0),
+          miningEarnings: roundBalanceUsd(state.miningEarnings || 0),
+          miningPower: state.miningPower || 0.00,
+          depositMining: snap.depositMining,
+          miningSummary: snap.miningSummary,
+          ...timing
+        }, 200);
+      });
+    }
+
+    if (path === '/user/gift-open') {
+      return this.runExclusive(async () => {
+        const cleanId = cleanUserIdStr(body.userId);
+        if (!cleanId || !/^\d+$/.test(cleanId)) {
+          return this.jsonRes({ ok: false, success: false, opened: false, error: 'INVALID_USER_ID', message: 'Valid Telegram user ID is required.' }, 400);
+        }
+        const cfg = await getAppConfig(this.env);
+        if (cfg.maintenanceMode) {
+          return this.jsonRes({ ok: false, success: false, opened: false, error: 'MAINTENANCE_MODE', message: cfg.maintenanceMessage }, 503);
+        }
+        const state = await getUserState(cleanId, this.env, false);
+        if (body.profilePatch && typeof body.profilePatch === 'object') {
+          applyScopedUserPatchToState(state, { op: 'profile_sync', ...body.profilePatch });
+        }
+        const now = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+        const pendingUnlocks = [];
+        const unlockedChanged = await unlockMatureDepositsForUser(state, this.env, now, { insideUserDO: true, pendingUnlocks });
+        const dailyBonusRes = ensureDailyDepositGiftPackBonus(state, { now });
+        const result = openUserGiftPack(state, { now, giftPackConfig: cfg.giftPackConfig });
+        if (!result.ok) {
+          if (dailyBonusRes.granted || unlockedChanged) {
+            await saveUserState(cleanId, state, this.env);
+            await flushDepositUnlockGuardsKV(pendingUnlocks, this.env);
+          }
+          return this.jsonRes({
+            ok: false,
+            success: false,
+            opened: false,
+            error: result.error,
+            message: result.message,
+            dailyBonusGranted: Boolean(dailyBonusRes.granted),
+            dailyBonusGrantId: dailyBonusRes.grantId || `${cleanId}_${dailyBonusRes.utcDate}`,
+            serverTime: now,
+            giftPacks: result.giftPacks || getGiftPackStatus(state, now, cfg.giftPackConfig)
+          }, result.statusCode || 400);
+        }
+        await saveUserState(cleanId, state, this.env);
+        await flushDepositUnlockGuardsKV(pendingUnlocks, this.env);
+        return this.jsonRes({
+          ok: true,
+          success: true,
+          opened: true,
+          dailyBonusGranted: Boolean(dailyBonusRes.granted),
+          dailyBonusGrantId: dailyBonusRes.grantId || `${cleanId}_${dailyBonusRes.utcDate}`,
+          openingId: result.openingId,
+          packIndex: result.packIndex,
+          packColor: result.packColor,
+          outcome: result.outcome,
+          reward: result.reward,
+          label: result.label,
+          pendingClaim: Boolean(result.pendingClaim),
+          claimed: Boolean(result.claimed),
+          newBalance: result.newBalance,
+          balance: result.balance,
+          withdrawableBalance: result.withdrawableBalance,
+          lockedBalance: result.lockedBalance,
+          totalBalance: result.totalBalance,
+          totalEarned: result.totalEarned,
+          serverTime: now,
+          giftPacks: result.giftPacks
+        }, 200);
+      });
+    }
+
+    if (path === '/user/gift-claim') {
+      return this.runExclusive(async () => {
+        const cleanId = cleanUserIdStr(body.userId);
+        if (!cleanId || !/^\d+$/.test(cleanId)) {
+          return this.jsonRes({ ok: false, success: false, claimed: false, error: 'INVALID_USER_ID', message: 'Valid Telegram user ID is required.' }, 400);
+        }
+        const cfg = await getAppConfig(this.env);
+        if (cfg.maintenanceMode) {
+          return this.jsonRes({ ok: false, success: false, claimed: false, error: 'MAINTENANCE_MODE', message: cfg.maintenanceMessage }, 503);
+        }
+        const state = await getUserState(cleanId, this.env, false);
+        if (body.profilePatch && typeof body.profilePatch === 'object') {
+          applyScopedUserPatchToState(state, { op: 'profile_sync', ...body.profilePatch });
+        }
+        const now = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+        const pendingUnlocks = [];
+        const unlockedChanged = await unlockMatureDepositsForUser(state, this.env, now, { insideUserDO: true, pendingUnlocks });
+        const openingId = body.openingId ? String(body.openingId).trim() : '';
+        const result = claimUserGiftPackReward(state, { openingId, now, giftPackConfig: cfg.giftPackConfig });
+        if (!result.ok) {
+          if (unlockedChanged) {
+            await saveUserState(cleanId, state, this.env);
+            await flushDepositUnlockGuardsKV(pendingUnlocks, this.env);
+          }
+          return this.jsonRes({
+            ok: false,
+            success: false,
+            claimed: false,
+            error: result.error,
+            message: result.message,
+            serverTime: now,
+            giftPacks: result.giftPacks || getGiftPackStatus(state, now, cfg.giftPackConfig)
+          }, result.statusCode || 400);
+        }
+        await saveUserState(cleanId, state, this.env);
+        await flushDepositUnlockGuardsKV(pendingUnlocks, this.env);
+        return this.jsonRes({
+          ok: true,
+          success: true,
+          claimed: true,
+          userState: state,
+          openingId: result.openingId,
+          packIndex: result.packIndex,
+          packColor: result.packColor,
+          outcome: result.outcome,
+          reward: result.reward,
+          label: result.label,
+          message: result.message || 'Reward Successfully Added!',
+          newBalance: result.newBalance,
+          balance: result.balance,
+          withdrawableBalance: result.withdrawableBalance,
+          lockedBalance: result.lockedBalance,
+          totalBalance: result.totalBalance,
+          totalEarned: result.totalEarned,
+          serverTime: now,
+          giftPacks: result.giftPacks
+        }, 200);
+      });
+    }
+
+    if (path === '/user/gift-redeem') {
+      return this.runExclusive(async () => {
+        const cleanId = cleanUserIdStr(body.userId);
+        const cleanCode = String(body.code || '').trim().toUpperCase();
+        const reward = roundUsd(Number(body.reward) || 0);
+        const now = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+        if (!cleanId || !/^\d+$/.test(cleanId) || !cleanCode || !(reward >= 0)) {
+          return this.jsonRes({ ok: false, success: false, error: 'INVALID_INPUT' }, 400);
+        }
+        const state = await getUserState(cleanId, this.env, false);
+        if (state.status === 'suspended') {
+          return this.jsonRes({ ok: false, success: false, error: 'USER_SUSPENDED', message: 'Your account is suspended.' }, 403);
+        }
+        const markerKey = `redeemed_gc:${cleanCode}`;
+        const existingMarker = await this.state.storage.get(markerKey);
+        if (existingMarker || (Array.isArray(state.redeemedGiftCodes) && state.redeemedGiftCodes.includes(cleanCode))) {
+          if (!existingMarker) {
+            await this.state.storage.put(markerKey, { code: cleanCode, reward, redeemedAt: now, recovered: true });
+          }
+          return this.jsonRes({ ok: false, success: false, error: 'ALREADY_REDEEMED', message: 'You have already redeemed this gift code.' }, 409);
+        }
+        state.balance = roundBalanceUsd((Number(state.balance) || 0) + reward);
+        state.totalEarned = roundBalanceUsd((Number(state.totalEarned) || 0) + reward);
+        if (!Array.isArray(state.redeemedGiftCodes)) state.redeemedGiftCodes = [];
+        state.redeemedGiftCodes.push(cleanCode);
+        if (!Array.isArray(state.rewardHistory)) state.rewardHistory = [];
+        state.rewardHistory.push({ type: 'gift_code', taskId: `gift:${cleanCode}`, code: cleanCode, amount: reward, claimedAt: now });
+        await saveUserState(cleanId, state, this.env);
+        await this.state.storage.put(markerKey, { code: cleanCode, reward, redeemedAt: now });
+        const balances = calculateUserBalances(state);
+        return this.jsonRes({
+          ok: true,
+          success: true,
+          code: cleanCode,
+          reward,
+          username: state.username || null,
+          newBalance: balances.withdrawableBalance,
+          balance: balances.withdrawableBalance,
+          withdrawableBalance: balances.withdrawableBalance,
+          lockedBalance: balances.lockedBalance,
+          totalBalance: balances.totalBalance,
+          totalEarned: state.totalEarned,
+          message: `Gift code redeemed! +$${reward.toFixed(2)} USDT added to your Main Balance.`
+        }, 200);
+      });
+    }
+
+    if (path === '/user/deposit-credit') {
+      return this.runExclusive(async () => {
+        const kv = getKV(this.env);
+        if (!kv) return this.jsonRes({ ok: false, success: false, error: 'KV_NOT_BOUND' }, 503);
+        const cleanId = cleanUserIdStr(body.userId);
+        const deposit = body.deposit && typeof body.deposit === 'object' ? body.deposit : null;
+        if (!cleanId || !/^\d+$/.test(cleanId) || !deposit || !deposit.id || !deposit.txid) {
+          return this.jsonRes({ ok: false, success: false, error: 'INVALID_DEPOSIT_PAYLOAD' }, 400);
+        }
+        const txidLower = String(deposit.txid).trim().toLowerCase();
+        const creditGuardKey = `zenivora:deposit:credited:${txidLower}`;
+        const markerKey = `credited_tx:${txidLower}`;
+        const now = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+        const cfg = await getAppConfig(this.env);
+        const state = await getUserState(cleanId, this.env, false);
+
+        const existingMarker = await this.state.storage.get(markerKey);
+        const existingCreditedOnUser = (state.deposits || []).find(
+          d => d && (d.id === deposit.id || String(d.txid || '').toLowerCase() === txidLower) && d.credited === true
+        );
+        if (existingMarker || existingCreditedOnUser) {
+          const rec = existingCreditedOnUser || deposit;
+          const recAmt = roundUsd(Number(rec.verifiedAmount || rec.amount) || 0);
+          if (!existingMarker) {
+            await this.state.storage.put(markerKey, {
+              depositId: rec.id,
+              txid: txidLower,
+              amount: recAmt,
+              creditedAt: Number(rec.approvedAt) || now,
+              recovered: true
+            });
+          }
+          if (!(await kv.get(creditGuardKey))) {
+            await kv.put(creditGuardKey, JSON.stringify({
+              depositId: rec.id,
+              userId: cleanId,
+              amount: recAmt,
+              creditedAt: Number(rec.approvedAt) || now,
+              method: rec.verificationMethod || 'bsc_rpc',
+              recovered: true
+            }));
+          }
+          if (!(await kv.get(`zenivora:deposit:tx:${txidLower}`))) {
+            await kv.put(`zenivora:deposit:tx:${txidLower}`, rec.id);
+          }
+          if (existingCreditedOnUser) {
+            await saveDepositRecord(existingCreditedOnUser, this.env);
+          }
+          const balances = calculateUserBalances(state);
+          const snap = calculateDepositMiningSnapshot(state, cfg, now);
+          return this.jsonRes({
+            ok: true,
+            success: true,
+            alreadyCredited: true,
+            recovered: !existingMarker,
+            deposit: rec,
+            userState: state,
+            balance: balances.withdrawableBalance,
+            withdrawableBalance: balances.withdrawableBalance,
+            lockedBalance: balances.lockedBalance,
+            totalBalance: balances.totalBalance,
+            lockedDeposits: getActiveLockedDeposits(state.deposits),
+            depositMining: snap.depositMining,
+            miningSummary: snap.miningSummary
+          }, 200);
+        }
+
+        const existingKvGuard = await kv.get(creditGuardKey);
+        if (existingKvGuard && !body.allowKvGuardOverwrite) {
+          return this.jsonRes({ ok: false, success: false, error: 'TXID_ALREADY_CREDITED', message: 'This TXID has already been credited.' }, 409);
+        }
+
+        const verifiedAmt = roundUsd(Number(deposit.verifiedAmount || deposit.amount) || 0);
+        const prevLocked = roundUsd(state.lockedBalance || 0);
+        await syncDepositMiningForUser(state, this.env, cfg, now, {
+          accrueOnly: true,
+          forceCommitAccrual: true,
+          skipSave: true
+        });
+        state.lockedBalance = roundUsd(prevLocked + verifiedAmt);
+        const targetAddr = deposit.depositAddress || cfg.depositAddress || SHARED_DEPOSIT_ADDRESS;
+        const normalized = normalizeDeposits(state.deposits, targetAddr);
+        const idx = normalized.findIndex(d => d.id === deposit.id || String(d.txid || '').toLowerCase() === txidLower);
+        if (idx >= 0) normalized[idx] = deposit;
+        else normalized.unshift(deposit);
+        state.deposits = normalized;
+
+        const miningSync = await syncDepositMiningForUser(state, this.env, cfg, now, {
+          accrueOnly: true,
+          forceCommitAccrual: true,
+          activationTime: now,
+          initialAccrualAnchor: now,
+          skipSave: true
+        });
+        const finalDepositRecord = state.deposits.find(d => d.id === deposit.id) || deposit;
+
+        // Persist user state + DO marker BEFORE KV guard mirror? Write DO marker + saveUserState + saveDepositRecord + KV guard atomically inside single-threaded user DO!
+        await saveUserState(cleanId, state, this.env);
+        await this.state.storage.put(markerKey, {
+          depositId: finalDepositRecord.id,
+          txid: txidLower,
+          amount: verifiedAmt,
+          creditedAt: now
+        });
+        await kv.put(creditGuardKey, JSON.stringify({
+          depositId: finalDepositRecord.id,
+          userId: cleanId,
+          amount: verifiedAmt,
+          creditedAt: now,
+          method: finalDepositRecord.verificationMethod || 'bsc_rpc'
+        }));
+        await kv.put(`zenivora:deposit:tx:${txidLower}`, finalDepositRecord.id);
+        await saveDepositRecord(finalDepositRecord, this.env);
+
+        const balances = calculateUserBalances(state);
+        return this.jsonRes({
+          ok: true,
+          success: true,
+          alreadyCredited: false,
+          previousLockedBalance: prevLocked,
+          deposit: finalDepositRecord,
+          userState: state,
+          balance: balances.withdrawableBalance,
+          withdrawableBalance: balances.withdrawableBalance,
+          lockedBalance: balances.lockedBalance,
+          totalBalance: balances.totalBalance,
+          lockedDeposits: getActiveLockedDeposits(state.deposits),
+          depositMining: miningSync.depositMining,
+          miningSummary: miningSync.miningSummary
+        }, 200);
+      });
+    }
+
+    if (path === '/user/deposit-pending') {
+      return this.runExclusive(async () => {
+        const kv = getKV(this.env);
+        if (!kv) return this.jsonRes({ ok: false, success: false, error: 'KV_NOT_BOUND' }, 503);
+        const cleanId = cleanUserIdStr(body.userId);
+        const deposit = body.deposit && typeof body.deposit === 'object' ? body.deposit : null;
+        if (!cleanId || !/^\d+$/.test(cleanId) || !deposit || !deposit.id || !deposit.txid) {
+          return this.jsonRes({ ok: false, success: false, error: 'INVALID_DEPOSIT_PAYLOAD' }, 400);
+        }
+        const txidLower = String(deposit.txid).trim().toLowerCase();
+        const cfg = await getAppConfig(this.env);
+        const now = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+        const state = await getUserState(cleanId, this.env, false);
+        const existingDup = (state.deposits || []).find(d => d && String(d.txid || '').toLowerCase() === txidLower);
+        if (existingDup) {
+          return this.jsonRes({ ok: false, success: false, error: 'DUPLICATE_TXID', message: 'This TXID has already been submitted.', deposit: existingDup }, 409);
+        }
+        const targetAddr = deposit.depositAddress || cfg.depositAddress || SHARED_DEPOSIT_ADDRESS;
+        state.deposits = [deposit, ...normalizeDeposits(state.deposits, targetAddr)];
+        const pendingSnap = await syncDepositMiningForUser(state, this.env, cfg, now, { accrueOnly: true, skipSave: true });
+        await saveUserState(cleanId, state, this.env);
+        await kv.put(`zenivora:deposit:tx:${txidLower}`, deposit.id);
+        await saveDepositRecord(deposit, this.env);
+        const balances = calculateUserBalances(state);
+        return this.jsonRes({
+          ok: true,
+          success: true,
+          deposit,
+          userState: state,
+          balance: balances.withdrawableBalance,
+          withdrawableBalance: balances.withdrawableBalance,
+          lockedBalance: balances.lockedBalance,
+          totalBalance: balances.totalBalance,
+          lockedDeposits: getActiveLockedDeposits(state.deposits),
+          depositMining: pendingSnap.depositMining,
+          miningSummary: pendingSnap.miningSummary
+        }, 200);
+      });
+    }
+
+    if (path === '/user/deposit-reject') {
+      return this.runExclusive(async () => {
+        const kv = getKV(this.env);
+        if (!kv) return this.jsonRes({ ok: false, success: false, error: 'KV_NOT_BOUND' }, 503);
+        const cleanDepositId = String(body.depositId || '').trim();
+        const rejectionReason = String(body.reason || '').trim();
+        const now = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+
+        let record = null;
+        const directRaw = await kv.get(`zenivora:deposit:${cleanDepositId}`);
+        if (directRaw) record = typeof directRaw === 'string' ? JSON.parse(directRaw) : directRaw;
+        else record = (await getGlobalDeposits(this.env)).find(d => d.id === cleanDepositId || d.referenceId === cleanDepositId) || null;
+        if (!record) {
+          return this.jsonRes({ ok: false, success: false, error: 'DEPOSIT_NOT_FOUND', message: 'Deposit request not found.' }, 404);
+        }
+
+        const state = await getUserState(record.userId, this.env, false);
+        const idx = state.deposits.findIndex(d => d.id === cleanDepositId);
+        const baseRec = idx >= 0 ? { ...record, ...state.deposits[idx] } : record;
+        if (baseRec.status !== 'Pending Review' || baseRec.credited) {
+          return this.jsonRes({ ok: false, success: false, error: 'ALREADY_PROCESSED', message: `Deposit is already in status ${baseRec.status}.` }, 400);
+        }
+        const updatedRecord = {
+          ...baseRec,
+          status: 'Rejected',
+          updatedAt: now,
+          adminNote: rejectionReason
+        };
+        if (idx >= 0) state.deposits[idx] = updatedRecord;
+        else state.deposits.unshift(updatedRecord);
+        await saveUserState(record.userId, state, this.env);
+        await saveDepositRecord(updatedRecord, this.env);
+        const balances = calculateUserBalances(state);
+        return this.jsonRes({
+          ok: true,
+          success: true,
+          previousStatus: baseRec.status,
+          deposit: updatedRecord,
+          userBalance: balances.withdrawableBalance,
+          userWithdrawableBalance: balances.withdrawableBalance,
+          userLockedBalance: balances.lockedBalance,
+          userTotalBalance: balances.totalBalance
+        }, 200);
+      });
+    }
+
+    if (path === '/user/task-claim') {
+      return this.runExclusive(async () => {
+        const cleanId = cleanUserIdStr(body.userId);
+        const targetKey = String(body.taskId || '').trim();
+        const reward = roundUsd(Number(body.reward) >= 0 ? Number(body.reward) : 0.01);
+        const now = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+        if (!cleanId || !/^\d+$/.test(cleanId) || !targetKey) {
+          return this.jsonRes({ success: false, ok: false, claimed: false, error: 'INVALID_INPUT' }, 400);
+        }
+        const state = await getUserState(cleanId, this.env, true);
+        if (body.profilePatch && typeof body.profilePatch === 'object') {
+          applyScopedUserPatchToState(state, { op: 'profile_sync', ...body.profilePatch });
+        }
+        if (state.status === 'suspended') {
+          return this.jsonRes({ success: false, ok: false, claimed: false, error: 'USER_SUSPENDED', message: 'Your account is suspended.' }, 403);
+        }
+        if (!state.tasks || typeof state.tasks !== 'object') state.tasks = {};
+        if (!Array.isArray(state.claimedTasks)) state.claimedTasks = [];
+        if (!state.tasks[targetKey]) state.tasks[targetKey] = { verified: false, claimed: false };
+        const markerKey = `claimed_task:${targetKey}`;
+        const existingMarker = await this.state.storage.get(markerKey);
+        if (existingMarker || state.tasks[targetKey].claimed || state.claimedTasks.includes(targetKey)) {
+          if (!existingMarker) {
+            await this.state.storage.put(markerKey, { taskId: targetKey, reward, claimedAt: now, recovered: true });
+          }
+          const balances = calculateUserBalances(state);
+          return this.jsonRes({
+            success: true,
+            ok: true,
+            claimed: true,
+            alreadyClaimed: true,
+            message: 'Task reward has already been claimed.',
+            newBalance: balances.withdrawableBalance,
+            balance: balances.withdrawableBalance,
+            withdrawableBalance: balances.withdrawableBalance,
+            lockedBalance: balances.lockedBalance,
+            totalBalance: balances.totalBalance,
+            totalEarned: state.totalEarned,
+            tasks: state.tasks,
+            claimedTasks: state.claimedTasks
+          }, 200);
+        }
+        if (body.verifiedNow === true) {
+          state.tasks[targetKey].verified = true;
+        }
+        if (!state.tasks[targetKey].verified) {
+          return this.jsonRes({ success: false, ok: false, claimed: false, error: 'NOT_VERIFIED', message: 'Please verify task completion before claiming reward.' }, 400);
+        }
+        state.tasks[targetKey].claimed = true;
+        state.tasks[targetKey].verified = true;
+        if (!state.claimedTasks.includes(targetKey)) state.claimedTasks.push(targetKey);
+        state.balance = roundBalanceUsd((Number(state.balance) || 0) + reward);
+        state.totalEarned = roundBalanceUsd((Number(state.totalEarned) || 0) + reward);
+        if (!Array.isArray(state.rewardHistory)) state.rewardHistory = [];
+        state.rewardHistory.push({ id: `TASK:${targetKey}:${cleanId}`, type: 'task', taskId: targetKey, amount: reward, claimedAt: now });
+        await saveUserState(cleanId, state, this.env);
+        await this.state.storage.put(markerKey, { taskId: targetKey, reward, claimedAt: now });
+        const balances = calculateUserBalances(state);
+        return this.jsonRes({
+          success: true,
+          ok: true,
+          claimed: true,
+          alreadyClaimed: false,
+          reward,
+          newBalance: balances.withdrawableBalance,
+          balance: balances.withdrawableBalance,
+          withdrawableBalance: balances.withdrawableBalance,
+          lockedBalance: balances.lockedBalance,
+          totalBalance: balances.totalBalance,
+          totalEarned: state.totalEarned,
+          tasks: state.tasks,
+          claimedTasks: state.claimedTasks
+        }, 200);
+      });
+    }
+
+    if (path === '/user/admin-balance') {
+      return this.runExclusive(async () => {
+        const kv = getKV(this.env);
+        if (!kv) return this.jsonRes({ ok: false, success: false, error: 'KV_NOT_BOUND' }, 503);
+        const cleanId = cleanUserIdStr(body.userId);
+        const balanceType = body.balanceType;
+        const operation = body.operation;
+        const amount = roundUsd(Number(body.amount) || 0);
+        const cleanReason = String(body.reason || '').trim();
+        const cleanIdem = body.idempotencyKey ? String(body.idempotencyKey).trim().slice(0, 80) : '';
+        const nowAdj = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+        if (!cleanId || !/^\d+$/.test(cleanId)) {
+          return this.jsonRes({ ok: false, success: false, error: 'INVALID_USER_ID', message: 'userId is required.' }, 400);
+        }
+        const markerKey = cleanIdem ? `admin_adj:${cleanIdem}` : null;
+        if (markerKey) {
+          const existingMarker = await this.state.storage.get(markerKey);
+          if (existingMarker) {
+            const currentState = await getUserState(cleanId, this.env);
+            return this.jsonRes({ ok: true, success: true, duplicate: true, adjustment: existingMarker, user: currentState }, 200);
+          }
+          const existingRaw = await kv.get(`zenivora:admin:adj:${cleanIdem}`);
+          if (existingRaw) {
+            const existing = typeof existingRaw === 'string' ? JSON.parse(existingRaw) : existingRaw;
+            if (!existing.userId || cleanUserIdStr(existing.userId) === cleanId) {
+              await this.state.storage.put(markerKey, existing);
+              const currentState = await getUserState(cleanId, this.env);
+              return this.jsonRes({ ok: true, success: true, duplicate: true, adjustment: existing, user: currentState }, 200);
+            }
+          }
+        }
+
+        const state = await getUserState(cleanId, this.env);
+        // Crash recovery: if saveUserState persisted balanceAdjustments before DO/KV markers, return original record instead of double-applying.
+        if (cleanIdem && Array.isArray(state.balanceAdjustments)) {
+          const existingOnUser = state.balanceAdjustments.find(a => a && a.idempotencyKey === cleanIdem);
+          if (existingOnUser) {
+            const recoveryRecord = { ...existingOnUser, userId: cleanId };
+            await this.state.storage.put(markerKey, recoveryRecord);
+            await kv.put(`zenivora:admin:adj:${cleanIdem}`, JSON.stringify(recoveryRecord));
+            return this.jsonRes({ ok: true, success: true, duplicate: true, recovered: true, adjustment: existingOnUser, user: state }, 200);
+          }
+        }
+        const field = balanceType === 'locked' ? 'lockedBalance' : 'balance';
+        const previousBalance = roundBalanceUsd(state[field] || 0);
+        const delta = operation === 'credit' ? amount : -amount;
+        const newBalance = roundBalanceUsd(previousBalance + delta);
+        if (newBalance < 0) {
+          return this.jsonRes({
+            ok: false,
+            success: false,
+            error: 'NEGATIVE_BALANCE_FORBIDDEN',
+            message: `Cannot deduct $${amount.toFixed(2)}: user only has $${previousBalance.toFixed(2)} in ${balanceType === 'locked' ? 'Locked Balance' : 'Main Balance'}.`
+          }, 400);
+        }
+
+        const cfgAdj = await getAppConfig(this.env);
+        await syncDepositMiningForUser(state, this.env, cfgAdj, nowAdj, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
+        state[field] = newBalance;
+        if (operation === 'debit') {
+          reconcileDepositPrincipalsWithBalances(state, { scope: balanceType === 'locked' ? 'locked' : 'unlocked' });
+        }
+        const miningSyncAdj = await syncDepositMiningForUser(state, this.env, cfgAdj, nowAdj, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
+
+        const adjRecord = {
+          id: `ADJ-${nowAdj}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
+          idempotencyKey: cleanIdem || null,
+          balanceType,
+          operation,
+          amount,
+          previousBalance,
+          newBalance,
+          reason: cleanReason,
+          adminId: body.adminId || 'admin',
+          createdAt: nowAdj
+        };
+        if (!Array.isArray(state.balanceAdjustments)) state.balanceAdjustments = [];
+        state.balanceAdjustments.unshift(adjRecord);
+
+        await saveUserState(cleanId, state, this.env);
+        if (markerKey) {
+          const mirroredAdj = { ...adjRecord, userId: cleanId };
+          await this.state.storage.put(markerKey, mirroredAdj);
+          await kv.put(`zenivora:admin:adj:${cleanIdem}`, JSON.stringify(mirroredAdj));
+        }
+
+        return this.jsonRes({
+          ok: true,
+          success: true,
+          duplicate: false,
+          field,
+          previousBalance,
+          newBalance,
+          adjustment: adjRecord,
+          user: {
+            ...state,
+            depositMining: miningSyncAdj.depositMining,
+            miningSummary: miningSyncAdj.miningSummary
+          }
+        }, 200);
+      });
+    }
+
+    if (path === '/user/commission-decision') {
+      return this.runExclusive(async () => {
+        const kv = getKV(this.env);
+        if (!kv) return this.jsonRes({ ok: false, success: false, error: 'KV_NOT_BOUND' }, 503);
+        const cleanUid = cleanUserIdStr(body.userId);
+        const commissionId = String(body.commissionId || '').trim();
+        const now = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+        if (!/^\d+$/.test(cleanUid)) {
+          return this.jsonRes({ ok: false, success: false, error: 'USER_NOT_FOUND', message: 'Recipient account not found.' }, 404);
+        }
+        const rawUser = await kv.get(getCanonicalUserKey(cleanUid));
+        if (!rawUser) {
+          return this.jsonRes({ ok: false, success: false, error: 'USER_NOT_FOUND', message: 'Recipient account not found.' }, 404);
+        }
+        const recipientState = await getUserState(cleanUid, this.env, false);
+        const outcome = resolveHeldCommission(recipientState, commissionId, body.decision, {
+          now,
+          adminId: body.adminId,
+          reason: body.reason
+        });
+        if (!outcome.ok) {
+          return this.jsonRes({ ok: false, success: false, error: outcome.error, message: outcome.message }, outcome.statusCode || 400);
+        }
+        if (!outcome.alreadyResolved) {
+          await saveUserState(cleanUid, recipientState, this.env);
+          const idempMatch = /^REFCOM:(.+):L(\d+):(\d+)$/.exec(commissionId);
+          if (idempMatch) {
+            await kv.put(`zenivora:idemp:ref_comm:${idempMatch[1]}:L${idempMatch[2]}:${idempMatch[3]}`, JSON.stringify({
+              status: outcome.decision,
+              amount: outcome.decision === 'released' ? (outcome.amount || 0) : (outcome.heldAmount || 0),
+              adminId: body.adminId,
+              at: now
+            }));
+          }
+          await this.state.storage.put(`comm_dec:${commissionId}`, { decision: outcome.decision, amount: outcome.amount || 0, at: now });
+        }
+        return this.jsonRes({ ok: true, success: true, ...outcome }, 200);
+      });
+    }
+
+    if (path === '/user/commission-credit') {
+      return this.runExclusive(async () => {
+        const kv = getKV(this.env);
+        if (!kv) return this.jsonRes({ ok: false, error: 'KV_NOT_BOUND' }, 503);
+        const recipientId = cleanUserIdStr(body.recipientId);
+        const commissionId = String(body.commissionId || '').trim();
+        const cleanSourceId = cleanUserIdStr(body.sourceUserId);
+        const cleanTxId = String(body.sourceTxId || '').trim();
+        const lvl = Number(body.level) || 1;
+        const ratePct = Number(body.rate) || 0;
+        const held = Boolean(body.held);
+        const amount = roundBalanceUsd(Number(body.amount) || 0);
+        const heldAmount = roundBalanceUsd(Number(body.heldAmount) || 0);
+        const now = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+        if (!recipientId || !/^\d+$/.test(recipientId) || !commissionId || !cleanTxId) {
+          return this.jsonRes({ ok: false, error: 'INVALID_COMMISSION_CREDIT' }, 400);
+        }
+
+        const markerKey = `comm_credit:${commissionId}`;
+        const idempKey = `zenivora:idemp:ref_comm:${cleanTxId}:L${lvl}:${recipientId}`;
+        const existingMarker = await this.state.storage.get(markerKey);
+        const existingKv = await kv.get(idempKey);
+        if (existingMarker || existingKv) {
+          return this.jsonRes({ ok: true, duplicated: true, status: 'duplicate', commissionId }, 200);
+        }
+
+        const rawUser = await kv.get(getCanonicalUserKey(recipientId));
+        if (!rawUser) {
+          return this.jsonRes({ ok: false, error: 'RECIPIENT_NOT_FOUND' }, 404);
+        }
+        const recipient = await getUserState(recipientId, this.env, false);
+        if (recipient.status === 'suspended') {
+          return this.jsonRes({ ok: true, duplicated: false, skippedSuspended: true, status: 'skipped_suspended', commissionId }, 200);
+        }
+        if (!Array.isArray(recipient.rewardHistory)) recipient.rewardHistory = [];
+        if (!Array.isArray(recipient.heldCommissions)) recipient.heldCommissions = [];
+        const alreadyOnUser = Boolean(
+          recipient.rewardHistory.some(item => item && (item.id === commissionId || (item.type === 'referral_commission' && item.sourceTxId === cleanTxId && Number(item.level) === lvl))) ||
+          recipient.heldCommissions.some(item => item && (item.id === commissionId || (item.sourceTxId === cleanTxId && Number(item.level) === lvl)))
+        );
+        if (alreadyOnUser) {
+          const matchedHeld = recipient.heldCommissions.find(item => item && (item.id === commissionId || (item.sourceTxId === cleanTxId && Number(item.level) === lvl)));
+          const matchedPaid = recipient.rewardHistory.find(item => item && (item.id === commissionId || (item.type === 'referral_commission' && item.sourceTxId === cleanTxId && Number(item.level) === lvl)));
+          const recMeta = matchedPaid
+            ? { status: 'credited', amount: matchedPaid.amount || amount, at: now, recovered: true }
+            : { status: matchedHeld?.status || 'on_hold', amount: matchedHeld?.amount || heldAmount, at: now, recovered: true };
+          await this.state.storage.put(markerKey, recMeta);
+          if (!(await kv.get(idempKey))) {
+            await kv.put(idempKey, JSON.stringify(recMeta));
+          }
+          return this.jsonRes({ ok: true, duplicated: true, recovered: true, status: 'duplicate', commissionId }, 200);
+        }
+
+        if (held) {
+          const holdRecord = {
+            id: commissionId,
+            type: 'referral_commission',
+            level: lvl,
+            rate: ratePct,
+            sourceUserId: cleanSourceId,
+            sourceTxId: cleanTxId,
+            amount: heldAmount,
+            status: 'on_hold',
+            reason: String(body.holdReason || 'Held for admin anti-fraud review.').slice(0, 240),
+            createdAt: now,
+            resolvedAt: null,
+            resolvedBy: null,
+            resolutionReason: null
+          };
+          recipient.heldCommissions.push(holdRecord);
+          await saveUserState(recipientId, recipient, this.env);
+          await this.state.storage.put(markerKey, { status: 'on_hold', amount: heldAmount, at: now });
+          await kv.put(idempKey, JSON.stringify({ status: 'on_hold', amount: heldAmount, at: now }));
+          return this.jsonRes({ ok: true, duplicated: false, held: true, heldAmount, status: 'on_hold', commissionId }, 200);
+        }
+
+        recipient.balance = roundBalanceUsd((Number(recipient.balance) || 0) + amount);
+        recipient.totalEarned = roundBalanceUsd((Number(recipient.totalEarned) || 0) + amount);
+        recipient.referralEarnings = roundBalanceUsd((Number(recipient.referralEarnings) || 0) + amount);
+        recipient.rewardHistory.push({
+          id: commissionId,
+          type: 'referral_commission',
+          level: lvl,
+          rate: ratePct,
+          sourceUserId: cleanSourceId,
+          sourceTxId: cleanTxId,
+          amount,
+          claimedAt: now
+        });
+        await saveUserState(recipientId, recipient, this.env);
+        await this.state.storage.put(markerKey, { status: 'credited', amount, at: now });
+        await kv.put(idempKey, JSON.stringify({ status: 'credited', amount, at: now }));
+        return this.jsonRes({ ok: true, duplicated: false, held: false, amount, status: 'credited', commissionId }, 200);
+      });
+    }
+
     return this.jsonRes({ ok: false, error: 'NOT_FOUND' }, 404);
   }
 }
@@ -10176,7 +12911,16 @@ async function awardReferralGiftAtomicallyKV({
           }));
         }
         if (refRes.data.shouldPersistReferred && refRes.data.referredState) {
-          await saveUserState(cleanId, refRes.data.referredState, env);
+          const mergedRef = await mutateUserStateSerializedKV(cleanId, env, {
+            op: 'merge_referred_state',
+            referralData: refRes.data.referredState.referralData,
+            tasksPatch: refRes.data.referredState.tasks,
+            securityPatch: referredSecurityPatch || null,
+            now
+          });
+          if (mergedRef?.userState) {
+            refRes.data.referredState = mergedRef.userState;
+          }
         }
         return {
           ok: true,
@@ -10213,7 +12957,13 @@ async function awardReferralGiftAtomicallyKV({
       mutated.outcome.alreadyVerified = true;
     }
     if (mutated.shouldPersistReferred) {
-      await saveUserState(cleanId, freshReferred, env);
+      await mutateUserStateSerializedKV(cleanId, env, {
+        op: 'merge_referred_state',
+        referralData: freshReferred?.referralData || null,
+        tasksPatch: freshReferred?.tasks || null,
+        securityPatch: referredSecurityPatch || null,
+        now
+      });
     }
     return {
       ok: true,
@@ -10281,8 +13031,11 @@ async function awardReferralGiftAtomicallyKV({
       freshReferred = insp.freshReferred;
       freshReferrer = insp.freshReferrer;
       rewardRecorded = insp.rewardRecorded;
-      if (fallbackReferredState?.referralData?.mandatoryTasks && (!freshReferred.referralData?.mandatoryTasks || !freshReferred.referralData.mandatoryTasks.channel?.lastCheckedAt)) {
-        freshReferred.referralData.mandatoryTasks = fallbackReferredState.referralData.mandatoryTasks;
+      if (fallbackReferredState?.referralData?.mandatoryTasks) {
+        if (!freshReferred.referralData || typeof freshReferred.referralData !== 'object') {
+          freshReferred.referralData = { referredBy: null, referrals: [] };
+        }
+        mergeMandatoryTasksIfNewer(freshReferred.referralData, fallbackReferredState.referralData.mandatoryTasks);
       }
       const mutated = typeof mutate === 'function'
         ? mutate({ freshReferredState: freshReferred, freshReferrerState: freshReferrer, suppressPackAward: rewardRecorded })
@@ -10329,7 +13082,16 @@ async function awardReferralGiftAtomicallyKV({
     }
 
     if (shouldPersistReferred && freshReferred) {
-      await saveUserState(cleanId, freshReferred, env);
+      const mergedReferred = await mutateUserStateSerializedKV(cleanId, env, {
+        op: 'merge_referred_state',
+        referralData: freshReferred.referralData || null,
+        tasksPatch: freshReferred.tasks || null,
+        securityPatch: referredSecurityPatch || null,
+        now
+      });
+      if (mergedReferred?.userState) {
+        freshReferred = mergedReferred.userState;
+      }
     }
 
     // Only commit DO once durable reward & state writes succeeded.
@@ -10588,24 +13350,34 @@ export default {
         await syncUserProfileFromRequest(request, state, env);
         const now = Date.now();
         await unlockMatureDepositsForUser(state, env, now);
-        const dailyBonusRes = await Promise.resolve(ensureDailyDepositGiftPackBonus(state, { now }));
-        if (dailyBonusRes.granted) {
-          await saveUserState(state.userId, state, env);
-          await triggerMysteryPackNotificationKV({
-            userId: state.userId,
-            source: 'deposit_bonus',
-            grantId: dailyBonusRes.grantId || `${state.userId}_${dailyBonusRes.utcDate}`,
-            env,
-            ctx,
+        const dailyBonusCheck = hasQualifyingDeposit(state) && state.giftPackStats?.dailyDepositBonusDate !== getUtcDateKey(now);
+        if (dailyBonusCheck) {
+          const bonusPatch = await mutateUserStateSerializedKV(state.userId, env, {
+            op: 'daily_deposit_bonus',
             now
           });
+          const dailyBonusRes = bonusPatch?.meta?.bonusRes || null;
+          if (dailyBonusRes && dailyBonusRes.granted) {
+            if (bonusPatch.userState) {
+              state.giftPacksAvailable = bonusPatch.userState.giftPacksAvailable;
+              state.giftPackStats = bonusPatch.userState.giftPackStats;
+            }
+            await triggerMysteryPackNotificationKV({
+              userId: state.userId,
+              source: 'deposit_bonus',
+              grantId: dailyBonusRes.grantId || `${state.userId}_${dailyBonusRes.utcDate}`,
+              env,
+              ctx,
+              now
+            });
+          }
         }
 
         const [rawCfg, appConfig] = await Promise.all([
           getAppConfig(env),
           buildPublicAppConfigPayload(env)
         ]);
-        const miningSync = await syncDepositMiningForUser(state, env, appConfig, now, { accrueOnly: true });
+        const miningSync = await syncDepositMiningForUser(state, env, appConfig, now, { accrueOnly: true, skipSave: true });
         const freeMining = getFreeMiningTiming(state, now);
         const balances = calculateUserBalances(state);
         const [allUsersForTasks, tasksConfigList] = await Promise.all([
@@ -10676,7 +13448,7 @@ export default {
         const now = Date.now();
         await unlockMatureDepositsForUser(state, env, now);
         const cfg = await getAppConfig(env);
-        const miningSync = await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true });
+        const miningSync = await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true, skipSave: true });
         const freeMining = getFreeMiningTiming(state, now);
         const balances = calculateUserBalances(state);
         return jsonResponse({
@@ -10710,7 +13482,7 @@ export default {
         const now = Date.now();
         await unlockMatureDepositsForUser(state, env, now);
         const cfg = await getAppConfig(env);
-        const miningSync = await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true });
+        const miningSync = await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true, skipSave: true });
         const balances = calculateUserBalances(state);
         return jsonResponse({
           ok: true,
@@ -10760,200 +13532,35 @@ export default {
           }, 400);
         }
 
-        if (activeFreeMiningClaims.has(cleanId)) {
+        const userStub = getUserCoordinatorStub(env, cleanId);
+        if (!userStub) {
           return jsonResponse({
             success: false,
             ok: false,
             claimed: false,
-            error: 'CLAIM_IN_PROGRESS',
-            message: 'Claim request already in progress. Please wait.'
-          }, 429);
+            error: 'ATOMIC_COORDINATOR_UNAVAILABLE',
+            message: 'Atomic coordinator (REFERRAL_GIFT_DO) is not configured. Mining claim refused to prevent duplicate rewards.'
+          }, 503);
         }
 
-        activeFreeMiningClaims.add(cleanId);
-        try {
-          const state = await getUserState(cleanId, env);
-          if (state.status === 'suspended') {
-            return jsonResponse({
-              success: false,
-              ok: false,
-              claimed: false,
-              error: 'USER_SUSPENDED',
-              message: 'Your account is suspended. Please contact support.'
-            }, 403);
-          }
-          if (!cfg.miningEnabled || state.miningDisabled) {
-            return jsonResponse({
-              success: false,
-              ok: false,
-              claimed: false,
-              error: 'MINING_DISABLED',
-              message: 'Mining is currently paused.'
-            }, 403);
-          }
-
-          const now = Date.now();
-          await unlockMatureDepositsForUser(state, env, now);
-
-          // Strict 24-hour claim rule: reject both Free & Deposit claim during cooldown while preserving Deposit accrual
-          const preCheck = calculateFreeMiningAccrual(state, cfg, now);
-          if (!preCheck.eligible || preCheck.remainingSeconds > 0) {
-            const passiveSync = await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true });
-            const balances = calculateUserBalances(state);
-            const pendingAccrued = Number(passiveSync.depositMining?.pendingAccrued || 0);
-            const cdStr = formatHms(preCheck.remainingSeconds);
-            const cooldownMsg = passiveSync.depositMining?.active
-              ? `Daily mining is on cooldown (${cdStr} left). Accrued deposit earnings ($${pendingAccrued.toFixed(4)}) stay saved for your next claim.`
-              : `Daily mining is on cooldown. Next claim available in ${cdStr}.`;
-            return jsonResponse({
-              success: false,
-              ok: false,
-              claimed: false,
-              error: 'COOLDOWN_ACTIVE',
-              message: cooldownMsg,
-              freeClaimed: 0,
-              depositClaimed: 0,
-              freeAccrued: preCheck.accrued,
-              depositPendingAccrued: pendingAccrued,
-              balance: balances.withdrawableBalance,
-              withdrawableBalance: balances.withdrawableBalance,
-              lockedBalance: balances.lockedBalance,
-              totalBalance: balances.totalBalance,
-              lockedDeposits: getActiveLockedDeposits(state.deposits),
-              totalEarned: roundBalanceUsd(state.totalEarned || 0),
-              miningEarnings: roundBalanceUsd(state.miningEarnings || 0),
-              miningPower: state.miningPower || 0.00,
-              depositMining: passiveSync.depositMining,
-              miningSummary: passiveSync.miningSummary,
-              nextFreeMiningClaimAt: preCheck.nextFreeMiningClaimAt,
-              lastFreeMiningClaimAt: preCheck.lastFreeMiningClaimAt,
-              remainingSeconds: preCheck.remainingSeconds,
-              canClaim: false,
-              serverTime: now
-            }, 429);
-          }
-
-          const rollbackSnapshot = {
-            balance: state.balance,
-            totalEarned: state.totalEarned,
-            miningEarnings: state.miningEarnings,
-            miningPower: state.miningPower,
-            lastFreeMiningClaimAt: state.lastFreeMiningClaimAt,
-            nextFreeMiningClaimAt: state.nextFreeMiningClaimAt,
-            rewardHistoryLen: Array.isArray(state.rewardHistory) ? state.rewardHistory.length : 0,
-            depositMining: state.depositMining ? JSON.parse(JSON.stringify(state.depositMining)) : null,
-            deposits: Array.isArray(state.deposits) ? state.deposits.map(d => ({ ...d })) : state.deposits
-          };
-          const restoreSnapshot = () => {
-            state.balance = rollbackSnapshot.balance;
-            state.totalEarned = rollbackSnapshot.totalEarned;
-            state.miningEarnings = rollbackSnapshot.miningEarnings;
-            state.miningPower = rollbackSnapshot.miningPower;
-            state.lastFreeMiningClaimAt = rollbackSnapshot.lastFreeMiningClaimAt;
-            state.nextFreeMiningClaimAt = rollbackSnapshot.nextFreeMiningClaimAt;
-            if (Array.isArray(state.rewardHistory)) state.rewardHistory.length = rollbackSnapshot.rewardHistoryLen;
-            state.depositMining = rollbackSnapshot.depositMining;
-            if (Array.isArray(rollbackSnapshot.deposits)) state.deposits = rollbackSnapshot.deposits;
-          };
-
-          try {
-            const miningSync = await syncDepositMiningForUser(state, env, cfg, now, { forceCommitAccrual: true, skipSave: true });
-            const depositClaimed = roundBalanceUsd(miningSync.settledAmount || 0);
-            const freeClaimed = roundBalanceUsd(preCheck.claimable || 0);
-            if (freeClaimed > 0) {
-              state.balance = roundBalanceUsd((Number(state.balance) || 0) + freeClaimed);
-              state.totalEarned = roundBalanceUsd((Number(state.totalEarned) || 0) + freeClaimed);
-              state.miningEarnings = roundBalanceUsd((Number(state.miningEarnings) || 0) + freeClaimed);
-              if (!Array.isArray(state.rewardHistory)) state.rewardHistory = [];
-              state.rewardHistory.push({
-                type: 'free_mining',
-                taskId: 'free_mining',
-                amount: freeClaimed,
-                claimedAt: now,
-                nextClaimAt: now + FREE_MINING_COOLDOWN_MS
-              });
-              recordRewardClaimTimestampKV(state, now);
-            } else if (depositClaimed > 0) {
-              recordRewardClaimTimestampKV(state, now);
-            }
-
-            const totalClaimed = roundBalanceUsd(freeClaimed + depositClaimed);
-            if (!(totalClaimed > 0)) {
-              restoreSnapshot();
-              const balances = calculateUserBalances(state);
-              const snap = calculateDepositMiningSnapshot(state, cfg, now);
-              return jsonResponse({
-                success: false,
-                ok: false,
-                claimed: false,
-                error: 'NO_CLAIMABLE_REWARDS',
-                message: 'No accrued mining rewards are ready to claim yet.',
-                freeClaimed: 0,
-                depositClaimed: 0,
-                balance: balances.withdrawableBalance,
-                withdrawableBalance: balances.withdrawableBalance,
-                lockedBalance: balances.lockedBalance,
-                totalBalance: balances.totalBalance,
-                lockedDeposits: getActiveLockedDeposits(state.deposits),
-                totalEarned: roundBalanceUsd(state.totalEarned || 0),
-                miningEarnings: roundBalanceUsd(state.miningEarnings || 0),
-                miningPower: state.miningPower || 0.00,
-                depositMining: snap.depositMining,
-                miningSummary: snap.miningSummary,
-                nextFreeMiningClaimAt: preCheck.nextFreeMiningClaimAt,
-                lastFreeMiningClaimAt: preCheck.lastFreeMiningClaimAt,
-                remainingSeconds: preCheck.remainingSeconds,
-                canClaim: false,
-                serverTime: now
-              }, 429);
-            }
-
-            state.lastFreeMiningClaimAt = now;
-            state.nextFreeMiningClaimAt = now + FREE_MINING_COOLDOWN_MS;
-            await saveUserState(cleanId, state, env);
-            if (depositClaimed > 0 && hasQualifyingDeposit(state, MIN_DEPOSIT_AMOUNT)) {
-              await distributeReferralCommissionsForUserEventKV(
-                cleanId,
-                depositClaimed,
-                `MINING-DEP-${cleanId}-${now}`,
-                env,
-                cfg,
-                now,
-                { sourceType: 'deposit_mining', minDeposit: MIN_DEPOSIT_AMOUNT }
-              );
-            }
-
-            const timing = getFreeMiningTiming(state, now, cfg);
-            const balances = calculateUserBalances(state);
-            const snap = calculateDepositMiningSnapshot(state, cfg, now);
-            return jsonResponse({
-              success: true,
-              ok: true,
-              claimed: true,
-              reward: totalClaimed,
-              freeClaimed,
-              depositClaimed,
-              newBalance: balances.withdrawableBalance,
-              balance: balances.withdrawableBalance,
-              withdrawableBalance: balances.withdrawableBalance,
-              lockedBalance: balances.lockedBalance,
-              totalBalance: balances.totalBalance,
-              lockedDeposits: getActiveLockedDeposits(state.deposits),
-              serverTime: now,
-              totalEarned: roundBalanceUsd(state.totalEarned || 0),
-              miningEarnings: roundBalanceUsd(state.miningEarnings || 0),
-              miningPower: state.miningPower || 0.00,
-              depositMining: snap.depositMining,
-              miningSummary: snap.miningSummary,
-              ...timing
-            }, 200);
-          } catch (err) {
-            restoreSnapshot();
-            throw err;
-          }
-        } finally {
-          activeFreeMiningClaims.delete(cleanId);
+        const nowClaim = Date.now();
+        const miningRes = await callReferralGiftDO(userStub, '/user/mining-claim', {
+          userId: cleanId,
+          now: nowClaim
+        });
+        const mData = miningRes.data || { success: false, ok: false, claimed: false, error: 'MINING_COORDINATOR_ERROR', message: 'Failed to process mining claim.' };
+        if (mData.ok && mData.claimed && mData.commissionEligible && mData.commissionTxId && Number(mData.depositClaimed) > 0) {
+          await distributeReferralCommissionsForUserEventKV(
+            cleanId,
+            Number(mData.depositClaimed),
+            mData.commissionTxId,
+            env,
+            cfg,
+            Number(mData.serverTime) || nowClaim,
+            { sourceType: 'deposit_mining', minDeposit: MIN_DEPOSIT_AMOUNT }
+          );
         }
+        return jsonResponse(mData, miningRes.status || 500);
       }
 
       // 2b. GET /api/user/wallet
@@ -10993,12 +13600,22 @@ export default {
         if (!userId || String(userId).trim() === '' || String(userId).trim() === 'anonymous') {
           return jsonResponse({ ok: false, error: 'INVALID_USER_ID', message: 'Valid Telegram user ID is required.' }, 400);
         }
-        const state = await getUserState(userId, env);
-        if (state.status === 'suspended') {
+        const userStub = getUserCoordinatorStub(env, userId);
+        if (!userStub) {
+          return jsonResponse({ ok: false, error: 'ATOMIC_COORDINATOR_UNAVAILABLE', message: 'Atomic coordinator (REFERRAL_GIFT_DO) is not configured.' }, 503);
+        }
+        const patchRes = await callReferralGiftDO(userStub, '/user/patch', {
+          userId: cleanUserIdStr(userId),
+          op: 'wallet_update',
+          wallet: trimmed
+        });
+        if (!patchRes.data?.ok) {
+          return jsonResponse({ ok: false, error: patchRes.data?.error || 'WALLET_UPDATE_FAILED' }, patchRes.status || 500);
+        }
+        if (patchRes.data.meta?.suspended) {
           return jsonResponse({ ok: false, error: 'Account suspended.' }, 403);
         }
-        state.wallet = trimmed;
-        await saveUserState(userId, state, env);
+        const state = patchRes.data.userState || await getUserState(userId, env);
         const balances = calculateUserBalances(state);
         return jsonResponse({
           ok: true,
@@ -11028,66 +13645,83 @@ export default {
           return jsonResponse({ ok: false, success: false, error: 'INVALID_CODE', message: 'Please enter a valid gift code.' }, 400);
         }
 
-        const state = await getUserState(cleanId, env);
-        if (state.status === 'suspended') {
+        const codeStub = getGiftCodeCoordinatorStub(env, code);
+        const userStub = getUserCoordinatorStub(env, cleanId);
+        if (!codeStub || !userStub) {
+          return jsonResponse({
+            ok: false,
+            success: false,
+            error: 'ATOMIC_COORDINATOR_UNAVAILABLE',
+            message: 'Atomic coordinator (REFERRAL_GIFT_DO) is not configured. Gift code redemption refused to prevent duplicate rewards.'
+          }, 503);
+        }
+
+        const now = Date.now();
+        const preState = await getUserState(cleanId, env);
+        if (preState.status === 'suspended') {
           return jsonResponse({ ok: false, success: false, error: 'USER_SUSPENDED', message: 'Your account is suspended.' }, 403);
         }
 
-        const gifts = await getGiftsConfig(env);
-        const giftIdx = gifts.findIndex(g => g.code === code);
-        if (giftIdx < 0) {
-          return jsonResponse({ ok: false, success: false, error: 'GIFT_NOT_FOUND', message: 'Gift code not found.' }, 404);
-        }
-
-        const gift = gifts[giftIdx];
-        if (!gift.enabled) {
-          return jsonResponse({ ok: false, success: false, error: 'GIFT_DISABLED', message: 'This gift code is no longer active.' }, 400);
-        }
-        const now = Date.now();
-        if (gift.expiresAt && now > gift.expiresAt) {
-          return jsonResponse({ ok: false, success: false, error: 'GIFT_EXPIRED', message: 'This gift code has expired.' }, 400);
-        }
-        if (gift.usedCount >= gift.maxUses) {
-          return jsonResponse({ ok: false, success: false, error: 'GIFT_LIMIT_REACHED', message: 'This gift code has reached its maximum redemptions.' }, 400);
-        }
-
-        const alreadyRedeemed =
-          (Array.isArray(state.redeemedGiftCodes) && state.redeemedGiftCodes.includes(code)) ||
-          (Array.isArray(gift.redeemedBy) && gift.redeemedBy.some(r => String(r.userId) === cleanId));
-        if (alreadyRedeemed) {
-          return jsonResponse({ ok: false, success: false, error: 'ALREADY_REDEEMED', message: 'You have already redeemed this gift code.' }, 409);
-        }
-
-        const reward = roundUsd(gift.reward);
-        state.balance = roundBalanceUsd(state.balance + reward);
-        state.totalEarned = roundBalanceUsd((state.totalEarned || 0) + reward);
-        if (!Array.isArray(state.redeemedGiftCodes)) state.redeemedGiftCodes = [];
-        state.redeemedGiftCodes.push(code);
-        if (!Array.isArray(state.rewardHistory)) state.rewardHistory = [];
-        state.rewardHistory.push({ type: 'gift_code', taskId: `gift:${code}`, code, amount: reward, claimedAt: now });
-
-        gift.usedCount += 1;
-        gift.redeemedBy.unshift({ userId: cleanId, username: state.username || null, amount: reward, redeemedAt: now });
-        gift.updatedAt = now;
-        gifts[giftIdx] = gift;
-
-        await saveUserState(cleanId, state, env);
-        await saveGiftsConfig(gifts, env);
-        const balances = calculateUserBalances(state);
-
-        return jsonResponse({
-          ok: true,
-          success: true,
+        const reserveRes = await callReferralGiftDO(codeStub, '/gift-code/reserve', {
           code,
-          reward,
-          newBalance: balances.withdrawableBalance,
-          balance: balances.withdrawableBalance,
-          withdrawableBalance: balances.withdrawableBalance,
-          lockedBalance: balances.lockedBalance,
-          totalBalance: balances.totalBalance,
-          totalEarned: state.totalEarned,
-          message: `Gift code redeemed! +$${reward.toFixed(2)} USDT added to your Main Balance.`
-        }, 200);
+          userId: cleanId,
+          now
+        });
+        if (!reserveRes.data?.ok) {
+          return jsonResponse({
+            ok: false,
+            success: false,
+            error: reserveRes.data?.error || 'GIFT_RESERVE_FAILED',
+            message: reserveRes.data?.message || 'Unable to redeem gift code.'
+          }, reserveRes.status || 400);
+        }
+
+        const reserveToken = reserveRes.data.reserveToken;
+        const reward = roundUsd(reserveRes.data.reward);
+        let committedOrApplied = false;
+        try {
+          const redeemRes = await callReferralGiftDO(userStub, '/user/gift-redeem', {
+            userId: cleanId,
+            code,
+            reward,
+            now
+          });
+          if (redeemRes.data?.error === 'ALREADY_REDEEMED') {
+            committedOrApplied = true;
+            await callReferralGiftDO(codeStub, '/gift-code/commit', { code, userId: cleanId, reward, now }).catch(() => {});
+            return jsonResponse({
+              ok: false,
+              success: false,
+              error: 'ALREADY_REDEEMED',
+              message: redeemRes.data?.message || 'You have already redeemed this gift code.'
+            }, 409);
+          }
+          if (!redeemRes.data?.ok) {
+            return jsonResponse({
+              ok: false,
+              success: false,
+              error: redeemRes.data?.error || 'GIFT_REDEEM_FAILED',
+              message: redeemRes.data?.message || 'Unable to credit gift code reward.'
+            }, redeemRes.status || 500);
+          }
+          committedOrApplied = true;
+          await callReferralGiftDO(codeStub, '/gift-code/commit', {
+            code,
+            userId: cleanId,
+            username: redeemRes.data.username || preState.username || null,
+            reward,
+            now
+          });
+          const { username: _omitUser, ...publicRedeem } = redeemRes.data;
+          return jsonResponse(publicRedeem, 200);
+        } finally {
+          if (!committedOrApplied) {
+            await callReferralGiftDO(codeStub, '/gift-code/release', {
+              userId: cleanId,
+              reserveToken
+            }).catch(() => {});
+          }
+        }
       }
 
       // 2c-3. GET /api/gifts/packs/status
@@ -11097,13 +13731,16 @@ export default {
           return jsonResponse({ ok: false, success: false, error: 'INVALID_USER_ID', message: 'Valid Telegram user ID is required.' }, 400);
         }
         const cfg = await getAppConfig(env);
-        const state = await getUserState(cleanId, env, true);
+        let state = await getUserState(cleanId, env, true);
         await syncUserProfileFromRequest(request, state, env);
         const now = Date.now();
         await unlockMatureDepositsForUser(state, env, now);
-        const dailyBonusRes = ensureDailyDepositGiftPackBonus(state, { now });
+        const bonusPatch = await mutateUserStateSerializedKV(cleanId, env, { op: 'daily_deposit_bonus', now });
+        if (bonusPatch?.userState) {
+          state = bonusPatch.userState;
+        }
+        const dailyBonusRes = bonusPatch?.meta?.bonusRes || { granted: false };
         if (dailyBonusRes.granted) {
-          await saveUserState(cleanId, state, env);
           await triggerMysteryPackNotificationKV({
             userId: cleanId,
             source: 'deposit_bonus',
@@ -11113,7 +13750,7 @@ export default {
             now
           });
         }
-        await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true });
+        await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true, skipSave: true });
         const balances = calculateUserBalances(state);
         const giftActivity = await getLiveGiftActivityFromKV(env, LIVE_GIFT_ACTIVITY_LIMIT).catch(() => null);
         return jsonResponse({
@@ -11143,76 +13780,38 @@ export default {
           return jsonResponse({ ok: false, success: false, opened: false, error: 'INVALID_USER_ID', message: 'Valid Telegram user ID is required.' }, 400);
         }
 
-        if (activeGiftPackOpens.has(cleanId)) {
-          return jsonResponse({ ok: false, success: false, opened: false, error: 'OPEN_IN_PROGRESS', message: 'Gift Pack opening already in progress. Please wait.' }, 429);
-        }
-
-        activeGiftPackOpens.add(cleanId);
-        try {
-          const state = await getUserState(cleanId, env, false);
-          await syncUserProfileFromRequest(request, state, env, body.initData);
-          const now = Date.now();
-          await unlockMatureDepositsForUser(state, env, now);
-          const dailyBonusRes = ensureDailyDepositGiftPackBonus(state, { now });
-          const result = openUserGiftPack(state, { now, giftPackConfig: cfg.giftPackConfig });
-          if (!result.ok) {
-            if (dailyBonusRes.granted) {
-              await saveUserState(cleanId, state, env);
-              await triggerMysteryPackNotificationKV({
-                userId: cleanId,
-                source: 'deposit_bonus',
-                grantId: dailyBonusRes.grantId || `${cleanId}_${dailyBonusRes.utcDate}`,
-                env,
-                ctx,
-                now
-              });
-            }
-            return jsonResponse({
-              ok: false,
-              success: false,
-              opened: false,
-              error: result.error,
-              message: result.message,
-              serverTime: now,
-              giftPacks: result.giftPacks || getGiftPackStatus(state, now, cfg.giftPackConfig)
-            }, result.statusCode || 400);
-          }
-
-          await saveUserState(cleanId, state, env);
-          if (dailyBonusRes.granted) {
-            await triggerMysteryPackNotificationKV({
-              userId: cleanId,
-              source: 'deposit_bonus',
-              grantId: dailyBonusRes.grantId || `${cleanId}_${dailyBonusRes.utcDate}`,
-              env,
-              ctx,
-              now
-            });
-          }
+        const userStub = getUserCoordinatorStub(env, cleanId);
+        if (!userStub) {
           return jsonResponse({
-            ok: true,
-            success: true,
-            opened: true,
-            openingId: result.openingId,
-            packIndex: result.packIndex,
-            packColor: result.packColor,
-            outcome: result.outcome,
-            reward: result.reward,
-            label: result.label,
-            pendingClaim: Boolean(result.pendingClaim),
-            claimed: Boolean(result.claimed),
-            newBalance: result.newBalance,
-            balance: result.balance,
-            withdrawableBalance: result.withdrawableBalance,
-            lockedBalance: result.lockedBalance,
-            totalBalance: result.totalBalance,
-            totalEarned: result.totalEarned,
-            serverTime: now,
-            giftPacks: result.giftPacks
-          }, 200);
-        } finally {
-          activeGiftPackOpens.delete(cleanId);
+            ok: false,
+            success: false,
+            opened: false,
+            error: 'ATOMIC_COORDINATOR_UNAVAILABLE',
+            message: 'Atomic coordinator (REFERRAL_GIFT_DO) is not configured. Gift Pack open refused to prevent duplicate rewards.'
+          }, 503);
         }
+
+        const now = Date.now();
+        const profileTemp = { userId: cleanId };
+        await syncUserProfileFromRequest(request, profileTemp, env, body.initData, { skipSave: true });
+        const openRes = await callReferralGiftDO(userStub, '/user/gift-open', {
+          userId: cleanId,
+          now,
+          profilePatch: { overwrite: true, username: profileTemp.username, firstName: profileTemp.firstName, lastName: profileTemp.lastName, photoUrl: profileTemp.photoUrl, boundTelegramUserId: profileTemp.security?.boundTelegramUserId }
+        });
+        const oData = openRes.data || { ok: false, success: false, opened: false, error: 'GIFT_OPEN_ERROR' };
+        if (oData.dailyBonusGranted) {
+          await triggerMysteryPackNotificationKV({
+            userId: cleanId,
+            source: 'deposit_bonus',
+            grantId: oData.dailyBonusGrantId || `${cleanId}_${new Date(now).toISOString().slice(0, 10)}`,
+            env,
+            ctx,
+            now
+          });
+        }
+        const { dailyBonusGranted: _dbg, dailyBonusGrantId: _dbgid, ...publicOpen } = oData;
+        return jsonResponse(publicOpen, openRes.status || 500);
       }
 
       // 2c-4b. POST /api/gifts/packs/claim
@@ -11227,61 +13826,42 @@ export default {
           return jsonResponse({ ok: false, success: false, claimed: false, error: 'INVALID_USER_ID', message: 'Valid Telegram user ID is required.' }, 400);
         }
 
-        if (activeGiftPackClaims.has(cleanId)) {
-          return jsonResponse({ ok: false, success: false, claimed: false, error: 'CLAIM_IN_PROGRESS', message: 'Reward claim already in progress. Please wait.' }, 429);
-        }
-
-        activeGiftPackClaims.add(cleanId);
-        try {
-          const state = await getUserState(cleanId, env, false);
-          await syncUserProfileFromRequest(request, state, env, body.initData);
-          const now = Date.now();
-          await unlockMatureDepositsForUser(state, env, now);
-          const openingId = body.openingId ? String(body.openingId).trim() : '';
-          const result = claimUserGiftPackReward(state, { openingId, now, giftPackConfig: cfg.giftPackConfig });
-          if (!result.ok) {
-            return jsonResponse({
-              ok: false,
-              success: false,
-              claimed: false,
-              error: result.error,
-              message: result.message,
-              serverTime: now,
-              giftPacks: result.giftPacks || getGiftPackStatus(state, now, cfg.giftPackConfig)
-            }, result.statusCode || 400);
-          }
-
-          await saveUserState(cleanId, state, env);
-          const giftActivity = await appendGiftActivityEventToKV(env, state, {
-            openingId: result.openingId,
-            outcome: 'reward',
-            amount: result.reward,
-            timestamp: now
-          });
+        const userStub = getUserCoordinatorStub(env, cleanId);
+        if (!userStub) {
           return jsonResponse({
-            ok: true,
-            success: true,
-            claimed: true,
-            openingId: result.openingId,
-            packIndex: result.packIndex,
-            packColor: result.packColor,
-            outcome: result.outcome,
-            reward: result.reward,
-            label: result.label,
-            message: result.message || 'Reward Successfully Added!',
-            newBalance: result.newBalance,
-            balance: result.balance,
-            withdrawableBalance: result.withdrawableBalance,
-            lockedBalance: result.lockedBalance,
-            totalBalance: result.totalBalance,
-            totalEarned: result.totalEarned,
-            serverTime: now,
-            giftPacks: result.giftPacks,
-            giftActivity
-          }, 200);
-        } finally {
-          activeGiftPackClaims.delete(cleanId);
+            ok: false,
+            success: false,
+            claimed: false,
+            error: 'ATOMIC_COORDINATOR_UNAVAILABLE',
+            message: 'Atomic coordinator (REFERRAL_GIFT_DO) is not configured. Gift Pack claim refused to prevent duplicate rewards.'
+          }, 503);
         }
+
+        const now = Date.now();
+        const profileTemp = { userId: cleanId };
+        await syncUserProfileFromRequest(request, profileTemp, env, body.initData, { skipSave: true });
+        const openingId = body.openingId ? String(body.openingId).trim() : '';
+        const claimRes = await callReferralGiftDO(userStub, '/user/gift-claim', {
+          userId: cleanId,
+          openingId,
+          now,
+          profilePatch: { overwrite: true, username: profileTemp.username, firstName: profileTemp.firstName, lastName: profileTemp.lastName, photoUrl: profileTemp.photoUrl, boundTelegramUserId: profileTemp.security?.boundTelegramUserId }
+        });
+        const cData = claimRes.data || { ok: false, success: false, claimed: false, error: 'GIFT_CLAIM_ERROR' };
+        if (!cData.ok) {
+          return jsonResponse(cData, claimRes.status || 400);
+        }
+        const giftActivity = await appendGiftActivityEventToKV(env, cData.userState || { userId: cleanId }, {
+          openingId: cData.openingId,
+          outcome: 'reward',
+          amount: cData.reward,
+          timestamp: now
+        });
+        const { userState: _omitState, ...publicClaim } = cData;
+        return jsonResponse({
+          ...publicClaim,
+          giftActivity
+        }, 200);
       }
 
       // 2c-4c. GET /api/gifts/activity (sanitized public display names + finalized outcomes only)
@@ -11557,7 +14137,23 @@ export default {
             }, now);
           }
 
-          await saveUserState(cleanReferredId, referredState, env);
+          const regPatch = await mutateUserStateSerializedKV(cleanReferredId, env, {
+            op: 'referral_register_merge',
+            createIfMissing: true,
+            referralData: result.ok ? referredState.referralData : {
+              duplicateReferralAttempts: referredState.referralData?.duplicateReferralAttempts,
+              lastDuplicateAttemptAt: referredState.referralData?.lastDuplicateAttemptAt,
+              blockedByRisk: referredState.referralData?.blockedByRisk
+            },
+            securityPatch: referredState.security || null,
+            username: tgUser?.username || null,
+            firstName: tgUser?.firstName || null,
+            now
+          });
+          if (regPatch?.userState) {
+            referredState.referralData = regPatch.userState.referralData;
+            referredState.security = regPatch.userState.security;
+          }
           await saveSecurityStateKV(secStore, env, now);
 
           if (!result.ok) {
@@ -11697,7 +14293,11 @@ export default {
                 nowMs: now
               });
             }
-            await saveUserState(cleanId, state, env);
+            await mutateUserStateSerializedKV(cleanId, env, {
+              op: 'security_failed_captcha',
+              securityPatch: state.security,
+              now
+            });
           }
           await saveSecurityStateKV(secStore, env, now);
           return jsonResponse({
@@ -11773,7 +14373,11 @@ export default {
           state.security.dailyVerificationExpiresAt = 0;
           state.security.dailyVerificationSessionHash = null;
         }
-        await saveUserState(cleanId, state, env);
+        await mutateUserStateSerializedKV(cleanId, env, {
+          op: 'security_patch_merge',
+          securityPatch: state.security,
+          now
+        });
         await saveSecurityStateKV(secStore, env, now);
 
         let autoResult = { autoVerified: false };
@@ -11802,7 +14406,17 @@ export default {
           freshState.security.dailyVerificationExpiresAt = savedDailyVerification.dailyVerificationExpiresAt;
           freshState.security.dailyVerificationSessionHash = savedDailyVerification.dailyVerificationSessionHash;
           freshState.security.lastChallengeType = savedDailyVerification.lastChallengeType;
-          await saveUserState(cleanId, freshState, env);
+          await mutateUserStateSerializedKV(cleanId, env, {
+            op: 'security_patch_merge',
+            securityPatch: {
+              captchaVerified: true,
+              captchaVerifiedAt: savedDailyVerification.captchaVerifiedAt,
+              dailyVerificationExpiresAt: savedDailyVerification.dailyVerificationExpiresAt,
+              dailyVerificationSessionHash: savedDailyVerification.dailyVerificationSessionHash,
+              lastChallengeType: savedDailyVerification.lastChallengeType
+            },
+            now
+          });
         }
         return jsonResponse({
           ok: true,
@@ -11870,62 +14484,36 @@ export default {
           }, statusCode);
         }
 
-        const chJoined = membershipApiCheck.channel?.joined === true;
-        const grJoined = membershipApiCheck.group?.joined === true;
-        const hasRef = Boolean(state.referralData?.referredBy && /^\d+$/.test(String(state.referralData.referredBy).trim()));
-        if (!state.referralData || typeof state.referralData !== 'object') {
-          state.referralData = { referredBy: null, referrals: [] };
-        }
-        if (!state.referralData.mandatoryTasks || typeof state.referralData.mandatoryTasks !== 'object') {
-          state.referralData.mandatoryTasks = {};
-        }
-        const prevRefVerified = Boolean(hasRef && (state.referralData.verified === true || Number(state.referralData.verifiedAt) > 0));
-        const prevCh = state.referralData.mandatoryTasks.channel || {};
-        const prevGr = state.referralData.mandatoryTasks.group || {};
-        const prevRdStatus = state.referralData.status;
-        const prevRdVerified = state.referralData.verified;
-        const prevRdCommEligible = state.referralData.commissionEligible;
-        const nextChStatus = chJoined ? ((hasRef && !state.referralData.verified) ? 'joined' : 'verified') : 'not_joined';
-        const nextChVerified = chJoined ? (hasRef ? Boolean(state.referralData.verified) : true) : false;
-        const nextChTgStatus = membershipApiCheck.channel?.telegramStatus || (chJoined ? 'member' : 'left');
-        const nextGrStatus = grJoined ? ((hasRef && !state.referralData.verified) ? 'joined' : 'verified') : 'not_joined';
-        const nextGrVerified = grJoined ? (hasRef ? Boolean(state.referralData.verified) : true) : false;
-        const nextGrTgStatus = membershipApiCheck.group?.telegramStatus || (grJoined ? 'member' : 'left');
-        state.referralData.mandatoryTasks.channel = {
-          ...prevCh,
-          status: nextChStatus,
-          joined: chJoined,
-          verified: nextChVerified,
-          telegramStatus: nextChTgStatus,
-          checkedAt: now
-        };
-        state.referralData.mandatoryTasks.group = {
-          ...prevGr,
-          status: nextGrStatus,
-          joined: grJoined,
-          verified: nextGrVerified,
-          telegramStatus: nextGrTgStatus,
-          checkedAt: now
-        };
-        if (hasRef && (!chJoined || !grJoined)) {
-          if (prevRefVerified) {
-            state.referralData.status = 'reverification_required';
-            state.referralData.commissionEligible = false;
-            state.referralData.membershipRevokedAt = state.referralData.membershipRevokedAt || now;
-          } else if (state.referralData.status !== 'rejected_risk' && state.referralData.status !== 'flagged_high_risk') {
-            state.referralData.verified = false;
-            state.referralData.commissionEligible = false;
+        const membershipPatch = await mutateUserStateSerializedKV(auth.userId, env, {
+          op: 'referral_membership_check',
+          membershipResult: {
+            channel: membershipApiCheck.channel,
+            group: membershipApiCheck.group
+          },
+          now
+        });
+        const latestState = membershipPatch?.userState || state;
+        const refParentId = cleanReferralUserId(latestState.referralData?.referredBy);
+        if ((membershipPatch?.meta?.restored || membershipPatch?.meta?.revoked) && isValidNumericUserId(refParentId)) {
+          try {
+            const refStub = getReferrerCoordinatorStub(env, refParentId);
+            if (refStub) {
+              await callReferralGiftDO(refStub, '/referrer/sync-entry-status', {
+                referrerId: refParentId,
+                referredId: auth.userId,
+                verified: Boolean(latestState.referralData?.verified),
+                status: latestState.referralData?.status || (membershipPatch.meta.restored ? 'verified' : 'reverification_required'),
+                commissionEligible: latestState.referralData?.commissionEligible !== false,
+                membershipRevokedAt: latestState.referralData?.membershipRevokedAt || null
+              });
+              await refreshReferrerTotalCountBestEffortKV(refParentId, env);
+            }
+          } catch (syncErr) {
+            console.warn('[Worker verification-status parent mirror sync skipped]:', syncErr?.message || syncErr);
           }
         }
-        const stateChanged =
-          prevCh.status !== nextChStatus || prevCh.joined !== chJoined || prevCh.verified !== nextChVerified || prevCh.telegramStatus !== nextChTgStatus ||
-          prevGr.status !== nextGrStatus || prevGr.joined !== grJoined || prevGr.verified !== nextGrVerified || prevGr.telegramStatus !== nextGrTgStatus ||
-          prevRdStatus !== state.referralData.status || prevRdVerified !== state.referralData.verified || prevRdCommEligible !== state.referralData.commissionEligible;
-        if (stateChanged) {
-          await saveUserState(auth.userId, state, env);
-        }
 
-        const referralVerification = getReferralVerificationStatusPayload(state, tasksConfig, {
+        const referralVerification = getReferralVerificationStatusPayload(latestState, tasksConfig, {
           botConfigured,
           turnstileEnabled,
           liveChecked: true,
@@ -11935,7 +14523,7 @@ export default {
           ok: true,
           success: true,
           liveChecked: true,
-          userId: state.userId,
+          userId: latestState.userId,
           referralVerification,
           serverTime: now
         }, 200);
@@ -12012,7 +14600,11 @@ export default {
               referredState.security.captchaVerifiedAt = now;
             } else {
               incrementFailedCaptchaCountersKV(secStore, { userState: referredState, ipHash: secCtx.ipHash, deviceHash: secCtx.deviceHash, nowMs: now });
-              await saveUserState(cleanId, referredState, env);
+              await mutateUserStateSerializedKV(cleanId, env, {
+                op: 'security_failed_captcha',
+                securityPatch: referredState.security,
+                now
+              });
               await saveSecurityStateKV(secStore, env, now);
               return jsonResponse({
                 ok: false,
@@ -12026,19 +14618,29 @@ export default {
           }
 
           const membershipApiCheck = await verifyBothMandatoryTelegramMembershipsKV(tasksConfig, cleanId, env);
-          if (!membershipApiCheck.ok) {
+          if (!membershipApiCheck.ok || membershipApiCheck.channel?.ok === false || membershipApiCheck.group?.ok === false) {
+            const failed = !membershipApiCheck.ok
+              ? membershipApiCheck
+              : (membershipApiCheck.channel?.ok === false ? membershipApiCheck.channel : membershipApiCheck.group);
+            const errCode = failed.error || failed.status || 'TELEGRAM_ERROR';
+            const statusCode = (errCode === 'CONFIG_ERROR' || errCode === 'BOT_PERMISSION_ERROR' || errCode === 'MISSING_MANDATORY_DESTINATION')
+              ? 503
+              : (failed.statusCode || 502);
             await saveSecurityStateKV(secStore, env, now);
             return jsonResponse({
               ok: false,
               success: false,
               verified: false,
-              error: membershipApiCheck.error,
-              message: membershipApiCheck.message,
+              error: errCode,
+              message: failed.message || 'Unable to verify current Telegram membership.',
               referralVerification: getReferralVerificationStatusPayload(referredState, tasksConfig, {
                 botConfigured,
-                turnstileEnabled: tsCfg.enabled
+                turnstileEnabled: tsCfg.enabled,
+                liveChecked: false,
+                liveCheckOk: false,
+                liveCheckError: errCode
               })
-            }, membershipApiCheck.statusCode || 503);
+            }, statusCode);
           }
 
           if (referredState.referralData?.status === 'rejected_risk') {
@@ -12089,12 +14691,23 @@ export default {
             });
             applyRiskAssessmentToUserStateKV(referredState, risk, secCtx, now);
 
-            if (risk.blockedByRisk) {
-              referredState.referralData.verified = false;
-              referredState.referralData.status = 'flagged_high_risk';
-              referredState.referralData.commissionEligible = false;
-              referredState.referralData.blockedByRisk = true;
-              await saveUserState(cleanId, referredState, env);
+            const alreadyVerifiedForRisk = Boolean(
+              referredState.referralData?.verified === true &&
+              referredState.referralData?.status !== 'pending' &&
+              referredState.referralData?.status !== 'rejected_risk' &&
+              referredState.referralData?.status !== 'flagged_high_risk'
+            );
+
+            if (risk.blockedByRisk && (!alreadyVerifiedForRisk || canRiskDowngradeVerifiedReferral(risk))) {
+              const riskPatch = await mutateUserStateSerializedKV(cleanId, env, {
+                op: 'referral_risk_update',
+                securityPatch: referredState.security || {},
+                riskDecision: 'blocked',
+                riskSignals: risk.signals || [],
+                allowVerifiedDowngrade: canRiskDowngradeVerifiedReferral(risk),
+                now
+              });
+              const updatedRef = riskPatch?.userState || referredState;
               await saveSecurityStateKV(secStore, env, now);
               return jsonResponse({
                 ok: false,
@@ -12103,16 +14716,21 @@ export default {
                 blockedByRisk: true,
                 error: 'RISK_BLOCKED',
                 message: 'Your referral is under security review by an administrator.',
-                referralVerification: getReferralVerificationStatusPayload(referredState, tasksConfig, { botConfigured, turnstileEnabled: tsCfg.enabled })
+                referralVerification: getReferralVerificationStatusPayload(updatedRef, tasksConfig, { botConfigured, turnstileEnabled: tsCfg.enabled })
               }, 403);
             }
 
-            if (risk.requiresAdditionalCaptcha) {
-              referredState.referralData.verified = false;
-              referredState.referralData.status = 'pending';
-              referredState.referralData.commissionEligible = false;
+            if (risk.requiresAdditionalCaptcha && !alreadyVerifiedForRisk) {
               referredState.security.captchaVerified = false;
-              await saveUserState(cleanId, referredState, env);
+              const riskPatch = await mutateUserStateSerializedKV(cleanId, env, {
+                op: 'referral_risk_update',
+                securityPatch: referredState.security || {},
+                riskDecision: 'challenge',
+                riskSignals: risk.signals || [],
+                allowVerifiedDowngrade: false,
+                now
+              });
+              const updatedRef = riskPatch?.userState || referredState;
               await saveSecurityStateKV(secStore, env, now);
               return jsonResponse({
                 ok: false,
@@ -12121,7 +14739,7 @@ export default {
                 requiresAdditionalCaptcha: true,
                 error: 'CAPTCHA_ADDITIONAL_REQUIRED',
                 message: 'Please complete an additional Cloudflare Turnstile challenge to finalize verification.',
-                referralVerification: getReferralVerificationStatusPayload(referredState, tasksConfig, { botConfigured, turnstileEnabled: tsCfg.enabled })
+                referralVerification: getReferralVerificationStatusPayload(updatedRef, tasksConfig, { botConfigured, turnstileEnabled: tsCfg.enabled })
               }, 403);
             }
           }
@@ -12202,7 +14820,16 @@ export default {
             if (outcome.ok && outcome.verified) {
               referredState.referralData.blockedByRisk = false;
             }
-            await saveUserState(cleanId, referredState, env);
+            const mergedPatch = await mutateUserStateSerializedKV(cleanId, env, {
+              op: 'merge_referred_state',
+              referralData: referredState.referralData || null,
+              tasksPatch: referredState.tasks || null,
+              securityPatch: referredState.security || null,
+              now
+            });
+            if (mergedPatch?.userState) {
+              finalReferredState = mergedPatch.userState;
+            }
             await saveSecurityStateKV(secStore, env, now);
           }
 
@@ -12325,7 +14952,14 @@ export default {
                 referredState.firstName = String(from.first_name);
                 updatedProfile = true;
               }
-              if (updatedProfile) await saveUserState(referredId, referredState, env);
+              if (updatedProfile) {
+                await mutateUserStateSerializedKV(referredId, env, {
+                  op: 'profile_sync',
+                  username: from.username ? String(from.username).replace(/^@/, '') : null,
+                  firstName: from.first_name ? String(from.first_name) : null,
+                  now: Date.now()
+                });
+              }
             } catch (err) {
               console.warn('[Telegram Webhook User State Error]:', JSON.stringify({
                 reason: 'USER_STATE_ERROR',
@@ -12345,7 +14979,12 @@ export default {
                     const referrerState = await getUserState(referrerId, env, false);
                     const res = recordPendingReferralAttribution(referrerState, referredState, { now: Date.now() });
                     if (res.ok) {
-                      await saveUserState(referredId, referredState, env);
+                      await mutateUserStateSerializedKV(referredId, env, {
+                        op: 'referral_register_merge',
+                        createIfMissing: true,
+                        referralData: referredState.referralData,
+                        now: Date.now()
+                      });
                     }
                     referralResult = res;
                   }
@@ -12402,7 +15041,7 @@ export default {
         const now = Date.now();
         await unlockMatureDepositsForUser(state, env, now);
         const cfg = await getAppConfig(env);
-        const miningSync = await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true });
+        const miningSync = await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true, skipSave: true });
         const balances = calculateUserBalances(state);
         const globalWithdrawals = await getGlobalWithdrawals(env);
         const eligibility = await getWithdrawalEligibilityKV(state, globalWithdrawals, env, MIN_DEPOSIT_AMOUNT);
@@ -12431,9 +15070,15 @@ export default {
           withdrawalUnlockSource: eligibility.withdrawalUnlockSource,
           withdrawalLimit: eligibility.withdrawalLimit,
           usedLifetimeWithdrawals: eligibility.usedLifetimeWithdrawals,
+          usedFreeWithdrawals: eligibility.usedFreeWithdrawals,
           remainingFreeWithdrawals: eligibility.remainingFreeWithdrawals,
           canWithdraw: eligibility.canWithdraw,
           withdrawalEligibilityReason: eligibility.reason,
+          milestoneRewardEarned: eligibility.milestoneRewardEarned,
+          milestoneRewardUsedTotal: eligibility.milestoneRewardUsedTotal,
+          milestoneRewardRemaining: eligibility.milestoneRewardRemaining,
+          milestoneRewardWithdrawable: eligibility.milestoneRewardWithdrawable,
+          milestoneRewardBreakdown: eligibility.milestoneRewardBreakdown,
           withdrawals: normalizeWithdrawals(state.withdrawals)
         }, 200);
       }
@@ -12446,206 +15091,34 @@ export default {
         }
 
         const body = await request.json().catch(() => ({}));
-        const { userId, amount: rawAmount, wallet: rawWallet, requestId } = body;
-        const cleanId = cleanUserIdStr(userId);
+        const cleanId = cleanUserIdStr(body?.userId);
         if (!cleanId || cleanId === 'anonymous' || cleanId === 'undefined' || cleanId === 'null') {
           return jsonResponse({ ok: false, success: false, error: 'INVALID_USER_ID', message: 'Valid Telegram user ID is required.' }, 400);
         }
 
-        if (activeWithdrawalRequests.has(cleanId)) {
-          return jsonResponse({ ok: false, success: false, error: 'WITHDRAWAL_IN_PROGRESS', message: 'Another withdrawal request is currently processing. Please wait.' }, 429);
-        }
+        const initDataHeader = request.headers.get('X-Telegram-Init-Data') || request.headers.get('x-telegram-init-data') || body?.initData || '';
+        const payload = {
+          userId: cleanId,
+          amount: body?.amount,
+          wallet: body?.wallet,
+          requestId: body?.requestId,
+          initData: initDataHeader
+        };
 
-        activeWithdrawalRequests.add(cleanId);
-        try {
-          const state = await getUserState(cleanId, env);
-          if (state.status === 'suspended') {
-            return jsonResponse({ ok: false, success: false, error: 'USER_SUSPENDED', message: 'Your account is suspended. Withdrawals are disabled.' }, 403);
-          }
-          await syncUserProfileFromRequest(request, state, env, body.initData);
-          const nowPre = Date.now();
-          await unlockMatureDepositsForUser(state, env, nowPre);
-          await syncDepositMiningForUser(state, env, cfg, nowPre, { accrueOnly: true });
-          const minWithdrawal = cfg.minWithdrawal;
-          const withdrawalFee = cfg.withdrawalFee;
-          const cleanRequestId = requestId ? String(requestId).trim().slice(0, 80) : null;
-
-          const globalWithdrawals = await getGlobalWithdrawals(env);
-          if (cleanRequestId) {
-            const existingByReq = state.withdrawals.find(w => w.requestId && w.requestId === cleanRequestId)
-              || globalWithdrawals.find(w => w.requestId && w.requestId === cleanRequestId && cleanUserIdStr(w.userId) === cleanId);
-            if (existingByReq) {
-              const balances = calculateUserBalances(state);
-              const snapDup = calculateDepositMiningSnapshot(state, cfg, nowPre);
-              return jsonResponse({
-                ok: true,
-                success: true,
-                duplicate: true,
-                message: 'Withdrawal request already submitted.',
-                balance: balances.withdrawableBalance,
-                withdrawableBalance: balances.withdrawableBalance,
-                lockedBalance: balances.lockedBalance,
-                totalBalance: balances.totalBalance,
-                lockedDeposits: getActiveLockedDeposits(state.deposits),
-                serverTime: nowPre,
-                reservedBalance: state.reservedBalance || 0.00,
-                miningPower: state.miningPower || 0.00,
-                depositMining: snapDup.depositMining,
-                miningSummary: snapDup.miningSummary,
-                minWithdrawal,
-                withdrawalFee,
-                withdrawal: existingByReq,
-                withdrawals: normalizeWithdrawals(state.withdrawals)
-              }, 200);
-            }
-          }
-
-          const eligibility = await getWithdrawalEligibilityKV(state, globalWithdrawals, env, MIN_DEPOSIT_AMOUNT);
-          if (!eligibility.canWithdraw) {
-            return jsonResponse({
-              ok: false,
-              success: false,
-              error: 'FREE_WITHDRAWAL_LIMIT_REACHED',
-              message: `Free accounts can withdraw only once in their lifetime. Complete a successful deposit of at least $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT or have a direct Level-1 referral complete a successful deposit of at least $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT to unlock unlimited withdrawals.`,
-              hasQualifiedDeposit: false,
-              hasQualifiedDirectReferralDeposit: false,
-              withdrawalUnlocked: false,
-              withdrawalUnlockSource: null,
-              withdrawalLimit: 1,
-              usedLifetimeWithdrawals: eligibility.usedLifetimeWithdrawals,
-              remainingFreeWithdrawals: 0,
-              canWithdraw: false
-            }, 403);
-          }
-
-          const trimmedWallet = typeof rawWallet === 'string' ? rawWallet.trim() : '';
-          if (!/^0x[a-fA-F0-9]{40}$/.test(trimmedWallet)) {
-            return jsonResponse({ ok: false, success: false, error: 'INVALID_WALLET', message: 'Invalid BEP20 wallet address. Must start with 0x and be 42 characters long.' }, 400);
-          }
-
-          const balancesPre = calculateUserBalances(state);
-          const parsedAmount = Number(rawAmount);
-          if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-            return jsonResponse({ ok: false, success: false, error: 'INVALID_AMOUNT', message: 'Please enter a valid withdrawal amount.' }, 400);
-          }
-
-          const amount = roundUsd(parsedAmount);
-          if (Math.abs(parsedAmount - amount) > 0.0001) {
-            return jsonResponse({ ok: false, success: false, error: 'INVALID_AMOUNT_PRECISION', message: 'Withdrawal amount can have at most 2 decimal places.' }, 400);
-          }
-          if (amount < minWithdrawal) {
-            return jsonResponse({ ok: false, success: false, error: 'BELOW_MINIMUM', message: `Minimum withdrawal amount is $${minWithdrawal.toFixed(2)} USDT.` }, 400);
-          }
-          if (amount <= withdrawalFee) {
-            return jsonResponse({ ok: false, success: false, error: 'AMOUNT_TOO_LOW', message: `Withdrawal amount must exceed the $${withdrawalFee.toFixed(2)} USDT fee.` }, 400);
-          }
-          if (amount > balancesPre.withdrawableBalance) {
-            return jsonResponse({
-              ok: false,
-              success: false,
-              error: 'INSUFFICIENT_BALANCE',
-              message: `Insufficient available balance. Available: $${balancesPre.withdrawableBalance.toFixed(2)} USDT.`,
-              balance: balancesPre.withdrawableBalance,
-              withdrawableBalance: balancesPre.withdrawableBalance,
-              lockedBalance: balancesPre.lockedBalance,
-              totalBalance: balancesPre.totalBalance,
-              lockedDeposits: getActiveLockedDeposits(state.deposits),
-              serverTime: nowPre
-            }, 400);
-          }
-
-          const now = Date.now();
-          const rapidDup = state.withdrawals.find(w =>
-            w.status === 'Pending' &&
-            w.amount === amount &&
-            w.wallet.toLowerCase() === trimmedWallet.toLowerCase() &&
-            (now - w.createdAt) < 10000
-          );
-          if (rapidDup) {
-            return jsonResponse({ ok: false, success: false, error: 'DUPLICATE_WITHDRAWAL', message: 'A matching pending withdrawal was just submitted. Please wait before retrying.', withdrawal: rapidDup }, 409);
-          }
-
-          await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
-
-          const netAmount = roundUsd(amount - withdrawalFee);
-          const existingWithdrawalIds = new Set(globalWithdrawals.map(w => w.referenceId || w.id));
-          const withdrawalRefId = generateTransactionReferenceIdKV('withdraw', now, existingWithdrawalIds);
-          state.balance = roundBalanceUsd(state.balance - amount);
-          state.reservedBalance = roundUsd((state.reservedBalance || 0) + amount);
-
-          const principalReduction = applyWithdrawalPrincipalReduction(state, state.balance);
-          const miningSync = await syncDepositMiningForUser(state, env, cfg, now, {
-            accrueOnly: true,
-            forceCommitAccrual: true,
-            skipSave: true
-          });
-
-          const withdrawal = {
-            id: withdrawalRefId,
-            referenceId: withdrawalRefId,
-            requestId: cleanRequestId,
-            userId: state.userId,
-            amount,
-            fee: withdrawalFee,
-            netAmount,
-            wallet: trimmedWallet,
-            status: 'Pending',
-            txHash: null,
-            adminNote: null,
-            createdAt: now,
-            updatedAt: now,
-            paidAt: null,
-            refunded: false,
-            withdrawnPrincipalDelta: principalReduction.reducedTotal || 0,
-            principalReductions: principalReduction.reductions || []
-          };
-
-          if (!state.wallet) state.wallet = trimmedWallet;
-          state.withdrawals = [withdrawal, ...normalizeWithdrawals(state.withdrawals)];
-
-          await saveUserState(cleanId, state, env);
-          await saveWithdrawalRecord(withdrawal, env);
-          const balances = calculateUserBalances(state);
-          const postEligibility = getWithdrawalEligibility(state, [...globalWithdrawals, withdrawal], MIN_DEPOSIT_AMOUNT, {
-            hasQualifiedDirectReferralDeposit: eligibility.hasQualifiedDirectReferralDeposit
-          });
-
+        const userStub = getUserCoordinatorStub(env, cleanId);
+        if (!userStub) {
           return jsonResponse({
-            ok: true,
-            success: true,
-            message: 'Withdrawal request submitted and pending review.',
-            balance: balances.withdrawableBalance,
-            withdrawableBalance: balances.withdrawableBalance,
-            lockedBalance: balances.lockedBalance,
-            totalBalance: balances.totalBalance,
-            lockedDeposits: getActiveLockedDeposits(state.deposits),
-            serverTime: now,
-            reservedBalance: state.reservedBalance,
-            miningPower: state.miningPower || 0.00,
-            depositMining: miningSync.depositMining,
-            miningSummary: miningSync.miningSummary,
-            wallet: state.wallet,
-            minWithdrawal,
-            withdrawalFee,
-            hasQualifiedDeposit: postEligibility.hasQualifiedDeposit,
-            hasQualifiedDirectReferralDeposit: postEligibility.hasQualifiedDirectReferralDeposit,
-            withdrawalUnlocked: postEligibility.withdrawalUnlocked,
-            withdrawalUnlockSource: postEligibility.withdrawalUnlockSource,
-            withdrawalLimit: postEligibility.withdrawalLimit,
-            usedLifetimeWithdrawals: postEligibility.usedLifetimeWithdrawals,
-            remainingFreeWithdrawals: postEligibility.remainingFreeWithdrawals,
-            canWithdraw: postEligibility.canWithdraw,
-            withdrawalEligibilityReason: postEligibility.reason,
-            withdrawal,
-            withdrawals: state.withdrawals,
-            notification: {
-              sent: false,
-              reason: 'PENDING_NOTIFICATIONS_DISABLED'
-            }
-          }, 201);
-        } finally {
-          activeWithdrawalRequests.delete(cleanId);
+            ok: false,
+            success: false,
+            error: 'ATOMIC_COORDINATOR_UNAVAILABLE',
+            message: 'Atomic coordinator (REFERRAL_GIFT_DO) is not configured. Withdrawal request refused to prevent race conditions.'
+          }, 503);
         }
+        const doRes = await callReferralGiftDO(userStub, '/withdraw/execute', payload);
+        const data = doRes.data && typeof doRes.data === 'object' && Object.keys(doRes.data).length > 0
+          ? doRes.data
+          : { ok: false, success: false, error: 'WITHDRAWAL_COORDINATOR_ERROR', message: 'Failed to process withdrawal request.' };
+        return jsonResponse(data, doRes.status || 500);
       }
 
       // 2h. GET /api/deposits
@@ -12659,7 +15132,7 @@ export default {
         const state = await getUserState(cleanId, env);
         const now = Date.now();
         await unlockMatureDepositsForUser(state, env, now);
-        const miningSync = await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true });
+        const miningSync = await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true, skipSave: true });
         const balances = calculateUserBalances(state);
         return jsonResponse({
           ok: true,
@@ -12720,11 +15193,34 @@ export default {
           return jsonResponse({ ok: false, success: false, error: 'BELOW_MINIMUM_DEPOSIT', message: `Minimum deposit amount is $${minDeposit.toFixed(2)} USDT.` }, 400);
         }
 
-        if (activeDepositTxLocks.has(trimmedTxid)) {
-          return jsonResponse({ ok: false, success: false, error: 'DEPOSIT_IN_PROGRESS', message: 'This transaction is already being processed. Please wait.' }, 429);
+        const txStub = getDepositTxCoordinatorStub(env, trimmedTxid);
+        const userStub = getUserCoordinatorStub(env, cleanId);
+        if (!txStub || !userStub) {
+          return jsonResponse({
+            ok: false,
+            success: false,
+            error: 'ATOMIC_COORDINATOR_UNAVAILABLE',
+            message: 'Atomic coordinator (REFERRAL_GIFT_DO) is not configured. Deposit submission refused to prevent duplicate credits.'
+          }, 503);
         }
 
-        activeDepositTxLocks.add(trimmedTxid);
+        const claimRes = await callReferralGiftDO(txStub, '/deposit-tx/claim', {
+          txid: trimmedTxid,
+          userId: cleanId,
+          source: 'auto_bsc_rpc',
+          allowFromPending: false,
+          now: Date.now()
+        });
+        if (!claimRes.data?.ok || !claimRes.data?.allowed) {
+          if (claimRes.data?.inProgress) {
+            return jsonResponse({ ok: false, success: false, error: 'DEPOSIT_IN_PROGRESS', message: 'This transaction is already being processed. Please wait.' }, 429);
+          }
+          return jsonResponse({ ok: false, success: false, error: 'DUPLICATE_TXID', message: 'This TXID has already been submitted.' }, 409);
+        }
+        const leaseToken = claimRes.data.claimToken;
+        const leaseEpoch = claimRes.data.epoch;
+        let txCommitted = false;
+
         try {
           const kv = getKV(env);
           if (!kv) throw new Error('KV_NOT_BOUND');
@@ -12733,7 +15229,19 @@ export default {
           if (state.status === 'suspended') {
             return jsonResponse({ ok: false, success: false, error: 'USER_SUSPENDED', message: 'Your account is suspended. Deposits are disabled.' }, 403);
           }
-          await syncUserProfileFromRequest(request, state, env, body.initData);
+          const profileTemp = { userId: cleanId };
+          await syncUserProfileFromRequest(request, profileTemp, env, body.initData, { skipSave: true });
+          if (profileTemp.username || profileTemp.firstName || profileTemp.lastName || profileTemp.photoUrl || profileTemp.security?.boundTelegramUserId) {
+            await mutateUserStateSerializedKV(cleanId, env, {
+              op: 'profile_sync',
+              overwrite: true,
+              username: profileTemp.username,
+              firstName: profileTemp.firstName,
+              lastName: profileTemp.lastName,
+              photoUrl: profileTemp.photoUrl,
+              boundTelegramUserId: profileTemp.security?.boundTelegramUserId
+            }).catch(() => {});
+          }
 
           const existingTxId = await kv.get(`zenivora:deposit:tx:${trimmedTxid}`);
           const creditGuardKey = `zenivora:deposit:credited:${trimmedTxid}`;
@@ -12743,13 +15251,21 @@ export default {
             ? (allDeposits.find(d => d.id === existingTxId) || { id: existingTxId, txid: trimmedTxid })
             : allDeposits.find(d => d.txid === trimmedTxid);
           if (existingGlobal || alreadyCredited) {
+            await callReferralGiftDO(txStub, '/deposit-tx/commit', {
+              txid: trimmedTxid,
+              nextStatus: alreadyCredited ? 'completed' : 'pending_review',
+              claimToken: leaseToken,
+              epoch: leaseEpoch,
+              allowRecovery: true,
+              now: Date.now()
+            }).catch(() => {});
+            txCommitted = true;
             return jsonResponse({ ok: false, success: false, error: 'DUPLICATE_TXID', message: 'This TXID has already been submitted.', deposit: existingGlobal || null }, 409);
           }
 
           const targetDepositAddress = cfg.depositAddress || SHARED_DEPOSIT_ADDRESS;
           const chainCheck = await verifyBscUsdtDepositOnChain(trimmedTxid, amount, env, targetDepositAddress);
 
-          // Re-check persistent duplicate/credit state after async blockchain RPC completes
           const raceTxId = await kv.get(`zenivora:deposit:tx:${trimmedTxid}`);
           const raceCredited = await kv.get(creditGuardKey);
           const raceDeposits = await getGlobalDeposits(env);
@@ -12757,22 +15273,29 @@ export default {
             ? (raceDeposits.find(d => d.id === raceTxId) || { id: raceTxId, txid: trimmedTxid })
             : raceDeposits.find(d => d.txid === trimmedTxid);
           if (raceExisting || raceCredited) {
+            await callReferralGiftDO(txStub, '/deposit-tx/commit', {
+              txid: trimmedTxid,
+              nextStatus: raceCredited ? 'completed' : 'pending_review',
+              claimToken: leaseToken,
+              epoch: leaseEpoch,
+              allowRecovery: true,
+              now: Date.now()
+            }).catch(() => {});
+            txCommitted = true;
             return jsonResponse({ ok: false, success: false, error: 'DUPLICATE_TXID', message: 'This TXID has already been submitted.', deposit: raceExisting || null }, 409);
           }
 
-          const freshState = await getUserState(cleanId, env);
           const now = Date.now();
           const existingDepositIds = new Set(raceDeposits.map(d => d.referenceId || d.id));
           const depositId = generateTransactionReferenceIdKV('deposit', now, existingDepositIds);
 
           if (chainCheck.ok && roundUsd(chainCheck.verifiedAmount) >= minDeposit) {
             const verifiedAmt = roundUsd(chainCheck.verifiedAmount);
-            const prevLocked = roundUsd(freshState.lockedBalance || 0);
             const unlockAt = now + DEPOSIT_LOCK_MS;
             const deposit = {
               id: depositId,
               referenceId: depositId,
-              userId: freshState.userId,
+              userId: cleanId,
               amount: verifiedAmt,
               txid: trimmedTxid,
               depositAddress: targetDepositAddress,
@@ -12799,40 +15322,51 @@ export default {
               adminNote: 'Automatically verified on BNB Smart Chain'
             };
 
-            if (await kv.get(creditGuardKey)) {
-              return jsonResponse({ ok: false, success: false, error: 'TXID_ALREADY_CREDITED', message: 'This TXID has already been credited.' }, 409);
+            const creditRes = await callReferralGiftDO(userStub, '/user/deposit-credit', {
+              userId: cleanId,
+              deposit,
+              now
+            });
+            if (!creditRes.data?.ok) {
+              if (creditRes.data?.error === 'TXID_ALREADY_CREDITED') {
+                await callReferralGiftDO(txStub, '/deposit-tx/commit', {
+                  txid: trimmedTxid,
+                  nextStatus: 'completed',
+                  claimToken: leaseToken,
+                  epoch: leaseEpoch,
+                  allowRecovery: true,
+                  now
+                }).catch(() => {});
+                txCommitted = true;
+                return jsonResponse({ ok: false, success: false, error: 'TXID_ALREADY_CREDITED', message: 'This TXID has already been credited.' }, 409);
+              }
+              throw new Error(creditRes.data?.error || 'DEPOSIT_CREDIT_FAILED');
             }
 
-            await kv.put(creditGuardKey, JSON.stringify({
-              depositId,
-              userId: freshState.userId,
+            const finalDeposit = creditRes.data.deposit || deposit;
+            const freshState = creditRes.data.userState || await getUserState(cleanId, env);
+            await callReferralGiftDO(txStub, '/deposit-tx/commit', {
+              txid: trimmedTxid,
+              userId: cleanId,
+              depositId: finalDeposit.id,
               amount: verifiedAmt,
-              creditedAt: now,
-              method: 'auto_bsc_rpc'
-            }));
-            await kv.put(`zenivora:deposit:tx:${trimmedTxid}`, depositId);
+              nextStatus: 'completed',
+              claimToken: leaseToken,
+              epoch: leaseEpoch,
+              allowRecovery: true,
+              now
+            });
+            txCommitted = true;
 
-            await syncDepositMiningForUser(freshState, env, cfg, now, {
-              accrueOnly: true,
-              forceCommitAccrual: true,
-              skipSave: true
-            });
-            freshState.lockedBalance = roundUsd(prevLocked + verifiedAmt);
-            freshState.deposits = [deposit, ...normalizeDeposits(freshState.deposits, targetDepositAddress)];
-            const miningSync = await syncDepositMiningForUser(freshState, env, cfg, now, {
-              accrueOnly: true,
-              forceCommitAccrual: true,
-              activationTime: now,
-              initialAccrualAnchor: now,
-              skipSave: true
-            });
-            await saveUserState(cleanId, freshState, env);
-            await saveDepositRecord(deposit, env);
+            if (creditRes.data.alreadyCredited) {
+              return jsonResponse({ ok: false, success: false, error: 'TXID_ALREADY_CREDITED', message: 'This TXID has already been credited.', deposit: finalDeposit }, 409);
+            }
+
             if (roundUsd(verifiedAmt) >= MIN_DEPOSIT_AMOUNT) {
               await distributeReferralCommissionsForUserEventKV(
                 cleanId,
                 verifiedAmt,
-                `DEP-${depositId}`,
+                `DEP-${finalDeposit.id}`,
                 env,
                 cfg,
                 now,
@@ -12844,32 +15378,31 @@ export default {
               adminId: 'system:bsc_auto_verify',
               authMethod: 'bsc_rpc',
               action: 'DEPOSIT_AUTO_APPROVE',
-              target: `deposit:${depositId} (user:${freshState.userId})`,
-              previousValue: { lockedBalance: prevLocked },
-              newValue: { status: deposit.status, lockedBalance: freshState.lockedBalance, amount: verifiedAmt, txid: trimmedTxid, tier: miningSync.depositMining?.tierName || null },
+              target: `deposit:${finalDeposit.id} (user:${cleanId})`,
+              previousValue: { lockedBalance: creditRes.data.previousLockedBalance ?? 0 },
+              newValue: { status: finalDeposit.status, lockedBalance: creditRes.data.lockedBalance, amount: verifiedAmt, txid: trimmedTxid, tier: creditRes.data.depositMining?.tierName || null },
               reason: `Automatically verified on BNB Smart Chain (${chainCheck.confirmations} confirmations)`
             }, env);
 
-            const notificationResult = await sendDepositSuccessNotification(deposit, freshState, env);
-            const balances = calculateUserBalances(freshState);
+            const notificationResult = await sendDepositSuccessNotification(finalDeposit, freshState, env);
 
             return jsonResponse({
               ok: true,
               success: true,
               autoApproved: true,
               message: 'Deposit verified automatically on BNB Smart Chain and locked for 120 hours.',
-              balance: balances.withdrawableBalance,
-              withdrawableBalance: balances.withdrawableBalance,
-              lockedBalance: balances.lockedBalance,
-              totalBalance: balances.totalBalance,
-              lockedDeposits: getActiveLockedDeposits(freshState.deposits),
+              balance: creditRes.data.balance,
+              withdrawableBalance: creditRes.data.withdrawableBalance,
+              lockedBalance: creditRes.data.lockedBalance,
+              totalBalance: creditRes.data.totalBalance,
+              lockedDeposits: creditRes.data.lockedDeposits,
               totalEarned: freshState.totalEarned,
               miningEarnings: freshState.miningEarnings || 0.00,
               miningPower: freshState.miningPower || 0.00,
-              depositMining: miningSync.depositMining,
-              miningSummary: miningSync.miningSummary,
+              depositMining: creditRes.data.depositMining,
+              miningSummary: creditRes.data.miningSummary,
               serverTime: now,
-              deposit,
+              deposit: finalDeposit,
               deposits: freshState.deposits,
               notification: {
                 sent: Boolean(notificationResult?.sent),
@@ -12883,7 +15416,7 @@ export default {
           const deposit = {
             id: depositId,
             referenceId: depositId,
-            userId: freshState.userId,
+            userId: cleanId,
             amount,
             txid: trimmedTxid,
             depositAddress: targetDepositAddress,
@@ -12910,28 +15443,50 @@ export default {
             adminNote: null
           };
 
-          freshState.deposits = [deposit, ...normalizeDeposits(freshState.deposits, targetDepositAddress)];
-          const pendingSnap = await syncDepositMiningForUser(freshState, env, cfg, now, { accrueOnly: true, skipSave: true });
-          await saveUserState(cleanId, freshState, env);
-          await saveDepositRecord(deposit, env);
-          const balances = calculateUserBalances(freshState);
+          const pendRes = await callReferralGiftDO(userStub, '/user/deposit-pending', {
+            userId: cleanId,
+            deposit,
+            now
+          });
+          if (!pendRes.data?.ok) {
+            return jsonResponse({
+              ok: false,
+              success: false,
+              error: pendRes.data?.error || 'DUPLICATE_TXID',
+              message: pendRes.data?.message || 'This TXID has already been submitted.',
+              deposit: pendRes.data?.deposit || null
+            }, pendRes.status || 409);
+          }
+          await callReferralGiftDO(txStub, '/deposit-tx/commit', {
+            txid: trimmedTxid,
+            userId: cleanId,
+            depositId: deposit.id,
+            amount,
+            nextStatus: 'pending_review',
+            claimToken: leaseToken,
+            epoch: leaseEpoch,
+            allowRecovery: true,
+            now
+          });
+          txCommitted = true;
 
+          const freshState = pendRes.data.userState || await getUserState(cleanId, env);
           return jsonResponse({
             ok: true,
             success: true,
             autoApproved: false,
             verificationStatus: chainCheck?.error || 'VERIFICATION_PENDING',
             message: 'Deposit submitted and pending verification.',
-            balance: balances.withdrawableBalance,
-            withdrawableBalance: balances.withdrawableBalance,
-            lockedBalance: balances.lockedBalance,
-            totalBalance: balances.totalBalance,
-            lockedDeposits: getActiveLockedDeposits(freshState.deposits),
+            balance: pendRes.data.balance,
+            withdrawableBalance: pendRes.data.withdrawableBalance,
+            lockedBalance: pendRes.data.lockedBalance,
+            totalBalance: pendRes.data.totalBalance,
+            lockedDeposits: pendRes.data.lockedDeposits,
             totalEarned: freshState.totalEarned,
             miningEarnings: freshState.miningEarnings || 0.00,
             miningPower: freshState.miningPower || 0.00,
-            depositMining: pendingSnap.depositMining,
-            miningSummary: pendingSnap.miningSummary,
+            depositMining: pendRes.data.depositMining,
+            miningSummary: pendRes.data.miningSummary,
             serverTime: now,
             deposit,
             deposits: freshState.deposits,
@@ -12941,7 +15496,12 @@ export default {
             }
           }, 201);
         } finally {
-          activeDepositTxLocks.delete(trimmedTxid);
+          if (!txCommitted) {
+            await callReferralGiftDO(txStub, '/deposit-tx/release', {
+              claimToken: leaseToken,
+              epoch: leaseEpoch
+            }).catch(() => {});
+          }
         }
       }
 
@@ -13004,26 +15564,24 @@ export default {
             const liveCheck = await verifyTelegramMembershipWithBot(channel, verifiedUserId, botToken);
             if (liveCheck.status === 'SUCCESS' && liveCheck.joined) {
               liveCheckedEarly = true;
-              if (!state.referralData || typeof state.referralData !== 'object') state.referralData = { referredBy: null, referrals: [] };
-              if (!state.referralData.mandatoryTasks || typeof state.referralData.mandatoryTasks !== 'object') state.referralData.mandatoryTasks = {};
-              const hasRef = Boolean(state.referralData?.referredBy);
-              const taskVerifiedFlag = hasRef ? Boolean(state.referralData.verified) : true;
-              state.referralData.mandatoryTasks[mandatoryKind] = {
-                ...(state.referralData.mandatoryTasks[mandatoryKind] || {}),
-                status: taskVerifiedFlag ? 'verified' : 'joined',
+              const patchEarly = await mutateUserStateSerializedKV(verifiedUserId, env, {
+                op: 'task_mandatory_update',
+                mandatoryKind,
+                taskId: targetKey,
                 joined: true,
-                verified: taskVerifiedFlag,
+                markTaskVerified: false,
                 telegramStatus: liveCheck.telegramStatus || 'member',
-                checkedAt: now
-              };
-              await saveUserState(verifiedUserId, state, env);
+                now
+              });
+              const updatedEarly = patchEarly?.userState || state;
+              const hasRef = Boolean(updatedEarly.referralData?.referredBy);
               const otherKind = mandatoryKind === 'channel' ? 'group' : 'channel';
               if (
                 hasRef &&
-                state.referralData.verified !== true &&
-                hasConfirmedTelegramJoin(state.referralData.mandatoryTasks[otherKind])
+                (updatedEarly.referralData.verified !== true || updatedEarly.referralData.status === 'reverification_required') &&
+                hasConfirmedTelegramJoin(updatedEarly.referralData.mandatoryTasks?.[otherKind])
               ) {
-                autoResult = await tryAutoVerifyPendingReferralKV(state, env, {
+                autoResult = await tryAutoVerifyPendingReferralKV(updatedEarly, env, {
                   secStore,
                   secCtx,
                   botConfigured,
@@ -13034,19 +15592,18 @@ export default {
                 await saveSecurityStateKV(secStore, env, now);
               }
             } else if (liveCheck.status === 'NOT_JOINED') {
-              if (!state.referralData || typeof state.referralData !== 'object') state.referralData = { referredBy: null, referrals: [] };
-              if (!state.referralData.mandatoryTasks || typeof state.referralData.mandatoryTasks !== 'object') state.referralData.mandatoryTasks = {};
-              state.referralData.mandatoryTasks[mandatoryKind] = {
-                ...(state.referralData.mandatoryTasks[mandatoryKind] || {}),
-                status: 'not_joined',
+              const patchNotJoined = await mutateUserStateSerializedKV(verifiedUserId, env, {
+                op: 'task_mandatory_update',
+                mandatoryKind,
+                taskId: targetKey,
                 joined: false,
-                verified: false,
+                authoritativeNotJoined: true,
+                clearTaskVerified: false,
                 telegramStatus: liveCheck.telegramStatus || 'left',
-                checkedAt: now
-              };
-              await saveUserState(verifiedUserId, state, env);
+                now
+              });
               await saveSecurityStateKV(secStore, env, now);
-              const latestNotJoined = await getUserState(verifiedUserId, env, false);
+              const latestNotJoined = patchNotJoined?.userState || await getUserState(verifiedUserId, env, false);
               return jsonResponse({
                 success: false,
                 joined: false,
@@ -13104,7 +15661,12 @@ export default {
 
         if (taskDef.verificationType === 'link_visit' || taskDef.verificationType === 'manual') {
           state.tasks[targetKey].verified = true;
-          await saveUserState(verifiedUserId, state, env);
+          await mutateUserStateSerializedKV(verifiedUserId, env, {
+            op: 'task_verified_flag',
+            taskId: targetKey,
+            verified: true,
+            now
+          });
           await saveSecurityStateKV(secStore, env, now);
           return jsonResponse({ success: true, joined: true, ok: true, verified: true, claimed: Boolean(state.tasks[targetKey].claimed) }, 200);
         }
@@ -13113,26 +15675,34 @@ export default {
         const result = await verifyTelegramMembershipWithBot(channel, verifiedUserId, botToken);
 
         if (result.status === 'SUCCESS' && result.joined) {
-          state.tasks[targetKey].verified = true;
+          let updatedTaskState = state;
           if (mandatoryKind) {
-            if (!state.referralData || typeof state.referralData !== 'object') state.referralData = { referredBy: null, referrals: [] };
-            if (!state.referralData.mandatoryTasks || typeof state.referralData.mandatoryTasks !== 'object') state.referralData.mandatoryTasks = {};
-            const hasRef = Boolean(state.referralData?.referredBy);
-            const taskVerifiedFlag = hasRef ? Boolean(state.referralData.verified) : true;
-            state.referralData.mandatoryTasks[mandatoryKind] = {
-              ...(state.referralData.mandatoryTasks[mandatoryKind] || {}),
-              status: taskVerifiedFlag ? 'verified' : 'joined',
+            const patchJoined = await mutateUserStateSerializedKV(verifiedUserId, env, {
+              op: 'task_mandatory_update',
+              mandatoryKind,
+              taskId: targetKey,
               joined: true,
-              verified: taskVerifiedFlag,
+              markTaskVerified: true,
               telegramStatus: result.telegramStatus || 'member',
-              checkedAt: now
-            };
+              now
+            });
+            updatedTaskState = patchJoined?.userState || state;
+          } else {
+            await mutateUserStateSerializedKV(verifiedUserId, env, {
+              op: 'task_verified_flag',
+              taskId: targetKey,
+              verified: true,
+              now
+            });
           }
-          await saveUserState(verifiedUserId, state, env);
 
           let autoResult = { autoVerified: false };
-          if (mandatoryKind && state.referralData?.referredBy && state.referralData?.verified !== true) {
-            autoResult = await tryAutoVerifyPendingReferralKV(state, env, {
+          if (
+            mandatoryKind &&
+            updatedTaskState.referralData?.referredBy &&
+            (updatedTaskState.referralData?.verified !== true || updatedTaskState.referralData?.status === 'reverification_required')
+          ) {
+            autoResult = await tryAutoVerifyPendingReferralKV(updatedTaskState, env, {
               secStore,
               secCtx,
               botConfigured,
@@ -13160,19 +15730,19 @@ export default {
         }
 
         if (result.status === 'NOT_JOINED') {
-          state.tasks[targetKey].verified = false;
           if (mandatoryKind) {
-            if (!state.referralData || typeof state.referralData !== 'object') state.referralData = { referredBy: null, referrals: [] };
-            if (!state.referralData.mandatoryTasks || typeof state.referralData.mandatoryTasks !== 'object') state.referralData.mandatoryTasks = {};
-            state.referralData.mandatoryTasks[mandatoryKind] = {
-              ...(state.referralData.mandatoryTasks[mandatoryKind] || {}),
-              status: 'not_joined',
+            await mutateUserStateSerializedKV(verifiedUserId, env, {
+              op: 'task_mandatory_update',
+              mandatoryKind,
+              taskId: targetKey,
               joined: false,
-              verified: false,
+              authoritativeNotJoined: true,
+              clearTaskVerified: true,
               telegramStatus: result.telegramStatus || 'left',
-              checkedAt: now
-            };
-            await saveUserState(verifiedUserId, state, env);
+              now
+            });
+          } else {
+            state.tasks[targetKey].verified = false;
           }
           await saveSecurityStateKV(secStore, env, now);
           return jsonResponse({ success: false, joined: false, error: 'NOT_JOINED', message: result.message || 'Please join the Telegram destination first.' }, 403);
@@ -13267,34 +15837,24 @@ export default {
           }, 200);
         }
 
-        const state = await getUserState(verifiedUserId, env, true);
-        await syncUserProfileFromRequest(request, state, env, body.initData);
-        if (state.status === 'suspended') {
+        const userStub = getUserCoordinatorStub(env, verifiedUserId);
+        if (!userStub) {
+          return jsonResponse({
+            success: false,
+            claimed: false,
+            ok: false,
+            error: 'ATOMIC_COORDINATOR_UNAVAILABLE',
+            message: 'Atomic coordinator (REFERRAL_GIFT_DO) is not configured. Task claim refused to prevent duplicate rewards.'
+          }, 503);
+        }
+
+        const statePre = await getUserState(verifiedUserId, env, true);
+        if (statePre.status === 'suspended') {
           return jsonResponse({ success: false, claimed: false, error: 'USER_SUSPENDED', message: 'Your account is suspended.' }, 403);
         }
-
         const targetKey = taskDef.id;
-        if (!state.tasks[targetKey]) state.tasks[targetKey] = { verified: false, claimed: false };
-
-        if (state.tasks[targetKey].claimed || (Array.isArray(state.claimedTasks) && state.claimedTasks.includes(targetKey))) {
-          const balances = calculateUserBalances(state);
-          return jsonResponse({
-            success: true,
-            claimed: true,
-            alreadyClaimed: true,
-            message: 'Task reward has already been claimed.',
-            newBalance: balances.withdrawableBalance,
-            balance: balances.withdrawableBalance,
-            withdrawableBalance: balances.withdrawableBalance,
-            lockedBalance: balances.lockedBalance,
-            totalBalance: balances.totalBalance,
-            totalEarned: state.totalEarned,
-            tasks: state.tasks,
-            claimedTasks: state.claimedTasks
-          }, 200);
-        }
-
-        if (!state.tasks[targetKey].verified) {
+        let verifiedNow = false;
+        if (!statePre.tasks?.[targetKey]?.verified && !statePre.tasks?.[targetKey]?.claimed && !(Array.isArray(statePre.claimedTasks) && statePre.claimedTasks.includes(targetKey))) {
           if (taskDef.verificationType === 'telegram_channel' || taskDef.verificationType === 'telegram_group') {
             const channel = taskDef.chatTarget || extractChatTargetFromUrl(taskDef.url);
             const botToken = resolveTelegramBotToken(env);
@@ -13302,36 +15862,24 @@ export default {
             if (result.status !== 'SUCCESS' || !result.joined) {
               return jsonResponse({ success: false, claimed: false, error: 'NOT_VERIFIED', message: 'Please verify Telegram channel membership before claiming reward.' }, 400);
             }
-            state.tasks[targetKey].verified = true;
+            verifiedNow = true;
           } else {
             return jsonResponse({ success: false, claimed: false, error: 'NOT_VERIFIED', message: 'Please verify task completion before claiming reward.' }, 400);
           }
         }
 
+        const profileTemp = { userId: verifiedUserId };
+        await syncUserProfileFromRequest(request, profileTemp, env, body.initData, { skipSave: true });
         const reward = roundUsd(taskDef.reward >= 0 ? taskDef.reward : 0.01);
-        state.tasks[targetKey].claimed = true;
-        state.tasks[targetKey].verified = true;
-        if (!state.claimedTasks.includes(targetKey)) state.claimedTasks.push(targetKey);
-        state.balance = roundBalanceUsd(state.balance + reward);
-        state.totalEarned = roundBalanceUsd((state.totalEarned || 0) + reward);
-        if (!Array.isArray(state.rewardHistory)) state.rewardHistory = [];
-        state.rewardHistory.push({ type: 'task', taskId: targetKey, amount: reward, claimedAt: Date.now() });
-
-        await saveUserState(verifiedUserId, state, env);
-        const balances = calculateUserBalances(state);
-        return jsonResponse({
-          success: true,
-          claimed: true,
+        const taskClaimRes = await callReferralGiftDO(userStub, '/user/task-claim', {
+          userId: verifiedUserId,
+          taskId: targetKey,
           reward,
-          newBalance: balances.withdrawableBalance,
-          balance: balances.withdrawableBalance,
-          withdrawableBalance: balances.withdrawableBalance,
-          lockedBalance: balances.lockedBalance,
-          totalBalance: balances.totalBalance,
-          totalEarned: state.totalEarned,
-          tasks: state.tasks,
-          claimedTasks: state.claimedTasks
-        }, 200);
+          verifiedNow,
+          now: Date.now(),
+          profilePatch: { overwrite: true, username: profileTemp.username, firstName: profileTemp.firstName, lastName: profileTemp.lastName, photoUrl: profileTemp.photoUrl, boundTelegramUserId: profileTemp.security?.boundTelegramUserId }
+        });
+        return jsonResponse(taskClaimRes.data || { success: false, claimed: false, error: 'TASK_CLAIM_ERROR' }, taskClaimRes.status || 500);
       }
 
       // =====================================================
@@ -13527,7 +16075,7 @@ export default {
         const state = await getUserState(cleanId, env);
         const now = Date.now();
         await unlockMatureDepositsForUser(state, env, now);
-        const miningSync = await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true });
+        const miningSync = await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true, skipSave: true });
         return jsonResponse({
           ok: true,
           success: true,
@@ -13548,20 +16096,24 @@ export default {
         if (!cleanId) {
           return jsonResponse({ ok: false, success: false, error: 'INVALID_USER_ID', message: 'userId is required.' }, 400);
         }
-        const state = await getUserState(cleanId, env);
-        const previous = { status: state.status, miningDisabled: state.miningDisabled };
-
-        if (body.status !== undefined) {
-          if (body.status !== 'active' && body.status !== 'suspended') {
-            return jsonResponse({ ok: false, success: false, error: 'INVALID_STATUS', message: 'Status must be active or suspended.' }, 400);
-          }
-          state.status = body.status;
+        const userStub = getUserCoordinatorStub(env, cleanId);
+        if (!userStub) {
+          return jsonResponse({ ok: false, success: false, error: 'ATOMIC_COORDINATOR_UNAVAILABLE', message: 'Atomic coordinator (REFERRAL_GIFT_DO) is not configured.' }, 503);
         }
-        if (body.miningDisabled !== undefined) {
-          state.miningDisabled = Boolean(body.miningDisabled);
+        if (body.status !== undefined && body.status !== 'active' && body.status !== 'suspended') {
+          return jsonResponse({ ok: false, success: false, error: 'INVALID_STATUS', message: 'Status must be active or suspended.' }, 400);
         }
-
-        await saveUserState(cleanId, state, env);
+        const statusRes = await callReferralGiftDO(userStub, '/user/patch', {
+          userId: cleanId,
+          op: 'admin_user_status',
+          status: body.status,
+          miningDisabled: body.miningDisabled
+        });
+        if (!statusRes.data?.ok) {
+          return jsonResponse({ ok: false, success: false, error: statusRes.data?.error || 'STATUS_UPDATE_FAILED' }, statusRes.status || 500);
+        }
+        const state = statusRes.data.userState || await getUserState(cleanId, env);
+        const previous = statusRes.data.meta?.previous || { status: state.status, miningDisabled: state.miningDisabled };
         await appendAuditLog({
           adminId: auth.adminId,
           authMethod: auth.authMethod,
@@ -13604,80 +16156,42 @@ export default {
           return jsonResponse({ ok: false, success: false, error: 'INVALID_AMOUNT_PRECISION', message: 'Amount can have at most 2 decimal places.' }, 400);
         }
 
-        const kv = getKV(env);
+        const userStub = getUserCoordinatorStub(env, cleanId);
+        if (!userStub) {
+          return jsonResponse({ ok: false, success: false, error: 'ATOMIC_COORDINATOR_UNAVAILABLE', message: 'Atomic coordinator (REFERRAL_GIFT_DO) is not configured. Balance adjustment refused.' }, 503);
+        }
         const cleanIdem = idempotencyKey ? String(idempotencyKey).trim().slice(0, 80) : '';
-        if (cleanIdem) {
-          const existingRaw = await kv.get(`zenivora:admin:adj:${cleanIdem}`);
-          if (existingRaw) {
-            const existing = typeof existingRaw === 'string' ? JSON.parse(existingRaw) : existingRaw;
-            const currentState = await getUserState(cleanId, env);
-            return jsonResponse({ ok: true, success: true, duplicate: true, adjustment: existing, user: currentState }, 200);
-          }
-        }
-
-        const state = await getUserState(cleanId, env);
-        const field = balanceType === 'locked' ? 'lockedBalance' : 'balance';
-        const previousBalance = roundBalanceUsd(state[field] || 0);
-        const delta = operation === 'credit' ? amount : -amount;
-        const newBalance = roundBalanceUsd(previousBalance + delta);
-        if (newBalance < 0) {
-          return jsonResponse({
-            ok: false,
-            success: false,
-            error: 'NEGATIVE_BALANCE_FORBIDDEN',
-            message: `Cannot deduct $${amount.toFixed(2)}: user only has $${previousBalance.toFixed(2)} in ${balanceType === 'locked' ? 'Locked Balance' : 'Main Balance'}.`
-          }, 400);
-        }
-
-        const nowAdj = Date.now();
-        const cfgAdj = await getAppConfig(env);
-        await syncDepositMiningForUser(state, env, cfgAdj, nowAdj, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
-
-        state[field] = newBalance;
-        if (operation === 'debit') {
-          reconcileDepositPrincipalsWithBalances(state, { scope: balanceType === 'locked' ? 'locked' : 'unlocked' });
-        }
-        const miningSyncAdj = await syncDepositMiningForUser(state, env, cfgAdj, nowAdj, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
-
-        const adjRecord = {
-          id: `ADJ-${nowAdj}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
-          idempotencyKey: cleanIdem || null,
+        const adjRes = await callReferralGiftDO(userStub, '/user/admin-balance', {
+          userId: cleanId,
           balanceType,
           operation,
           amount,
-          previousBalance,
-          newBalance,
           reason: cleanReason,
+          idempotencyKey: cleanIdem,
           adminId: auth.adminId,
-          createdAt: nowAdj
-        };
-        if (!Array.isArray(state.balanceAdjustments)) state.balanceAdjustments = [];
-        state.balanceAdjustments.unshift(adjRecord);
-
-        await saveUserState(cleanId, state, env);
-        if (cleanIdem) {
-          await kv.put(`zenivora:admin:adj:${cleanIdem}`, JSON.stringify(adjRecord));
+          now: Date.now()
+        });
+        if (!adjRes.data?.ok) {
+          return jsonResponse(adjRes.data || { ok: false, success: false, error: 'ADMIN_BALANCE_FAILED' }, adjRes.status || 400);
         }
-
+        if (adjRes.data.duplicate) {
+          return jsonResponse({ ok: true, success: true, duplicate: true, adjustment: adjRes.data.adjustment, user: adjRes.data.user }, 200);
+        }
         await appendAuditLog({
           adminId: auth.adminId,
           authMethod: auth.authMethod,
           action: balanceType === 'locked' ? 'ADMIN_LOCKED_BALANCE_ADJUST' : 'ADMIN_MAIN_BALANCE_ADJUST',
           target: `user:${cleanId}`,
-          previousValue: { [field]: previousBalance },
-          newValue: { [field]: newBalance, operation, amount, tier: miningSyncAdj.depositMining?.tierName || null },
+          previousValue: { [adjRes.data.field]: adjRes.data.previousBalance },
+          newValue: { [adjRes.data.field]: adjRes.data.newBalance, operation, amount, tier: adjRes.data.user?.depositMining?.tierName || null },
           reason: cleanReason
         }, env);
 
         return jsonResponse({
           ok: true,
           success: true,
-          adjustment: adjRecord,
-          user: {
-            ...state,
-            depositMining: miningSyncAdj.depositMining,
-            miningSummary: miningSyncAdj.miningSummary
-          }
+          adjustment: adjRes.data.adjustment,
+          user: adjRes.data.user
         }, 200);
       }
 
@@ -13747,32 +16261,75 @@ export default {
           return jsonResponse({ ok: false, success: false, error: 'MISSING_DEPOSIT_ID', message: 'depositId is required.' }, 400);
         }
 
-        if (activeAdminDepositLocks.has(cleanDepositId)) {
-          return jsonResponse({ ok: false, success: false, error: 'APPROVAL_IN_PROGRESS', message: 'This deposit is currently being processed.' }, 429);
+        const kv = getKV(env);
+        if (!kv) throw new Error('KV_NOT_BOUND');
+
+        let record = null;
+        const directRaw = await kv.get(`zenivora:deposit:${cleanDepositId}`);
+        if (directRaw) {
+          record = typeof directRaw === 'string' ? JSON.parse(directRaw) : directRaw;
+        } else {
+          const allDeposits = await getGlobalDeposits(env);
+          record = allDeposits.find(d => d.id === cleanDepositId || d.referenceId === cleanDepositId) || null;
+        }
+        if (!record) {
+          return jsonResponse({ ok: false, success: false, error: 'DEPOSIT_NOT_FOUND', message: 'Deposit request not found.' }, 404);
         }
 
-        activeAdminDepositLocks.add(cleanDepositId);
-        try {
-          const kv = getKV(env);
-          if (!kv) throw new Error('KV_NOT_BOUND');
+        const txidLower = String(record.txid || '').trim().toLowerCase();
+        const txStub = getDepositTxCoordinatorStub(env, txidLower);
+        const userStub = getUserCoordinatorStub(env, record.userId);
+        if (!txStub || !userStub) {
+          return jsonResponse({ ok: false, success: false, error: 'ATOMIC_COORDINATOR_UNAVAILABLE', message: 'Atomic coordinator (REFERRAL_GIFT_DO) is not configured. Deposit approval refused.' }, 503);
+        }
 
-          let record = null;
-          const directRaw = await kv.get(`zenivora:deposit:${cleanDepositId}`);
-          if (directRaw) {
-            record = typeof directRaw === 'string' ? JSON.parse(directRaw) : directRaw;
-          } else {
-            const allDeposits = await getGlobalDeposits(env);
-            record = allDeposits.find(d => d.id === cleanDepositId || d.referenceId === cleanDepositId) || null;
+        const claimRes = await callReferralGiftDO(txStub, '/deposit-tx/claim', {
+          txid: txidLower,
+          userId: record.userId,
+          depositId: cleanDepositId,
+          source: 'admin_approve',
+          allowFromPending: true,
+          now: Date.now()
+        });
+        if (!claimRes.data?.ok || !claimRes.data?.allowed) {
+          if (claimRes.data?.inProgress) {
+            return jsonResponse({ ok: false, success: false, error: 'APPROVAL_IN_PROGRESS', message: 'This deposit is currently being processed.' }, 429);
           }
-          if (!record) {
-            return jsonResponse({ ok: false, success: false, error: 'DEPOSIT_NOT_FOUND', message: 'Deposit request not found.' }, 404);
-          }
+          return jsonResponse({ ok: false, success: false, error: 'TXID_ALREADY_CREDITED', message: 'This TXID has already been credited.' }, 409);
+        }
+        const leaseToken = claimRes.data.claimToken;
+        const leaseEpoch = claimRes.data.epoch;
+        let txCommitted = false;
+
+        try {
+          const freshRaw = await kv.get(`zenivora:deposit:${cleanDepositId}`);
+          if (freshRaw) record = typeof freshRaw === 'string' ? JSON.parse(freshRaw) : freshRaw;
           if (record.status !== 'Pending Review' || record.credited) {
+            await callReferralGiftDO(txStub, '/deposit-tx/commit', {
+              txid: txidLower,
+              userId: record.userId,
+              depositId: cleanDepositId,
+              nextStatus: record.credited ? 'completed' : 'rejected',
+              claimToken: leaseToken,
+              epoch: leaseEpoch,
+              allowRecovery: true,
+              now: Date.now()
+            }).catch(() => {});
+            txCommitted = true;
             return jsonResponse({ ok: false, success: false, error: 'ALREADY_PROCESSED', message: `Deposit is already in status ${record.status}.` }, 400);
           }
 
-          const creditGuardKey = `zenivora:deposit:credited:${record.txid.toLowerCase()}`;
+          const creditGuardKey = `zenivora:deposit:credited:${txidLower}`;
           if (await kv.get(creditGuardKey)) {
+            await callReferralGiftDO(txStub, '/deposit-tx/commit', {
+              txid: txidLower,
+              nextStatus: 'completed',
+              claimToken: leaseToken,
+              epoch: leaseEpoch,
+              allowRecovery: true,
+              now: Date.now()
+            }).catch(() => {});
+            txCommitted = true;
             return jsonResponse({ ok: false, success: false, error: 'TXID_ALREADY_CREDITED', message: 'This TXID has already been credited.' }, 409);
           }
 
@@ -13781,8 +16338,6 @@ export default {
             return jsonResponse({ ok: false, success: false, error: chainCheck.error, message: chainCheck.message }, chainCheck.status || 400);
           }
 
-          const state = await getUserState(record.userId, env);
-          const prevLocked = roundUsd(state.lockedBalance || 0);
           const now = Date.now();
           const unlockAt = now + DEPOSIT_LOCK_MS;
           const updatedRecord = {
@@ -13803,29 +16358,40 @@ export default {
             adminNote: adminNote !== undefined && adminNote !== null ? String(adminNote).trim() : (record.adminNote || null)
           };
 
+          const creditRes = await callReferralGiftDO(userStub, '/user/deposit-credit', {
+            userId: record.userId,
+            deposit: updatedRecord,
+            now
+          });
+          if (!creditRes.data?.ok) {
+            return jsonResponse({
+              ok: false,
+              success: false,
+              error: creditRes.data?.error || 'TXID_ALREADY_CREDITED',
+              message: creditRes.data?.message || 'This TXID has already been credited.'
+            }, creditRes.status || 409);
+          }
+
+          const finalDepositRecord = creditRes.data.deposit || updatedRecord;
+          const state = creditRes.data.userState || await getUserState(record.userId, env);
+          await callReferralGiftDO(txStub, '/deposit-tx/commit', {
+            txid: txidLower,
+            userId: record.userId,
+            depositId: cleanDepositId,
+            amount: chainCheck.verifiedAmount,
+            nextStatus: 'completed',
+            claimToken: leaseToken,
+            epoch: leaseEpoch,
+            allowRecovery: true,
+            now
+          });
+          txCommitted = true;
+
+          if (creditRes.data.alreadyCredited) {
+            return jsonResponse({ ok: false, success: false, error: 'ALREADY_PROCESSED', message: 'Deposit has already been credited.', deposit: finalDepositRecord }, 409);
+          }
+
           const cfg = await getAppConfig(env);
-          await syncDepositMiningForUser(state, env, cfg, now, {
-            accrueOnly: true,
-            forceCommitAccrual: true,
-            skipSave: true
-          });
-          state.lockedBalance = roundUsd(prevLocked + chainCheck.verifiedAmount);
-          const idx = state.deposits.findIndex(d => d.id === cleanDepositId);
-          if (idx >= 0) state.deposits[idx] = updatedRecord;
-          else state.deposits.unshift(updatedRecord);
-
-          const miningSync = await syncDepositMiningForUser(state, env, cfg, now, {
-            accrueOnly: true,
-            forceCommitAccrual: true,
-            activationTime: now,
-            initialAccrualAnchor: now,
-            skipSave: true
-          });
-          const finalDepositRecord = state.deposits.find(d => d.id === cleanDepositId) || updatedRecord;
-
-          await kv.put(creditGuardKey, JSON.stringify({ depositId: cleanDepositId, userId: record.userId, amount: chainCheck.verifiedAmount, creditedAt: now }));
-          await saveUserState(record.userId, state, env);
-          await saveDepositRecord(finalDepositRecord, env);
           if (roundUsd(chainCheck.verifiedAmount) >= MIN_DEPOSIT_AMOUNT) {
             await distributeReferralCommissionsForUserEventKV(
               record.userId,
@@ -13843,26 +16409,25 @@ export default {
             authMethod: auth.authMethod,
             action: 'DEPOSIT_APPROVE',
             target: `deposit:${cleanDepositId} (user:${record.userId})`,
-            previousValue: { status: record.status, lockedBalance: prevLocked },
-            newValue: { status: finalDepositRecord.status, lockedBalance: state.lockedBalance, amount: chainCheck.verifiedAmount, tier: miningSync.depositMining?.tierName || null },
+            previousValue: { status: record.status, lockedBalance: creditRes.data.previousLockedBalance ?? 0 },
+            newValue: { status: finalDepositRecord.status, lockedBalance: creditRes.data.lockedBalance, amount: chainCheck.verifiedAmount, tier: creditRes.data.depositMining?.tierName || null },
             reason: finalDepositRecord.adminNote || 'BSC on-chain verified and approved'
           }, env);
 
           const notificationResult = await sendDepositSuccessNotification(finalDepositRecord, state, env);
-          const balances = calculateUserBalances(state);
 
           return jsonResponse({
             ok: true,
             success: true,
             deposit: finalDepositRecord,
-            userBalance: balances.withdrawableBalance,
-            userWithdrawableBalance: balances.withdrawableBalance,
-            userLockedBalance: balances.lockedBalance,
-            userTotalBalance: balances.totalBalance,
+            userBalance: creditRes.data.withdrawableBalance,
+            userWithdrawableBalance: creditRes.data.withdrawableBalance,
+            userLockedBalance: creditRes.data.lockedBalance,
+            userTotalBalance: creditRes.data.totalBalance,
             userMiningPower: state.miningPower || 0.00,
             userMiningEarnings: state.miningEarnings || 0.00,
-            depositMining: miningSync.depositMining,
-            miningSummary: miningSync.miningSummary,
+            depositMining: creditRes.data.depositMining,
+            miningSummary: creditRes.data.miningSummary,
             notification: {
               sent: Boolean(notificationResult?.sent),
               duplicate: Boolean(notificationResult?.duplicate),
@@ -13870,7 +16435,12 @@ export default {
             }
           }, 200);
         } finally {
-          activeAdminDepositLocks.delete(cleanDepositId);
+          if (!txCommitted) {
+            await callReferralGiftDO(txStub, '/deposit-tx/release', {
+              claimToken: leaseToken,
+              epoch: leaseEpoch
+            }).catch(() => {});
+          }
         }
       }
 
@@ -13889,68 +16459,93 @@ export default {
           return jsonResponse({ ok: false, success: false, error: 'REASON_REQUIRED', message: 'Rejection reason (minimum 3 characters) is required.' }, 400);
         }
 
-        if (activeAdminDepositLocks.has(cleanDepositId)) {
-          return jsonResponse({ ok: false, success: false, error: 'REJECT_IN_PROGRESS', message: 'This deposit is currently being processed.' }, 429);
+        const kv = getKV(env);
+        if (!kv) throw new Error('KV_NOT_BOUND');
+
+        let record = null;
+        const directRaw = await kv.get(`zenivora:deposit:${cleanDepositId}`);
+        if (directRaw) {
+          record = typeof directRaw === 'string' ? JSON.parse(directRaw) : directRaw;
+        } else {
+          const allDeposits = await getGlobalDeposits(env);
+          record = allDeposits.find(d => d.id === cleanDepositId || d.referenceId === cleanDepositId) || null;
+        }
+        if (!record) {
+          return jsonResponse({ ok: false, success: false, error: 'DEPOSIT_NOT_FOUND', message: 'Deposit request not found.' }, 404);
         }
 
-        activeAdminDepositLocks.add(cleanDepositId);
+        const txidLower = String(record.txid || '').trim().toLowerCase();
+        const txStub = getDepositTxCoordinatorStub(env, txidLower);
+        const userStub = getUserCoordinatorStub(env, record.userId);
+        if (!txStub || !userStub) {
+          return jsonResponse({ ok: false, success: false, error: 'ATOMIC_COORDINATOR_UNAVAILABLE', message: 'Atomic coordinator (REFERRAL_GIFT_DO) is not configured. Deposit rejection refused.' }, 503);
+        }
+
+        const claimRes = await callReferralGiftDO(txStub, '/deposit-tx/claim', {
+          txid: txidLower,
+          userId: record.userId,
+          depositId: cleanDepositId,
+          source: 'admin_reject',
+          allowFromPending: true,
+          now: Date.now()
+        });
+        if (!claimRes.data?.ok || !claimRes.data?.allowed) {
+          if (claimRes.data?.inProgress) {
+            return jsonResponse({ ok: false, success: false, error: 'REJECT_IN_PROGRESS', message: 'This deposit is currently being processed.' }, 429);
+          }
+          return jsonResponse({ ok: false, success: false, error: 'ALREADY_PROCESSED', message: 'This deposit has already been finalized.' }, 409);
+        }
+        const leaseToken = claimRes.data.claimToken;
+        const leaseEpoch = claimRes.data.epoch;
+        let txCommitted = false;
+
         try {
-          const kv = getKV(env);
-          if (!kv) throw new Error('KV_NOT_BOUND');
-
-          let record = null;
-          const directRaw = await kv.get(`zenivora:deposit:${cleanDepositId}`);
-          if (directRaw) {
-            record = typeof directRaw === 'string' ? JSON.parse(directRaw) : directRaw;
-          } else {
-            const allDeposits = await getGlobalDeposits(env);
-            record = allDeposits.find(d => d.id === cleanDepositId || d.referenceId === cleanDepositId) || null;
+          const rejRes = await callReferralGiftDO(userStub, '/user/deposit-reject', {
+            depositId: cleanDepositId,
+            reason: rejectionReason,
+            now: Date.now()
+          });
+          if (!rejRes.data?.ok) {
+            return jsonResponse(rejRes.data || { ok: false, success: false, error: 'DEPOSIT_REJECT_FAILED' }, rejRes.status || 400);
           }
-          if (!record) {
-            return jsonResponse({ ok: false, success: false, error: 'DEPOSIT_NOT_FOUND', message: 'Deposit request not found.' }, 404);
-          }
-          if (record.status !== 'Pending Review' || record.credited) {
-            return jsonResponse({ ok: false, success: false, error: 'ALREADY_PROCESSED', message: `Deposit is already in status ${record.status}.` }, 400);
-          }
-
-          const state = await getUserState(record.userId, env);
-          const now = Date.now();
-          const updatedRecord = {
-            ...record,
-            status: 'Rejected',
-            updatedAt: now,
-            adminNote: rejectionReason
-          };
-
-          const idx = state.deposits.findIndex(d => d.id === cleanDepositId);
-          if (idx >= 0) state.deposits[idx] = updatedRecord;
-          else state.deposits.unshift(updatedRecord);
-
-          await saveUserState(record.userId, state, env);
-          await saveDepositRecord(updatedRecord, env);
+          await callReferralGiftDO(txStub, '/deposit-tx/commit', {
+            txid: txidLower,
+            userId: record.userId,
+            depositId: cleanDepositId,
+            nextStatus: 'rejected',
+            claimToken: leaseToken,
+            epoch: leaseEpoch,
+            allowRecovery: true,
+            now: Date.now()
+          });
+          txCommitted = true;
 
           await appendAuditLog({
             adminId: auth.adminId,
             authMethod: auth.authMethod,
             action: 'DEPOSIT_REJECT',
             target: `deposit:${cleanDepositId} (user:${record.userId})`,
-            previousValue: { status: record.status },
+            previousValue: { status: rejRes.data.previousStatus || record.status },
             newValue: { status: 'Rejected' },
             reason: rejectionReason
           }, env);
 
-          const balances = calculateUserBalances(state);
           return jsonResponse({
             ok: true,
             success: true,
-            deposit: updatedRecord,
-            userBalance: balances.withdrawableBalance,
-            userWithdrawableBalance: balances.withdrawableBalance,
-            userLockedBalance: balances.lockedBalance,
-            userTotalBalance: balances.totalBalance
+            deposit: rejRes.data.deposit,
+            userBalance: rejRes.data.userBalance,
+            userWithdrawableBalance: rejRes.data.userWithdrawableBalance,
+            userLockedBalance: rejRes.data.userLockedBalance,
+            userTotalBalance: rejRes.data.userTotalBalance
           }, 200);
         } finally {
-          activeAdminDepositLocks.delete(cleanDepositId);
+          if (!txCommitted) {
+            await callReferralGiftDO(txStub, '/deposit-tx/release', {
+              claimToken: leaseToken,
+              epoch: leaseEpoch
+            }).catch(() => {});
+          }
         }
       }
 
@@ -14019,105 +16614,70 @@ export default {
           return jsonResponse({ ok: false, success: false, error: 'INVALID_TXHASH', message: 'Invalid transaction hash. Must start with 0x and be 66 hex characters.' }, 400);
         }
 
-        if (activeAdminWithdrawalLocks.has(cleanWithdrawalId)) {
-          return jsonResponse({ ok: false, success: false, error: 'WITHDRAWAL_UPDATE_IN_PROGRESS', message: 'This withdrawal is currently being processed.' }, 429);
+        const kv = getKV(env);
+        let record = null;
+        const directRaw = await kv.get(`zenivora:withdrawal:${cleanWithdrawalId}`);
+        if (directRaw) record = typeof directRaw === 'string' ? JSON.parse(directRaw) : directRaw;
+        else record = (await getGlobalWithdrawals(env)).find(w => w.id === cleanWithdrawalId || w.referenceId === cleanWithdrawalId) || null;
+        if (!record) {
+          return jsonResponse({ ok: false, success: false, error: 'WITHDRAWAL_NOT_FOUND', message: 'Withdrawal request not found.' }, 404);
         }
 
-        activeAdminWithdrawalLocks.add(cleanWithdrawalId);
-        try {
-          const kv = getKV(env);
-          let record = null;
-          const directRaw = await kv.get(`zenivora:withdrawal:${cleanWithdrawalId}`);
-          if (directRaw) record = typeof directRaw === 'string' ? JSON.parse(directRaw) : directRaw;
-          else record = (await getGlobalWithdrawals(env)).find(w => w.id === cleanWithdrawalId || w.referenceId === cleanWithdrawalId) || null;
-
-          if (!record) {
-            return jsonResponse({ ok: false, success: false, error: 'WITHDRAWAL_NOT_FOUND', message: 'Withdrawal request not found.' }, 404);
-          }
-          const allowedNext = WITHDRAWAL_TRANSITIONS[record.status] || [];
-          if (!allowedNext.includes(nextStatus)) {
-            return jsonResponse({ ok: false, success: false, error: 'INVALID_STATUS_TRANSITION', message: `Cannot change withdrawal status from ${record.status} to ${nextStatus}.` }, 400);
-          }
-
-          const state = await getUserState(record.userId, env);
-          const prevBal = state.balance;
-          const prevRes = state.reservedBalance;
-          const now = Date.now();
-          const updatedRecord = {
-            ...record,
-            status: nextStatus,
-            txHash: cleanTxHash || (record.txHash || null),
-            adminNote: noteStr || (record.adminNote || null),
-            updatedAt: now,
-            paidAt: nextStatus === 'Paid' ? now : (record.paidAt || null)
-          };
-
-          const cfgWd = await getAppConfig(env);
-          let miningSyncWd = null;
-          if (nextStatus === 'Rejected') {
-            if (!updatedRecord.refunded) {
-              await syncDepositMiningForUser(state, env, cfgWd, now, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
-              state.balance = roundBalanceUsd(state.balance + roundUsd(updatedRecord.amount));
-              state.reservedBalance = roundUsd(Math.max(0, (state.reservedBalance || 0) - roundUsd(updatedRecord.amount)));
-              updatedRecord.refunded = true;
-              restoreWithdrawalPrincipalReductions(state, updatedRecord);
-              miningSyncWd = await syncDepositMiningForUser(state, env, cfgWd, now, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
-            }
-          } else if (nextStatus === 'Paid') {
-            state.reservedBalance = roundUsd(Math.max(0, (state.reservedBalance || 0) - roundUsd(updatedRecord.amount)));
-          }
-
-          const userIdx = state.withdrawals.findIndex(w =>
-            w.id === record.id ||
-            w.id === cleanWithdrawalId ||
-            (record.referenceId && w.referenceId === record.referenceId)
-          );
-          if (userIdx >= 0) state.withdrawals[userIdx] = updatedRecord;
-          else state.withdrawals.unshift(updatedRecord);
-
-          await saveUserState(record.userId, state, env);
-          await saveWithdrawalRecord(updatedRecord, env);
-
-          await appendAuditLog({
-            adminId: auth.adminId,
-            authMethod: auth.authMethod,
-            action: `WITHDRAWAL_${nextStatus.toUpperCase()}`,
-            target: `withdrawal:${cleanWithdrawalId} (user:${record.userId})`,
-            previousValue: { status: record.status, balance: prevBal, reservedBalance: prevRes },
-            newValue: { status: nextStatus, balance: state.balance, reservedBalance: state.reservedBalance, txHash: updatedRecord.txHash },
-            reason: noteStr || `Withdrawal marked ${nextStatus}`
-          }, env);
-
-          let notificationResult = null;
-          if (nextStatus === 'Paid') {
-            notificationResult = await sendWithdrawalSuccessPhotoNotification(updatedRecord, state, env);
-          }
-
-          const balances = calculateUserBalances(state);
-          const dmSnapshot = miningSyncWd || calculateDepositMiningSnapshot(state, cfgWd, now);
-          return jsonResponse({
-            ok: true,
-            success: true,
-            withdrawal: updatedRecord,
-            userBalance: balances.withdrawableBalance,
-            userWithdrawableBalance: balances.withdrawableBalance,
-            userLockedBalance: balances.lockedBalance,
-            userTotalBalance: balances.totalBalance,
-            userReservedBalance: state.reservedBalance,
-            userMiningPower: state.miningPower || 0.00,
-            depositMining: dmSnapshot.depositMining,
-            miningSummary: dmSnapshot.miningSummary,
-            notification: notificationResult
-              ? {
-                  sent: Boolean(notificationResult.sent),
-                  duplicate: Boolean(notificationResult.duplicate),
-                  reason: notificationResult.sent ? null : (notificationResult.reason || 'FAILED')
-                }
-              : null
-          }, 200);
-        } finally {
-          activeAdminWithdrawalLocks.delete(cleanWithdrawalId);
+        const userStub = getUserCoordinatorStub(env, record.userId);
+        if (!userStub) {
+          return jsonResponse({ ok: false, success: false, error: 'ATOMIC_COORDINATOR_UNAVAILABLE', message: 'Atomic coordinator (REFERRAL_GIFT_DO) is not configured. Withdrawal update refused.' }, 503);
         }
+
+        const updRes = await callReferralGiftDO(userStub, '/withdraw/admin-status', {
+          withdrawalId: cleanWithdrawalId,
+          userId: cleanUserIdStr(record.userId),
+          status: nextStatus,
+          txHash: cleanTxHash,
+          noteStr,
+          now: Date.now()
+        });
+        if (!updRes.data?.ok) {
+          return jsonResponse(updRes.data || { ok: false, success: false, error: 'WITHDRAWAL_UPDATE_FAILED' }, updRes.status || 400);
+        }
+
+        const updatedRecord = updRes.data.withdrawal;
+        const state = updRes.data.userState || await getUserState(record.userId, env);
+
+        await appendAuditLog({
+          adminId: auth.adminId,
+          authMethod: auth.authMethod,
+          action: `WITHDRAWAL_${nextStatus.toUpperCase()}`,
+          target: `withdrawal:${cleanWithdrawalId} (user:${record.userId})`,
+          previousValue: { status: updRes.data.previousStatus, balance: updRes.data.previousBalance, reservedBalance: updRes.data.previousReservedBalance },
+          newValue: { status: nextStatus, balance: state.balance, reservedBalance: state.reservedBalance, txHash: updatedRecord.txHash },
+          reason: noteStr || `Withdrawal marked ${nextStatus}`
+        }, env);
+
+        let notificationResult = null;
+        if (nextStatus === 'Paid') {
+          notificationResult = await sendWithdrawalSuccessPhotoNotification(updatedRecord, state, env);
+        }
+
+        return jsonResponse({
+          ok: true,
+          success: true,
+          withdrawal: updatedRecord,
+          userBalance: updRes.data.userBalance,
+          userWithdrawableBalance: updRes.data.userWithdrawableBalance,
+          userLockedBalance: updRes.data.userLockedBalance,
+          userTotalBalance: updRes.data.userTotalBalance,
+          userReservedBalance: updRes.data.userReservedBalance,
+          userMiningPower: updRes.data.userMiningPower,
+          depositMining: updRes.data.depositMining,
+          miningSummary: updRes.data.miningSummary,
+          notification: notificationResult
+            ? {
+                sent: Boolean(notificationResult.sent),
+                duplicate: Boolean(notificationResult.duplicate),
+                reason: notificationResult.sent ? null : (notificationResult.reason || 'FAILED')
+              }
+            : null
+        }, 200);
       }
 
       if (pathname === '/api/admin/withdrawals/txhash' && request.method === 'POST') {
@@ -14134,59 +16694,59 @@ export default {
           return jsonResponse({ ok: false, success: false, error: 'INVALID_TXHASH', message: 'Invalid transaction hash. Must start with 0x and be 66 hex characters.' }, 400);
         }
 
-        if (activeAdminWithdrawalLocks.has(cleanId)) {
-          return jsonResponse({ ok: false, success: false, error: 'WITHDRAWAL_UPDATE_IN_PROGRESS', message: 'This withdrawal is currently being processed.' }, 429);
+        const kv = getKV(env);
+        let record = null;
+        const directRaw = await kv.get(`zenivora:withdrawal:${cleanId}`);
+        if (directRaw) record = typeof directRaw === 'string' ? JSON.parse(directRaw) : directRaw;
+        else record = (await getGlobalWithdrawals(env)).find(w => w.id === cleanId || w.referenceId === cleanId) || null;
+        if (!record) {
+          return jsonResponse({ ok: false, success: false, error: 'WITHDRAWAL_NOT_FOUND', message: 'Withdrawal not found.' }, 404);
         }
 
-        activeAdminWithdrawalLocks.add(cleanId);
-        try {
-          const kv = getKV(env);
-          let record = null;
-          const directRaw = await kv.get(`zenivora:withdrawal:${cleanId}`);
-          if (directRaw) record = typeof directRaw === 'string' ? JSON.parse(directRaw) : directRaw;
-          else record = (await getGlobalWithdrawals(env)).find(w => w.id === cleanId || w.referenceId === cleanId) || null;
-          if (!record) {
-            return jsonResponse({ ok: false, success: false, error: 'WITHDRAWAL_NOT_FOUND', message: 'Withdrawal not found.' }, 404);
-          }
-
-          const prevHash = record.txHash || null;
-          const updatedRecord = { ...record, txHash: cleanTxHash || null, updatedAt: Date.now() };
-          const state = await getUserState(record.userId, env);
-          const userIdx = state.withdrawals.findIndex(w => w.id === cleanId);
-          if (userIdx >= 0) state.withdrawals[userIdx] = updatedRecord;
-          await saveUserState(record.userId, state, env);
-          await saveWithdrawalRecord(updatedRecord, env);
-
-          await appendAuditLog({
-            adminId: auth.adminId,
-            authMethod: auth.authMethod,
-            action: 'WITHDRAWAL_TXHASH_UPDATE',
-            target: `withdrawal:${cleanId}`,
-            previousValue: { txHash: prevHash },
-            newValue: { txHash: updatedRecord.txHash },
-            reason: 'Updated payout transaction hash'
-          }, env);
-
-          let notificationResult = null;
-          if (updatedRecord.status === 'Paid' && updatedRecord.txHash) {
-            notificationResult = await sendWithdrawalSuccessPhotoNotification(updatedRecord, state, env);
-          }
-
-          return jsonResponse({
-            ok: true,
-            success: true,
-            withdrawal: updatedRecord,
-            notification: notificationResult
-              ? {
-                  sent: Boolean(notificationResult.sent),
-                  duplicate: Boolean(notificationResult.duplicate),
-                  reason: notificationResult.sent ? null : (notificationResult.reason || 'FAILED')
-                }
-              : null
-          }, 200);
-        } finally {
-          activeAdminWithdrawalLocks.delete(cleanId);
+        const userStub = getUserCoordinatorStub(env, record.userId);
+        if (!userStub) {
+          return jsonResponse({ ok: false, success: false, error: 'ATOMIC_COORDINATOR_UNAVAILABLE', message: 'Atomic coordinator (REFERRAL_GIFT_DO) is not configured. Withdrawal txHash update refused.' }, 503);
         }
+
+        const updRes = await callReferralGiftDO(userStub, '/withdraw/admin-txhash', {
+          withdrawalId: cleanId,
+          txHash: cleanTxHash,
+          now: Date.now()
+        });
+        if (!updRes.data?.ok) {
+          return jsonResponse(updRes.data || { ok: false, success: false, error: 'TXHASH_UPDATE_FAILED' }, updRes.status || 400);
+        }
+
+        const updatedRecord = updRes.data.withdrawal;
+        const state = updRes.data.userState || await getUserState(record.userId, env);
+
+        await appendAuditLog({
+          adminId: auth.adminId,
+          authMethod: auth.authMethod,
+          action: 'WITHDRAWAL_TXHASH_UPDATE',
+          target: `withdrawal:${cleanId}`,
+          previousValue: { txHash: updRes.data.previousHash ?? null },
+          newValue: { txHash: updatedRecord.txHash },
+          reason: 'Updated payout transaction hash'
+        }, env);
+
+        let notificationResult = null;
+        if (updatedRecord.status === 'Paid' && updatedRecord.txHash) {
+          notificationResult = await sendWithdrawalSuccessPhotoNotification(updatedRecord, state, env);
+        }
+
+        return jsonResponse({
+          ok: true,
+          success: true,
+          withdrawal: updatedRecord,
+          notification: notificationResult
+            ? {
+                sent: Boolean(notificationResult.sent),
+                duplicate: Boolean(notificationResult.duplicate),
+                reason: notificationResult.sent ? null : (notificationResult.reason || 'FAILED')
+              }
+            : null
+        }, 200);
       }
 
       if (pathname === '/api/admin/mining-settings' && request.method === 'POST') {
@@ -14353,20 +16913,40 @@ export default {
         if (!auth.ok) return authFailResponse(auth);
 
         const [cfg, users] = await Promise.all([getAppConfig(env), listAllUsersFromKV(env)]);
-        const totalReferralCount = users.reduce((s, u) => s + (Number(u.totalReferrals) || 0), 0);
+        const graph = buildReferralGraph(users);
+        const treeStatsByUser = new Map();
+        for (const u of users) {
+          treeStatsByUser.set(cleanReferralUserId(u.userId), buildReferralTreeForUser(u.userId, graph));
+        }
+        const totalReferralCount = users.reduce((s, u) => {
+          const t = treeStatsByUser.get(cleanReferralUserId(u.userId));
+          return s + (t ? t.totalVerifiedReferrals : 0);
+        }, 0);
         const totalReferralEarnings = roundUsd(users.reduce((s, u) => s + (Number(u.referralEarnings) || 0), 0));
         const referrers = users
-          .filter(u => (u.totalReferrals || 0) > 0 || (u.referralEarnings || 0) > 0 || (u.referralData?.referrals?.length || 0) > 0)
-          .sort((a, b) => (b.referralEarnings || 0) - (a.referralEarnings || 0) || (b.totalReferrals || 0) - (a.totalReferrals || 0))
+          .filter(u => {
+            const t = treeStatsByUser.get(cleanReferralUserId(u.userId));
+            return (t && t.totalHistoryReferrals > 0) || (u.referralEarnings || 0) > 0 || (u.referralData?.referrals?.length || 0) > 0;
+          })
+          .sort((a, b) => {
+            const ta = treeStatsByUser.get(cleanReferralUserId(a.userId))?.totalVerifiedReferrals || 0;
+            const tb = treeStatsByUser.get(cleanReferralUserId(b.userId))?.totalVerifiedReferrals || 0;
+            return (b.referralEarnings || 0) - (a.referralEarnings || 0) || tb - ta;
+          })
           .slice(0, 50)
-          .map(u => ({
-            userId: u.userId,
-            username: u.username,
-            totalReferrals: u.totalReferrals || (u.referralData?.referrals?.length || 0),
-            referralEarnings: roundUsd(u.referralEarnings || 0),
-            referredBy: u.referralData?.referredBy || null,
-            referrals: Array.isArray(u.referralData?.referrals) ? u.referralData.referrals.slice(0, 20) : []
-          }));
+          .map(u => {
+            const t = treeStatsByUser.get(cleanReferralUserId(u.userId));
+            return {
+              userId: u.userId,
+              username: u.username,
+              totalReferrals: t ? t.totalVerifiedReferrals : 0,
+              totalVerifiedReferrals: t ? t.totalVerifiedReferrals : 0,
+              lifetimeTotalReferrals: t ? t.lifetimeTotalReferrals : 0,
+              referralEarnings: roundUsd(u.referralEarnings || 0),
+              referredBy: u.referralData?.referredBy || null,
+              referrals: Array.isArray(u.referralData?.referrals) ? u.referralData.referrals.slice(0, 20) : []
+            };
+          });
 
         return jsonResponse({
           ok: true,
@@ -14449,29 +17029,24 @@ export default {
           return jsonResponse({ ok: false, success: false, error: 'USER_NOT_FOUND', message: 'Recipient account not found.' }, 404);
         }
 
-        const now = Date.now();
-        const recipientState = await getUserState(cleanUid, env, false);
-        const outcome = resolveHeldCommission(recipientState, commissionId, body.decision, {
-          now,
+        const userStub = getUserCoordinatorStub(env, cleanUid);
+        if (!userStub) {
+          return jsonResponse({ ok: false, success: false, error: 'ATOMIC_COORDINATOR_UNAVAILABLE', message: 'Atomic coordinator (REFERRAL_GIFT_DO) is not configured. Commission decision refused.' }, 503);
+        }
+        const commDecRes = await callReferralGiftDO(userStub, '/user/commission-decision', {
+          userId: cleanUid,
+          commissionId,
+          decision: body.decision,
           adminId: auth.adminId,
-          reason: body.reason
+          reason: body.reason,
+          now: Date.now()
         });
+        const outcome = commDecRes.data || { ok: false, error: 'COMMISSION_DECISION_FAILED' };
         if (!outcome.ok) {
-          return jsonResponse({ ok: false, success: false, error: outcome.error, message: outcome.message }, outcome.statusCode || 400);
+          return jsonResponse({ ok: false, success: false, error: outcome.error, message: outcome.message }, commDecRes.status || 400);
         }
 
         if (!outcome.alreadyResolved) {
-          await saveUserState(cleanUid, recipientState, env);
-          const idempMatch = /^REFCOM:(.+):L(\d+):(\d+)$/.exec(commissionId);
-          if (idempMatch) {
-            await kv.put(`zenivora:idemp:ref_comm:${idempMatch[1]}:L${idempMatch[2]}:${idempMatch[3]}`, JSON.stringify({
-              status: outcome.decision,
-              amount: outcome.decision === 'released' ? (outcome.amount || 0) : (outcome.heldAmount || 0),
-              adminId: auth.adminId,
-              at: now
-            }));
-          }
-
           await appendAuditLog({
             adminId: auth.adminId,
             authMethod: auth.authMethod,
@@ -14579,15 +17154,22 @@ export default {
             return jsonResponse({ ok: false, success: false, error: outcome.error, message: outcome.message }, outcome.statusCode || 400);
           }
         } else {
-          outcome = adminResolveFlaggedReferral(referrerState, referredState, body.decision, {
-            now,
+          const userStub = getUserCoordinatorStub(env, cleanUid);
+          if (!userStub) {
+            return jsonResponse({ ok: false, success: false, error: 'ATOMIC_COORDINATOR_UNAVAILABLE', message: 'Atomic coordinator (REFERRAL_GIFT_DO) is not configured.' }, 503);
+          }
+          const rejRes = await callReferralGiftDO(userStub, '/user/patch', {
+            userId: cleanUid,
+            op: 'admin_fraud_reject',
+            decision: body.decision,
             adminId: auth.adminId,
-            reason: body.reason
+            reason: body.reason,
+            now
           });
+          outcome = rejRes.data?.meta?.outcome || { ok: false, error: rejRes.data?.error || 'ANTI_FRAUD_REJECT_FAILED' };
           if (!outcome.ok) {
             return jsonResponse({ ok: false, success: false, error: outcome.error, message: outcome.message }, outcome.statusCode || 400);
           }
-          await saveUserState(cleanUid, referredState, env);
         }
 
         await appendAuditLog({

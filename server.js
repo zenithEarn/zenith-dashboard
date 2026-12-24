@@ -73,7 +73,10 @@ import {
   isReferralMilestoneTaskId,
   mergeReferralMilestoneTasks,
   countStrictVerifiedDirectReferrals,
-  buildReferralMilestoneStatus
+  buildReferralMilestoneStatus,
+  isReferralAdminOrRiskHeld,
+  canRiskDowngradeVerifiedReferral,
+  applyReferralMembershipCheckToState
 } from './lib/referrals.js';
 import {
   SECURITY_STATE_KEY,
@@ -1597,11 +1600,14 @@ async function verifyTelegramMembership(channelUsername, userId, options = {}) {
           await sleep(baseDelayMs * Math.pow(2, attempt));
           continue;
         }
+        const isRateLimited = response.status === 429;
         return {
           ok: false,
           joined: false,
-          status: 'TELEGRAM_ERROR',
-          error: 'TELEGRAM_ERROR',
+          retryable: true,
+          statusCode: isRateLimited ? 429 : 502,
+          status: isRateLimited ? 'RATE_LIMITED' : 'TELEGRAM_ERROR',
+          error: isRateLimited ? 'RATE_LIMITED' : 'TELEGRAM_ERROR',
           message: 'Telegram verification failed: Invalid response from Telegram',
           details: `HTTP ${response.status}`
         };
@@ -1633,6 +1639,8 @@ async function verifyTelegramMembership(channelUsername, userId, options = {}) {
         return {
           ok: false,
           joined: false,
+          retryable: true,
+          statusCode: 504,
           status: 'TELEGRAM_ERROR',
           error: 'TIMEOUT',
           message: 'Telegram API request timed out. Please try again.',
@@ -1642,6 +1650,8 @@ async function verifyTelegramMembership(channelUsername, userId, options = {}) {
       return {
         ok: false,
         joined: false,
+        retryable: true,
+        statusCode: 502,
         status: 'TELEGRAM_ERROR',
         error: 'NETWORK_ERROR',
         message: 'Failed to connect to Telegram API. Please try again.',
@@ -2817,9 +2827,11 @@ async function processScheduledUserNotificationsDisk({ now = Date.now(), batchLi
     if (!cleanUid) continue;
 
     try {
-      const bonusRes = ensureDailyDepositGiftPackBonus(user, { now });
+      const freshUser = getUserState(cleanUid);
+      if (!freshUser || freshUser.status === 'suspended') continue;
+      const bonusRes = ensureDailyDepositGiftPackBonus(freshUser, { now });
       if (bonusRes && bonusRes.granted) {
-        saveUserState(cleanUid, user);
+        saveUserState(cleanUid, freshUser);
         summary.depositBonusGranted += 1;
         const packPayload = buildMysteryPackNotificationPayload({
           userId: cleanUid,
@@ -3978,9 +3990,17 @@ function tryAutoVerifyPendingReferral(referredState, {
     nowMs: now
   });
 
-  applyRiskAssessmentToUserState(referredState, risk, secCtx, now);
+  const isAlreadyVerified = Boolean(
+    referredState.referralData?.verified === true ||
+    (Number(referredState.referralData?.verifiedAt) > 0 && referredState.referralData?.status !== 'pending')
+  );
+  const canDowngradeRisk = !isAlreadyVerified || canRiskDowngradeVerifiedReferral(risk);
 
-  if (risk.blockedByRisk) {
+  if (canDowngradeRisk) {
+    applyRiskAssessmentToUserState(referredState, risk, secCtx, now);
+  }
+
+  if (risk.blockedByRisk && canDowngradeRisk) {
     referredState.referralData.verified = false;
     referredState.referralData.status = 'flagged_high_risk';
     referredState.referralData.commissionEligible = false;
@@ -4004,7 +4024,7 @@ function tryAutoVerifyPendingReferral(referredState, {
     };
   }
 
-  if (risk.requiresAdditionalCaptcha) {
+  if (risk.requiresAdditionalCaptcha && !isAlreadyVerified) {
     referredState.referralData.verified = false;
     referredState.referralData.status = 'pending';
     referredState.referralData.commissionEligible = false;
@@ -4527,7 +4547,7 @@ app.get('/api/tasks/status', (req, res) => {
     }
     const rawCfg = getAppConfig();
     const appPayload = buildPublicAppConfigPayload(getRequestHostname(req));
-    const miningSync = syncDepositMiningForUser(state, appPayload, now, { accrueOnly: true });
+    const miningSync = syncDepositMiningForUser(state, appPayload, now, { accrueOnly: true, skipSave: true });
     const freeMining = getFreeMiningTiming(state, now);
     const balances = calculateUserBalances(state);
     const allUsersForTasks = listAllUsersFromDisk();
@@ -5945,60 +5965,33 @@ app.get('/api/referrals/verification-status', async (req, res) => {
       });
     }
 
-    const chJoined = membershipApiCheck.channel?.joined === true;
-    const grJoined = membershipApiCheck.group?.joined === true;
-    const hasRef = Boolean(state.referralData?.referredBy && /^\d+$/.test(String(state.referralData.referredBy).trim()));
-    if (!state.referralData || typeof state.referralData !== 'object') {
-      state.referralData = { referredBy: null, referrals: [] };
-    }
-    if (!state.referralData.mandatoryTasks || typeof state.referralData.mandatoryTasks !== 'object') {
-      state.referralData.mandatoryTasks = {};
-    }
-    const prevRefVerified = Boolean(hasRef && (state.referralData.verified === true || Number(state.referralData.verifiedAt) > 0));
-    const prevCh = state.referralData.mandatoryTasks.channel || {};
-    const prevGr = state.referralData.mandatoryTasks.group || {};
-    const prevRdStatus = state.referralData.status;
-    const prevRdVerified = state.referralData.verified;
-    const prevRdCommEligible = state.referralData.commissionEligible;
-    const nextChStatus = chJoined ? ((hasRef && !state.referralData.verified) ? 'joined' : 'verified') : 'not_joined';
-    const nextChVerified = chJoined ? (hasRef ? Boolean(state.referralData.verified) : true) : false;
-    const nextChTgStatus = membershipApiCheck.channel?.telegramStatus || (chJoined ? 'member' : 'left');
-    const nextGrStatus = grJoined ? ((hasRef && !state.referralData.verified) ? 'joined' : 'verified') : 'not_joined';
-    const nextGrVerified = grJoined ? (hasRef ? Boolean(state.referralData.verified) : true) : false;
-    const nextGrTgStatus = membershipApiCheck.group?.telegramStatus || (grJoined ? 'member' : 'left');
-    state.referralData.mandatoryTasks.channel = {
-      ...prevCh,
-      status: nextChStatus,
-      joined: chJoined,
-      verified: nextChVerified,
-      telegramStatus: nextChTgStatus,
-      checkedAt: now
-    };
-    state.referralData.mandatoryTasks.group = {
-      ...prevGr,
-      status: nextGrStatus,
-      joined: grJoined,
-      verified: nextGrVerified,
-      telegramStatus: nextGrTgStatus,
-      checkedAt: now
-    };
-    if (hasRef && (!chJoined || !grJoined)) {
-      if (prevRefVerified) {
-        state.referralData.status = 'reverification_required';
-        state.referralData.commissionEligible = false;
-        state.referralData.membershipRevokedAt = state.referralData.membershipRevokedAt || now;
-      } else if (state.referralData.status !== 'rejected_risk' && state.referralData.status !== 'flagged_high_risk') {
-        state.referralData.verified = false;
-        state.referralData.commissionEligible = false;
-      }
-    }
+    const applied = applyReferralMembershipCheckToState(state, membershipApiCheck, now);
     // Preserve historical task rewards, claimed flags, balances, and rewardHistory untouched.
-    const stateChanged =
-      prevCh.status !== nextChStatus || prevCh.joined !== chJoined || prevCh.verified !== nextChVerified || prevCh.telegramStatus !== nextChTgStatus ||
-      prevGr.status !== nextGrStatus || prevGr.joined !== grJoined || prevGr.verified !== nextGrVerified || prevGr.telegramStatus !== nextGrTgStatus ||
-      prevRdStatus !== state.referralData.status || prevRdVerified !== state.referralData.verified || prevRdCommEligible !== state.referralData.commissionEligible;
-    if (stateChanged) {
+    if (applied.changed) {
       saveUserState(auth.userId, state);
+      const refParentId = cleanReferralUserId(state.referralData?.referredBy);
+      if ((applied.restored || applied.revoked) && isValidNumericUserId(refParentId)) {
+        try {
+          const parentState = getUserState(refParentId);
+          const entries = Array.isArray(parentState.referralData?.referrals) ? parentState.referralData.referrals : [];
+          const idx = entries.findIndex(e => e && cleanReferralUserId(typeof e === 'object' ? e.userId : e) === cleanReferralUserId(auth.userId));
+          if (idx >= 0) {
+            const cur = typeof entries[idx] === 'object' ? entries[idx] : { userId: cleanReferralUserId(auth.userId) };
+            entries[idx] = {
+              ...cur,
+              verified: Boolean(state.referralData.verified),
+              status: state.referralData.status || (applied.restored ? 'verified' : 'reverification_required'),
+              commissionEligible: state.referralData.commissionEligible !== false,
+              membershipRevokedAt: state.referralData.membershipRevokedAt || null
+            };
+            parentState.referralData.referrals = entries;
+            saveUserState(refParentId, parentState);
+          }
+          refreshReferrerTotalCountBestEffortDisk(refParentId);
+        } catch (syncErr) {
+          console.warn('[Express verification-status parent mirror sync skipped]:', syncErr?.message || syncErr);
+        }
+      }
     }
 
     const referralVerification = getReferralVerificationStatusPayload(state, tasksConfig, {
@@ -6141,17 +6134,27 @@ app.post('/api/referrals/verify-membership', async (req, res) => {
     }
 
     const membershipApiCheck = await verifyBothMandatoryTelegramMemberships(tasksConfig, cleanId);
-    if (!membershipApiCheck.ok) {
+    if (!membershipApiCheck.ok || membershipApiCheck.channel?.ok === false || membershipApiCheck.group?.ok === false) {
+      const failed = !membershipApiCheck.ok
+        ? membershipApiCheck
+        : (membershipApiCheck.channel?.ok === false ? membershipApiCheck.channel : membershipApiCheck.group);
+      const errCode = failed.error || failed.status || 'TELEGRAM_ERROR';
+      const errStatus = (errCode === 'CONFIG_ERROR' || errCode === 'BOT_PERMISSION_ERROR' || errCode === 'MISSING_MANDATORY_DESTINATION')
+        ? 503
+        : (failed.statusCode || 502);
       saveSecurityState(secStore, now);
-      return res.status(membershipApiCheck.statusCode || 503).json({
+      return res.status(errStatus).json({
         ok: false,
         success: false,
         verified: false,
-        error: membershipApiCheck.error,
-        message: membershipApiCheck.message,
+        error: errCode,
+        message: failed.message || 'Unable to verify current Telegram membership.',
         referralVerification: getReferralVerificationStatusPayload(referredState, tasksConfig, {
           botConfigured: Boolean(resolveTelegramBotToken()),
-          turnstileEnabled: tsCfg.enabled
+          turnstileEnabled: tsCfg.enabled,
+          liveChecked: false,
+          liveCheckOk: false,
+          liveCheckError: errCode
         })
       });
     }
@@ -6205,9 +6208,17 @@ app.post('/api/referrals/verify-membership', async (req, res) => {
         rewardClaimCount: verifySignals.rewardClaimCount,
         nowMs: now
       });
-      applyRiskAssessmentToUserState(referredState, risk, secCtx, now);
+      const isAlreadyVerified = Boolean(
+        referredState.referralData?.verified === true ||
+        (Number(referredState.referralData?.verifiedAt) > 0 && referredState.referralData?.status !== 'pending')
+      );
+      const canDowngradeRisk = !isAlreadyVerified || canRiskDowngradeVerifiedReferral(risk);
 
-      if (risk.blockedByRisk) {
+      if (canDowngradeRisk) {
+        applyRiskAssessmentToUserState(referredState, risk, secCtx, now);
+      }
+
+      if (risk.blockedByRisk && canDowngradeRisk) {
         referredState.referralData.verified = false;
         referredState.referralData.status = 'flagged_high_risk';
         referredState.referralData.commissionEligible = false;
@@ -6227,7 +6238,7 @@ app.post('/api/referrals/verify-membership', async (req, res) => {
           })
         });
       }
-      if (risk.requiresAdditionalCaptcha) {
+      if (risk.requiresAdditionalCaptcha && !isAlreadyVerified) {
         referredState.referralData.verified = false;
         referredState.referralData.status = 'pending';
         referredState.referralData.commissionEligible = false;
@@ -7396,8 +7407,10 @@ app.post('/api/tasks/verify', async (req, res) => {
           liveCheckedEarly = true;
           if (!state.referralData || typeof state.referralData !== 'object') state.referralData = { referredBy: null, referrals: [] };
           if (!state.referralData.mandatoryTasks || typeof state.referralData.mandatoryTasks !== 'object') state.referralData.mandatoryTasks = {};
-          const hasRef = Boolean(state.referralData?.referredBy);
-          const taskVerifiedFlag = hasRef ? Boolean(state.referralData.verified) : true;
+          const hasRef = Boolean(state.referralData?.referredBy && /^\d+$/.test(String(state.referralData.referredBy).trim()));
+          const taskVerifiedFlag = hasRef
+            ? Boolean(state.referralData.verified === true && state.referralData.status !== 'reverification_required' && !isReferralAdminOrRiskHeld(state))
+            : true;
           state.referralData.mandatoryTasks[mandatoryKind] = {
             ...(state.referralData.mandatoryTasks[mandatoryKind] || {}),
             status: taskVerifiedFlag ? 'verified' : 'joined',
@@ -7410,8 +7423,9 @@ app.post('/api/tasks/verify', async (req, res) => {
           const otherKind = mandatoryKind === 'channel' ? 'group' : 'channel';
           if (
             hasRef &&
-            state.referralData.verified !== true &&
-            hasConfirmedTelegramJoin(state.referralData.mandatoryTasks[otherKind])
+            (state.referralData.verified !== true || state.referralData.status === 'reverification_required') &&
+            hasConfirmedTelegramJoin(state.referralData.mandatoryTasks[otherKind]) &&
+            !isReferralAdminOrRiskHeld(state)
           ) {
             autoResult = tryAutoVerifyPendingReferral(state, {
               secStore,
@@ -7424,6 +7438,9 @@ app.post('/api/tasks/verify', async (req, res) => {
         } else if (liveCheck.status === 'NOT_JOINED') {
           if (!state.referralData || typeof state.referralData !== 'object') state.referralData = { referredBy: null, referrals: [] };
           if (!state.referralData.mandatoryTasks || typeof state.referralData.mandatoryTasks !== 'object') state.referralData.mandatoryTasks = {};
+          const hasRef = Boolean(state.referralData?.referredBy && /^\d+$/.test(String(state.referralData.referredBy).trim()));
+          const prevRefVerified = Boolean(hasRef && (state.referralData.verified === true || Number(state.referralData.verifiedAt) > 0));
+          const adminHeld = isReferralAdminOrRiskHeld(state);
           state.referralData.mandatoryTasks[mandatoryKind] = {
             ...(state.referralData.mandatoryTasks[mandatoryKind] || {}),
             status: 'not_joined',
@@ -7432,6 +7449,14 @@ app.post('/api/tasks/verify', async (req, res) => {
             telegramStatus: liveCheck.telegramStatus || 'left',
             checkedAt: now
           };
+          if (prevRefVerified) {
+            if (!adminHeld) state.referralData.status = 'reverification_required';
+            state.referralData.commissionEligible = false;
+            state.referralData.membershipRevokedAt = state.referralData.membershipRevokedAt || now;
+          } else if (hasRef && !adminHeld) {
+            state.referralData.verified = false;
+            state.referralData.commissionEligible = false;
+          }
           saveUserState(verifiedUserId, state);
           saveSecurityState(secStore, now);
           const latestNotJoined = getUserState(verifiedUserId);
@@ -7510,8 +7535,10 @@ app.post('/api/tasks/verify', async (req, res) => {
       if (mandatoryKind) {
         if (!state.referralData || typeof state.referralData !== 'object') state.referralData = { referredBy: null, referrals: [] };
         if (!state.referralData.mandatoryTasks || typeof state.referralData.mandatoryTasks !== 'object') state.referralData.mandatoryTasks = {};
-        const hasRef = Boolean(state.referralData?.referredBy);
-        const taskVerifiedFlag = hasRef ? Boolean(state.referralData.verified) : true;
+        const hasRef = Boolean(state.referralData?.referredBy && /^\d+$/.test(String(state.referralData.referredBy).trim()));
+        const taskVerifiedFlag = hasRef
+          ? Boolean(state.referralData.verified === true && state.referralData.status !== 'reverification_required' && !isReferralAdminOrRiskHeld(state))
+          : true;
         state.referralData.mandatoryTasks[mandatoryKind] = {
           ...(state.referralData.mandatoryTasks[mandatoryKind] || {}),
           status: taskVerifiedFlag ? 'verified' : 'joined',
@@ -7524,7 +7551,12 @@ app.post('/api/tasks/verify', async (req, res) => {
       saveUserState(verifiedUserId, state);
 
       let autoResult = { autoVerified: false };
-      if (mandatoryKind && state.referralData?.referredBy && state.referralData?.verified !== true) {
+      if (
+        mandatoryKind &&
+        state.referralData?.referredBy &&
+        (state.referralData?.verified !== true || state.referralData?.status === 'reverification_required') &&
+        !isReferralAdminOrRiskHeld(state)
+      ) {
         autoResult = tryAutoVerifyPendingReferral(state, {
           secStore,
           secCtx,
@@ -7552,10 +7584,16 @@ app.post('/api/tasks/verify', async (req, res) => {
     }
 
     if (result.status === 'NOT_JOINED') {
-      state.tasks[targetKey].verified = false;
+      const wasClaimed = Boolean(state.tasks[targetKey]?.claimed || (Array.isArray(state.claimedTasks) && state.claimedTasks.includes(targetKey)));
+      if (!wasClaimed) {
+        state.tasks[targetKey].verified = false;
+      }
       if (mandatoryKind) {
         if (!state.referralData || typeof state.referralData !== 'object') state.referralData = { referredBy: null, referrals: [] };
         if (!state.referralData.mandatoryTasks || typeof state.referralData.mandatoryTasks !== 'object') state.referralData.mandatoryTasks = {};
+        const hasRef = Boolean(state.referralData?.referredBy && /^\d+$/.test(String(state.referralData.referredBy).trim()));
+        const prevRefVerified = Boolean(hasRef && (state.referralData.verified === true || Number(state.referralData.verifiedAt) > 0));
+        const adminHeld = isReferralAdminOrRiskHeld(state);
         state.referralData.mandatoryTasks[mandatoryKind] = {
           ...(state.referralData.mandatoryTasks[mandatoryKind] || {}),
           status: 'not_joined',
@@ -7564,6 +7602,14 @@ app.post('/api/tasks/verify', async (req, res) => {
           telegramStatus: result.telegramStatus || 'left',
           checkedAt: now
         };
+        if (prevRefVerified) {
+          if (!adminHeld) state.referralData.status = 'reverification_required';
+          state.referralData.commissionEligible = false;
+          state.referralData.membershipRevokedAt = state.referralData.membershipRevokedAt || now;
+        } else if (hasRef && !adminHeld) {
+          state.referralData.verified = false;
+          state.referralData.commissionEligible = false;
+        }
         saveUserState(verifiedUserId, state);
       }
       saveSecurityState(secStore, now);
@@ -8105,17 +8151,34 @@ app.post('/api/admin/users/balance', (req, res) => {
     const disk = loadDiskStore();
     if (cleanIdem && disk[`zenivora:admin:adj:${cleanIdem}`]) {
       const existing = disk[`zenivora:admin:adj:${cleanIdem}`];
-      const currentState = getUserState(cleanId);
-      return res.json({
-        ok: true,
-        success: true,
-        duplicate: true,
-        adjustment: existing,
-        user: currentState
-      });
+      if (!existing.userId || cleanUserIdStr(existing.userId) === cleanId) {
+        const currentState = getUserState(cleanId);
+        return res.json({
+          ok: true,
+          success: true,
+          duplicate: true,
+          adjustment: existing,
+          user: currentState
+        });
+      }
     }
 
     const state = getUserState(cleanId);
+    if (cleanIdem && Array.isArray(state.balanceAdjustments)) {
+      const existingOnUser = state.balanceAdjustments.find(a => a && a.idempotencyKey === cleanIdem);
+      if (existingOnUser) {
+        const freshDisk = loadDiskStore();
+        freshDisk[`zenivora:admin:adj:${cleanIdem}`] = { ...existingOnUser, userId: cleanId };
+        writeDiskStore(freshDisk);
+        return res.json({
+          ok: true,
+          success: true,
+          duplicate: true,
+          adjustment: existingOnUser,
+          user: state
+        });
+      }
+    }
     const field = balanceType === 'locked' ? 'lockedBalance' : 'balance';
     const previousBalance = roundBalanceUsd(state[field] || 0);
     const delta = operation === 'credit' ? amount : -amount;
@@ -8158,7 +8221,7 @@ app.post('/api/admin/users/balance', (req, res) => {
     saveUserState(cleanId, state);
     if (cleanIdem) {
       const freshDisk = loadDiskStore();
-      freshDisk[`zenivora:admin:adj:${cleanIdem}`] = adjRecord;
+      freshDisk[`zenivora:admin:adj:${cleanIdem}`] = { ...adjRecord, userId: cleanId };
       writeDiskStore(freshDisk);
     }
 
@@ -8283,6 +8346,7 @@ app.post('/api/admin/deposits/approve', async (req, res) => {
   }
 
   adminDepositLocks.add(cleanDepositId);
+  let lockedTxid = null;
   try {
     const allDeposits = getGlobalDeposits();
     const record = allDeposits.find(d => d.id === cleanDepositId || d.referenceId === cleanDepositId);
@@ -8304,8 +8368,22 @@ app.post('/api/admin/deposits/approve', async (req, res) => {
       });
     }
 
+    const txidLower = String(record.txid || '').trim().toLowerCase();
+    if (txidLower) {
+      if (depositTxLocks.has(txidLower)) {
+        return res.status(429).json({
+          ok: false,
+          success: false,
+          error: 'APPROVAL_IN_PROGRESS',
+          message: 'This transaction is currently being processed.'
+        });
+      }
+      depositTxLocks.add(txidLower);
+      lockedTxid = txidLower;
+    }
+
     const disk = loadDiskStore();
-    if (disk[`zenivora:deposit:credited:${record.txid}`]) {
+    if (txidLower && (disk[`zenivora:deposit:credited:${txidLower}`] || disk[`zenivora:deposit:credited:${record.txid}`])) {
       return res.status(409).json({
         ok: false,
         success: false,
@@ -8321,6 +8399,22 @@ app.post('/api/admin/deposits/approve', async (req, res) => {
         success: false,
         error: chainCheck.error,
         message: chainCheck.message
+      });
+    }
+
+    // Re-check persistent deposit status & credit guard synchronously after async RPC completes
+    const postRpcDisk = loadDiskStore();
+    const postRpcDeposit = getGlobalDeposits().find(d => d.id === cleanDepositId || d.referenceId === cleanDepositId) || record;
+    if (
+      postRpcDeposit.status !== 'Pending Review' ||
+      postRpcDeposit.credited ||
+      (txidLower && (postRpcDisk[`zenivora:deposit:credited:${txidLower}`] || postRpcDisk[`zenivora:deposit:credited:${record.txid}`]))
+    ) {
+      return res.status(409).json({
+        ok: false,
+        success: false,
+        error: 'TXID_ALREADY_CREDITED',
+        message: 'This deposit or TXID has already been credited.'
       });
     }
 
@@ -8372,7 +8466,8 @@ app.post('/api/admin/deposits/approve', async (req, res) => {
     const finalDepositRecord = state.deposits.find(d => d.id === cleanDepositId) || updatedRecord;
 
     const freshDisk = loadDiskStore();
-    freshDisk[`zenivora:deposit:credited:${record.txid}`] = {
+    const guardKey = txidLower ? `zenivora:deposit:credited:${txidLower}` : `zenivora:deposit:credited:${record.txid}`;
+    freshDisk[guardKey] = {
       depositId: cleanDepositId,
       userId: record.userId,
       amount: chainCheck.verifiedAmount,
@@ -8433,6 +8528,7 @@ app.post('/api/admin/deposits/approve', async (req, res) => {
       message: 'Failed to approve deposit.'
     });
   } finally {
+    if (lockedTxid) depositTxLocks.delete(lockedTxid);
     adminDepositLocks.delete(cleanDepositId);
   }
 });
@@ -9082,21 +9178,41 @@ app.get('/api/admin/referrals', (req, res) => {
   try {
     const cfg = getAppConfig();
     const users = listAllUsersFromDisk();
-    const totalReferralCount = users.reduce((s, u) => s + (Number(u.totalReferrals) || 0), 0);
+    const graph = buildReferralGraph(users);
+    const treeStatsByUser = new Map();
+    for (const u of users) {
+      treeStatsByUser.set(cleanReferralUserId(u.userId), buildReferralTreeForUser(u.userId, graph));
+    }
+    const totalReferralCount = users.reduce((s, u) => {
+      const t = treeStatsByUser.get(cleanReferralUserId(u.userId));
+      return s + (t ? t.totalVerifiedReferrals : 0);
+    }, 0);
     const totalReferralEarnings = roundUsd(users.reduce((s, u) => s + (Number(u.referralEarnings) || 0), 0));
 
     const referrers = users
-      .filter(u => (u.totalReferrals || 0) > 0 || (u.referralEarnings || 0) > 0 || (u.referralData?.referrals?.length || 0) > 0)
-      .sort((a, b) => (b.referralEarnings || 0) - (a.referralEarnings || 0) || (b.totalReferrals || 0) - (a.totalReferrals || 0))
+      .filter(u => {
+        const t = treeStatsByUser.get(cleanReferralUserId(u.userId));
+        return (t && t.totalHistoryReferrals > 0) || (u.referralEarnings || 0) > 0 || (u.referralData?.referrals?.length || 0) > 0;
+      })
+      .sort((a, b) => {
+        const ta = treeStatsByUser.get(cleanReferralUserId(a.userId))?.totalVerifiedReferrals || 0;
+        const tb = treeStatsByUser.get(cleanReferralUserId(b.userId))?.totalVerifiedReferrals || 0;
+        return (b.referralEarnings || 0) - (a.referralEarnings || 0) || tb - ta;
+      })
       .slice(0, 50)
-      .map(u => ({
-        userId: u.userId,
-        username: u.username,
-        totalReferrals: u.totalReferrals || (u.referralData?.referrals?.length || 0),
-        referralEarnings: roundUsd(u.referralEarnings || 0),
-        referredBy: u.referralData?.referredBy || null,
-        referrals: Array.isArray(u.referralData?.referrals) ? u.referralData.referrals.slice(0, 20) : []
-      }));
+      .map(u => {
+        const t = treeStatsByUser.get(cleanReferralUserId(u.userId));
+        return {
+          userId: u.userId,
+          username: u.username,
+          totalReferrals: t ? t.totalVerifiedReferrals : 0,
+          totalVerifiedReferrals: t ? t.totalVerifiedReferrals : 0,
+          lifetimeTotalReferrals: t ? t.lifetimeTotalReferrals : 0,
+          referralEarnings: roundUsd(u.referralEarnings || 0),
+          referredBy: u.referralData?.referredBy || null,
+          referrals: Array.isArray(u.referralData?.referrals) ? u.referralData.referrals.slice(0, 20) : []
+        };
+      });
 
     res.json({
       ok: true,

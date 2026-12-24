@@ -22825,10 +22825,10 @@ function renderFriendsMembersList(levelNum) {
       const usernameStr = m.username ? `@${escapeHtml(m.username)}` : "";
       const joinedStr = escapeHtml(formatFriendsDate(m.referredAt || m.joinedAt));
       const isVerified = Boolean(m.verified);
-      const isReverify = !isVerified && m.status === "reverification_required";
+      const isReverify = !isVerified && (m.status === "reverification_required" || m.statusLabel === "Re-verify");
       const isRejected = !isVerified && (m.status === "rejected_risk" || m.status === "rejected" || m.statusLabel === "Rejected");
       const isOnHold = !isVerified && (m.status === "flagged_high_risk" || m.status === "on_hold" || m.status === "suspicious" || m.statusLabel === "On Hold");
-      const statusLabelText = isRejected ? "Rejected" : (isOnHold ? "On Hold" : "Not Verified");
+      const statusLabelText = isRejected ? "Rejected" : (isOnHold ? "On Hold" : (isReverify ? "Re-verify" : "Pending"));
       const hasPhoto = typeof m.photoUrl === "string" && /^https:\/\/[^\s"'<>]+$/.test(m.photoUrl);
       const avatarImg = hasPhoto
         ? `<img class="friends-avatar-img" src="${escapeHtml(m.photoUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">`
@@ -22888,7 +22888,21 @@ async function fetchFriendsMembersPage(levelNum, pageNum = 1, append = false) {
     const data = await res.json().catch(() => null);
     if (res.ok && data && data.ok) {
       const prev = friendsDashboardState.membersByLevel[levelNum];
-      const merged = append && prev && !prev.errorMessage ? [...prev.members, ...(data.members || [])] : (data.members || []);
+      const rawMerged = append && prev && !prev.errorMessage ? [...prev.members, ...(data.members || [])] : (data.members || []);
+      const seenMemberKeys = new Set();
+      const merged = rawMerged.filter((m) => {
+        if (!m || typeof m !== "object") return false;
+        const key = [
+          String(m.username || "").toLowerCase(),
+          String(m.displayName || ""),
+          String(m.referredAt || m.joinedAt || ""),
+          String(m.verifiedAt || ""),
+          String(m.status || "")
+        ].join("|");
+        if (seenMemberKeys.has(key)) return false;
+        seenMemberKeys.add(key);
+        return true;
+      });
       friendsDashboardState.membersByLevel[levelNum] = {
         level: data.level,
         rate: data.rate,

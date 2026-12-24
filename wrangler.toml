@@ -7,6 +7,16 @@ compatibility_date = "2024-01-01"
 binding = "ZENIVORA_KV"
 id = "805befebe75b4ea59e80257cab6af4da"
 
+# Durable Object binding for atomic referral Gift Pack, per-referrer, per-user, and withdrawal coordination
+[[durable_objects.bindings]]
+name = "REFERRAL_GIFT_DO"
+class_name = "ReferralGiftCoordinator"
+
+# First-time Durable Object class migration (SQLite-backed)
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ReferralGiftCoordinator"]
+
 # NOTE: Do NOT put your bot token here in plain text.
 # Store it as a Cloudflare Worker secret:
 # wrangler secret put TELEGRAM_BOT_TOKEN
