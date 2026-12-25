@@ -49,6 +49,7 @@ import {
   resolveMandatoryReferralDestinations,
   evaluateTelegramChatMemberResponse,
   hasConfirmedTelegramJoin,
+  hasAuthoritativeMandatoryMemberships,
   syncMandatoryTasksFromVerifiedTasks,
   getReferralVerificationStatusPayload,
   buildReferralGraph,
@@ -76,7 +77,8 @@ import {
   buildReferralMilestoneStatus,
   isReferralAdminOrRiskHeld,
   canRiskDowngradeVerifiedReferral,
-  applyReferralMembershipCheckToState
+  applyReferralMembershipCheckToState,
+  buildReferralVerificationAuditReport
 } from './lib/referrals.js';
 import {
   SECURITY_STATE_KEY,
@@ -718,28 +720,45 @@ function awardReferralGiftAtomicallyDisk({
       saveUserState(cleanId, freshReferred);
     }
 
-    const commitRes = withOpLock(() => {
-      const cur = readJsonMarkerSafe(markerPath);
-      if (cur.data?.status === 'completed') {
-        return { ok: true, alreadyCompleted: true };
+    const shouldFinalizeAward = packsAwarded > 0 || rewardRecorded;
+    if (shouldFinalizeAward) {
+      const commitRes = withOpLock(() => {
+        const cur = readJsonMarkerSafe(markerPath);
+        if (cur.data?.status === 'completed') {
+          return { ok: true, alreadyCompleted: true };
+        }
+        if (
+          cur.data?.status === 'reserved' &&
+          cur.data?.claimToken === claimToken &&
+          Number(cur.data?.epoch || 0) === Number(claimEpoch)
+        ) {
+          const completed = createReferralGiftCompletedRecord(currentReservation, {
+            now,
+            packsAwarded,
+            source
+          });
+          writeFileAtomicSync(markerPath, JSON.stringify(completed, null, 2));
+          return { ok: true, committed: true };
+        }
+        return { ok: false, error: 'STALE_CLAIM_TOKEN' };
+      });
+      if (!commitRes.locked || !commitRes.value?.ok) {
+        throw new Error(commitRes.value?.error || 'MARKER_COMMIT_CONTENDED');
       }
-      if (
-        cur.data?.status === 'reserved' &&
-        cur.data?.claimToken === claimToken &&
-        Number(cur.data?.epoch || 0) === Number(claimEpoch)
-      ) {
-        const completed = createReferralGiftCompletedRecord(currentReservation, {
-          now,
-          packsAwarded,
-          source
+    } else if (acquired && !rewardPersisted) {
+      try {
+        withOpLock(() => {
+          const cur = readJsonMarkerSafe(markerPath);
+          if (
+            cur.data?.status === 'reserved' &&
+            cur.data?.claimToken === claimToken &&
+            Number(cur.data?.epoch || 0) === Number(claimEpoch)
+          ) {
+            try { fs.unlinkSync(markerPath); } catch (_) {}
+          }
+          return true;
         });
-        writeFileAtomicSync(markerPath, JSON.stringify(completed, null, 2));
-        return { ok: true, committed: true };
-      }
-      return { ok: false, error: 'STALE_CLAIM_TOKEN' };
-    });
-    if (!commitRes.locked || !commitRes.value?.ok) {
-      throw new Error(commitRes.value?.error || 'MARKER_COMMIT_CONTENDED');
+      } catch (_) {}
     }
 
     if (typeof afterPersist === 'function') {
@@ -4176,7 +4195,7 @@ async function reconcilePendingReferralsBatch({
       stats.skippedRejected += 1;
       continue;
     }
-    if (userState?.referralData?.verified === true && status !== 'reverification_required') {
+    if (userState?.referralData?.verified === true && status !== 'reverification_required' && hasAuthoritativeMandatoryMemberships(userState)) {
       stats.skippedAlreadyVerified += 1;
       continue;
     }
@@ -4229,6 +4248,8 @@ async function reconcilePendingReferralsBatch({
     }
 
     const alreadyAwarded = Boolean(
+      userState?.referralData?.verified === true ||
+      Number(userState?.referralData?.verifiedAt) > 0 ||
       userState?.referralData?.packAwarded === true ||
       userState?.referralData?.giftPackAwarded === true ||
       hasReferrerRecordedGiftAward(referrerState, cleanId)
@@ -6452,6 +6473,8 @@ app.get('/api/referrals/members', (req, res) => {
       page: req.query.page ?? 1,
       limit: req.query.limit ?? 10,
       includePending: req.query.includePending,
+      status: req.query.status,
+      search: req.query.search,
       graph,
       config: cfg
     });
@@ -7514,7 +7537,7 @@ app.post('/api/tasks/verify', async (req, res) => {
       });
     }
 
-    if (taskDef.verificationType === 'link_visit' || taskDef.verificationType === 'manual') {
+    if (!mandatoryKind && (taskDef.verificationType === 'link_visit' || taskDef.verificationType === 'manual')) {
       state.tasks[targetKey].verified = true;
       saveUserState(verifiedUserId, state);
       saveSecurityState(secStore, now);
@@ -9179,17 +9202,49 @@ app.get('/api/admin/referrals', (req, res) => {
     const cfg = getAppConfig();
     const users = listAllUsersFromDisk();
     const graph = buildReferralGraph(users);
+    const search = String(req.query.search || '').trim().toLowerCase();
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(5, parseInt(req.query.limit, 10) || 50));
+
     const treeStatsByUser = new Map();
+    const aggregateLevels = {
+      1: { level: 1, total: 0, verified: 0, pending: 0, strictlyPending: 0, needsVerify: 0, reverify: 0 },
+      2: { level: 2, total: 0, verified: 0, pending: 0, strictlyPending: 0, needsVerify: 0, reverify: 0 },
+      3: { level: 3, total: 0, verified: 0, pending: 0, strictlyPending: 0, needsVerify: 0, reverify: 0 },
+      4: { level: 4, total: 0, verified: 0, pending: 0, strictlyPending: 0, needsVerify: 0, reverify: 0 },
+      5: { level: 5, total: 0, verified: 0, pending: 0, strictlyPending: 0, needsVerify: 0, reverify: 0 }
+    };
+    let totalVerifiedCount = 0;
+    let totalHistoryCount = 0;
+    let totalPendingCount = 0;
+    let totalStrictlyPendingCount = 0;
+    let totalNeedsVerifyCount = 0;
+    let totalReverifyCount = 0;
+
     for (const u of users) {
-      treeStatsByUser.set(cleanReferralUserId(u.userId), buildReferralTreeForUser(u.userId, graph));
+      const uid = cleanReferralUserId(u.userId);
+      const t = buildReferralTreeForUser(u.userId, graph);
+      treeStatsByUser.set(uid, t);
+      totalVerifiedCount += t.totalVerifiedReferrals || 0;
+      totalHistoryCount += t.totalHistoryReferrals || 0;
+      totalPendingCount += t.totalPendingReferrals || 0;
+      totalStrictlyPendingCount += t.totalStrictlyPendingReferrals || 0;
+      totalNeedsVerifyCount += t.totalNeedsVerifyReferrals || 0;
+      totalReverifyCount += t.totalReverifyReferrals || 0;
+      for (let lvl = 1; lvl <= 5; lvl++) {
+        const lc = t.levelCounts?.[lvl];
+        if (!lc) continue;
+        aggregateLevels[lvl].total += lc.total || 0;
+        aggregateLevels[lvl].verified += lc.verified || 0;
+        aggregateLevels[lvl].pending += lc.pending || 0;
+        aggregateLevels[lvl].strictlyPending += lc.strictlyPending || 0;
+        aggregateLevels[lvl].needsVerify += lc.needsVerify || 0;
+        aggregateLevels[lvl].reverify += lc.reverify || 0;
+      }
     }
-    const totalReferralCount = users.reduce((s, u) => {
-      const t = treeStatsByUser.get(cleanReferralUserId(u.userId));
-      return s + (t ? t.totalVerifiedReferrals : 0);
-    }, 0);
     const totalReferralEarnings = roundUsd(users.reduce((s, u) => s + (Number(u.referralEarnings) || 0), 0));
 
-    const referrers = users
+    const allReferrers = users
       .filter(u => {
         const t = treeStatsByUser.get(cleanReferralUserId(u.userId));
         return (t && t.totalHistoryReferrals > 0) || (u.referralEarnings || 0) > 0 || (u.referralData?.referrals?.length || 0) > 0;
@@ -9197,9 +9252,21 @@ app.get('/api/admin/referrals', (req, res) => {
       .sort((a, b) => {
         const ta = treeStatsByUser.get(cleanReferralUserId(a.userId))?.totalVerifiedReferrals || 0;
         const tb = treeStatsByUser.get(cleanReferralUserId(b.userId))?.totalVerifiedReferrals || 0;
-        return (b.referralEarnings || 0) - (a.referralEarnings || 0) || tb - ta;
-      })
-      .slice(0, 50)
+        return (b.referralEarnings || 0) - (a.referralEarnings || 0) || tb - ta || String(a.userId).localeCompare(String(b.userId));
+      });
+
+    const filteredReferrers = search
+      ? allReferrers.filter(u =>
+          String(u.userId || '').toLowerCase().includes(search) ||
+          String(u.username || '').toLowerCase().includes(search) ||
+          String(u.firstName || '').toLowerCase().includes(search)
+        )
+      : allReferrers;
+
+    const totalPages = Math.max(1, Math.ceil(filteredReferrers.length / limit));
+    const safePage = Math.min(page, totalPages);
+    const referrers = filteredReferrers
+      .slice((safePage - 1) * limit, safePage * limit)
       .map(u => {
         const t = treeStatsByUser.get(cleanReferralUserId(u.userId));
         return {
@@ -9208,6 +9275,12 @@ app.get('/api/admin/referrals', (req, res) => {
           totalReferrals: t ? t.totalVerifiedReferrals : 0,
           totalVerifiedReferrals: t ? t.totalVerifiedReferrals : 0,
           lifetimeTotalReferrals: t ? t.lifetimeTotalReferrals : 0,
+          totalHistoryReferrals: t ? t.totalHistoryReferrals : 0,
+          totalPendingReferrals: t ? t.totalPendingReferrals : 0,
+          totalStrictlyPendingReferrals: t ? (t.totalStrictlyPendingReferrals || 0) : 0,
+          totalNeedsVerifyReferrals: t ? (t.totalNeedsVerifyReferrals || 0) : 0,
+          totalReverifyReferrals: t ? (t.totalReverifyReferrals || 0) : 0,
+          levelCounts: t ? t.levelCounts : null,
           referralEarnings: roundUsd(u.referralEarnings || 0),
           referredBy: u.referralData?.referredBy || null,
           referrals: Array.isArray(u.referralData?.referrals) ? u.referralData.referrals.slice(0, 20) : []
@@ -9219,10 +9292,22 @@ app.get('/api/admin/referrals', (req, res) => {
       success: true,
       referralRates: cfg.referralRates,
       stats: {
-        totalReferrers: referrers.length,
-        totalReferrals: totalReferralCount,
-        totalReferralEarnings
+        totalReferrers: allReferrers.length,
+        filteredReferrers: filteredReferrers.length,
+        totalReferrals: totalVerifiedCount,
+        totalVerifiedReferrals: totalVerifiedCount,
+        lifetimeTotalReferrals: totalHistoryCount,
+        totalHistoryReferrals: totalHistoryCount,
+        totalPendingReferrals: totalPendingCount,
+        totalStrictlyPendingReferrals: totalStrictlyPendingCount,
+        totalNeedsVerifyReferrals: totalNeedsVerifyCount,
+        totalReverifyReferrals: totalReverifyCount,
+        totalReferralEarnings,
+        levels: [1, 2, 3, 4, 5].map(l => aggregateLevels[l])
       },
+      page: safePage,
+      limit,
+      totalPages,
       referrers
     });
   } catch (err) {
@@ -9369,7 +9454,20 @@ app.post('/api/admin/referrals/reconcile', async (req, res) => {
   }
 });
 
-app.post('/api/admin/anti-fraud/decision', (req, res) => {
+app.get('/api/admin/referrals/audit', (req, res) => {
+  const auth = verifyAdminRequest(req);
+  if (!auth.ok) return sendAuthFail(res, auth);
+  try {
+    const cfg = getAppConfig();
+    const users = listAllUsersFromDisk();
+    const report = buildReferralVerificationAuditReport(users, cfg);
+    return res.json({ ...report, success: true });
+  } catch (err) {
+    return res.status(500).json({ ok: false, success: false, error: 'AUDIT_ERROR', message: 'Failed to generate referral verification audit report.' });
+  }
+});
+
+app.post('/api/admin/anti-fraud/decision', async (req, res) => {
   const auth = verifyAdminRequest(req);
   if (!auth.ok) return sendAuthFail(res, auth);
 
@@ -9391,6 +9489,24 @@ app.post('/api/admin/anti-fraud/decision', (req, res) => {
     let outcome;
 
     if (isApproveDecision && referrerId) {
+      const tasksConfig = getTasksConfig();
+      const membershipApiCheck = await verifyBothMandatoryTelegramMemberships(tasksConfig, cleanUid);
+      if (!membershipApiCheck.ok || membershipApiCheck.channel?.ok === false || membershipApiCheck.group?.ok === false) {
+        const failed = !membershipApiCheck.ok
+          ? membershipApiCheck
+          : (membershipApiCheck.channel?.ok === false ? membershipApiCheck.channel : membershipApiCheck.group);
+        const errCode = failed.error || failed.status || 'TELEGRAM_ERROR';
+        const errStatus = (errCode === 'CONFIG_ERROR' || errCode === 'BOT_PERMISSION_ERROR' || errCode === 'MISSING_MANDATORY_DESTINATION')
+          ? 503
+          : (failed.statusCode || 502);
+        return res.status(errStatus).json({
+          ok: false,
+          success: false,
+          verified: false,
+          error: errCode,
+          message: failed.message || 'Unable to confirm both mandatory Telegram memberships before approving referral.'
+        });
+      }
       const atomicResult = awardReferralGiftAtomicallyDisk({
         referredId: cleanUid,
         referrerId,
@@ -9403,6 +9519,11 @@ app.post('/api/admin/anti-fraud/decision', (req, res) => {
             now,
             adminId: auth.adminId,
             reason,
+            requireLiveMembership: true,
+            membershipResult: {
+              channel: membershipApiCheck.channel,
+              group: membershipApiCheck.group
+            },
             lookupUser: (id) => snap[getCanonicalUserKey(id)] || snap[id] || null
           });
           if (!resOutcome.ok) {

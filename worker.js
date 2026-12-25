@@ -466,6 +466,7 @@ async function hasDirectReferralQualifyingDepositKV(userState, env, minAmount = 
     if (!raw) continue;
     const childUser = await getUserState(childId, env, false);
     if (!childUser || typeof childUser !== 'object') continue;
+    if (!hasAuthoritativeMandatoryMemberships(childUser)) continue;
     if (!isReferralVerified(cleanParentId, childUser, entryMeta)) continue;
     if (hasQualifyingDeposit(childUser, minAmount)) {
       return true;
@@ -1258,8 +1259,29 @@ function verifyMandatoryReferralMembership(referrerState, referredState, members
     };
   }
 
-  const channelJoined = channelRes.joined === true;
-  const groupJoined = groupRes.joined === true;
+  const channelJoined = hasConfirmedTelegramJoin({
+    joined: channelRes.joined === true,
+    status: channelRes.status || (channelRes.joined === true ? 'joined' : 'not_joined'),
+    telegramStatus: channelRes.telegramStatus,
+    is_member: channelRes.is_member,
+    isMember: channelRes.isMember
+  });
+  const groupJoined = hasConfirmedTelegramJoin({
+    joined: groupRes.joined === true,
+    status: groupRes.status || (groupRes.joined === true ? 'joined' : 'not_joined'),
+    telegramStatus: groupRes.telegramStatus,
+    is_member: groupRes.is_member,
+    isMember: groupRes.isMember
+  });
+  if ((channelRes.joined === true && !channelJoined) || (groupRes.joined === true && !groupJoined)) {
+    return {
+      ok: false,
+      statusCode: 502,
+      verified: false,
+      error: 'TELEGRAM_STATUS_UNCONFIRMED',
+      message: 'Authoritative Telegram membership status could not be confirmed. Existing referral state was left unchanged.'
+    };
+  }
   const bothJoined = channelJoined && groupJoined;
 
   const wasPreviouslyVerified = Boolean(
@@ -1548,15 +1570,66 @@ function adminResolveFlaggedReferral(referrerState, referredState, decision, opt
     };
   }
 
+  // Use authoritative live membershipResult when supplied; never synthesize joined:true for unjoined users.
+  let membershipToUse = null;
+  if (options.membershipResult && typeof options.membershipResult === 'object') {
+    membershipToUse = options.membershipResult;
+  } else if (options.requireLiveMembership === true) {
+    return {
+      ok: false,
+      statusCode: 503,
+      decision: 'approved',
+      verified: false,
+      newlyVerified: false,
+      packsAwarded: 0,
+      referrerId,
+      referredId,
+      error: 'MEMBERSHIP_CHECK_REQUIRED',
+      message: 'Authoritative Telegram membership check is required before approving and verifying this referral.'
+    };
+  } else {
+    const mt = referredState.referralData?.mandatoryTasks && typeof referredState.referralData.mandatoryTasks === 'object'
+      ? referredState.referralData.mandatoryTasks
+      : {};
+    const chSaved = mt.channel && typeof mt.channel === 'object' ? mt.channel : {};
+    const grSaved = mt.group && typeof mt.group === 'object' ? mt.group : {};
+    const chJoined = hasConfirmedTelegramJoin(chSaved);
+    const grJoined = hasConfirmedTelegramJoin(grSaved);
+    membershipToUse = {
+      channel: {
+        ok: true,
+        joined: chJoined,
+        telegramStatus: typeof chSaved.telegramStatus === 'string' && chSaved.telegramStatus ? chSaved.telegramStatus : null
+      },
+      group: {
+        ok: true,
+        joined: grJoined,
+        telegramStatus: typeof grSaved.telegramStatus === 'string' && grSaved.telegramStatus ? grSaved.telegramStatus : null
+      }
+    };
+  }
+
   const outcome = verifyMandatoryReferralMembership(
     referrerState,
     referredState,
-    {
-      channel: { ok: true, joined: true, telegramStatus: 'admin_approved' },
-      group: { ok: true, joined: true, telegramStatus: 'admin_approved' }
-    },
+    membershipToUse,
     { now }
   );
+
+  if (!outcome.ok && outcome.error === 'MEMBERSHIP_INCOMPLETE') {
+    return {
+      ok: true,
+      statusCode: 200,
+      decision: 'approved',
+      verified: false,
+      newlyVerified: false,
+      packsAwarded: 0,
+      referrerId,
+      referredId,
+      incompleteTasks: outcome.incompleteTasks || [],
+      message: 'Risk flag cleared, but referral remains Pending until both @ZenivoraUpdate and @ZenivoraCommunity memberships are confirmed.'
+    };
+  }
 
   return {
     ok: outcome.ok,
@@ -1567,6 +1640,7 @@ function adminResolveFlaggedReferral(referrerState, referredState, decision, opt
     packsAwarded: outcome.packsAwarded || 0,
     referrerId,
     referredId,
+    incompleteTasks: outcome.incompleteTasks || [],
     message: outcome.verified
       ? 'Flagged referral approved and verified.'
       : (outcome.message || 'Account risk flag cleared.')
@@ -2947,6 +3021,7 @@ async function getAuditLogs(env) {
 }
 
 async function appendAuditLog({ adminId, authMethod, action, target, previousValue, newValue, reason }, env) {
+  if (typeof invalidateAdminReadCache === 'function') invalidateAdminReadCache();
   const kv = getKV(env);
   if (!kv) return null;
   const current = await getAuditLogs(env);
@@ -6173,6 +6248,21 @@ async function unlockMatureDepositsForUser(state, env, now = Date.now(), options
   return changed;
 }
 
+let lastMatureDepositsSweepAt = 0;
+let lastMatureDepositsSweepKv = null;
+const MATURE_DEPOSITS_ADMIN_THROTTLE_MS = 60 * 1000;
+
+async function processMatureDepositsThrottled(env, now = Date.now(), minIntervalMs = MATURE_DEPOSITS_ADMIN_THROTTLE_MS) {
+  const kv = getKV(env);
+  if (!kv) return 0;
+  if (lastMatureDepositsSweepKv === kv && lastMatureDepositsSweepAt > 0 && (now - lastMatureDepositsSweepAt) < minIntervalMs) {
+    return 0;
+  }
+  lastMatureDepositsSweepKv = kv;
+  lastMatureDepositsSweepAt = now;
+  return processMatureDeposits(env, now);
+}
+
 async function processMatureDeposits(env, now = Date.now()) {
   const kv = getKV(env);
   if (!kv) return 0;
@@ -6384,13 +6474,23 @@ async function saveUserState(userId, state, env) {
   const normalized = hydrateUserState(state, cleanId);
   await kv.put(kvKey, JSON.stringify(normalized));
   await ensureUserInIndex(cleanId, kv);
+  invalidateAdminReadCache();
   return normalized;
 }
 
-async function listAllUsersFromKV(env) {
+const ADMIN_USERS_CACHE_TTL_MS = 15 * 1000;
+const REFERRAL_GRAPH_CACHE_TTL_MS = 10 * 1000;
+let adminUsersReadCache = { kv: null, ts: 0, users: null };
+let adminUsersInFlight = { kv: null, promise: null };
+
+function invalidateAdminReadCache() {
+  adminUsersReadCache = { kv: null, ts: 0, users: null };
+  adminUsersInFlight = { kv: null, promise: null };
+}
+
+async function getUserIdsFromIndexOnly(env) {
   const kv = getKV(env);
   if (!kv) throw new Error('KV_NOT_BOUND');
-
   const idsSet = new Set();
   try {
     const rawIdx = await kv.get(USER_INDEX_KEY);
@@ -6404,26 +6504,14 @@ async function listAllUsersFromKV(env) {
       }
     }
   } catch (e) {}
+  return Array.from(idsSet);
+}
 
-  try {
-    let cursor;
-    for (let page = 0; page < 10; page++) {
-      const res = await kv.list({ prefix: 'zenivora:user:', cursor, limit: 1000 });
-      const keys = Array.isArray(res?.keys) ? res.keys : [];
-      keys.forEach(k => {
-        if (k && k.name && k.name.startsWith('zenivora:user:')) {
-          const clean = cleanUserIdStr(k.name.slice('zenivora:user:'.length));
-          if (clean) idsSet.add(clean);
-        }
-      });
-      if (!res || res.list_complete || !res.cursor) break;
-      cursor = res.cursor;
-    }
-  } catch (e) {}
-
-  const ids = Array.from(idsSet);
+async function listUsersByIdsFromKV(env, ids = []) {
+  const kv = getKV(env);
+  if (!kv) throw new Error('KV_NOT_BOUND');
   const users = [];
-  const batchSize = 25;
+  const batchSize = 50;
   for (let i = 0; i < ids.length; i += batchSize) {
     const slice = ids.slice(i, i + batchSize);
     const loaded = await Promise.all(
@@ -6440,8 +6528,82 @@ async function listAllUsersFromKV(env) {
     );
     loaded.forEach(u => { if (u) users.push(u); });
   }
+  return users;
+}
 
-  return users.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+async function listAllUsersFromKV(env, options = {}) {
+  const kv = getKV(env);
+  if (!kv) throw new Error('KV_NOT_BOUND');
+
+  const forceRescan = options.forceRescan === true;
+  const indexOnlyIfPopulated = options.indexOnlyIfPopulated === true;
+  const maxAgeMs = forceRescan ? 0 : Math.max(0, Number(options.maxAgeMs) || 0);
+  const now = Date.now();
+
+  if (maxAgeMs > 0 && adminUsersReadCache.kv === kv && Array.isArray(adminUsersReadCache.users) && (now - adminUsersReadCache.ts) < maxAgeMs) {
+    return adminUsersReadCache.users;
+  }
+  if (maxAgeMs > 0 && adminUsersInFlight.kv === kv && adminUsersInFlight.promise) {
+    return adminUsersInFlight.promise;
+  }
+
+  const loadPromise = (async () => {
+    const idsSet = new Set();
+    let indexPopulated = false;
+    try {
+      const rawIdx = await kv.get(USER_INDEX_KEY);
+      if (rawIdx) {
+        const parsed = typeof rawIdx === 'string' ? JSON.parse(rawIdx) : rawIdx;
+        if (Array.isArray(parsed)) {
+          parsed.forEach(id => {
+            const clean = cleanUserIdStr(id);
+            if (clean) idsSet.add(clean);
+          });
+          if (idsSet.size > 0) indexPopulated = true;
+        }
+      }
+    } catch (e) {}
+
+    // Keep full prefix kv.list authoritative for financial/milestone/audit callers;
+    // only skip kv.list when read-only admin/dashboard callers opt into indexOnlyIfPopulated with a populated index.
+    if (!indexOnlyIfPopulated || !indexPopulated || forceRescan) {
+      try {
+        let cursor;
+        for (let page = 0; page < 10; page++) {
+          const res = await kv.list({ prefix: 'zenivora:user:', cursor, limit: 1000 });
+          const keys = Array.isArray(res?.keys) ? res.keys : [];
+          keys.forEach(k => {
+            if (k && k.name && k.name.startsWith('zenivora:user:')) {
+              const clean = cleanUserIdStr(k.name.slice('zenivora:user:'.length));
+              if (clean) idsSet.add(clean);
+            }
+          });
+          if (!res || res.list_complete || !res.cursor) break;
+          cursor = res.cursor;
+        }
+      } catch (e) {}
+    }
+
+    const ids = Array.from(idsSet);
+    const users = await listUsersByIdsFromKV(env, ids);
+    const sorted = users.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    if (!forceRescan && maxAgeMs > 0) {
+      adminUsersReadCache = { kv, ts: Date.now(), users: sorted };
+    }
+    return sorted;
+  })();
+
+  if (maxAgeMs > 0) {
+    adminUsersInFlight = { kv, promise: loadPromise };
+    try {
+      return await loadPromise;
+    } finally {
+      if (adminUsersInFlight.promise === loadPromise) {
+        adminUsersInFlight = { kv: null, promise: null };
+      }
+    }
+  }
+  return loadPromise;
 }
 
 async function getLiveGiftActivityFromKV(env, limit = LIVE_GIFT_ACTIVITY_LIMIT) {
@@ -6925,67 +7087,119 @@ function evaluateTelegramChatMemberResponse(apiJson, httpOk = true, httpStatus =
   };
 }
 
+const LIVE_TELEGRAM_JOIN_STATUS_RE = /^(creator|administrator|member|restricted)$/i;
+
+function hasConfirmedTelegramJoin(record) {
+  if (!record || typeof record !== 'object') return false;
+  if (record.joined !== true || record.status === 'not_joined') return false;
+  if (record.is_member === false || record.isMember === false) return false;
+  const tgStatus = typeof record.telegramStatus === 'string' ? record.telegramStatus.trim() : '';
+  if (!tgStatus || tgStatus.toLowerCase() === 'admin_approved') return false;
+  return LIVE_TELEGRAM_JOIN_STATUS_RE.test(tgStatus);
+}
+
+function hasAuthoritativeMandatoryMemberships(childUser) {
+  if (!childUser || typeof childUser !== 'object') return false;
+  const mt = childUser?.referralData?.mandatoryTasks;
+  if (!mt || typeof mt !== 'object') return false;
+  return hasConfirmedTelegramJoin(mt.channel) && hasConfirmedTelegramJoin(mt.group);
+}
+
+function classifyLegacyReferralEvidence(childUser, entryMeta = null) {
+  const metaMarkedVerified = Boolean(
+    entryMeta && typeof entryMeta === 'object' && (
+      entryMeta.verified === true ||
+      Number(entryMeta.verifiedAt) > 0 ||
+      entryMeta.packAwarded === true
+    )
+  );
+  if (!childUser || typeof childUser !== 'object') {
+    return {
+      historicallyMarkedVerified: metaMarkedVerified,
+      authoritative: false,
+      legacyUnconfirmed: metaMarkedVerified,
+      reason: metaMarkedVerified ? 'missing_child_record' : 'not_verified'
+    };
+  }
+  const rd = childUser.referralData && typeof childUser.referralData === 'object' ? childUser.referralData : {};
+  const historicallyMarkedVerified = Boolean(
+    rd.verified === true ||
+    Number(rd.verifiedAt) > 0 ||
+    metaMarkedVerified
+  );
+  const mt = rd.mandatoryTasks && typeof rd.mandatoryTasks === 'object' ? rd.mandatoryTasks : null;
+  const ch = mt && mt.channel && typeof mt.channel === 'object' ? mt.channel : null;
+  const gr = mt && mt.group && typeof mt.group === 'object' ? mt.group : null;
+  const hasAdminApprovedTag = Boolean(
+    (ch && typeof ch.telegramStatus === 'string' && ch.telegramStatus.trim().toLowerCase() === 'admin_approved') ||
+    (gr && typeof gr.telegramStatus === 'string' && gr.telegramStatus.trim().toLowerCase() === 'admin_approved')
+  );
+  const chConfirmed = hasConfirmedTelegramJoin(ch);
+  const grConfirmed = hasConfirmedTelegramJoin(gr);
+  const authoritative = chConfirmed && grConfirmed && !hasAdminApprovedTag;
+
+  if (authoritative) {
+    return { historicallyMarkedVerified, authoritative: true, legacyUnconfirmed: false, reason: 'confirmed' };
+  }
+  if (!historicallyMarkedVerified) {
+    return { historicallyMarkedVerified: false, authoritative: false, legacyUnconfirmed: false, reason: 'not_verified' };
+  }
+  if (hasAdminApprovedTag) {
+    return { historicallyMarkedVerified: true, authoritative: false, legacyUnconfirmed: true, reason: 'admin_approved_tag' };
+  }
+  if (!mt || !ch || !gr) {
+    return { historicallyMarkedVerified: true, authoritative: false, legacyUnconfirmed: true, reason: 'missing_mandatory_tasks' };
+  }
+  const chTg = typeof ch.telegramStatus === 'string' ? ch.telegramStatus.trim() : '';
+  const grTg = typeof gr.telegramStatus === 'string' ? gr.telegramStatus.trim() : '';
+  if (!chTg || !grTg) {
+    return { historicallyMarkedVerified: true, authoritative: false, legacyUnconfirmed: true, reason: 'missing_telegram_status' };
+  }
+  return { historicallyMarkedVerified: true, authoritative: false, legacyUnconfirmed: true, reason: 'membership_not_confirmed' };
+}
+
 function isReferralVerified(parentId, childUser, entryMeta = null) {
   const cleanParent = cleanReferralUserId(parentId);
   const cleanChild = cleanReferralUserId(childUser?.userId || entryMeta?.userId);
   if (!isValidNumericUserId(cleanParent) || !isValidNumericUserId(cleanChild)) return false;
   if (cleanParent === cleanChild) return false;
 
-  if (childUser && childUser.status === 'suspended') return false;
+  if (!childUser || typeof childUser !== 'object') return false;
+  if (childUser.status === 'suspended') return false;
   if (entryMeta && typeof entryMeta === 'object') {
     if (entryMeta.verified === false || entryMeta.rejected === true || entryMeta.fake === true) {
       return false;
     }
-    if (typeof entryMeta.status === 'string' && /^(unverified|pending|rejected|rejected_risk|flagged_high_risk|on_hold|suspicious|fake|suspended|reverification_required)$/i.test(entryMeta.status.trim())) {
+    if (typeof entryMeta.status === 'string' && /^(unverified|pending|rejected|rejected_risk|flagged_high_risk|on_hold|suspicious|fake|suspended|reverification_required|legacy_unconfirmed)$/i.test(entryMeta.status.trim())) {
       return false;
     }
   }
 
-  if (childUser) {
-    const rd = childUser.referralData && typeof childUser.referralData === 'object' ? childUser.referralData : {};
-    if (rd.verified === false || rd.fake === true) return false;
-    if (rd.blockedByRisk === true && rd.riskOverriddenByAdmin !== true) return false;
-    if (typeof rd.status === 'string' && /^(unverified|pending|rejected|rejected_risk|flagged_high_risk|on_hold|suspicious|fake|suspended|reverification_required)$/i.test(rd.status.trim())) {
-      return false;
-    }
-    const sec = childUser.security && typeof childUser.security === 'object' ? childUser.security : {};
-    if (sec.blockedByRisk === true && rd.riskOverriddenByAdmin !== true) return false;
-    const childParent = cleanReferralUserId(rd.referredBy);
-    if (!childParent || childParent !== cleanParent) return false;
+  const rd = childUser.referralData && typeof childUser.referralData === 'object' ? childUser.referralData : {};
+  if (rd.verified === false || rd.fake === true) return false;
+  if (rd.blockedByRisk === true && rd.riskOverriddenByAdmin !== true) return false;
+  if (typeof rd.status === 'string' && /^(unverified|pending|rejected|rejected_risk|flagged_high_risk|on_hold|suspicious|fake|suspended|reverification_required|legacy_unconfirmed)$/i.test(rd.status.trim())) {
+    return false;
+  }
+  const sec = childUser.security && typeof childUser.security === 'object' ? childUser.security : {};
+  if (sec.blockedByRisk === true && rd.riskOverriddenByAdmin !== true) return false;
+  const childParent = cleanReferralUserId(rd.referredBy);
+  if (!childParent || childParent !== cleanParent) return false;
 
-    if (rd.mandatoryTasks && typeof rd.mandatoryTasks === 'object') {
-      const chVerified = rd.mandatoryTasks.channel?.verified === true;
-      const grVerified = rd.mandatoryTasks.group?.verified === true;
-      if (!chVerified || !grVerified) {
-        return false;
-      }
-    }
-
-    return Boolean(
-      rd.verified === true ||
-      Number(rd.verifiedAt) > 0 ||
-      (entryMeta && typeof entryMeta === 'object' && (
-        Number(entryMeta.verifiedAt) > 0 ||
-        entryMeta.packAwarded === true ||
-        entryMeta.verified === true
-      ))
-    );
+  if (!hasAuthoritativeMandatoryMemberships(childUser)) {
+    return false;
   }
 
-  if (entryMeta && typeof entryMeta === 'object') {
-    return Boolean(
-      Number(entryMeta.verifiedAt) > 0 ||
-      entryMeta.packAwarded === true ||
-      entryMeta.verified === true
-    );
-  }
-
-  return false;
+  return Boolean(
+    rd.verified === true ||
+    Number(rd.verifiedAt) > 0
+  );
 }
 
 function isReferralCommissionEligible(parentId, childUser, entryMeta = null) {
+  if (!childUser || typeof childUser !== 'object') return false;
+  if (!hasAuthoritativeMandatoryMemberships(childUser)) return false;
   if (!isReferralVerified(parentId, childUser, entryMeta)) return false;
-  if (!childUser) return true;
 
   const rd = childUser.referralData && typeof childUser.referralData === 'object' ? childUser.referralData : {};
   if (rd.commissionEligible === false) return false;
@@ -6993,21 +7207,7 @@ function isReferralCommissionEligible(parentId, childUser, entryMeta = null) {
   if (typeof rd.status === 'string' && rd.status.trim().toLowerCase() === 'reverification_required') {
     return false;
   }
-  if (rd.mandatoryTasks && typeof rd.mandatoryTasks === 'object') {
-    if (rd.mandatoryTasks.channel?.joined === false || rd.mandatoryTasks.group?.joined === false) {
-      return false;
-    }
-  }
   return true;
-}
-
-const LIVE_TELEGRAM_JOIN_STATUS_RE = /^(creator|administrator|member|restricted)$/i;
-
-function hasConfirmedTelegramJoin(record) {
-  if (!record || typeof record !== 'object') return false;
-  if (record.joined !== true || record.status === 'not_joined') return false;
-  const tgStatus = typeof record.telegramStatus === 'string' ? record.telegramStatus.trim() : '';
-  return LIVE_TELEGRAM_JOIN_STATUS_RE.test(tgStatus);
 }
 
 function syncMandatoryTasksFromVerifiedTasks() {
@@ -7056,6 +7256,16 @@ function applyReferralMembershipCheckToState(state, membershipResult, now = Date
   if (!ch || !gr || ch.ok === false || gr.ok === false) {
     return { changed: false, skipped: true };
   }
+  const chJoined = ch.joined === true;
+  const grJoined = gr.joined === true;
+  const chTgRaw = typeof ch.telegramStatus === 'string' ? ch.telegramStatus.trim() : '';
+  const grTgRaw = typeof gr.telegramStatus === 'string' ? gr.telegramStatus.trim() : '';
+  if (
+    (chJoined && (!chTgRaw || chTgRaw.toLowerCase() === 'admin_approved' || !LIVE_TELEGRAM_JOIN_STATUS_RE.test(chTgRaw))) ||
+    (grJoined && (!grTgRaw || grTgRaw.toLowerCase() === 'admin_approved' || !LIVE_TELEGRAM_JOIN_STATUS_RE.test(grTgRaw)))
+  ) {
+    return { changed: false, skipped: true };
+  }
 
   if (!state.referralData || typeof state.referralData !== 'object') {
     state.referralData = { referredBy: null, referrals: [] };
@@ -7065,10 +7275,9 @@ function applyReferralMembershipCheckToState(state, membershipResult, now = Date
   }
 
   const rd = state.referralData;
-  const chJoined = ch.joined === true;
-  const grJoined = gr.joined === true;
   const hasRef = isValidNumericUserId(rd.referredBy);
   const prevRefVerified = Boolean(hasRef && (rd.verified === true || Number(rd.verifiedAt) > 0));
+  const hadAuthoritativeProof = hasAuthoritativeMandatoryMemberships(state);
   const adminOrRiskHeld = isReferralAdminOrRiskHeld(state);
 
   const prevCh = rd.mandatoryTasks.channel || {};
@@ -7084,6 +7293,8 @@ function applyReferralMembershipCheckToState(state, membershipResult, now = Date
   if (hasRef && chJoined && grJoined && prevRefVerified && !adminOrRiskHeld) {
     const canRestore =
       rd.status === 'reverification_required' ||
+      rd.status === 'legacy_unconfirmed' ||
+      !hadAuthoritativeProof ||
       (rd.verified !== true && Number(rd.verifiedAt) > 0 && rd.status !== 'pending') ||
       (rd.commissionEligible === false && Number(rd.membershipRevokedAt) > 0);
     if (canRestore) {
@@ -7104,10 +7315,10 @@ function applyReferralMembershipCheckToState(state, membershipResult, now = Date
   );
   const nextChStatus = chJoined ? ((hasRef && !effectiveRefVerified) ? 'joined' : 'verified') : 'not_joined';
   const nextChVerified = chJoined ? (hasRef ? effectiveRefVerified : true) : false;
-  const nextChTgStatus = ch.telegramStatus || (chJoined ? 'member' : 'left');
+  const nextChTgStatus = chTgRaw || (chJoined ? 'member' : 'left');
   const nextGrStatus = grJoined ? ((hasRef && !effectiveRefVerified) ? 'joined' : 'verified') : 'not_joined';
   const nextGrVerified = grJoined ? (hasRef ? effectiveRefVerified : true) : false;
-  const nextGrTgStatus = gr.telegramStatus || (grJoined ? 'member' : 'left');
+  const nextGrTgStatus = grTgRaw || (grJoined ? 'member' : 'left');
 
   rd.mandatoryTasks.channel = {
     ...prevCh,
@@ -7235,13 +7446,24 @@ function getReferralVerificationStatusPayload(state, tasksConfig = [], options =
     !blockedByRisk &&
     ((turnstileEnabled && !captchaVerified) || requiresAdditionalCaptcha)
   );
+  const legacyEvidence = hasReferrer ? classifyLegacyReferralEvidence(state) : null;
+  const legacyUnconfirmed = Boolean(
+    hasReferrer &&
+    !isVerified &&
+    !revRequired &&
+    !blockedByRisk &&
+    legacyEvidence &&
+    legacyEvidence.legacyUnconfirmed
+  );
   const effectiveStatus = !hasReferrer
     ? 'none'
     : (isVerified
         ? 'verified'
         : (blockedByRisk
             ? (rd.status === 'rejected_risk' ? 'rejected_risk' : 'flagged_high_risk')
-            : (revRequired ? 'reverification_required' : 'pending')));
+            : (revRequired
+                ? 'reverification_required'
+                : (legacyUnconfirmed ? 'legacy_unconfirmed' : 'pending'))));
   const statusLabel = effectiveStatus === 'verified'
     ? 'Verified'
     : (effectiveStatus === 'rejected_risk'
@@ -7250,12 +7472,17 @@ function getReferralVerificationStatusPayload(state, tasksConfig = [], options =
             ? 'On Hold'
             : (effectiveStatus === 'reverification_required'
                 ? 'Re-verify'
-                : (effectiveStatus === 'none' ? 'None' : 'Pending'))));
+                : (effectiveStatus === 'legacy_unconfirmed'
+                    ? 'Needs Verify'
+                    : (effectiveStatus === 'none' ? 'None' : 'Pending')))));
 
   return {
     hasReferrer,
     pending: isPending,
     verified: isVerified,
+    membershipConfirmed: isVerified,
+    legacyUnconfirmed,
+    legacyReason: legacyUnconfirmed ? legacyEvidence.reason : null,
     reverificationRequired: revRequired,
     commissionEligible: hasReferrer ? isReferralCommissionEligible(rd.referredBy, state) : false,
     status: effectiveStatus,
@@ -7312,7 +7539,19 @@ function buildReferralGraph(allUsers = []) {
     const verifiedAt = Number(entryObj?.verifiedAt) || Number(user?.referralData?.verifiedAt) || 0;
     const joinedAt = verifiedAt || referredAt || Number(user?.createdAt) || 0;
     const verified = isReferralVerified(parentId, user, entryObj);
-    ensureParentBucket(parentId).set(uid, { childId: uid, childUser: user, entryMeta: entryObj, referredAt, verifiedAt, joinedAt, verified });
+    const evidence = classifyLegacyReferralEvidence(user, entryObj);
+    ensureParentBucket(parentId).set(uid, {
+      childId: uid,
+      childUser: user,
+      entryMeta: entryObj,
+      referredAt,
+      verifiedAt,
+      joinedAt,
+      verified,
+      membershipConfirmed: verified,
+      legacyUnconfirmed: !verified && evidence.legacyUnconfirmed,
+      legacyReason: !verified && evidence.legacyUnconfirmed ? evidence.reason : null
+    });
   }
 
   for (const [parentId, parentUser] of usersById.entries()) {
@@ -7336,7 +7575,19 @@ function buildReferralGraph(allUsers = []) {
       const verifiedAt = Number(entryObj.verifiedAt) || Number(childUser?.referralData?.verifiedAt) || 0;
       const joinedAt = verifiedAt || referredAt || Number(childUser?.createdAt) || 0;
       const verified = isReferralVerified(parentId, childUser, entryObj);
-      bucket.set(childId, { childId, childUser, entryMeta: entryObj, referredAt, verifiedAt, joinedAt, verified });
+      const evidence = classifyLegacyReferralEvidence(childUser, entryObj);
+      bucket.set(childId, {
+        childId,
+        childUser,
+        entryMeta: entryObj,
+        referredAt,
+        verifiedAt,
+        joinedAt,
+        verified,
+        membershipConfirmed: verified,
+        legacyUnconfirmed: !verified && evidence.legacyUnconfirmed,
+        legacyReason: !verified && evidence.legacyUnconfirmed ? evidence.reason : null
+      });
     }
   }
 
@@ -7357,6 +7608,9 @@ function resolveReferralHistoryStatus(edge) {
   }
   if (childRdStatus === 'flagged_high_risk' || childRdStatus === 'on_hold' || childRdStatus === 'suspicious' || metaStatus === 'on_hold') {
     return { status: childRdStatus || metaStatus || 'on_hold', statusLabel: 'On Hold' };
+  }
+  if (edge && edge.legacyUnconfirmed) {
+    return { status: 'legacy_unconfirmed', statusLabel: 'Needs Verify' };
   }
   return { status: 'pending', statusLabel: 'Pending' };
 }
@@ -7428,6 +7682,8 @@ function buildReferralTreeForUser(currentUserId, graphOrUsers, maxLevels = MAX_R
           verifiedAt: edge.verifiedAt || null,
           joinedAt: edge.joinedAt || edge.referredAt || null,
           verified: Boolean(edge.verified),
+          membershipConfirmed: Boolean(edge.verified),
+          legacyUnconfirmed: Boolean(!edge.verified && edge.legacyUnconfirmed),
           status: statusMeta.status,
           statusLabel: statusMeta.statusLabel
         };
@@ -7438,6 +7694,8 @@ function buildReferralTreeForUser(currentUserId, graphOrUsers, maxLevels = MAX_R
             ...record,
             joinedAt: edge.joinedAt || null,
             verified: true,
+            membershipConfirmed: true,
+            legacyUnconfirmed: false,
             status: 'verified',
             statusLabel: 'Verified'
           });
@@ -7454,14 +7712,72 @@ function buildReferralTreeForUser(currentUserId, graphOrUsers, maxLevels = MAX_R
     if (frontier.length === 0) break;
   }
 
+  const summarizeLevelStatuses = (list) => {
+    let verified = 0;
+    let strictlyPending = 0;
+    let needsVerify = 0;
+    let reverify = 0;
+    let onHold = 0;
+    let rejected = 0;
+    for (const m of list) {
+      if (m.verified) {
+        verified += 1;
+        continue;
+      }
+      const st = String(m.status || '').toLowerCase();
+      if (st === 'legacy_unconfirmed' || m.legacyUnconfirmed) {
+        needsVerify += 1;
+      } else if (st === 'reverification_required') {
+        reverify += 1;
+      } else if (st === 'rejected_risk' || st === 'rejected') {
+        rejected += 1;
+      } else if (st === 'flagged_high_risk' || st === 'on_hold' || st === 'suspicious') {
+        onHold += 1;
+      } else {
+        strictlyPending += 1;
+      }
+    }
+    const total = list.length;
+    const nonVerified = Math.max(0, total - verified);
+    return {
+      total,
+      verified,
+      pending: nonVerified,
+      strictlyPending,
+      needsVerify,
+      reverify,
+      onHold,
+      rejected,
+      nonVerified
+    };
+  };
+
   const directHistory = allLevels[1];
 
+  const levelCounts = {};
   let totalVerifiedReferrals = 0;
   let totalHistoryReferrals = 0;
+  let totalStrictlyPendingReferrals = 0;
+  let totalNeedsVerifyReferrals = 0;
+  let totalReverifyReferrals = 0;
+  let totalOnHoldReferrals = 0;
+  let totalRejectedReferrals = 0;
+
   for (let lvl = 1; lvl <= maxLevels; lvl++) {
+    const counts = summarizeLevelStatuses(allLevels[lvl]);
+    levelCounts[lvl] = counts;
     totalVerifiedReferrals += levels[lvl].length;
     totalHistoryReferrals += allLevels[lvl].length;
+    totalStrictlyPendingReferrals += counts.strictlyPending;
+    totalNeedsVerifyReferrals += counts.needsVerify;
+    totalReverifyReferrals += counts.reverify;
+    totalOnHoldReferrals += counts.onHold;
+    totalRejectedReferrals += counts.rejected;
   }
+
+  const l1Counts = levelCounts[1] || {
+    total: 0, verified: 0, pending: 0, strictlyPending: 0, needsVerify: 0, reverify: 0, onHold: 0, rejected: 0, nonVerified: 0
+  };
   const verifiedDirectReferrals = levels[1].length;
   const totalDirectHistoryReferrals = directHistory.length;
   const totalPendingDirectReferrals = directHistory.filter(m => !m.verified).length;
@@ -7472,6 +7788,7 @@ function buildReferralTreeForUser(currentUserId, graphOrUsers, maxLevels = MAX_R
     userId: cleanRoot,
     levels,
     allLevels,
+    levelCounts,
     directHistory,
     totalReferrals: totalVerifiedReferrals,
     totalVerifiedReferrals,
@@ -7479,6 +7796,16 @@ function buildReferralTreeForUser(currentUserId, graphOrUsers, maxLevels = MAX_R
     verifiedDirectReferrals,
     totalPendingDirectReferrals,
     totalPendingReferrals,
+    totalStrictlyPendingDirectReferrals: l1Counts.strictlyPending,
+    totalStrictlyPendingReferrals,
+    totalNeedsVerifyDirectReferrals: l1Counts.needsVerify,
+    totalNeedsVerifyReferrals,
+    totalReverifyDirectReferrals: l1Counts.reverify,
+    totalReverifyReferrals,
+    totalOnHoldDirectReferrals: l1Counts.onHold,
+    totalOnHoldReferrals,
+    totalRejectedDirectReferrals: l1Counts.rejected,
+    totalRejectedReferrals,
     totalDirectHistoryReferrals,
     totalHistoryReferrals,
     lifetimeTotalReferrals
@@ -7859,6 +8186,8 @@ function sanitizeMemberRecord(member) {
     verifiedAt: member.verifiedAt || null,
     joinedAt: member.joinedAt || member.referredAt || null,
     verified,
+    membershipConfirmed: verified,
+    legacyUnconfirmed: Boolean(!verified && (member.legacyUnconfirmed || status === 'legacy_unconfirmed')),
     status,
     statusLabel: verified ? 'Verified' : (member.statusLabel || 'Pending')
   };
@@ -7923,6 +8252,12 @@ function buildReferralDashboardPayload(state, allUsers, config = {}, options = {
     const allMembers = tree.allLevels?.[lvl] || members;
     const verifiedMembers = members.filter(m => m.verified).length;
     const pendingMembers = Math.max(0, allMembers.length - verifiedMembers);
+    const lc = tree.levelCounts?.[lvl] || {};
+    const needsVerifyMembers = Number(lc.needsVerify ?? allMembers.filter(m => !m.verified && (m.status === 'legacy_unconfirmed' || m.legacyUnconfirmed)).length);
+    const reverifyMembers = Number(lc.reverify ?? allMembers.filter(m => !m.verified && m.status === 'reverification_required').length);
+    const onHoldMembers = Number(lc.onHold ?? allMembers.filter(m => !m.verified && ['flagged_high_risk', 'on_hold', 'suspicious'].includes(String(m.status || '').toLowerCase())).length);
+    const rejectedMembers = Number(lc.rejected ?? allMembers.filter(m => !m.verified && ['rejected_risk', 'rejected'].includes(String(m.status || '').toLowerCase())).length);
+    const strictlyPendingMembers = Number(lc.strictlyPending ?? Math.max(0, pendingMembers - needsVerifyMembers - reverifyMembers - onHoldMembers - rejectedMembers));
     const item = {
       level: lvl,
       name: `Level ${lvl}`,
@@ -7931,6 +8266,11 @@ function buildReferralDashboardPayload(state, allUsers, config = {}, options = {
       verifiedMembers,
       totalHistoryMembers: allMembers.length,
       pendingMembers,
+      strictlyPendingMembers,
+      needsVerifyMembers,
+      reverifyMembers,
+      onHoldMembers,
+      rejectedMembers,
       totalCommission: ledger.levelTotals[lvl] || 0
     };
     levels.push(item);
@@ -7960,6 +8300,16 @@ function buildReferralDashboardPayload(state, allUsers, config = {}, options = {
       totalDirectHistoryReferrals: tree.totalDirectHistoryReferrals,
       totalPendingDirectReferrals: tree.totalPendingDirectReferrals,
       totalPendingReferrals: tree.totalPendingReferrals ?? tree.totalPendingDirectReferrals,
+      totalStrictlyPendingDirectReferrals: tree.totalStrictlyPendingDirectReferrals ?? 0,
+      totalStrictlyPendingReferrals: tree.totalStrictlyPendingReferrals ?? 0,
+      totalNeedsVerifyDirectReferrals: tree.totalNeedsVerifyDirectReferrals ?? 0,
+      totalNeedsVerifyReferrals: tree.totalNeedsVerifyReferrals ?? 0,
+      totalReverifyDirectReferrals: tree.totalReverifyDirectReferrals ?? 0,
+      totalReverifyReferrals: tree.totalReverifyReferrals ?? 0,
+      totalOnHoldDirectReferrals: tree.totalOnHoldDirectReferrals ?? 0,
+      totalOnHoldReferrals: tree.totalOnHoldReferrals ?? 0,
+      totalRejectedDirectReferrals: tree.totalRejectedDirectReferrals ?? 0,
+      totalRejectedReferrals: tree.totalRejectedReferrals ?? 0,
       totalHistoryReferrals: tree.totalHistoryReferrals ?? tree.lifetimeTotalReferrals,
       totalCommissionEarned: ledger.totalCommissionEarned,
       availableReferralCommissionSupported: false,
@@ -7995,16 +8345,62 @@ function buildReferralMembersPagePayload(currentUserId, allUsers, options = {}) 
   const page = Math.max(1, parseInt(options.page, 10) || 1);
   const limit = Math.min(50, Math.max(1, parseInt(options.limit, 10) || 10));
   const includePending = options.includePending === true || options.includePending === '1' || options.includePending === 'true';
+  const rawStatusFilter = String(options.status || 'all').trim().toLowerCase();
+  const statusFilter = rawStatusFilter === 'needs_verify' ? 'legacy_unconfirmed' : rawStatusFilter;
+  const search = String(options.search || '').trim().toLowerCase();
   const graph = options.graph || buildReferralGraph(allUsers);
   const tree = buildReferralTreeForUser(cleanUid, graph, MAX_REFERRAL_LEVELS);
   const rates = normalizeReferralRates(options.config?.referralRates);
 
-  const levelMembers = includePending
+  const baseMembers = includePending
     ? (tree.allLevels?.[levelNum] || (levelNum === 1 ? (tree.directHistory || []) : (tree.levels[levelNum] || [])))
     : (tree.levels[levelNum] || []);
-  const total = levelMembers.length;
-  const verifiedMembers = levelMembers.filter(m => m.verified).length;
-  const pendingMembers = includePending ? levelMembers.filter(m => !m.verified).length : 0;
+
+  const lc = tree.levelCounts?.[levelNum] || {};
+  const verifiedCountAll = baseMembers.filter(m => m.verified).length;
+  const pendingCountAll = includePending ? baseMembers.filter(m => !m.verified).length : 0;
+  const needsVerifyCountAll = includePending
+    ? Number(lc.needsVerify ?? baseMembers.filter(m => !m.verified && (m.status === 'legacy_unconfirmed' || m.legacyUnconfirmed)).length)
+    : 0;
+  const reverifyCountAll = includePending
+    ? Number(lc.reverify ?? baseMembers.filter(m => !m.verified && m.status === 'reverification_required').length)
+    : 0;
+  const onHoldCountAll = includePending
+    ? Number(lc.onHold ?? baseMembers.filter(m => !m.verified && ['flagged_high_risk', 'on_hold', 'suspicious'].includes(String(m.status || '').toLowerCase())).length)
+    : 0;
+  const rejectedCountAll = includePending
+    ? Number(lc.rejected ?? baseMembers.filter(m => !m.verified && ['rejected_risk', 'rejected'].includes(String(m.status || '').toLowerCase())).length)
+    : 0;
+  const strictlyPendingCountAll = includePending
+    ? Math.max(0, pendingCountAll - needsVerifyCountAll - reverifyCountAll - onHoldCountAll - rejectedCountAll)
+    : 0;
+
+  let filteredMembers = baseMembers;
+  if (statusFilter && statusFilter !== 'all') {
+    if (statusFilter === 'verified') {
+      filteredMembers = filteredMembers.filter(m => m.verified);
+    } else if (statusFilter === 'pending') {
+      filteredMembers = filteredMembers.filter(m => !m.verified && String(m.status || '').toLowerCase() === 'pending');
+    } else if (statusFilter === 'unverified') {
+      filteredMembers = filteredMembers.filter(m => !m.verified);
+    } else if (statusFilter === 'legacy_unconfirmed') {
+      filteredMembers = filteredMembers.filter(m => !m.verified && (m.status === 'legacy_unconfirmed' || m.legacyUnconfirmed));
+    } else if (statusFilter === 'reverification_required') {
+      filteredMembers = filteredMembers.filter(m => !m.verified && m.status === 'reverification_required');
+    } else if (statusFilter === 'on_hold') {
+      filteredMembers = filteredMembers.filter(m => !m.verified && ['flagged_high_risk', 'on_hold', 'suspicious'].includes(String(m.status || '').toLowerCase()));
+    } else if (statusFilter === 'rejected') {
+      filteredMembers = filteredMembers.filter(m => !m.verified && ['rejected_risk', 'rejected'].includes(String(m.status || '').toLowerCase()));
+    }
+  }
+  if (search) {
+    filteredMembers = filteredMembers.filter(m =>
+      String(m.displayName || '').toLowerCase().includes(search) ||
+      String(m.username || '').toLowerCase().includes(search)
+    );
+  }
+
+  const total = filteredMembers.length;
   const totalPages = Math.max(1, Math.ceil(total / limit));
   const safePage = Math.min(page, totalPages);
 
@@ -8015,15 +8411,23 @@ function buildReferralMembersPagePayload(currentUserId, allUsers, options = {}) 
     name: `Level ${levelNum}`,
     rate: rates[`level${levelNum}`],
     includePending,
+    statusFilter: statusFilter || 'all',
+    search,
     totalMembers: total,
-    verifiedMembers,
-    pendingMembers,
+    totalHistoryMembers: baseMembers.length,
+    verifiedMembers: verifiedCountAll,
+    pendingMembers: pendingCountAll,
+    strictlyPendingMembers: strictlyPendingCountAll,
+    needsVerifyMembers: needsVerifyCountAll,
+    reverifyMembers: reverifyCountAll,
+    onHoldMembers: onHoldCountAll,
+    rejectedMembers: rejectedCountAll,
     page: safePage,
     limit,
     total,
     totalPages,
     hasMore: safePage < totalPages,
-    members: levelMembers.slice((safePage - 1) * limit, safePage * limit).map(sanitizeMemberRecord)
+    members: filteredMembers.slice((safePage - 1) * limit, safePage * limit).map(sanitizeMemberRecord)
   };
 }
 
@@ -8246,6 +8650,8 @@ async function verifyTelegramMembershipWithBot(channelUsername, userId, botToken
         return {
           ok: false,
           joined: false,
+          retryable: true,
+          statusCode: 504,
           status: 'TELEGRAM_ERROR',
           error: 'TIMEOUT',
           message: 'Telegram API request timed out. Please try again.',
@@ -8255,6 +8661,8 @@ async function verifyTelegramMembershipWithBot(channelUsername, userId, botToken
       return {
         ok: false,
         joined: false,
+        retryable: true,
+        statusCode: 502,
         status: 'TELEGRAM_ERROR',
         error: 'NETWORK_ERROR',
         message: 'Failed to connect to Telegram API. Please try again.',
@@ -9553,7 +9961,7 @@ async function reconcilePendingReferralsBatchKV(env, {
       stats.skippedRejected += 1;
       continue;
     }
-    if (userState?.referralData?.verified === true && status !== 'reverification_required') {
+    if (userState?.referralData?.verified === true && status !== 'reverification_required' && hasAuthoritativeMandatoryMemberships(userState)) {
       stats.skippedAlreadyVerified += 1;
       continue;
     }
@@ -9610,6 +10018,8 @@ async function reconcilePendingReferralsBatchKV(env, {
     const existingGiftIdemp = giftIdempKey ? await kv.get(giftIdempKey) : null;
     const alreadyAwarded = Boolean(
       existingGiftIdemp ||
+      userState?.referralData?.verified === true ||
+      Number(userState?.referralData?.verifiedAt) > 0 ||
       userState?.referralData?.packAwarded === true ||
       userState?.referralData?.giftPackAwarded === true ||
       hasReferrerRecordedGiftAward(referrerState, cleanId)
@@ -9990,9 +10400,7 @@ function countStrictVerifiedDirectReferrals(parentUserId, allUsers = []) {
     if (sec.blockedByRisk === true && rd.riskOverriddenByAdmin !== true) continue;
     if (typeof rd.status === 'string' && STRICT_EXCLUDED_REFERRAL_STATUS_RE.test(rd.status.trim())) continue;
 
-    const mt = rd.mandatoryTasks && typeof rd.mandatoryTasks === 'object' ? rd.mandatoryTasks : {};
-    if (hasConfirmedTelegramJoin(mt.channel) !== true) continue;
-    if (hasConfirmedTelegramJoin(mt.group) !== true) continue;
+    if (!hasAuthoritativeMandatoryMemberships(childUser)) continue;
 
     verifiedDirectIds.add(childId);
   }
@@ -10995,7 +11403,9 @@ export class ReferralGiftCoordinator {
           resOutcome = adminResolveFlaggedReferral(freshReferrer, freshReferred, op.decision || 'approve', {
             now,
             adminId: op.adminId,
-            reason: op.reason
+            reason: op.reason,
+            membershipResult: op.membershipResult || null,
+            requireLiveMembership: op.requireLiveMembership === true
           });
           if (resOutcome.ok) {
             shouldPersistReferred = true;
@@ -13094,30 +13504,41 @@ async function awardReferralGiftAtomicallyKV({
       }
     }
 
-    // Only commit DO once durable reward & state writes succeeded.
-    const commitRes = await callReferralGiftDO(stub, '/commit', {
-      referrerId: cleanRefId,
-      referredId: cleanId,
-      claimToken,
-      epoch: claimEpoch,
-      packsAwarded,
-      source,
-      now,
-      allowRecovery: false
-    });
-    if (!commitRes.data?.ok) {
-      if (commitRes.status === 409) {
-        return {
-          ok: false,
-          statusCode: 409,
-          inProgress: true,
-          staleLease: true,
-          error: commitRes.data?.error || 'STALE_CLAIM_TOKEN',
-          packsAwarded: 0,
-          message: 'Claim lease expired before commit.'
-        };
+    // Only commit DO as completed when a Gift Pack was actually awarded or already durably recorded.
+    // If verification remained Pending/incomplete (0 packs awarded and nothing previously recorded),
+    // release the reservation lease so the referrer can still earn their 1 Gift Pack once both chats are joined.
+    const shouldFinalizeAward = packsAwarded > 0 || rewardRecorded;
+    if (shouldFinalizeAward) {
+      const commitRes = await callReferralGiftDO(stub, '/commit', {
+        referrerId: cleanRefId,
+        referredId: cleanId,
+        claimToken,
+        epoch: claimEpoch,
+        packsAwarded,
+        source,
+        now,
+        allowRecovery: false
+      });
+      if (!commitRes.data?.ok) {
+        if (commitRes.status === 409) {
+          return {
+            ok: false,
+            statusCode: 409,
+            inProgress: true,
+            staleLease: true,
+            error: commitRes.data?.error || 'STALE_CLAIM_TOKEN',
+            packsAwarded: 0,
+            message: 'Claim lease expired before commit.'
+          };
+        }
+        throw new Error(commitRes.data?.error || 'DO_COMMIT_FAILED');
       }
-      throw new Error(commitRes.data?.error || 'DO_COMMIT_FAILED');
+    } else if (acquired && !rewardPersisted) {
+      try {
+        await callReferralGiftDO(stub, '/release', { claimToken, epoch: claimEpoch });
+      } catch (releaseErr) {
+        console.warn('[Referral DO release failed]:', releaseErr?.message || releaseErr);
+      }
     }
 
     if (typeof afterPersist === 'function') {
@@ -14806,6 +15227,7 @@ export default {
 
             outcome = atomicResult.outcome;
             finalReferredState = atomicResult.referredState || referredState;
+            invalidateAdminReadCache();
             await saveSecurityStateKV(secStore, env, now);
           } else {
             outcome = verifyMandatoryReferralMembership(
@@ -14868,7 +15290,7 @@ export default {
         const [state, cfg, allUsers] = await Promise.all([
           getUserState(auth.userId, env, true),
           getAppConfig(env),
-          listAllUsersFromKV(env)
+          listAllUsersFromKV(env, { maxAgeMs: REFERRAL_GRAPH_CACHE_TTL_MS })
         ]);
         await syncUserProfileFromRequest(request, state, env);
         const graph = buildReferralGraph(allUsers);
@@ -14896,7 +15318,7 @@ export default {
         const [, cfg, allUsers] = await Promise.all([
           getUserState(auth.userId, env, true),
           getAppConfig(env),
-          listAllUsersFromKV(env)
+          listAllUsersFromKV(env, { maxAgeMs: REFERRAL_GRAPH_CACHE_TTL_MS })
         ]);
         const graph = buildReferralGraph(allUsers);
         const payload = buildReferralMembersPagePayload(auth.userId, allUsers, {
@@ -14904,6 +15326,8 @@ export default {
           page: url.searchParams.get('page') ?? 1,
           limit: url.searchParams.get('limit') ?? 10,
           includePending: url.searchParams.get('includePending'),
+          status: url.searchParams.get('status'),
+          search: url.searchParams.get('search'),
           graph,
           config: cfg
         });
@@ -15659,7 +16083,7 @@ export default {
           }, 200);
         }
 
-        if (taskDef.verificationType === 'link_visit' || taskDef.verificationType === 'manual') {
+        if (!mandatoryKind && (taskDef.verificationType === 'link_visit' || taskDef.verificationType === 'manual')) {
           state.tasks[targetKey].verified = true;
           await mutateUserStateSerializedKV(verifiedUserId, env, {
             op: 'task_verified_flag',
@@ -15944,9 +16368,9 @@ export default {
         const auth = await verifyAdminRequest(request, env);
         if (!auth.ok) return authFailResponse(auth);
 
-        await processMatureDeposits(env);
+        await processMatureDepositsThrottled(env);
         const [users, deposits, withdrawals, auditLogs] = await Promise.all([
-          listAllUsersFromKV(env),
+          listAllUsersFromKV(env, { maxAgeMs: ADMIN_USERS_CACHE_TTL_MS, indexOnlyIfPopulated: true }),
           getGlobalDeposits(env),
           getGlobalWithdrawals(env),
           getAuditLogs(env)
@@ -16008,30 +16432,69 @@ export default {
         const auth = await verifyAdminRequest(request, env);
         if (!auth.ok) return authFailResponse(auth);
 
-        await processMatureDeposits(env);
+        await processMatureDepositsThrottled(env);
         const search = String(url.searchParams.get('search') || '').trim().toLowerCase();
         const statusFilter = String(url.searchParams.get('status') || '').trim().toLowerCase();
         const page = Math.max(1, parseInt(url.searchParams.get('page'), 10) || 1);
         const limit = Math.min(100, Math.max(5, parseInt(url.searchParams.get('limit'), 10) || 20));
 
-        let users = await listAllUsersFromKV(env);
-        if (statusFilter === 'active' || statusFilter === 'suspended') {
-          users = users.filter(u => u.status === statusFilter);
-        }
-        if (search) {
-          users = users.filter(u =>
-            u.userId.toLowerCase().includes(search) ||
-            (u.username && u.username.toLowerCase().includes(search)) ||
-            (u.firstName && u.firstName.toLowerCase().includes(search))
-          );
+        let total = 0;
+        let totalPages = 1;
+        let safePage = page;
+        let pageUsers = [];
+
+        // Fast-path 1: exact numeric Telegram ID search (O(1) single KV read)
+        if (search && /^\d{4,}$/.test(search) && !statusFilter) {
+          const kv = getKV(env);
+          const directRaw = kv ? await kv.get(getCanonicalUserKey(search)) : null;
+          if (directRaw) {
+            try {
+              const parsed = typeof directRaw === 'string' ? JSON.parse(directRaw) : directRaw;
+              pageUsers = [hydrateUserState(parsed, search)];
+              total = 1;
+              totalPages = 1;
+              safePage = 1;
+            } catch (e) {}
+          }
         }
 
-        const total = users.length;
-        const totalPages = Math.max(1, Math.ceil(total / limit));
-        const safePage = Math.min(page, totalPages);
-        const offset = (safePage - 1) * limit;
+        // Fast-path 2: unfiltered pagination reads ONLY the requested slice from USER_INDEX_KEY (when cache is cold)
+        if (!pageUsers.length && !search && !statusFilter && adminUsersReadCache.kv !== getKV(env)) {
+          const indexedIds = await getUserIdsFromIndexOnly(env);
+          if (indexedIds.length > 0) {
+            // Index preserves creation order; newest users are appended last, so reverse for newest-first display.
+            const orderedIds = indexedIds.slice().reverse();
+            total = orderedIds.length;
+            totalPages = Math.max(1, Math.ceil(total / limit));
+            safePage = Math.min(page, totalPages);
+            const offset = (safePage - 1) * limit;
+            pageUsers = await listUsersByIdsFromKV(env, orderedIds.slice(offset, offset + limit));
+            pageUsers.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+          }
+        }
+
+        if (!pageUsers.length && !(search && /^\d{4,}$/.test(search) && !statusFilter)) {
+          let users = await listAllUsersFromKV(env, { maxAgeMs: ADMIN_USERS_CACHE_TTL_MS, indexOnlyIfPopulated: true });
+          if (statusFilter === 'active' || statusFilter === 'suspended') {
+            users = users.filter(u => u.status === statusFilter);
+          }
+          if (search) {
+            users = users.filter(u =>
+              u.userId.toLowerCase().includes(search) ||
+              (u.username && u.username.toLowerCase().includes(search)) ||
+              (u.firstName && u.firstName.toLowerCase().includes(search))
+            );
+          }
+
+          total = users.length;
+          totalPages = Math.max(1, Math.ceil(total / limit));
+          safePage = Math.min(page, totalPages);
+          const offset = (safePage - 1) * limit;
+          pageUsers = users.slice(offset, offset + limit);
+        }
+
         const cfg = await getAppConfig(env);
-        const paged = users.slice(offset, offset + limit).map(u => {
+        const paged = pageUsers.map(u => {
           const b = calculateUserBalances(u);
           const dmSnap = calculateDepositMiningSnapshot(u, cfg);
           return {
@@ -16124,6 +16587,7 @@ export default {
           reason: body.reason || (body.status === 'suspended' ? 'Suspended by admin' : 'Updated by admin')
         }, env);
 
+        invalidateAdminReadCache();
         return jsonResponse({ ok: true, success: true, user: state }, 200);
       }
 
@@ -16653,6 +17117,7 @@ export default {
           reason: noteStr || `Withdrawal marked ${nextStatus}`
         }, env);
 
+        invalidateAdminReadCache();
         let notificationResult = null;
         if (nextStatus === 'Paid') {
           notificationResult = await sendWithdrawalSuccessPhotoNotification(updatedRecord, state, env);
@@ -16912,18 +17377,53 @@ export default {
         const auth = await verifyAdminRequest(request, env);
         if (!auth.ok) return authFailResponse(auth);
 
-        const [cfg, users] = await Promise.all([getAppConfig(env), listAllUsersFromKV(env)]);
+        const search = String(url.searchParams.get('search') || '').trim().toLowerCase();
+        const page = Math.max(1, parseInt(url.searchParams.get('page'), 10) || 1);
+        const limit = Math.min(100, Math.max(5, parseInt(url.searchParams.get('limit'), 10) || 50));
+
+        const [cfg, users] = await Promise.all([
+          getAppConfig(env),
+          listAllUsersFromKV(env, { maxAgeMs: ADMIN_USERS_CACHE_TTL_MS, indexOnlyIfPopulated: true })
+        ]);
         const graph = buildReferralGraph(users);
         const treeStatsByUser = new Map();
+        const aggregateLevels = {
+          1: { level: 1, total: 0, verified: 0, pending: 0, strictlyPending: 0, needsVerify: 0, reverify: 0 },
+          2: { level: 2, total: 0, verified: 0, pending: 0, strictlyPending: 0, needsVerify: 0, reverify: 0 },
+          3: { level: 3, total: 0, verified: 0, pending: 0, strictlyPending: 0, needsVerify: 0, reverify: 0 },
+          4: { level: 4, total: 0, verified: 0, pending: 0, strictlyPending: 0, needsVerify: 0, reverify: 0 },
+          5: { level: 5, total: 0, verified: 0, pending: 0, strictlyPending: 0, needsVerify: 0, reverify: 0 }
+        };
+        let totalVerifiedCount = 0;
+        let totalHistoryCount = 0;
+        let totalPendingCount = 0;
+        let totalStrictlyPendingCount = 0;
+        let totalNeedsVerifyCount = 0;
+        let totalReverifyCount = 0;
+
         for (const u of users) {
-          treeStatsByUser.set(cleanReferralUserId(u.userId), buildReferralTreeForUser(u.userId, graph));
+          const uid = cleanReferralUserId(u.userId);
+          const t = buildReferralTreeForUser(u.userId, graph);
+          treeStatsByUser.set(uid, t);
+          totalVerifiedCount += t.totalVerifiedReferrals || 0;
+          totalHistoryCount += t.totalHistoryReferrals || 0;
+          totalPendingCount += t.totalPendingReferrals || 0;
+          totalStrictlyPendingCount += t.totalStrictlyPendingReferrals || 0;
+          totalNeedsVerifyCount += t.totalNeedsVerifyReferrals || 0;
+          totalReverifyCount += t.totalReverifyReferrals || 0;
+          for (let lvl = 1; lvl <= 5; lvl++) {
+            const lc = t.levelCounts?.[lvl];
+            if (!lc) continue;
+            aggregateLevels[lvl].total += lc.total || 0;
+            aggregateLevels[lvl].verified += lc.verified || 0;
+            aggregateLevels[lvl].pending += lc.pending || 0;
+            aggregateLevels[lvl].strictlyPending += lc.strictlyPending || 0;
+            aggregateLevels[lvl].needsVerify += lc.needsVerify || 0;
+            aggregateLevels[lvl].reverify += lc.reverify || 0;
+          }
         }
-        const totalReferralCount = users.reduce((s, u) => {
-          const t = treeStatsByUser.get(cleanReferralUserId(u.userId));
-          return s + (t ? t.totalVerifiedReferrals : 0);
-        }, 0);
         const totalReferralEarnings = roundUsd(users.reduce((s, u) => s + (Number(u.referralEarnings) || 0), 0));
-        const referrers = users
+        const allReferrers = users
           .filter(u => {
             const t = treeStatsByUser.get(cleanReferralUserId(u.userId));
             return (t && t.totalHistoryReferrals > 0) || (u.referralEarnings || 0) > 0 || (u.referralData?.referrals?.length || 0) > 0;
@@ -16931,9 +17431,21 @@ export default {
           .sort((a, b) => {
             const ta = treeStatsByUser.get(cleanReferralUserId(a.userId))?.totalVerifiedReferrals || 0;
             const tb = treeStatsByUser.get(cleanReferralUserId(b.userId))?.totalVerifiedReferrals || 0;
-            return (b.referralEarnings || 0) - (a.referralEarnings || 0) || tb - ta;
-          })
-          .slice(0, 50)
+            return (b.referralEarnings || 0) - (a.referralEarnings || 0) || tb - ta || String(a.userId).localeCompare(String(b.userId));
+          });
+
+        const filteredReferrers = search
+          ? allReferrers.filter(u =>
+              String(u.userId || '').toLowerCase().includes(search) ||
+              String(u.username || '').toLowerCase().includes(search) ||
+              String(u.firstName || '').toLowerCase().includes(search)
+            )
+          : allReferrers;
+
+        const totalPages = Math.max(1, Math.ceil(filteredReferrers.length / limit));
+        const safePage = Math.min(page, totalPages);
+        const referrers = filteredReferrers
+          .slice((safePage - 1) * limit, safePage * limit)
           .map(u => {
             const t = treeStatsByUser.get(cleanReferralUserId(u.userId));
             return {
@@ -16942,6 +17454,12 @@ export default {
               totalReferrals: t ? t.totalVerifiedReferrals : 0,
               totalVerifiedReferrals: t ? t.totalVerifiedReferrals : 0,
               lifetimeTotalReferrals: t ? t.lifetimeTotalReferrals : 0,
+              totalHistoryReferrals: t ? t.totalHistoryReferrals : 0,
+              totalPendingReferrals: t ? t.totalPendingReferrals : 0,
+              totalStrictlyPendingReferrals: t ? (t.totalStrictlyPendingReferrals || 0) : 0,
+              totalNeedsVerifyReferrals: t ? (t.totalNeedsVerifyReferrals || 0) : 0,
+              totalReverifyReferrals: t ? (t.totalReverifyReferrals || 0) : 0,
+              levelCounts: t ? t.levelCounts : null,
               referralEarnings: roundUsd(u.referralEarnings || 0),
               referredBy: u.referralData?.referredBy || null,
               referrals: Array.isArray(u.referralData?.referrals) ? u.referralData.referrals.slice(0, 20) : []
@@ -16952,7 +17470,23 @@ export default {
           ok: true,
           success: true,
           referralRates: cfg.referralRates,
-          stats: { totalReferrers: referrers.length, totalReferrals: totalReferralCount, totalReferralEarnings },
+          stats: {
+            totalReferrers: allReferrers.length,
+            filteredReferrers: filteredReferrers.length,
+            totalReferrals: totalVerifiedCount,
+            totalVerifiedReferrals: totalVerifiedCount,
+            lifetimeTotalReferrals: totalHistoryCount,
+            totalHistoryReferrals: totalHistoryCount,
+            totalPendingReferrals: totalPendingCount,
+            totalStrictlyPendingReferrals: totalStrictlyPendingCount,
+            totalNeedsVerifyReferrals: totalNeedsVerifyCount,
+            totalReverifyReferrals: totalReverifyCount,
+            totalReferralEarnings,
+            levels: [1, 2, 3, 4, 5].map(l => aggregateLevels[l])
+          },
+          page: safePage,
+          limit,
+          totalPages,
           referrers
         }, 200);
       }
@@ -16996,7 +17530,7 @@ export default {
 
         const now = Date.now();
         const [users, secStore] = await Promise.all([
-          listAllUsersFromKV(env),
+          listAllUsersFromKV(env, { maxAgeMs: ADMIN_USERS_CACHE_TTL_MS, indexOnlyIfPopulated: true }),
           loadSecurityStateKV(env, now)
         ]);
         const summary = buildAdminAntiFraudSummaryKV(users, secStore, now);
@@ -17060,6 +17594,155 @@ export default {
         return jsonResponse({ ok: true, success: true, ...outcome }, 200);
       }
 
+      if (pathname === '/api/admin/referrals/audit' && request.method === 'GET') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+
+        const [cfg, users] = await Promise.all([getAppConfig(env), listAllUsersFromKV(env, { forceRescan: true })]);
+        const minDeposit = Number.isFinite(Number(cfg?.minDepositAmount)) && Number(cfg.minDepositAmount) > 0
+          ? Number(cfg.minDepositAmount)
+          : MIN_DEPOSIT_AMOUNT;
+        const graph = buildReferralGraph(users);
+        const categories = {
+          verifiedBothConfirmed: { count: 0, safeToCountAsVerified: true, manualInvestigationNeeded: false, verificationEvidence: 'Both @ZenivoraUpdate and @ZenivoraCommunity confirmed via Telegram getChatMember status.' },
+          verifiedMembershipUnavailable: { count: 0, safeToCountAsVerified: false, manualInvestigationNeeded: true, verificationEvidence: 'Marked verified historically, but authoritative Telegram join status is missing or unconfirmed.' },
+          pendingChannelOnly: { count: 0, safeToCountAsVerified: false, manualInvestigationNeeded: false, verificationEvidence: 'Only @ZenivoraUpdate confirmed joined; @ZenivoraCommunity missing or not joined.' },
+          pendingGroupOnly: { count: 0, safeToCountAsVerified: false, manualInvestigationNeeded: false, verificationEvidence: 'Only @ZenivoraCommunity confirmed joined; @ZenivoraUpdate missing or not joined.' },
+          pendingNeitherJoined: { count: 0, safeToCountAsVerified: false, manualInvestigationNeeded: false, verificationEvidence: 'Neither @ZenivoraUpdate nor @ZenivoraCommunity confirmed joined.' },
+          reverificationRequired: { count: 0, safeToCountAsVerified: false, manualInvestigationNeeded: false, verificationEvidence: 'Previously verified referral awaiting renewed membership confirmation in both chats.' },
+          suspendedOrFlagged: { count: 0, safeToCountAsVerified: false, manualInvestigationNeeded: true, verificationEvidence: 'Account suspended or referral held/rejected by anti-fraud or admin review.' },
+          invalidCircularSelfOrOrphan: { count: 0, safeToCountAsVerified: false, manualInvestigationNeeded: true, verificationEvidence: 'Self-referral, circular chain, invalid referrer ID, or missing parent/child record.' },
+          inconsistentParentChild: { count: 0, safeToCountAsVerified: false, manualInvestigationNeeded: true, verificationEvidence: 'Parent referral mirror entry disagrees with child canonical referral record.' }
+        };
+        const financialRiskSummary = {
+          missingMandatoryTasksCount: 0,
+          missingTelegramStatusCount: 0,
+          uncertainAdminApprovedCount: 0,
+          uncertainNotConfirmedStatusCount: 0,
+          parentEntryOnlyCount: 0,
+          uncertainWithCommissionEligible: 0,
+          uncertainActiveCommissionEligible: 0,
+          uncertainWithPackAwarded: 0,
+          uncertainWithQualifyingDeposit: 0,
+          pendingWithPackAwarded: 0,
+          pendingWithCommissionEligible: 0,
+          countMismatchUsers: 0,
+          commissionMismatchUsers: 0
+        };
+        const seenOrphanPairs = new Set();
+        for (const [uid, user] of graph.usersById.entries()) {
+          const rd = user?.referralData && typeof user.referralData === 'object' ? user.referralData : {};
+          const sec = user?.security && typeof user.security === 'object' ? user.security : {};
+          const refId = cleanReferralUserId(rd.referredBy);
+          const parentEntries = Array.isArray(rd.referrals) ? rd.referrals : [];
+          for (const rawEntry of parentEntries) {
+            const entryObj = rawEntry && typeof rawEntry === 'object' ? rawEntry : null;
+            const cid = cleanReferralUserId(entryObj ? entryObj.userId : rawEntry);
+            if (!isValidNumericUserId(cid)) continue;
+            if (cid === uid) {
+              const pk = `self:${uid}`;
+              if (!seenOrphanPairs.has(pk)) { seenOrphanPairs.add(pk); categories.invalidCircularSelfOrOrphan.count += 1; }
+              continue;
+            }
+            const childUser = graph.usersById.get(cid);
+            if (!childUser) {
+              const pk = `orphan_child:${uid}:${cid}`;
+              if (!seenOrphanPairs.has(pk)) {
+                seenOrphanPairs.add(pk);
+                categories.invalidCircularSelfOrOrphan.count += 1;
+                if (entryObj && (entryObj.verified === true || Number(entryObj.verifiedAt) > 0 || entryObj.packAwarded === true)) {
+                  financialRiskSummary.parentEntryOnlyCount += 1;
+                }
+              }
+              continue;
+            }
+            if (cleanReferralUserId(childUser?.referralData?.referredBy) !== uid) {
+              categories.inconsistentParentChild.count += 1;
+              continue;
+            }
+            if (entryObj && typeof entryObj.verified === 'boolean' && Boolean(childUser?.referralData?.verified) !== entryObj.verified) {
+              categories.inconsistentParentChild.count += 1;
+            }
+          }
+          if (!rd.referredBy) continue;
+          if (!isValidNumericUserId(refId) || refId === uid || !graph.usersById.has(refId)) {
+            categories.invalidCircularSelfOrOrphan.count += 1;
+            continue;
+          }
+          if (hasCircularReferralAncestor(refId, uid, (id) => graph.usersById.get(cleanReferralUserId(id)))) {
+            categories.invalidCircularSelfOrOrphan.count += 1;
+            continue;
+          }
+          const rdStatus = typeof rd.status === 'string' ? rd.status.trim().toLowerCase() : '';
+          if (
+            user.status === 'suspended' || rd.fake === true || sec.telegramIsBot === true ||
+            rdStatus === 'rejected_risk' || rdStatus === 'rejected' || rdStatus === 'flagged_high_risk' ||
+            rdStatus === 'on_hold' || rdStatus === 'suspicious' ||
+            ((rd.blockedByRisk === true || sec.blockedByRisk === true) && rd.riskOverriddenByAdmin !== true)
+          ) {
+            categories.suspendedOrFlagged.count += 1;
+            continue;
+          }
+          const mt = rd.mandatoryTasks && typeof rd.mandatoryTasks === 'object' ? rd.mandatoryTasks : {};
+          const chSaved = mt.channel && typeof mt.channel === 'object' ? mt.channel : {};
+          const grSaved = mt.group && typeof mt.group === 'object' ? mt.group : {};
+          const chConfirmed = hasConfirmedTelegramJoin(chSaved);
+          const grConfirmed = hasConfirmedTelegramJoin(grSaved);
+          const hasAdminApprovedTag =
+            (typeof chSaved.telegramStatus === 'string' && chSaved.telegramStatus.trim().toLowerCase() === 'admin_approved') ||
+            (typeof grSaved.telegramStatus === 'string' && grSaved.telegramStatus.trim().toLowerCase() === 'admin_approved');
+          if (rdStatus === 'reverification_required' || (rd.commissionEligible === false && Number(rd.membershipRevokedAt) > 0)) {
+            categories.reverificationRequired.count += 1;
+            continue;
+          }
+          if (rd.verified === true || Number(rd.verifiedAt) > 0) {
+            if (chConfirmed && grConfirmed && !hasAdminApprovedTag) {
+              categories.verifiedBothConfirmed.count += 1;
+            } else {
+              categories.verifiedMembershipUnavailable.count += 1;
+              const legacyInfo = classifyLegacyReferralEvidence(user);
+              if (legacyInfo.reason === 'missing_mandatory_tasks') {
+                financialRiskSummary.missingMandatoryTasksCount += 1;
+              } else if (legacyInfo.reason === 'missing_telegram_status') {
+                financialRiskSummary.missingTelegramStatusCount += 1;
+              } else if (legacyInfo.reason === 'admin_approved_tag') {
+                financialRiskSummary.uncertainAdminApprovedCount += 1;
+              } else {
+                financialRiskSummary.uncertainNotConfirmedStatusCount += 1;
+              }
+              if (rd.commissionEligible !== false) financialRiskSummary.uncertainWithCommissionEligible += 1;
+              if (isReferralCommissionEligible(refId, user)) financialRiskSummary.uncertainActiveCommissionEligible += 1;
+              if (rd.packAwarded === true || rd.giftPackAwarded === true) financialRiskSummary.uncertainWithPackAwarded += 1;
+              if (hasQualifyingDeposit(user, minDeposit)) financialRiskSummary.uncertainWithQualifyingDeposit += 1;
+            }
+            continue;
+          }
+          if (rd.packAwarded === true || rd.giftPackAwarded === true) financialRiskSummary.pendingWithPackAwarded += 1;
+          if (rd.commissionEligible === true) financialRiskSummary.pendingWithCommissionEligible += 1;
+          if (chConfirmed && !grConfirmed) categories.pendingChannelOnly.count += 1;
+          else if (!chConfirmed && grConfirmed) categories.pendingGroupOnly.count += 1;
+          else categories.pendingNeitherJoined.count += 1;
+        }
+        const totalMismatches = users.reduce((acc, u) => {
+          const t = buildReferralTreeForUser(u.userId, graph);
+          const storedTotal = Number(u.totalReferrals) || 0;
+          if (storedTotal !== t.verifiedDirectReferrals && storedTotal !== t.directReferrals) acc.count += 1;
+          const ledger = extractReferralCommissionLedger(u, cfg);
+          if (Math.abs(ledger.historyTotal - roundBalanceUsd(Number(u.referralEarnings) || 0)) > 0.0001) acc.comm += 1;
+          return acc;
+        }, { count: 0, comm: 0 });
+        financialRiskSummary.countMismatchUsers = totalMismatches.count;
+        financialRiskSummary.commissionMismatchUsers = totalMismatches.comm;
+        return jsonResponse({
+          ok: true,
+          success: true,
+          readOnly: true,
+          totalUsersInspected: graph.usersById.size,
+          categories,
+          financialRiskSummary
+        }, 200);
+      }
+
       if (pathname === '/api/admin/referrals/reconcile' && request.method === 'POST') {
         const auth = await verifyAdminRequest(request, env);
         if (!auth.ok) return authFailResponse(auth);
@@ -17073,6 +17756,7 @@ export default {
           now: Date.now()
         });
         if (!dryRun && result.ok) {
+          invalidateAdminReadCache();
           await appendAuditLog({
             adminId: auth.adminId,
             authMethod: auth.authMethod,
@@ -17111,6 +17795,24 @@ export default {
         let outcome;
 
         if (isApproveDecision && referrerId) {
+          const tasksConfig = await getTasksConfig(env);
+          const membershipApiCheck = await verifyBothMandatoryTelegramMembershipsKV(tasksConfig, cleanUid, env);
+          if (!membershipApiCheck.ok || membershipApiCheck.channel?.ok === false || membershipApiCheck.group?.ok === false) {
+            const failed = !membershipApiCheck.ok
+              ? membershipApiCheck
+              : (membershipApiCheck.channel?.ok === false ? membershipApiCheck.channel : membershipApiCheck.group);
+            const errCode = failed.error || failed.status || 'TELEGRAM_ERROR';
+            const statusCode = (errCode === 'CONFIG_ERROR' || errCode === 'BOT_PERMISSION_ERROR' || errCode === 'MISSING_MANDATORY_DESTINATION')
+              ? 503
+              : (failed.statusCode || 502);
+            return jsonResponse({
+              ok: false,
+              success: false,
+              verified: false,
+              error: errCode,
+              message: failed.message || 'Unable to confirm both mandatory Telegram memberships before approving referral.'
+            }, statusCode);
+          }
           const atomicResult = await awardReferralGiftAtomicallyKV({
             env,
             referredId: cleanUid,
@@ -17122,7 +17824,12 @@ export default {
               type: 'admin_approve',
               decision: body.decision,
               adminId: auth.adminId,
-              reason: body.reason
+              reason: body.reason,
+              requireLiveMembership: true,
+              membershipResult: {
+                channel: membershipApiCheck.channel,
+                group: membershipApiCheck.group
+              }
             },
             afterPersist: async ({ packsAwarded, outcome: resOutcome }) => {
               if (resOutcome.ok && resOutcome.decision === 'approved' && referrerId) {

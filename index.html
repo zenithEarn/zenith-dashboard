@@ -11772,6 +11772,7 @@ html[data-theme="day"] .profile-stat-card > .zv-wm {
       <div class="friends-stat-val" id="friendsStatTotalCommission">$0.00</div>
     </div>
   </div>
+  <div id="friendsStatusBreakdownLine" style="display:none;text-align:center;font-size:11.5px;font-weight:600;color:#64748b;margin:-4px 4px 10px;"></div>
 
   <!-- 3. YOUR REFERRAL LINK CARD -->
   <div class="friends-section-card friends-link-card">
@@ -11856,6 +11857,13 @@ html[data-theme="day"] .profile-stat-card > .zv-wm {
         <svg class="friends-tab-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
         <span>Level 5 (<span id="friendsTabCount5">0</span>)</span>
       </button>
+    </div>
+
+    <div id="friendsStatusFilterBar" style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 10px;">
+      <button type="button" class="admin-btn-sm admin-btn-blue" data-ref-status="all" onclick="selectFriendsStatusFilter('all')">All</button>
+      <button type="button" class="admin-btn-sm admin-btn-soft" data-ref-status="verified" onclick="selectFriendsStatusFilter('verified')">Verified</button>
+      <button type="button" class="admin-btn-sm admin-btn-soft" data-ref-status="pending" onclick="selectFriendsStatusFilter('pending')">Pending</button>
+      <button type="button" class="admin-btn-sm admin-btn-soft" data-ref-status="legacy_unconfirmed" onclick="selectFriendsStatusFilter('legacy_unconfirmed')">Needs Verify</button>
     </div>
 
     <div class="friends-list-stack" id="friendsMembersList">
@@ -15001,54 +15009,122 @@ function renderWithdrawLists() {
   }
 }
 
-async function loadWithdrawalData() {
+let _withdrawalFetchInFlight = null;
+let _withdrawalPollTimer = null;
+let _lastWithdrawalPollAt = 0;
+
+function hasActiveNonTerminalWithdrawal() {
+  const list = Array.isArray(withdrawalClientState.withdrawals) ? withdrawalClientState.withdrawals : [];
+  return list.some(w => w && (w.status === "Pending" || w.status === "Approved"));
+}
+
+function isAnyWithdrawModalOpen() {
+  const wm = document.getElementById("withdrawModal");
+  const hm = document.getElementById("withdrawHistoryModal");
+  return Boolean((wm && wm.style.display === "flex") || (hm && hm.style.display === "flex"));
+}
+
+function stopWithdrawalStatusPolling() {
+  if (_withdrawalPollTimer) {
+    clearInterval(_withdrawalPollTimer);
+    _withdrawalPollTimer = null;
+  }
+}
+
+function syncWithdrawalPollingState() {
+  stopWithdrawalStatusPolling();
+  if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+  const userId = typeof getActiveTelegramUserId === "function" ? getActiveTelegramUserId() : "";
+  if (!userId || userId === "anonymous") return;
+  const modalOpen = isAnyWithdrawModalOpen();
+  const hasActive = hasActiveNonTerminalWithdrawal();
+  if (!modalOpen && !hasActive) return;
+
+  const intervalMs = modalOpen ? 12000 : 25000;
+  _withdrawalPollTimer = setInterval(() => {
+    if (document.visibilityState !== "visible") return;
+    if (!isAnyWithdrawModalOpen() && !hasActiveNonTerminalWithdrawal()) {
+      stopWithdrawalStatusPolling();
+      return;
+    }
+    loadWithdrawalData({ silent: true }).catch(() => {});
+  }, intervalMs);
+}
+
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      if ((isAnyWithdrawModalOpen() || hasActiveNonTerminalWithdrawal()) && (Date.now() - _lastWithdrawalPollAt) > 5000) {
+        loadWithdrawalData({ silent: true }).catch(() => {});
+      }
+      syncWithdrawalPollingState();
+    } else {
+      stopWithdrawalStatusPolling();
+    }
+  });
+}
+
+async function loadWithdrawalData(options = {}) {
+  if (_withdrawalFetchInFlight) return _withdrawalFetchInFlight;
   const userId = getActiveTelegramUserId();
+  if (!userId || userId === "anonymous") return null;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 10000);
-  try {
-    const res = await fetch(`${API_BASE}/api/withdrawals?userId=${encodeURIComponent(userId)}`, {
-      method: "GET",
-      cache: "no-store",
-      signal: controller.signal
-    });
-    const data = await res.json().catch(() => null);
-    if (!res.ok || !data || !data.ok) {
-      throw new Error((data && data.message) || "Failed to fetch withdrawal details from server.");
-    }
+  _lastWithdrawalPollAt = Date.now();
+  _withdrawalFetchInFlight = (async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/withdrawals?userId=${encodeURIComponent(userId)}`, {
+        method: "GET",
+        cache: "no-store",
+        signal: controller.signal
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || !data.ok) {
+        throw new Error((data && data.message) || "Failed to fetch withdrawal details from server.");
+      }
 
-    const rawBackendLocked = data.lockedBalance;
-    const parsedBackendLocked = (rawBackendLocked !== null && rawBackendLocked !== undefined && rawBackendLocked !== "")
-      ? Number(rawBackendLocked)
-      : 0;
-    withdrawalClientState.balance = Number(data.balance) || 0;
-    withdrawalClientState.lockedBalance = Number.isFinite(parsedBackendLocked) ? Math.max(0, parsedBackendLocked) : 0;
-    withdrawalClientState.hasBackendLockedBalance = true;
-    withdrawalClientState.reservedBalance = Number(data.reservedBalance) || 0;
-    withdrawalClientState.minWithdrawal = Number(data.minWithdrawal) || 0.10;
-    withdrawalClientState.withdrawalFee = Number(data.withdrawalFee) || 0.00;
-    withdrawalClientState.wallet = data.wallet || "";
-    withdrawalClientState.withdrawals = Array.isArray(data.withdrawals) ? data.withdrawals : [];
+      const rawBackendLocked = data.lockedBalance;
+      const parsedBackendLocked = (rawBackendLocked !== null && rawBackendLocked !== undefined && rawBackendLocked !== "")
+        ? Number(rawBackendLocked)
+        : 0;
+      withdrawalClientState.balance = Number(data.balance) || 0;
+      withdrawalClientState.lockedBalance = Number.isFinite(parsedBackendLocked) ? Math.max(0, parsedBackendLocked) : 0;
+      withdrawalClientState.hasBackendLockedBalance = true;
+      withdrawalClientState.reservedBalance = Number(data.reservedBalance) || 0;
+      withdrawalClientState.minWithdrawal = Number(data.minWithdrawal) || 0.10;
+      withdrawalClientState.withdrawalFee = Number(data.withdrawalFee) || 0.00;
+      withdrawalClientState.wallet = data.wallet || "";
+      withdrawalClientState.withdrawals = Array.isArray(data.withdrawals) ? data.withdrawals : [];
 
-    updateDisplayedBalance(withdrawalClientState.balance, data.totalBalance);
-    updateDisplayedLockedBalance(withdrawalClientState.lockedBalance, data.lockedDeposits, data.serverTime);
-    if (typeof applyDepositMiningUI === "function") {
-      applyDepositMiningUI(data, userId);
-    }
-    if (withdrawalClientState.wallet) {
-      try {
-        localStorage.setItem("zenivora_wallet", withdrawalClientState.wallet);
-        if (typeof updateProfileWalletUI === "function") {
-          updateProfileWalletUI(withdrawalClientState.wallet);
-        }
-      } catch (e) {}
-    }
+      updateDisplayedBalance(withdrawalClientState.balance, data.totalBalance);
+      updateDisplayedLockedBalance(withdrawalClientState.lockedBalance, data.lockedDeposits, data.serverTime);
+      if (typeof applyDepositMiningUI === "function") {
+        applyDepositMiningUI(data, userId);
+      }
+      if (withdrawalClientState.wallet) {
+        try {
+          localStorage.setItem("zenivora_wallet", withdrawalClientState.wallet);
+          if (typeof updateProfileWalletUI === "function") {
+            updateProfileWalletUI(withdrawalClientState.wallet);
+          }
+        } catch (e) {}
+      }
 
-    renderWithdrawSummaryUI();
-    renderWithdrawLists();
-    return data;
-  } finally {
-    clearTimeout(timer);
-  }
+      renderWithdrawSummaryUI();
+      renderWithdrawLists();
+      syncWithdrawalPollingState();
+      return data;
+    } catch (err) {
+      if (options && options.silent) {
+        return null;
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+      _withdrawalFetchInFlight = null;
+    }
+  })();
+  return _withdrawalFetchInFlight;
 }
 
 async function openWithdrawModal() {
@@ -15092,6 +15168,7 @@ async function openWithdrawModal() {
 function closeWithdrawModal() {
   const modal = document.getElementById("withdrawModal");
   if (modal) modal.style.display = "none";
+  syncWithdrawalPollingState();
 }
 
 function handleWithdrawModalBackdrop(e) {
@@ -15302,6 +15379,7 @@ async function openWithdrawHistoryModal() {
 function closeWithdrawHistoryModal() {
   const modal = document.getElementById("withdrawHistoryModal");
   if (modal) modal.style.display = "none";
+  syncWithdrawalPollingState();
 }
 
 function handleWithdrawHistoryBackdrop(e) {
@@ -15945,60 +16023,84 @@ function describeConfigLoadError(cfgRes) {
 }
 
 async function fetchPublicAppConfig() {
-  const cacheBust = Date.now();
+  const force = Boolean(arguments[0] && arguments[0].force);
+  const nowMs = Date.now();
+  const cfgCache = fetchPublicAppConfig._cache || (fetchPublicAppConfig._cache = { ts: 0, result: null });
+  if (!force && cfgCache.result && (nowMs - cfgCache.ts) < 15000) {
+    return cfgCache.result;
+  }
+  if (!force && fetchPublicAppConfig._inFlight) {
+    return fetchPublicAppConfig._inFlight;
+  }
+  const cacheBust = nowMs;
   const cfgUrl = `${API_BASE}/api/app/config?_ts=${cacheBust}`;
   const controller = typeof AbortController === "function" ? new AbortController() : null;
   const timeoutId = controller ? setTimeout(() => controller.abort(), 10000) : null;
-  try {
-    // Do NOT send custom Cache-Control/Pragma request headers: they trigger CORS preflight OPTIONS
-    // on cross-origin Telegram Mini App / GitHub Pages loads against the Cloudflare Worker.
-    const res = await fetch(cfgUrl, {
-      cache: "no-store",
-      signal: controller ? controller.signal : undefined
-    });
-    if (!res.ok) {
-      return {
-        ok: false,
-        errorType: "HTTP_ERROR",
-        status: res.status,
-        url: cfgUrl,
-        error: `HTTP_${res.status}`
-      };
-    }
-    let data = null;
+  const reqPromise = (async () => {
     try {
-      data = await res.json();
-    } catch (jsonErr) {
+      // Do NOT send custom Cache-Control/Pragma request headers: they trigger CORS preflight OPTIONS
+      // on cross-origin Telegram Mini App / GitHub Pages loads against the Cloudflare Worker.
+      const res = await fetch(cfgUrl, {
+        cache: "no-store",
+        signal: controller ? controller.signal : undefined
+      });
+      if (!res.ok) {
+        return {
+          ok: false,
+          errorType: "HTTP_ERROR",
+          status: res.status,
+          url: cfgUrl,
+          error: `HTTP_${res.status}`
+        };
+      }
+      let data = null;
+      try {
+        data = await res.json();
+      } catch (jsonErr) {
+        return {
+          ok: false,
+          errorType: "INVALID_JSON",
+          status: res.status,
+          url: cfgUrl,
+          error: "INVALID_JSON"
+        };
+      }
+      if (!data || typeof data !== "object" || data.ok !== true || !data.turnstile || typeof data.turnstile !== "object") {
+        return {
+          ok: false,
+          errorType: "INVALID_CONFIG",
+          status: res.status,
+          url: cfgUrl,
+          error: "INVALID_CONFIG"
+        };
+      }
+      applyPublicAppConfig(data);
+      const okResult = { ok: true, status: res.status, data };
+      fetchPublicAppConfig._cache = { ts: Date.now(), result: okResult };
+      return okResult;
+    } catch (e) {
+      const isAbort = Boolean(e && (e.name === "AbortError" || /abort/i.test(String(e.message || ""))));
       return {
         ok: false,
-        errorType: "INVALID_JSON",
-        status: res.status,
+        errorType: isAbort ? "TIMEOUT" : "NETWORK_ERROR",
+        status: 0,
         url: cfgUrl,
-        error: "INVALID_JSON"
+        error: isAbort ? "TIMEOUT" : ((e && e.message) ? e.message : "NETWORK_ERROR")
       };
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
     }
-    if (!data || typeof data !== "object" || data.ok !== true || !data.turnstile || typeof data.turnstile !== "object") {
-      return {
-        ok: false,
-        errorType: "INVALID_CONFIG",
-        status: res.status,
-        url: cfgUrl,
-        error: "INVALID_CONFIG"
-      };
-    }
-    applyPublicAppConfig(data);
-    return { ok: true, status: res.status, data };
-  } catch (e) {
-    const isAbort = Boolean(e && (e.name === "AbortError" || /abort/i.test(String(e.message || ""))));
-    return {
-      ok: false,
-      errorType: isAbort ? "TIMEOUT" : "NETWORK_ERROR",
-      status: 0,
-      url: cfgUrl,
-      error: isAbort ? "TIMEOUT" : ((e && e.message) ? e.message : "NETWORK_ERROR")
-    };
+  })();
+
+  if (!force) {
+    fetchPublicAppConfig._inFlight = reqPromise;
+  }
+  try {
+    return await reqPromise;
   } finally {
-    if (timeoutId) clearTimeout(timeoutId);
+    if (fetchPublicAppConfig._inFlight === reqPromise) {
+      fetchPublicAppConfig._inFlight = null;
+    }
   }
 }
 
@@ -17374,6 +17476,7 @@ async function retryTurnstileGate() {
     const mountEl = document.getElementById("zvTurnstileGateMount");
     if (mountEl) mountEl.innerHTML = "";
     setTurnstileGateUI({ loadingText: "Refreshing security configuration...", showSpinner: true, errorText: "", showRetry: false });
+    fetchPublicAppConfig._cache = { ts: 0, result: null };
     const cfgRes = await fetchPublicAppConfig();
     if (!cfgRes || !cfgRes.ok) {
       const diagType = (cfgRes && cfgRes.errorType) || "NETWORK_ERROR";
@@ -19556,24 +19659,72 @@ function getAdminAuthHeaders(includeJson = false) {
   return headers;
 }
 
+const _adminApiCache = new Map();
+const _adminApiInFlight = new Map();
+
+function invalidateAdminClientCache(prefix = "") {
+  if (!prefix) {
+    _adminApiCache.clear();
+    if (typeof fetchPublicAppConfig === "function") {
+      fetchPublicAppConfig._cache = { ts: 0, result: null };
+    }
+    return;
+  }
+  for (const key of _adminApiCache.keys()) {
+    if (key.startsWith(prefix)) _adminApiCache.delete(key);
+  }
+}
+
 async function adminApiFetch(path, options = {}) {
-  const method = options.method || "GET";
-  const headers = getAdminAuthHeaders(method !== "GET");
-  const res = await fetch(`${API_BASE}${path}`, {
-    method,
-    headers,
-    cache: "no-store",
-    body: options.body ? JSON.stringify(options.body) : undefined
-  });
-  const data = await res.json().catch(() => null);
-  if (res.status === 401 || res.status === 403) {
-    if (res.status === 401) lockAdminPanel((data && data.message) || "Admin session expired.");
-    throw new Error((data && data.message) || "Unauthorized admin request.");
+  const method = (options.method || "GET").toUpperCase();
+  const cacheTtlMs = method === "GET" ? Math.max(0, Number(options.cacheTtlMs) || 0) : 0;
+  const force = Boolean(options.force);
+
+  if (method !== "GET") {
+    invalidateAdminClientCache();
   }
-  if (!res.ok || !data || !data.ok) {
-    throw new Error((data && data.message) || "Admin request failed.");
+
+  if (method === "GET" && cacheTtlMs > 0 && !force) {
+    const cached = _adminApiCache.get(path);
+    if (cached && (Date.now() - cached.ts) < cacheTtlMs) {
+      return cached.data;
+    }
+    if (_adminApiInFlight.has(path)) {
+      return _adminApiInFlight.get(path);
+    }
   }
-  return data;
+
+  const run = (async () => {
+    const headers = getAdminAuthHeaders(method !== "GET");
+    const res = await fetch(`${API_BASE}${path}`, {
+      method,
+      headers,
+      cache: "no-store",
+      body: options.body ? JSON.stringify(options.body) : undefined
+    });
+    const data = await res.json().catch(() => null);
+    if (res.status === 401 || res.status === 403) {
+      if (res.status === 401) lockAdminPanel((data && data.message) || "Admin session expired.");
+      throw new Error((data && data.message) || "Unauthorized admin request.");
+    }
+    if (!res.ok || !data || !data.ok) {
+      throw new Error((data && data.message) || "Admin request failed.");
+    }
+    if (method === "GET" && cacheTtlMs > 0) {
+      _adminApiCache.set(path, { ts: Date.now(), data });
+    }
+    return data;
+  })();
+
+  if (method === "GET" && cacheTtlMs > 0 && !force) {
+    _adminApiInFlight.set(path, run);
+    try {
+      return await run;
+    } finally {
+      if (_adminApiInFlight.get(path) === run) _adminApiInFlight.delete(path);
+    }
+  }
+  return run;
 }
 
 function renderAdminNav() {
@@ -19979,7 +20130,7 @@ async function loadAdminDashboard() {
   if (!body) return;
   body.innerHTML = `<div class="withdraw-empty-state">Loading live dashboard statistics...</div>`;
   try {
-    const data = await adminApiFetch("/api/admin/dashboard");
+    const data = await adminApiFetch("/api/admin/dashboard", { cacheTtlMs: 15000 });
     adminUiState.dashboard = data;
     renderAdminNav();
     const s = data.stats || {};
@@ -20078,7 +20229,7 @@ async function loadAdminDashboard() {
       </div>
     `;
   } catch (err) {
-    body.innerHTML = `<div class="withdraw-empty-state">${escapeHtml(err.message)}</div>`;
+    body.innerHTML = `<div class="withdraw-empty-state">${escapeHtml(err.message)}<div style="margin-top:10px;"><button type="button" class="admin-btn-sm admin-btn-blue" onclick="loadAdminDashboard()">Retry</button></div></div>`;
   }
 }
 
@@ -20101,7 +20252,7 @@ async function loadAdminUsers(pageOverride) {
       page: String(adminUiState.usersPage || 1),
       limit: "20"
     });
-    const data = await adminApiFetch(`/api/admin/users?${qs.toString()}`);
+    const data = await adminApiFetch(`/api/admin/users?${qs.toString()}`, { cacheTtlMs: 12000 });
     adminUiState.users = data.users || [];
     adminUiState.usersTotal = data.total || 0;
     adminUiState.usersPage = data.page || 1;
@@ -20154,7 +20305,7 @@ async function loadAdminUsers(pageOverride) {
       </div>
     `;
   } catch (err) {
-    body.innerHTML = `<div class="withdraw-empty-state">${escapeHtml(err.message)}</div>`;
+    body.innerHTML = `<div class="withdraw-empty-state">${escapeHtml(err.message)}<div style="margin-top:10px;"><button type="button" class="admin-btn-sm admin-btn-blue" onclick="loadAdminUsers()">Retry</button></div></div>`;
   }
 }
 
@@ -20563,7 +20714,7 @@ async function loadAdminWithdrawals(pageOverride) {
       page: String(adminUiState.withdrawalsPage || 1),
       limit: "25"
     });
-    const data = await adminApiFetch(`/api/admin/withdrawals?${qs.toString()}`);
+    const data = await adminApiFetch(`/api/admin/withdrawals?${qs.toString()}`, { cacheTtlMs: 10000 });
     adminUiState.withdrawals = data.withdrawals || [];
     adminUiState.withdrawalsPage = data.page || 1;
     adminUiState.withdrawalsTotalPages = data.totalPages || 1;
@@ -20633,7 +20784,7 @@ async function loadAdminWithdrawals(pageOverride) {
       </div>
     `;
   } catch (err) {
-    body.innerHTML = `<div class="withdraw-empty-state">${escapeHtml(err.message)}</div>`;
+    body.innerHTML = `<div class="withdraw-empty-state">${escapeHtml(err.message)}<div style="margin-top:10px;"><button type="button" class="admin-btn-sm admin-btn-blue" onclick="loadAdminWithdrawals()">Retry</button></div></div>`;
   }
 }
 
@@ -20660,10 +20811,15 @@ function promptWithdrawalStatus(withdrawalId, nextStatus, amount, currentTx) {
     showTxHash: isPaid,
     defaultTxHash: currentTx || "",
     onConfirm: async ({ reason, txHash }) => {
-      await adminApiFetch("/api/admin/withdrawals/status", {
+      const res = await adminApiFetch("/api/admin/withdrawals/status", {
         method: "POST",
         body: { withdrawalId, status: nextStatus, reason: reason || undefined, txHash: txHash || undefined }
       });
+      if (res && res.withdrawal && Array.isArray(adminUiState.withdrawals)) {
+        const idx = adminUiState.withdrawals.findIndex(w => w && (w.id === withdrawalId || w.referenceId === withdrawalId));
+        if (idx !== -1) adminUiState.withdrawals[idx] = res.withdrawal;
+      }
+      invalidateAdminClientCache();
       showAdminFeedback("success", `✓ Withdrawal ${withdrawalId} updated to ${nextStatus}.`);
       await loadAdminWithdrawals();
     }
@@ -20935,14 +21091,22 @@ function promptDeleteAdminTask(id, title) {
 }
 
 // 7. REFERRAL SETTINGS & ANTI-FRAUD REVIEW
-async function loadAdminReferrals() {
+async function loadAdminReferrals(pageOverride) {
   const body = document.getElementById("adminWorkspaceBody");
   if (!body) return;
+  if (pageOverride) adminUiState.referralsPage = pageOverride;
+  const refPage = adminUiState.referralsPage || 1;
+  const refSearch = adminUiState.referralsSearch || "";
   body.innerHTML = `<div class="withdraw-empty-state">Loading referral settings &amp; anti-fraud analytics...</div>`;
   try {
+    const refQs = new URLSearchParams({
+      page: String(refPage),
+      limit: "50"
+    });
+    if (refSearch) refQs.set("search", refSearch);
     const [refRes, fraudRes] = await Promise.allSettled([
-      adminApiFetch("/api/admin/referrals"),
-      adminApiFetch("/api/admin/anti-fraud")
+      adminApiFetch(`/api/admin/referrals?${refQs.toString()}`, { cacheTtlMs: 15000 }),
+      adminApiFetch("/api/admin/anti-fraud", { cacheTtlMs: 15000 })
     ]);
     if (refRes.status !== "fulfilled") {
       throw refRes.reason || new Error("Failed to load referral settings.");
@@ -20951,8 +21115,11 @@ async function loadAdminReferrals() {
     const fraudData = fraudRes.status === "fulfilled" ? fraudRes.value : null;
     adminUiState.referralsData = data;
     adminUiState.antiFraudData = fraudData;
+    adminUiState.referralsPage = data.page || 1;
+    adminUiState.referralsTotalPages = data.totalPages || 1;
     const r = data.referralRates || { level1: 10, level2: 3, level3: 2, level4: 1, level5: 1 };
     const st = data.stats || {};
+    const lvlAgg = Array.isArray(st.levels) ? st.levels : [];
     const refs = data.referrers || [];
     const afStats = fraudData?.stats || {};
     const flaggedList = Array.isArray(fraudData?.flaggedReferrals) ? fraudData.flaggedReferrals : [];
@@ -20962,12 +21129,17 @@ async function loadAdminReferrals() {
           ? `<span class="admin-badge is-green">Turnstile Active</span>`
           : `<span class="admin-badge is-amber">Turnstile Keys Pending</span>`)
       : `<span class="admin-badge is-gray">Anti-Fraud Unavailable</span>`;
+    const totalLifetime = Number(st.lifetimeTotalReferrals ?? st.totalHistoryReferrals ?? st.totalReferrals ?? 0);
+    const totalVerified = Number(st.totalVerifiedReferrals ?? st.totalReferrals ?? 0);
+    const totalStrictlyPending = Number(st.totalStrictlyPendingReferrals ?? 0);
+    const totalNeedsVerify = Number(st.totalNeedsVerifyReferrals ?? 0);
+    const totalReverify = Number(st.totalReverifyReferrals ?? 0);
 
     body.innerHTML = `
       <div class="admin-section-header">
         <div>
           <h2 class="admin-section-title">Referral Settings &amp; Anti-Fraud</h2>
-          <p class="admin-section-sub">Total Referrers: ${st.totalReferrers || 0} · Total Referrals: ${st.totalReferrals || 0} · Commission Paid: ${fmtUsd(st.totalReferralEarnings)}</p>
+          <p class="admin-section-sub">Referrers: ${st.totalReferrers || 0} · Total: ${totalLifetime} · Verified: ${totalVerified} · Pending: ${totalStrictlyPending} · Needs Verify: ${totalNeedsVerify}${totalReverify ? ` · Re-verify: ${totalReverify}` : ""} · Commission Paid: ${fmtUsd(st.totalReferralEarnings)}</p>
         </div>
       </div>
 
@@ -21094,21 +21266,56 @@ async function loadAdminReferrals() {
         </div>
       </div>
 
+      ${lvlAgg.length ? `
       <div class="admin-panel-card">
-        <div class="admin-panel-card-title">Active Referrers &amp; Earnings</div>
-        ${refs.length ? refs.map(u => `
+        <div class="admin-panel-card-title">L1–L5 Aggregate Breakdown</div>
+        <div class="admin-kpi-grid">
+          ${lvlAgg.map(l => `
+            <div class="admin-kpi-card">
+              <div class="admin-kpi-label">Level ${Number(l.level)}</div>
+              <div class="admin-kpi-val">${Number(l.verified || 0)} / ${Number(l.total || 0)}</div>
+              <div class="admin-kpi-sub">Pending: ${Number(l.strictlyPending || 0)} · Needs Verify: ${Number(l.needsVerify || 0)}${Number(l.reverify || 0) ? ` · Re-verify: ${Number(l.reverify || 0)}` : ""}</div>
+            </div>
+          `).join("")}
+        </div>
+      </div>` : ""}
+
+      <div class="admin-panel-card">
+        <div class="admin-panel-card-title">Active Referrers &amp; Earnings (${st.filteredReferrers ?? st.totalReferrers ?? refs.length})</div>
+        <div class="admin-toolbar" style="margin-bottom:10px;">
+          <input id="adminRefSearchInput" type="text" class="admin-input" style="flex:1;min-width:190px;" placeholder="Search referrer ID, @username, or name" value="${escapeHtml(refSearch)}" onkeydown="if(event.key==='Enter')searchAdminReferrers()">
+          <button type="button" class="admin-btn-sm admin-btn-blue" onclick="searchAdminReferrers()">Search</button>
+        </div>
+        ${refs.length ? refs.map(u => {
+          const uLife = Number(u.lifetimeTotalReferrals ?? u.totalHistoryReferrals ?? u.totalReferrals ?? 0);
+          const uVer = Number(u.totalVerifiedReferrals ?? u.totalReferrals ?? 0);
+          const uPend = Number(u.totalStrictlyPendingReferrals ?? 0);
+          const uNeed = Number(u.totalNeedsVerifyReferrals ?? 0);
+          const uRev = Number(u.totalReverifyReferrals ?? 0);
+          return `
           <div class="admin-switch-row">
             <div>
               <strong class="admin-link-id" onclick="openAdminUserFromAnywhere('${escapeHtml(u.userId)}')">User ${escapeHtml(u.userId)}</strong> ${u.username ? `@${escapeHtml(u.username)}` : ""}
-              <div class="admin-muted-text">Referrals: ${u.totalReferrals} · Earnings: ${fmtUsd(u.referralEarnings)}</div>
+              <div class="admin-muted-text">Total: ${uLife} · Verified: ${uVer} · Pending: ${uPend} · Needs Verify: ${uNeed}${uRev ? ` · Re-verify: ${uRev}` : ""} · Earnings: ${fmtUsd(u.referralEarnings)}</div>
             </div>
-          </div>
-        `).join("") : `<div class="admin-muted-text is-sm">No referral activity recorded yet.</div>`}
+          </div>`;
+        }).join("") : `<div class="admin-muted-text is-sm">No referral activity recorded yet.</div>`}
+        ${adminUiState.referralsTotalPages > 1 ? `
+        <div class="admin-pagination" style="margin-top:10px;">
+          <button type="button" class="admin-btn-sm admin-btn-soft" ${adminUiState.referralsPage <= 1 ? "disabled" : ""} onclick="loadAdminReferrals(${adminUiState.referralsPage - 1})">Previous</button>
+          <span>Page ${adminUiState.referralsPage} of ${adminUiState.referralsTotalPages}</span>
+          <button type="button" class="admin-btn-sm admin-btn-soft" ${adminUiState.referralsPage >= adminUiState.referralsTotalPages ? "disabled" : ""} onclick="loadAdminReferrals(${adminUiState.referralsPage + 1})">Next</button>
+        </div>` : ""}
       </div>
     `;
   } catch (err) {
-    body.innerHTML = `<div class="withdraw-empty-state">${escapeHtml(err.message)}</div>`;
+    body.innerHTML = `<div class="withdraw-empty-state">${escapeHtml(err.message)}<div style="margin-top:10px;"><button type="button" class="admin-btn-sm admin-btn-blue" onclick="loadAdminReferrals()">Retry</button></div></div>`;
   }
+}
+
+function searchAdminReferrers() {
+  adminUiState.referralsSearch = document.getElementById("adminRefSearchInput")?.value.trim() || "";
+  loadAdminReferrals(1);
 }
 
 async function submitAdminAntiFraudDecision(userId, decision) {
@@ -22655,9 +22862,11 @@ function toggleZenivoraTheme() {
 const friendsDashboardState = {
   dashboard: null,
   activeLevel: 1,
+  statusFilter: "all",
   membersByLevel: {},
   loadingMembers: false
 };
+let _friendsDashboardInFlight = null;
 
 function getOrCreateZenivoraDeviceId() {
   const key = "zenivora_device_id";
@@ -22731,6 +22940,23 @@ function renderFriendsSummaryAndChart(data) {
   if (totalRefEl) totalRefEl.textContent = String(syncedLifetimeTotal);
   if (verifiedRefEl) verifiedRefEl.textContent = String(summary.totalVerifiedReferrals || 0);
   if (totalCommEl) totalCommEl.textContent = "$" + formatClientUsdValue(summary.totalCommissionEarned || 0);
+  const breakdownEl = document.getElementById("friendsStatusBreakdownLine");
+  if (breakdownEl) {
+    const sPend = Number(summary.totalStrictlyPendingReferrals ?? 0);
+    const sNeed = Number(summary.totalNeedsVerifyReferrals ?? 0);
+    const sRev = Number(summary.totalReverifyReferrals ?? 0);
+    const parts = [];
+    if (sPend > 0) parts.push(`Pending: ${sPend}`);
+    if (sNeed > 0) parts.push(`Needs Verify: ${sNeed}`);
+    if (sRev > 0) parts.push(`Re-verify: ${sRev}`);
+    if (parts.length > 0) {
+      breakdownEl.textContent = parts.join(" · ");
+      breakdownEl.style.display = "block";
+    } else {
+      breakdownEl.textContent = "";
+      breakdownEl.style.display = "none";
+    }
+  }
   try {
     localStorage.setItem("zenivora_referrals_count", String(syncedLifetimeTotal));
     const profileRefEl = document.getElementById("profileTotalReferrals");
@@ -22746,10 +22972,19 @@ function renderFriendsSummaryAndChart(data) {
     chartGrid.innerHTML = levels.map((lvl) => {
       const lvlNum = Number(lvl.level);
       const isSelected = lvlNum === Number(friendsDashboardState.activeLevel);
+      const lvlTotal = Number(lvl.totalHistoryMembers ?? lvl.verifiedMembers ?? 0);
+      const lvlVerified = Number(lvl.verifiedMembers || 0);
+      const lvlPending = Number(lvl.strictlyPendingMembers ?? 0);
+      const lvlNeedsVerify = Number(lvl.needsVerifyMembers ?? 0);
+      const lvlSubParts = [];
+      if (lvlPending > 0) lvlSubParts.push(`${lvlPending} pending`);
+      if (lvlNeedsVerify > 0) lvlSubParts.push(`${lvlNeedsVerify} needs verify`);
+      const lvlTitle = `L${lvlNum}: ${lvlTotal} total, ${lvlVerified} verified${lvlPending ? `, ${lvlPending} pending` : ""}${lvlNeedsVerify ? `, ${lvlNeedsVerify} needs verify` : ""}`;
       return `
         <button type="button"
           class="friends-level-card ${isSelected ? "is-selected" : ""}"
           data-level="${lvlNum}"
+          title="${escapeHtml(lvlTitle)}"
           onclick="selectFriendsLevelTab(${lvlNum})">
           <span class="friends-level-pill">${escapeHtml(window.zvT("Level " + lvlNum))}</span>
           <span class="friends-level-rate">${Number(lvl.rate)}%</span>
@@ -22757,8 +22992,9 @@ function renderFriendsSummaryAndChart(data) {
             <svg viewBox="0 0 24 24" width="13" height="13" fill="#0284c7" aria-hidden="true">
               <path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/>
             </svg>
-            <span>${Number(lvl.verifiedMembers || 0)}</span>
+            <span>${lvlVerified}${lvlTotal > lvlVerified ? `/${lvlTotal}` : ""}</span>
           </span>
+          ${lvlSubParts.length ? `<span style="font-size:9px;font-weight:700;color:#64748b;line-height:1.15;margin-top:1px;">${escapeHtml(lvlSubParts.join(" · "))}</span>` : ""}
           <span class="friends-level-earned-wrap">
             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" aria-hidden="true">
               <ellipse cx="12" cy="6.5" rx="7" ry="2.4" fill="#fde047" stroke="#d97706" stroke-width="0.9"/>
@@ -22828,14 +23064,15 @@ function renderFriendsMembersList(levelNum) {
       const isReverify = !isVerified && (m.status === "reverification_required" || m.statusLabel === "Re-verify");
       const isRejected = !isVerified && (m.status === "rejected_risk" || m.status === "rejected" || m.statusLabel === "Rejected");
       const isOnHold = !isVerified && (m.status === "flagged_high_risk" || m.status === "on_hold" || m.status === "suspicious" || m.statusLabel === "On Hold");
-      const statusLabelText = isRejected ? "Rejected" : (isOnHold ? "On Hold" : (isReverify ? "Re-verify" : "Pending"));
+      const isLegacyUnconfirmed = !isVerified && !isReverify && !isRejected && !isOnHold && (m.legacyUnconfirmed === true || m.status === "legacy_unconfirmed" || m.statusLabel === "Needs Verify");
+      const statusLabelText = isRejected ? "Rejected" : (isOnHold ? "On Hold" : (isReverify ? "Re-verify" : (isLegacyUnconfirmed ? "Needs Verify" : "Pending")));
       const hasPhoto = typeof m.photoUrl === "string" && /^https:\/\/[^\s"'<>]+$/.test(m.photoUrl);
       const avatarImg = hasPhoto
         ? `<img class="friends-avatar-img" src="${escapeHtml(m.photoUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">`
         : "";
       const statusBadge = isVerified
         ? `<span class="friends-member-verified-icon" title="Verified" aria-label="Verified"><svg viewBox="0 0 24 24" width="16" height="16" fill="none"><circle cx="12" cy="12" r="10" fill="#1d85f5"/><path d="M8 12.4l2.7 2.7 5.5-5.7" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`
-        : `<span class="friends-member-unverified-pill" title="${isRejected ? "Referral rejected" : (isOnHold ? "Security hold" : (isReverify ? "Membership re-check needed" : "Waiting for @ZenivoraUpdate and @ZenivoraCommunity membership"))}">${escapeHtml(window.zvT(statusLabelText))}</span>`;
+        : `<span class="friends-member-unverified-pill" title="${isRejected ? "Referral rejected" : (isOnHold ? "Security hold" : (isReverify ? "Membership re-check needed" : (isLegacyUnconfirmed ? "Historical referral awaiting confirmed @ZenivoraUpdate and @ZenivoraCommunity membership" : "Waiting for @ZenivoraUpdate and @ZenivoraCommunity membership")))}">${escapeHtml(window.zvT(statusLabelText))}</span>`;
 
       return `
         <div class="friends-member-row">
@@ -22880,7 +23117,9 @@ async function fetchFriendsMembersPage(levelNum, pageNum = 1, append = false) {
   renderFriendsMembersList(levelNum);
 
   try {
-    const url = `${API_BASE}/api/referrals/members?userId=${encodeURIComponent(userId)}&level=${encodeURIComponent(levelNum)}&page=${encodeURIComponent(pageNum)}&limit=10&includePending=1`;
+    const activeFilter = String(friendsDashboardState.statusFilter || "all");
+    const statusParam = activeFilter && activeFilter !== "all" ? `&status=${encodeURIComponent(activeFilter)}` : "";
+    const url = `${API_BASE}/api/referrals/members?userId=${encodeURIComponent(userId)}&level=${encodeURIComponent(levelNum)}&page=${encodeURIComponent(pageNum)}&limit=10&includePending=1${statusParam}`;
     const res = await fetch(url, {
       cache: "no-store",
       headers: buildReferralRequestHeaders()
@@ -22888,26 +23127,25 @@ async function fetchFriendsMembersPage(levelNum, pageNum = 1, append = false) {
     const data = await res.json().catch(() => null);
     if (res.ok && data && data.ok) {
       const prev = friendsDashboardState.membersByLevel[levelNum];
-      const rawMerged = append && prev && !prev.errorMessage ? [...prev.members, ...(data.members || [])] : (data.members || []);
-      const seenMemberKeys = new Set();
-      const merged = rawMerged.filter((m) => {
-        if (!m || typeof m !== "object") return false;
-        const key = [
-          String(m.username || "").toLowerCase(),
-          String(m.displayName || ""),
-          String(m.referredAt || m.joinedAt || ""),
-          String(m.verifiedAt || ""),
-          String(m.status || "")
-        ].join("|");
-        if (seenMemberKeys.has(key)) return false;
-        seenMemberKeys.add(key);
-        return true;
-      });
+      const incoming = Array.isArray(data.members) ? data.members.filter(m => m && typeof m === "object") : [];
+      // Backend already deduplicates strictly by childId and orders deterministically;
+      // only append disjoint subsequent pages so distinct members sharing a displayName never collide.
+      let merged;
+      if (append && prev && !prev.errorMessage && Number(data.page) > Number(prev.page || 0)) {
+        merged = [...prev.members, ...incoming];
+      } else {
+        merged = incoming;
+      }
       friendsDashboardState.membersByLevel[levelNum] = {
         level: data.level,
         rate: data.rate,
+        statusFilter: activeFilter,
         totalMembers: data.totalMembers,
+        totalHistoryMembers: data.totalHistoryMembers ?? data.totalMembers,
         verifiedMembers: data.verifiedMembers,
+        pendingMembers: data.pendingMembers ?? 0,
+        strictlyPendingMembers: data.strictlyPendingMembers ?? 0,
+        needsVerifyMembers: data.needsVerifyMembers ?? 0,
         page: data.page,
         totalPages: data.totalPages,
         hasMore: Boolean(data.hasMore),
@@ -22922,6 +23160,7 @@ async function fetchFriendsMembersPage(levelNum, pageNum = 1, append = false) {
       friendsDashboardState.membersByLevel[levelNum] = {
         level: levelNum,
         rate: null,
+        statusFilter: activeFilter,
         totalMembers: 0,
         verifiedMembers: 0,
         page: 1,
@@ -22936,6 +23175,7 @@ async function fetchFriendsMembersPage(levelNum, pageNum = 1, append = false) {
       friendsDashboardState.membersByLevel[levelNum] = {
         level: levelNum,
         rate: null,
+        statusFilter: String(friendsDashboardState.statusFilter || "all"),
         totalMembers: 0,
         verifiedMembers: 0,
         page: 1,
@@ -22951,11 +23191,24 @@ async function fetchFriendsMembersPage(levelNum, pageNum = 1, append = false) {
   }
 }
 
+function selectFriendsStatusFilter(statusVal) {
+  const allowed = ["all", "verified", "pending", "legacy_unconfirmed"];
+  const next = allowed.includes(statusVal) ? statusVal : "all";
+  friendsDashboardState.statusFilter = next;
+  friendsDashboardState.membersByLevel = {};
+  document.querySelectorAll("#friendsStatusFilterBar [data-ref-status]").forEach(btn => {
+    const active = btn.getAttribute("data-ref-status") === next;
+    btn.classList.toggle("admin-btn-blue", active);
+    btn.classList.toggle("admin-btn-soft", !active);
+  });
+  fetchFriendsMembersPage(friendsDashboardState.activeLevel || 1, 1, false);
+}
+
 function selectFriendsLevelTab(levelNum) {
   const lvl = Math.min(5, Math.max(1, parseInt(levelNum, 10) || 1));
   friendsDashboardState.activeLevel = lvl;
   renderFriendsMembersList(lvl);
-  if (!friendsDashboardState.membersByLevel[lvl]) {
+  if (!friendsDashboardState.membersByLevel[lvl] || friendsDashboardState.membersByLevel[lvl].statusFilter !== friendsDashboardState.statusFilter) {
     fetchFriendsMembersPage(lvl, 1, false);
   }
 }
@@ -22970,6 +23223,7 @@ function loadMoreFriendsMembers() {
 async function loadFriendsDashboard(forceRefreshMembers = true) {
   const userId = getActiveTelegramUserId();
   if (!userId || userId === "anonymous") return;
+  if (_friendsDashboardInFlight && !forceRefreshMembers) return _friendsDashboardInFlight;
 
   const refEl = document.getElementById("refLink");
   if (refEl) refEl.textContent = "https://t.me/ZenivoraBot?start=" + userId;
@@ -22977,54 +23231,63 @@ async function loadFriendsDashboard(forceRefreshMembers = true) {
   const headers = buildReferralRequestHeaders();
   const dashUrl = `${API_BASE}/api/referrals/dashboard?userId=${encodeURIComponent(userId)}`;
 
-  try {
-    const dashRes = await fetch(dashUrl, { cache: "no-store", headers });
+  const run = (async () => {
+    try {
+      const dashRes = await fetch(dashUrl, { cache: "no-store", headers });
 
-    const dashData = await dashRes.json().catch(() => null);
-    if (dashRes.ok && dashData && dashData.ok) {
-      friendsDashboardState.dashboard = dashData;
-      renderFriendsSummaryAndChart(dashData);
-    } else if (dashRes.status === 401) {
-      const cfgRates = (typeof publicAppConfig !== "undefined" && publicAppConfig.referralRates)
-        ? publicAppConfig.referralRates
-        : { level1: 10, level2: 3, level3: 2, level4: 1, level5: 1 };
-      const previewLevels = [1, 2, 3, 4, 5].map(lvl => ({
-        level: lvl,
-        name: `Level ${lvl}`,
-        rate: Number(cfgRates[`level${lvl}`] ?? 0),
-        totalMembers: 0,
-        verifiedMembers: 0,
-        totalCommission: 0
-      }));
-      renderFriendsSummaryAndChart({
-        ok: true,
-        referralLink: "https://t.me/ZenivoraBot?start=" + userId,
-        referralRates: cfgRates,
-        summary: {
-          totalReferrals: 0,
-          totalVerifiedReferrals: 0,
-          verifiedDirectReferrals: 0,
-          totalCommissionEarned: 0,
-          availableReferralCommissionSupported: false,
-          availableReferralCommission: null,
-          withdrawableBalance: typeof currentBalanceVal !== "undefined" ? currentBalanceVal : 0
-        },
-        levels: previewLevels
-      });
-    } else {
-      const msg = escapeHtml(dashData?.message || "Unable to load referral dashboard.");
+      const dashData = await dashRes.json().catch(() => null);
+      if (dashRes.ok && dashData && dashData.ok) {
+        friendsDashboardState.dashboard = dashData;
+        renderFriendsSummaryAndChart(dashData);
+      } else if (dashRes.status === 401) {
+        const cfgRates = (typeof publicAppConfig !== "undefined" && publicAppConfig.referralRates)
+          ? publicAppConfig.referralRates
+          : { level1: 10, level2: 3, level3: 2, level4: 1, level5: 1 };
+        const previewLevels = [1, 2, 3, 4, 5].map(lvl => ({
+          level: lvl,
+          name: `Level ${lvl}`,
+          rate: Number(cfgRates[`level${lvl}`] ?? 0),
+          totalMembers: 0,
+          verifiedMembers: 0,
+          totalCommission: 0
+        }));
+        renderFriendsSummaryAndChart({
+          ok: true,
+          referralLink: "https://t.me/ZenivoraBot?start=" + userId,
+          referralRates: cfgRates,
+          summary: {
+            totalReferrals: 0,
+            totalVerifiedReferrals: 0,
+            verifiedDirectReferrals: 0,
+            totalCommissionEarned: 0,
+            availableReferralCommissionSupported: false,
+            availableReferralCommission: null,
+            withdrawableBalance: typeof currentBalanceVal !== "undefined" ? currentBalanceVal : 0
+          },
+          levels: previewLevels
+        });
+      } else {
+        const msg = escapeHtml(dashData?.message || "Unable to load referral dashboard.");
+        const chartGrid = document.getElementById("friendsCommissionChartGrid");
+        if (chartGrid) chartGrid.innerHTML = `<div class="friends-empty-box" style="grid-column: 1 / -1;">${msg}</div>`;
+      }
+    } catch (e) {
       const chartGrid = document.getElementById("friendsCommissionChartGrid");
-      if (chartGrid) chartGrid.innerHTML = `<div class="friends-empty-box" style="grid-column: 1 / -1;">${msg}</div>`;
+      if (chartGrid) chartGrid.innerHTML = `<div class="friends-empty-box" style="grid-column: 1 / -1;">Network error loading commission chart.</div>`;
     }
-  } catch (e) {
-    const chartGrid = document.getElementById("friendsCommissionChartGrid");
-    if (chartGrid) chartGrid.innerHTML = `<div class="friends-empty-box" style="grid-column: 1 / -1;">Network error loading commission chart.</div>`;
-  }
 
-  if (forceRefreshMembers || !friendsDashboardState.membersByLevel[friendsDashboardState.activeLevel]) {
-    fetchFriendsMembersPage(friendsDashboardState.activeLevel || 1, 1, false);
-  } else {
-    renderFriendsMembersList(friendsDashboardState.activeLevel || 1);
+    if (forceRefreshMembers || !friendsDashboardState.membersByLevel[friendsDashboardState.activeLevel]) {
+      fetchFriendsMembersPage(friendsDashboardState.activeLevel || 1, 1, false);
+    } else {
+      renderFriendsMembersList(friendsDashboardState.activeLevel || 1);
+    }
+  })();
+
+  _friendsDashboardInFlight = run;
+  try {
+    return await run;
+  } finally {
+    if (_friendsDashboardInFlight === run) _friendsDashboardInFlight = null;
   }
 }
 
@@ -23670,6 +23933,7 @@ function applyReferralVerificationUI(rv, feedbackOpts = null) {
 }
 
 let _lastReferralStatusFetchAt = 0;
+let _lastAutoVerifyMembershipAt = 0;
 let _referralStatusFetchInFlight = null;
 
 async function runAdminReferralReconcileDryRun() {
@@ -23706,29 +23970,51 @@ async function fetchReferralVerificationStatus(force = false) {
     });
     const data = await res.json().catch(() => null);
     if (res.ok && data && data.ok && data.referralVerification) {
-      if (data.referralVerification.verified && !data.referralVerification.reverificationRequired && !referralVerificationJustCompleted) {
+      const rv = data.referralVerification;
+      if (rv.verified && !rv.reverificationRequired && !referralVerificationJustCompleted) {
         referralVerificationFeedback = null;
       }
-      applyReferralVerificationUI(data.referralVerification);
-      if (data.referralVerification.blockedByRisk) {
+      applyReferralVerificationUI(rv);
+      if (rv.blockedByRisk) {
         setProfileVerifyFeedback({
           type: "error",
-          text: data.referralVerification.status === "rejected_risk"
+          text: rv.status === "rejected_risk"
             ? "This referral was rejected during administrator review."
             : "Your referral is under security review by an administrator and remains Unverified."
         });
-      } else if (data.referralVerification.requiresAdditionalCaptcha) {
+      } else if (rv.requiresAdditionalCaptcha) {
         setProfileVerifyFeedback({
           type: "info",
           text: "Additional security verification is required in Friends or Tasks before verification can complete."
         });
-      } else if (data.referralVerification.liveChecked !== true || data.referralVerification.liveCheckOk !== true) {
+      } else if (rv.liveChecked !== true || rv.liveCheckOk !== true) {
         setProfileVerifyFeedback({
           type: "error",
           text: "Unable to confirm current Telegram membership right now. Please tap Re-check."
         });
       } else {
         setProfileVerifyFeedback(null);
+        const canAutoVerifyPending = Boolean(
+          rv.hasReferrer === true &&
+          rv.verified !== true &&
+          rv.blockedByRisk !== true &&
+          rv.requiresAdditionalCaptcha !== true &&
+          rv.status !== "rejected_risk" &&
+          rv.status !== "flagged_high_risk" &&
+          rv.status !== "on_hold" &&
+          rv.channel && rv.channel.joined === true &&
+          rv.group && rv.group.joined === true &&
+          !referralVerifyInFlight &&
+          (Date.now() - _lastAutoVerifyMembershipAt) >= 30000
+        );
+        if (canAutoVerifyPending && typeof verifyReferralMembership === "function") {
+          _lastAutoVerifyMembershipAt = Date.now();
+          setTimeout(() => {
+            if (!referralVerifyInFlight) {
+              verifyReferralMembership({ source: "auto_status" });
+            }
+          }, 0);
+        }
       }
     } else if (!res.ok) {
       const classified = classifyMembershipVerifyFailure(res.status, data);
