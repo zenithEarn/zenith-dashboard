@@ -9,7 +9,8 @@
 <meta property="og:description" content="Zenivora Bot premium USDT cloud mining, referral, and reward platform">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" onload="this.onload=null;this.rel='stylesheet'">
+<noscript><link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet"></noscript>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script>
 (function() {
@@ -10743,6 +10744,36 @@ html[data-theme="day"] .profile-stat-card > .zv-wm {
 .admin-top-pill-btn.is-primary:active:not(:disabled) {
   transform: scale(0.97);
 }
+
+/* Mobile & low-end Android runtime performance safeguards (layout & brand preserved) */
+button,
+a,
+[role="button"],
+.nav-item {
+  touch-action: manipulation;
+}
+
+body.is-page-hidden *,
+body.is-page-hidden *::before,
+body.is-page-hidden *::after {
+  animation-play-state: paused !important;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  :root {
+    --glass-blur: blur(8px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
 </style>
 </head>
 
@@ -14484,8 +14515,8 @@ function updateTimer() {
   const s = String(remaining % 60).padStart(2, "0");
   const time = h + ":" + m + ":" + s;
 
-  if (freeEl) freeEl.textContent = time;
-  if (nextEl) nextEl.textContent = time;
+  if (freeEl && freeEl.textContent !== time) freeEl.textContent = time;
+  if (nextEl && nextEl.textContent !== time) nextEl.textContent = time;
 
   const isPaused = Boolean(
     (activeMiningSummaryState && activeMiningSummaryState.paused) ||
@@ -14496,74 +14527,104 @@ function updateTimer() {
 
   if (claimBtn && !isClaimingFreeMining) {
     if (!canClaimNow) {
-      claimBtn.disabled = true;
-      claimBtn.style.opacity = "0.65";
-      claimBtn.style.cursor = "not-allowed";
+      if (!claimBtn.disabled) claimBtn.disabled = true;
+      if (claimBtn.style.opacity !== "0.65") claimBtn.style.opacity = "0.65";
+      if (claimBtn.style.cursor !== "not-allowed") claimBtn.style.cursor = "not-allowed";
       if (claimLabel) {
         const lblKey = isPaused ? "Paused" : "Claimed";
-        claimLabel.dataset.i18nKey = lblKey;
-        claimLabel.textContent = (typeof window.zvT === "function") ? window.zvT(lblKey) : lblKey;
+        if (claimLabel.dataset.i18nKey !== lblKey) claimLabel.dataset.i18nKey = lblKey;
+        const lblText = (typeof window.zvT === "function") ? window.zvT(lblKey) : lblKey;
+        if (claimLabel.textContent !== lblText) claimLabel.textContent = lblText;
       }
     } else {
-      claimBtn.disabled = false;
-      claimBtn.style.opacity = "1";
-      claimBtn.style.cursor = "pointer";
+      if (claimBtn.disabled) claimBtn.disabled = false;
+      if (claimBtn.style.opacity !== "1") claimBtn.style.opacity = "1";
+      if (claimBtn.style.cursor !== "pointer") claimBtn.style.cursor = "pointer";
       if (claimLabel) {
-        claimLabel.dataset.i18nKey = "Claim Now";
-        claimLabel.textContent = (typeof window.zvT === "function") ? window.zvT("Claim Now") : "Claim Now";
+        if (claimLabel.dataset.i18nKey !== "Claim Now") claimLabel.dataset.i18nKey = "Claim Now";
+        const claimText = (typeof window.zvT === "function") ? window.zvT("Claim Now") : "Claim Now";
+        if (claimLabel.textContent !== claimText) claimLabel.textContent = claimText;
       }
     }
   }
 }
 
-setInterval(updateTimer, 1000);
+setInterval(function () {
+  if (typeof document !== "undefined" && document.hidden) return;
+  if (typeof currentNavTab !== "undefined" && currentNavTab !== "farm") return;
+  updateTimer();
+}, 1000);
 updateTimer();
 
-async function fetchFreeMiningStatus() {
+let _freeMiningStatusInFlight = null;
+let _lastFreeMiningStatusAt = 0;
+
+async function fetchFreeMiningStatus(options = {}) {
+  const force = Boolean(options && options.force);
+  const nowMs = Date.now();
+  if (!force && _freeMiningStatusInFlight) return _freeMiningStatusInFlight;
+  if (!force && _lastFreeMiningStatusAt > 0 && (nowMs - _lastFreeMiningStatusAt) < 3000) return;
+
   const userId = (typeof getActiveTelegramUserId === "function") ? getActiveTelegramUserId() : (localStorage.getItem("zenivora_uid") || "363361802");
-  try {
-    const res = await fetch(`${API_BASE}/api/mining/free/status?userId=` + encodeURIComponent(userId), { cache: "no-store" });
-    if (res.ok) {
-      const data = await res.json();
-      if (data && (data.ok || data.success)) {
-        applyFreeMiningState(data, userId);
-        if (typeof data.balance === "number" && typeof updateDisplayedBalance === "function") {
-          updateDisplayedBalance(data.balance, data.totalBalance);
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 10000) : null;
+  _lastFreeMiningStatusAt = nowMs;
+  const reqPromise = (async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/mining/free/status?userId=` + encodeURIComponent(userId), {
+        cache: "no-store",
+        signal: controller ? controller.signal : undefined
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data && (data.ok || data.success)) {
+          applyFreeMiningState(data, userId);
+          if (typeof data.balance === "number" && typeof updateDisplayedBalance === "function") {
+            updateDisplayedBalance(data.balance, data.totalBalance);
+          }
+          if ((typeof data.lockedBalance === "number" || Array.isArray(data.lockedDeposits)) && typeof updateDisplayedLockedBalance === "function") {
+            updateDisplayedLockedBalance(data.lockedBalance, data.lockedDeposits, data.serverTime);
+          }
+          if (typeof data.totalEarned === "number") {
+            try {
+              const formattedEarned = formatClientUsdValue(data.totalEarned);
+              localStorage.setItem("zenivora_total_earned_" + userId, formattedEarned);
+              localStorage.setItem("zenivora_total_earned", formattedEarned);
+              const earnedEl = document.getElementById("profileTotalEarned");
+              if (earnedEl) earnedEl.textContent = "$" + formattedEarned;
+            } catch (e) {}
+          }
+          if (typeof applyDepositMiningUI === "function") {
+            applyDepositMiningUI(data, userId);
+          }
+          return;
         }
-        if ((typeof data.lockedBalance === "number" || Array.isArray(data.lockedDeposits)) && typeof updateDisplayedLockedBalance === "function") {
-          updateDisplayedLockedBalance(data.lockedBalance, data.lockedDeposits, data.serverTime);
-        }
-        if (typeof data.totalEarned === "number") {
-          try {
-            const formattedEarned = formatClientUsdValue(data.totalEarned);
-            localStorage.setItem("zenivora_total_earned_" + userId, formattedEarned);
-            localStorage.setItem("zenivora_total_earned", formattedEarned);
-            const earnedEl = document.getElementById("profileTotalEarned");
-            if (earnedEl) earnedEl.textContent = "$" + formattedEarned;
-          } catch (e) {}
-        }
-        if (typeof applyDepositMiningUI === "function") {
-          applyDepositMiningUI(data, userId);
-        }
-        return;
       }
+    } catch (err) {
+      if (!err || err.name !== "AbortError") {
+        console.warn("Could not fetch free mining status:", err);
+      }
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
+      if (_freeMiningStatusInFlight === reqPromise) _freeMiningStatusInFlight = null;
     }
-  } catch (err) {
-    console.warn("Could not fetch free mining status:", err);
-  }
-  freeMiningStatusLoaded = true;
-  updateTimer();
+    freeMiningStatusLoaded = true;
+    updateTimer();
+  })();
+  _freeMiningStatusInFlight = reqPromise;
+  return reqPromise;
 }
 
 document.addEventListener("visibilitychange", function () {
   if (document.visibilityState === "visible") {
     updateTimer();
-    fetchFreeMiningStatus();
     if (typeof updateGiftPackResetCountdownUI === "function") updateGiftPackResetCountdownUI();
+    if ((Date.now() - _lastFreeMiningStatusAt) > 5000) fetchFreeMiningStatus();
     if (typeof currentNavTab !== "undefined" && currentNavTab === "gift" && typeof fetchLiveGiftActivity === "function") {
       fetchLiveGiftActivity({ force: true });
     }
   }
+  if (document.body) document.body.classList.toggle("is-page-hidden", document.visibilityState !== "visible");
 });
 
 // Unified Mining Claim Handler (claims eligible Free Mining + Deposit Mining rewards)
@@ -15169,6 +15230,7 @@ function closeWithdrawModal() {
   const modal = document.getElementById("withdrawModal");
   if (modal) modal.style.display = "none";
   syncWithdrawalPollingState();
+  if (typeof window.syncZenivoraBalanceVisual === "function") window.syncZenivoraBalanceVisual();
 }
 
 function handleWithdrawModalBackdrop(e) {
@@ -16541,7 +16603,11 @@ function renderTaskUI(taskId) {
   }
 }
 
-async function fetchTaskStatuses() {
+let _taskStatusesInFlight = null;
+
+async function fetchTaskStatuses(options = {}) {
+  const force = Boolean(options && options.force);
+  if (!force && _taskStatusesInFlight) return _taskStatusesInFlight;
   const userId = getActiveTelegramUserId();
 
   // 1. Instant local restore to prevent 0.00 or uncompleted flicker while server loads
@@ -16574,6 +16640,9 @@ async function fetchTaskStatuses() {
   } catch (e) {}
 
   // 2. Authoritative server restore from Cloudflare KV / backend
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 10000) : null;
+  const reqPromise = (async () => {
   try {
     const headers = typeof buildReferralRequestHeaders === "function" ? buildReferralRequestHeaders() : {};
     if (!headers["X-Telegram-Init-Data"]) {
@@ -16583,7 +16652,8 @@ async function fetchTaskStatuses() {
 
     const res = await fetch(`${API_BASE}/api/tasks/status?userId=` + encodeURIComponent(userId), {
       headers,
-      cache: "no-store"
+      cache: "no-store",
+      signal: controller ? controller.signal : undefined
     });
     if (res.ok) {
       const data = await res.json();
@@ -16704,10 +16774,18 @@ async function fetchTaskStatuses() {
       updateTimer();
     }
   } catch (err) {
-    console.warn("Could not fetch server task status:", err);
+    if (!err || err.name !== "AbortError") {
+      console.warn("Could not fetch server task status:", err);
+    }
     freeMiningStatusLoaded = true;
     updateTimer();
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+    if (_taskStatusesInFlight === reqPromise) _taskStatusesInFlight = null;
   }
+  })();
+  _taskStatusesInFlight = reqPromise;
+  return reqPromise;
 }
 
 let verifyingTasks = {};
@@ -17507,12 +17585,11 @@ function runProtectedInitialDataLoads() {
 }
 
 (async function bootZenivoraWithSecurityGate() {
-  // Load public app config quietly so Turnstile configuration is ready when the user clicks Daily Claim.
+  // Load public app config and initial user dashboard data in parallel so startup never stalls sequentially.
   // Do NOT open the CAPTCHA modal on app launch, tab switches, or ordinary navigation.
-  try {
-    await fetchPublicAppConfig();
-  } catch (e) {}
+  const cfgTask = Promise.resolve().then(() => fetchPublicAppConfig()).catch(() => {});
   runProtectedInitialDataLoads();
+  await cfgTask;
 })();
 
 // =======================================================
@@ -17682,7 +17759,7 @@ function switchTab(tab, pushToHistory = true) {
   } else if (tab === "gift") {
     if (typeof startGiftPackResetCountdownTimer === "function") startGiftPackResetCountdownTimer();
     if (typeof fetchGiftPackStatus === "function") fetchGiftPackStatus();
-    if (typeof startLiveGiftActivityPolling === "function") startLiveGiftActivityPolling();
+    if (typeof startLiveGiftActivityPolling === "function") startLiveGiftActivityPolling({ skipInitialFetch: true });
     if (typeof updateGiftLiveTickerMarquee === "function") requestAnimationFrame(updateGiftLiveTickerMarquee);
   } else if (tab === "profile") {
     populateProfileData();
@@ -18138,21 +18215,25 @@ function applyLiveGiftActivity(items, options = false) {
   renderLiveGiftActivityTicker(Boolean(opts.forceMeasure));
 }
 
+let liveGiftActivityInFlightStartedAt = 0;
+
 function fetchLiveGiftActivity(options = {}) {
   const force = Boolean(options && options.force);
-  if (!force && liveGiftActivityInFlightPromise) {
+  const nowMs = Date.now();
+  if (liveGiftActivityInFlightPromise && (!force || (nowMs - liveGiftActivityInFlightStartedAt) < 1200)) {
     return liveGiftActivityInFlightPromise;
   }
   const requestVersion = liveGiftActivityVersion;
   setLiveGiftActivityRefreshing(true);
+  liveGiftActivityInFlightStartedAt = nowMs;
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 10000) : null;
 
   const reqPromise = (async () => {
     try {
       const res = await fetch(`${API_BASE}/api/gifts/activity?limit=20&_=${Date.now()}`, {
         cache: "no-store",
-        headers: {
-          "Cache-Control": "no-cache"
-        }
+        signal: controller ? controller.signal : undefined
       });
       const data = await res.json().catch(() => null);
       if (
@@ -18165,6 +18246,7 @@ function fetchLiveGiftActivity(options = {}) {
         applyLiveGiftActivity(data.activity, { forceMeasure: force, authoritative: true });
       }
     } catch (e) {} finally {
+      if (timeoutId) clearTimeout(timeoutId);
       if (liveGiftActivityInFlightPromise === reqPromise) {
         liveGiftActivityInFlightPromise = null;
       }
@@ -18185,9 +18267,12 @@ function stopLiveGiftActivityPolling() {
   }
 }
 
-function startLiveGiftActivityPolling() {
+function startLiveGiftActivityPolling(options = {}) {
+  const skipInitialFetch = Boolean(options && options.skipInitialFetch);
   renderLiveGiftActivityTicker(true);
-  fetchLiveGiftActivity({ force: true });
+  if (!skipInitialFetch) {
+    fetchLiveGiftActivity({ force: true });
+  }
   if (liveGiftActivityPollTimer) return;
   liveGiftActivityPollTimer = setInterval(() => {
     if (currentNavTab === "gift" && !document.hidden) {
@@ -18549,7 +18634,11 @@ function updateGiftPackResetCountdownUI() {
 function startGiftPackResetCountdownTimer() {
   updateGiftPackResetCountdownUI();
   if (giftPackResetCountdownTimer) return;
-  giftPackResetCountdownTimer = setInterval(updateGiftPackResetCountdownUI, 1000);
+  giftPackResetCountdownTimer = setInterval(function () {
+    if (typeof document !== "undefined" && document.hidden) return;
+    if (typeof currentNavTab !== "undefined" && currentNavTab !== "gift") return;
+    updateGiftPackResetCountdownUI();
+  }, 1000);
 }
 
 function applyGiftPackStatusUI(statusObj, userId, serverTimeMs) {
@@ -18608,7 +18697,11 @@ function applyGiftPackStatusUI(statusObj, userId, serverTimeMs) {
   startGiftPackResetCountdownTimer();
 }
 
-async function fetchGiftPackStatus() {
+let _giftPackStatusInFlight = null;
+
+async function fetchGiftPackStatus(options = {}) {
+  const force = Boolean(options && options.force);
+  if (!force && _giftPackStatusInFlight) return _giftPackStatusInFlight;
   const userId = getActiveTelegramUserId();
   try {
     const cached = localStorage.getItem("zenivora_gift_packs_" + userId);
@@ -18617,32 +18710,49 @@ async function fetchGiftPackStatus() {
     }
   } catch (e) {}
 
-  try {
-    const headers = typeof buildReferralRequestHeaders === "function" ? buildReferralRequestHeaders() : {};
-    if (!headers["X-Telegram-Init-Data"]) {
-      const initData = typeof getTelegramInitData === "function" ? getTelegramInitData() : "";
-      if (initData) headers["X-Telegram-Init-Data"] = initData;
-    }
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 10000) : null;
+  const reqPromise = (async () => {
+    let gotActivity = false;
+    try {
+      const headers = typeof buildReferralRequestHeaders === "function" ? buildReferralRequestHeaders() : {};
+      if (!headers["X-Telegram-Init-Data"]) {
+        const initData = typeof getTelegramInitData === "function" ? getTelegramInitData() : "";
+        if (initData) headers["X-Telegram-Init-Data"] = initData;
+      }
 
-    const statusActivityVersion = liveGiftActivityVersion;
-    const res = await fetch(`${API_BASE}/api/gifts/packs/status?userId=` + encodeURIComponent(userId), {
-      headers,
-      cache: "no-store"
-    });
-    const data = await res.json().catch(() => null);
-    if (res.ok && data && data.ok && data.giftPacks) {
-      applyGiftPackStatusUI(data.giftPacks, userId, data.serverTime);
-      if (Array.isArray(data.giftActivity) && statusActivityVersion === liveGiftActivityVersion) {
-        applyLiveGiftActivity(data.giftActivity, { forceMeasure: false, authoritative: true });
+      const statusActivityVersion = liveGiftActivityVersion;
+      const res = await fetch(`${API_BASE}/api/gifts/packs/status?userId=` + encodeURIComponent(userId), {
+        headers,
+        cache: "no-store",
+        signal: controller ? controller.signal : undefined
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data && data.ok && data.giftPacks) {
+        applyGiftPackStatusUI(data.giftPacks, userId, data.serverTime);
+        if (Array.isArray(data.giftActivity)) {
+          gotActivity = true;
+          if (statusActivityVersion === liveGiftActivityVersion) {
+            applyLiveGiftActivity(data.giftActivity, { forceMeasure: false, authoritative: true });
+          }
+        }
+        if (typeof data.balance === "number") {
+          updateDisplayedBalance(data.balance, data.totalBalance);
+        }
+        if (typeof data.lockedBalance === "number") {
+          updateDisplayedLockedBalance(data.lockedBalance, data.lockedDeposits, data.serverTime);
+        }
       }
-      if (typeof data.balance === "number") {
-        updateDisplayedBalance(data.balance, data.totalBalance);
-      }
-      if (typeof data.lockedBalance === "number") {
-        updateDisplayedLockedBalance(data.lockedBalance, data.lockedDeposits, data.serverTime);
-      }
+    } catch (e) {} finally {
+      if (timeoutId) clearTimeout(timeoutId);
+      if (_giftPackStatusInFlight === reqPromise) _giftPackStatusInFlight = null;
     }
-  } catch (e) {}
+    if (!gotActivity && typeof currentNavTab !== "undefined" && currentNavTab === "gift" && typeof fetchLiveGiftActivity === "function") {
+      fetchLiveGiftActivity();
+    }
+  })();
+  _giftPackStatusInFlight = reqPromise;
+  return reqPromise;
 }
 
 async function openMysteryGiftPack() {
@@ -19204,6 +19314,7 @@ function openDepositModal(suggestedAmount, tierName) {
 function closeDepositModal() {
   const modal = document.getElementById("depositModal");
   if (modal) modal.style.display = "none";
+  if (typeof window.syncZenivoraBalanceVisual === "function") window.syncZenivoraBalanceVisual();
 }
 
 function handleDepositModalBackdrop(e) {
@@ -19410,44 +19521,56 @@ function tickDepositLockCountdowns() {
 function startDepositLockTicker() {
   if (depositLockTimerId) clearInterval(depositLockTimerId);
   tickDepositLockCountdowns();
-  depositLockTimerId = setInterval(tickDepositLockCountdowns, 1000);
+  depositLockTimerId = setInterval(function () {
+    if (typeof document !== "undefined" && document.hidden) return;
+    if (!Array.isArray(depositClientState.lockedDeposits) || depositClientState.lockedDeposits.length === 0) return;
+    tickDepositLockCountdowns();
+  }, 1000);
 }
 
+let _depositFetchInFlight = null;
+
 async function loadDepositData() {
+  if (_depositFetchInFlight) return _depositFetchInFlight;
   const userId = getActiveTelegramUserId();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 10000);
-  try {
-    const res = await fetch(`${API_BASE}/api/deposits?userId=${encodeURIComponent(userId)}`, {
-      method: "GET",
-      cache: "no-store",
-      signal: controller.signal
-    });
-    const data = await res.json().catch(() => null);
-    if (!res.ok || !data || !data.ok) {
-      throw new Error((data && data.message) || "Failed to load deposit records.");
-    }
-    if (typeof data.serverTime === "number" && data.serverTime > 0) {
-      depositClientState.serverOffsetMs = data.serverTime - Date.now();
-    }
-    depositClientState.balance = Number(data.balance) || 0;
-    depositClientState.lockedBalance = Number(data.lockedBalance) || 0;
-    depositClientState.deposits = Array.isArray(data.deposits) ? data.deposits : [];
+  const reqPromise = (async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/deposits?userId=${encodeURIComponent(userId)}`, {
+        method: "GET",
+        cache: "no-store",
+        signal: controller.signal
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || !data.ok) {
+        throw new Error((data && data.message) || "Failed to load deposit records.");
+      }
+      if (typeof data.serverTime === "number" && data.serverTime > 0) {
+        depositClientState.serverOffsetMs = data.serverTime - Date.now();
+      }
+      depositClientState.balance = Number(data.balance) || 0;
+      depositClientState.lockedBalance = Number(data.lockedBalance) || 0;
+      depositClientState.deposits = Array.isArray(data.deposits) ? data.deposits : [];
 
-    const derivedLocked = Array.isArray(data.lockedDeposits)
-      ? data.lockedDeposits
-      : depositClientState.deposits.filter(d => d && d.status === "Locked (120h)" && d.credited === true && d.unlocked !== true);
+      const derivedLocked = Array.isArray(data.lockedDeposits)
+        ? data.lockedDeposits
+        : depositClientState.deposits.filter(d => d && d.status === "Locked (120h)" && d.credited === true && d.unlocked !== true);
 
-    updateDisplayedBalance(depositClientState.balance, data.totalBalance);
-    updateDisplayedLockedBalance(depositClientState.lockedBalance, derivedLocked, data.serverTime);
-    if (typeof applyDepositMiningUI === "function") {
-      applyDepositMiningUI(data, userId);
+      updateDisplayedBalance(depositClientState.balance, data.totalBalance);
+      updateDisplayedLockedBalance(depositClientState.lockedBalance, derivedLocked, data.serverTime);
+      if (typeof applyDepositMiningUI === "function") {
+        applyDepositMiningUI(data, userId);
+      }
+      renderDepositHistoryList();
+      return data;
+    } finally {
+      clearTimeout(timer);
+      if (_depositFetchInFlight === reqPromise) _depositFetchInFlight = null;
     }
-    renderDepositHistoryList();
-    return data;
-  } finally {
-    clearTimeout(timer);
-  }
+  })();
+  _depositFetchInFlight = reqPromise;
+  return reqPromise;
 }
 
 async function submitDepositRequest() {
@@ -19954,6 +20077,7 @@ async function openAdminReviewModal() {
 function closeAdminReviewModal() {
   const modal = document.getElementById("adminReviewModal");
   if (modal) modal.style.display = "none";
+  if (typeof window.syncZenivoraBalanceVisual === "function") window.syncZenivoraBalanceVisual();
 }
 
 function handleAdminReviewBackdrop(e) {
@@ -23231,7 +23355,14 @@ async function loadFriendsDashboard(forceRefreshMembers = true) {
   const headers = buildReferralRequestHeaders();
   const dashUrl = `${API_BASE}/api/referrals/dashboard?userId=${encodeURIComponent(userId)}`;
 
+  const activeLevel = friendsDashboardState.activeLevel || 1;
+  const shouldFetchMembers = forceRefreshMembers || !friendsDashboardState.membersByLevel[activeLevel];
+
   const run = (async () => {
+    const membersPromise = shouldFetchMembers
+      ? fetchFriendsMembersPage(activeLevel, 1, false).catch(() => {})
+      : null;
+
     try {
       const dashRes = await fetch(dashUrl, { cache: "no-store", headers });
 
@@ -23276,10 +23407,10 @@ async function loadFriendsDashboard(forceRefreshMembers = true) {
       if (chartGrid) chartGrid.innerHTML = `<div class="friends-empty-box" style="grid-column: 1 / -1;">Network error loading commission chart.</div>`;
     }
 
-    if (forceRefreshMembers || !friendsDashboardState.membersByLevel[friendsDashboardState.activeLevel]) {
-      fetchFriendsMembersPage(friendsDashboardState.activeLevel || 1, 1, false);
+    if (membersPromise) {
+      await membersPromise;
     } else {
-      renderFriendsMembersList(friendsDashboardState.activeLevel || 1);
+      renderFriendsMembersList(activeLevel);
     }
   })();
 
@@ -23962,11 +24093,14 @@ async function fetchReferralVerificationStatus(force = false) {
   }
   if (_referralStatusFetchInFlight) return _referralStatusFetchInFlight;
   _lastReferralStatusFetchAt = nowMs;
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 10000) : null;
   _referralStatusFetchInFlight = (async () => {
   try {
     const res = await fetch(`${API_BASE}/api/referrals/verification-status?userId=${encodeURIComponent(userId)}`, {
       cache: "no-store",
-      headers: buildReferralRequestHeaders()
+      headers: buildReferralRequestHeaders(),
+      signal: controller ? controller.signal : undefined
     });
     const data = await res.json().catch(() => null);
     if (res.ok && data && data.ok && data.referralVerification) {
@@ -24038,6 +24172,7 @@ async function fetchReferralVerificationStatus(force = false) {
       text: "Network error while checking Telegram membership. Please tap Re-check."
     });
   } finally {
+    if (timeoutId) clearTimeout(timeoutId);
     _referralStatusFetchInFlight = null;
   }
   })();
@@ -24269,8 +24404,13 @@ async function verifyReferralMembership(options = {}) {
   function isAnimationAllowed() {
     if (document.hidden) return false;
     if (reducedMotionQuery && reducedMotionQuery.matches) return false;
+    if (typeof currentNavTab !== "undefined" && currentNavTab !== "farm") return false;
     const farmPage = document.getElementById("mainApp");
     if (farmPage && farmPage.style.display === "none") return false;
+    for (const modalId of ["depositModal", "withdrawModal", "adminReviewModal", "walletModal", "earnModal"]) {
+      const m = document.getElementById(modalId);
+      if (m && m.style.display && m.style.display !== "none") return false;
+    }
     return true;
   }
 
@@ -24621,8 +24761,11 @@ document.addEventListener("DOMContentLoaded", function () {
   });
 
   window.applyAllZenivoraWatermarks = applyAllZenivoraWatermarks;
-  applyAllZenivoraWatermarks();
-  document.addEventListener("DOMContentLoaded", applyAllZenivoraWatermarks);
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", applyAllZenivoraWatermarks, { once: true });
+  } else {
+    applyAllZenivoraWatermarks();
+  }
 })();
   </script>
 </body>

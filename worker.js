@@ -6606,21 +6606,29 @@ async function listAllUsersFromKV(env, options = {}) {
   return loadPromise;
 }
 
+const GIFT_ACTIVITY_CACHE_TTL_MS = 4 * 1000;
+const _giftActivityCacheByKv = new WeakMap();
+
 async function getLiveGiftActivityFromKV(env, limit = LIVE_GIFT_ACTIVITY_LIMIT) {
   const kv = getKV(env);
   if (!kv) throw new Error('KV_NOT_BOUND');
   const cappedLimit = Math.max(1, Math.min(30, Math.floor(Number(limit) || LIVE_GIFT_ACTIVITY_LIMIT)));
 
-  let cachedItems = null;
-  try {
-    const raw = await kv.get(GIFT_ACTIVITY_KEY);
-    if (raw) {
-      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-      if (parsed && parsed.version === GIFT_ACTIVITY_VERSION && Array.isArray(parsed.items)) {
-        cachedItems = parsed.items;
+  const memCached = _giftActivityCacheByKv.get(kv);
+  let cachedItems = (memCached && memCached.expiresAt > Date.now() && Array.isArray(memCached.items))
+    ? memCached.items
+    : null;
+  if (cachedItems === null) {
+    try {
+      const raw = await kv.get(GIFT_ACTIVITY_KEY);
+      if (raw) {
+        const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (parsed && parsed.version === GIFT_ACTIVITY_VERSION && Array.isArray(parsed.items)) {
+          cachedItems = parsed.items;
+        }
       }
-    }
-  } catch (e) {}
+    } catch (e) {}
+  }
 
   if (cachedItems === null) {
     const users = await listAllUsersFromKV(env);
@@ -6636,6 +6644,11 @@ async function getLiveGiftActivityFromKV(env, limit = LIVE_GIFT_ACTIVITY_LIMIT) 
       }));
     } catch (e) {}
   }
+
+  _giftActivityCacheByKv.set(kv, {
+    items: cachedItems,
+    expiresAt: Date.now() + GIFT_ACTIVITY_CACHE_TTL_MS
+  });
 
   return cachedItems
     .slice(0, cappedLimit)
@@ -6691,7 +6704,13 @@ async function appendGiftActivityEventToKV(env, userState, entry) {
         items: updated,
         updatedAt: Date.now()
       }));
-    } catch (e) {}
+      _giftActivityCacheByKv.set(kv, {
+        items: updated,
+        expiresAt: Date.now() + GIFT_ACTIVITY_CACHE_TTL_MS
+      });
+    } catch (e) {
+      _giftActivityCacheByKv.delete(kv);
+    }
 
     return updated.map(sanitizePublicGiftActivityItem).filter(Boolean);
   };
@@ -10243,8 +10262,11 @@ function buildAdminAntiFraudSummaryKV(allUsers = [], store = {}, nowMs = Date.no
 }
 
 async function buildPublicAppConfigPayload(env, activeHostname = null) {
-  const cfg = await getAppConfig(env);
-  const tasks = (await getTasksConfig(env)).filter(t => t.enabled);
+  const [cfg, allTasks] = await Promise.all([
+    getAppConfig(env),
+    getTasksConfig(env)
+  ]);
+  const tasks = allTasks.filter(t => t.enabled);
   const announcement = getActiveAnnouncement(cfg);
   const specialEvents = getActiveSpecialEventsKV(cfg, Date.now());
   const ts = resolveTurnstileConfig(env);
@@ -13802,7 +13824,7 @@ export default {
         const freeMining = getFreeMiningTiming(state, now);
         const balances = calculateUserBalances(state);
         const [allUsersForTasks, tasksConfigList] = await Promise.all([
-          listAllUsersFromKV(env),
+          listAllUsersFromKV(env, { maxAgeMs: REFERRAL_GRAPH_CACHE_TTL_MS }),
           getTasksConfig(env)
         ]);
         const refTreeForUser = buildReferralTreeForUser(state.userId, allUsersForTasks);
@@ -14151,29 +14173,35 @@ export default {
         if (!cleanId || cleanId === 'anonymous' || cleanId === 'undefined' || cleanId === 'null') {
           return jsonResponse({ ok: false, success: false, error: 'INVALID_USER_ID', message: 'Valid Telegram user ID is required.' }, 400);
         }
-        const cfg = await getAppConfig(env);
-        let state = await getUserState(cleanId, env, true);
+        const [cfg, initialState, giftActivity] = await Promise.all([
+          getAppConfig(env),
+          getUserState(cleanId, env, true),
+          getLiveGiftActivityFromKV(env, LIVE_GIFT_ACTIVITY_LIMIT).catch(() => null)
+        ]);
+        let state = initialState;
         await syncUserProfileFromRequest(request, state, env);
         const now = Date.now();
         await unlockMatureDepositsForUser(state, env, now);
-        const bonusPatch = await mutateUserStateSerializedKV(cleanId, env, { op: 'daily_deposit_bonus', now });
-        if (bonusPatch?.userState) {
-          state = bonusPatch.userState;
-        }
-        const dailyBonusRes = bonusPatch?.meta?.bonusRes || { granted: false };
-        if (dailyBonusRes.granted) {
-          await triggerMysteryPackNotificationKV({
-            userId: cleanId,
-            source: 'deposit_bonus',
-            grantId: dailyBonusRes.grantId || `${cleanId}_${dailyBonusRes.utcDate}`,
-            env,
-            ctx,
-            now
-          });
+        const needsDailyBonusCheck = hasQualifyingDeposit(state) && state.giftPackStats?.dailyDepositBonusDate !== getUtcDateKey(now);
+        if (needsDailyBonusCheck) {
+          const bonusPatch = await mutateUserStateSerializedKV(cleanId, env, { op: 'daily_deposit_bonus', now });
+          if (bonusPatch?.userState) {
+            state = bonusPatch.userState;
+          }
+          const dailyBonusRes = bonusPatch?.meta?.bonusRes || { granted: false };
+          if (dailyBonusRes.granted) {
+            await triggerMysteryPackNotificationKV({
+              userId: cleanId,
+              source: 'deposit_bonus',
+              grantId: dailyBonusRes.grantId || `${cleanId}_${dailyBonusRes.utcDate}`,
+              env,
+              ctx,
+              now
+            });
+          }
         }
         await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true, skipSave: true });
         const balances = calculateUserBalances(state);
-        const giftActivity = await getLiveGiftActivityFromKV(env, LIVE_GIFT_ACTIVITY_LIMIT).catch(() => null);
         return jsonResponse({
           ok: true,
           success: true,
