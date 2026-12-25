@@ -22988,9 +22988,44 @@ const friendsDashboardState = {
   activeLevel: 1,
   statusFilter: "all",
   membersByLevel: {},
-  loadingMembers: false
+  loadingMembers: false,
+  loadingDashboard: false
 };
 let _friendsDashboardInFlight = null;
+let _friendsDashboardReqSeq = 0;
+let _friendsDashboardAbortCtrl = null;
+let _friendsMembersReqSeq = 0;
+let _friendsMembersInFlightKey = "";
+let _friendsMembersInFlightPromise = null;
+let _friendsMembersAbortCtrl = null;
+
+function getFriendsActiveReferralRates() {
+  const fromDash = friendsDashboardState.dashboard?.referralRates;
+  if (fromDash && typeof fromDash === "object") return fromDash;
+  if (typeof liveAppConfig !== "undefined" && liveAppConfig?.referralRates) return liveAppConfig.referralRates;
+  if (typeof publicAppConfig !== "undefined" && publicAppConfig?.referralRates) return publicAppConfig.referralRates;
+  return { level1: 10, level2: 5, level3: 3, level4: 2, level5: 1 };
+}
+
+function retryFriendsDashboard() {
+  return loadFriendsDashboard(true, { force: true });
+}
+
+function retryFriendsMembersLoad(levelNum) {
+  const lvl = Math.min(5, Math.max(1, parseInt(levelNum, 10) || friendsDashboardState.activeLevel || 1));
+  return fetchFriendsMembersPage(lvl, 1, false, { force: true });
+}
+
+function renderFriendsChartError(message) {
+  const chartGrid = document.getElementById("friendsCommissionChartGrid");
+  if (!chartGrid) return;
+  const isRu = typeof zvNormalizeLanguage === "function" && zvNormalizeLanguage(localStorage.getItem("zenivoraLanguage")) === "ru";
+  const retryLabel = isRu ? "Повторить" : "Retry";
+  chartGrid.innerHTML = `<div class="friends-empty-box" style="grid-column: 1 / -1;display:flex;flex-direction:column;align-items:center;gap:8px;">
+    <span>${escapeHtml(message)}</span>
+    <button type="button" class="admin-btn-sm admin-btn-blue" onclick="retryFriendsDashboard()">${escapeHtml(retryLabel)}</button>
+  </div>`;
+}
 
 function getOrCreateZenivoraDeviceId() {
   const key = "zenivora_device_id";
@@ -23043,7 +23078,7 @@ function formatFriendsDate(ts) {
 }
 
 function showFriendsCommissionInfo() {
-  const rates = friendsDashboardState.dashboard?.referralRates || { level1: 10, level2: 3, level3: 2, level4: 1, level5: 1 };
+  const rates = getFriendsActiveReferralRates();
   const msg = `Earn ${rates.level1}% (L1), ${rates.level2}% (L2), ${rates.level3}% (L3), ${rates.level4}% (L4) & ${rates.level5}% (L5) automatically from verified referrals.`;
   if (typeof showZenivoraToast === "function") {
     showZenivoraToast(msg, "info");
@@ -23170,7 +23205,12 @@ function renderFriendsMembersList(levelNum) {
   }
 
   if (bucket && bucket.errorMessage) {
-    listEl.innerHTML = `<div class="friends-empty-box">${escapeHtml(bucket.errorMessage)}</div>`;
+    const retryLabel = isRu ? "Повторить" : "Retry";
+    const showRetry = bucket.allowRetry !== false;
+    listEl.innerHTML = `<div class="friends-empty-box" style="display:flex;flex-direction:column;align-items:center;gap:8px;">
+      <span>${escapeHtml(bucket.errorMessage)}</span>
+      ${showRetry ? `<button type="button" class="admin-btn-sm admin-btn-blue" onclick="retryFriendsMembersLoad(${lvl})">${escapeHtml(retryLabel)}</button>` : ""}
+    </div>`;
     if (loadMoreBtn) loadMoreBtn.style.display = "none";
     return;
   }
@@ -23233,86 +23273,128 @@ function renderFriendsMembersList(levelNum) {
   }
 }
 
-async function fetchFriendsMembersPage(levelNum, pageNum = 1, append = false) {
+async function fetchFriendsMembersPage(levelNum, pageNum = 1, append = false, options = {}) {
   const userId = getActiveTelegramUserId();
   if (!userId || userId === "anonymous") return;
 
-  friendsDashboardState.loadingMembers = true;
-  renderFriendsMembersList(levelNum);
+  const lvl = Math.min(5, Math.max(1, parseInt(levelNum, 10) || 1));
+  const targetPage = Math.max(1, parseInt(pageNum, 10) || 1);
+  const activeFilter = String(friendsDashboardState.statusFilter || "all");
+  const reqKey = `${userId}|${lvl}|${targetPage}|${append ? 1 : 0}|${activeFilter}`;
+  const force = Boolean(options && options.force);
 
-  try {
-    const activeFilter = String(friendsDashboardState.statusFilter || "all");
-    const statusParam = activeFilter && activeFilter !== "all" ? `&status=${encodeURIComponent(activeFilter)}` : "";
-    const url = `${API_BASE}/api/referrals/members?userId=${encodeURIComponent(userId)}&level=${encodeURIComponent(levelNum)}&page=${encodeURIComponent(pageNum)}&limit=10&includePending=1${statusParam}`;
-    const res = await fetch(url, {
-      cache: "no-store",
-      headers: buildReferralRequestHeaders()
-    });
-    const data = await res.json().catch(() => null);
-    if (res.ok && data && data.ok) {
-      const prev = friendsDashboardState.membersByLevel[levelNum];
-      const incoming = Array.isArray(data.members) ? data.members.filter(m => m && typeof m === "object") : [];
-      // Backend already deduplicates strictly by childId and orders deterministically;
-      // only append disjoint subsequent pages so distinct members sharing a displayName never collide.
-      let merged;
-      if (append && prev && !prev.errorMessage && Number(data.page) > Number(prev.page || 0)) {
-        merged = [...prev.members, ...incoming];
-      } else {
-        merged = incoming;
-      }
-      friendsDashboardState.membersByLevel[levelNum] = {
-        level: data.level,
-        rate: data.rate,
-        statusFilter: activeFilter,
-        totalMembers: data.totalMembers,
-        totalHistoryMembers: data.totalHistoryMembers ?? data.totalMembers,
-        verifiedMembers: data.verifiedMembers,
-        pendingMembers: data.pendingMembers ?? 0,
-        strictlyPendingMembers: data.strictlyPendingMembers ?? 0,
-        needsVerifyMembers: data.needsVerifyMembers ?? 0,
-        page: data.page,
-        totalPages: data.totalPages,
-        hasMore: Boolean(data.hasMore),
-        errorMessage: null,
-        members: merged
-      };
-    } else if (!append) {
-      const isRuErr = typeof zvNormalizeLanguage === "function" && zvNormalizeLanguage(localStorage.getItem("zenivoraLanguage")) === "ru";
-      const errMsg = res.status === 401
-        ? (isRuErr ? `Откройте Zenivora внутри Telegram, чтобы увидеть рефералов (Уровень ${levelNum}).` : `Open Zenivora inside Telegram to view your Level ${levelNum} referral members.`)
-        : (data?.message || (isRuErr ? `Не удалось загрузить участников (Уровень ${levelNum}).` : `Unable to load Level ${levelNum} members.`));
-      friendsDashboardState.membersByLevel[levelNum] = {
-        level: levelNum,
-        rate: null,
-        statusFilter: activeFilter,
-        totalMembers: 0,
-        verifiedMembers: 0,
-        page: 1,
-        totalPages: 1,
-        hasMore: false,
-        errorMessage: errMsg,
-        members: []
-      };
-    }
-  } catch (e) {
-    if (!append) {
-      friendsDashboardState.membersByLevel[levelNum] = {
-        level: levelNum,
-        rate: null,
-        statusFilter: String(friendsDashboardState.statusFilter || "all"),
-        totalMembers: 0,
-        verifiedMembers: 0,
-        page: 1,
-        totalPages: 1,
-        hasMore: false,
-        errorMessage: `Network error loading Level ${levelNum} members.`,
-        members: []
-      };
-    }
-  } finally {
-    friendsDashboardState.loadingMembers = false;
-    renderFriendsMembersList(levelNum);
+  if (!force && _friendsMembersInFlightPromise && _friendsMembersInFlightKey === reqKey) {
+    return _friendsMembersInFlightPromise;
   }
+  if (_friendsMembersAbortCtrl && (force || _friendsMembersInFlightKey !== reqKey)) {
+    try { _friendsMembersAbortCtrl.abort(); } catch (e) {}
+    _friendsMembersAbortCtrl = null;
+  }
+
+  const reqSeq = ++_friendsMembersReqSeq;
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  _friendsMembersAbortCtrl = controller;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 15000) : null;
+
+  friendsDashboardState.loadingMembers = true;
+  if (!append && friendsDashboardState.membersByLevel[lvl]?.errorMessage) {
+    delete friendsDashboardState.membersByLevel[lvl];
+  }
+  renderFriendsMembersList(lvl);
+
+  const reqPromise = (async () => {
+    try {
+      const statusParam = activeFilter && activeFilter !== "all" ? `&status=${encodeURIComponent(activeFilter)}` : "";
+      const url = `${API_BASE}/api/referrals/members?userId=${encodeURIComponent(userId)}&level=${encodeURIComponent(lvl)}&page=${encodeURIComponent(targetPage)}&limit=10&includePending=1${statusParam}`;
+      const res = await fetch(url, {
+        cache: "no-store",
+        headers: buildReferralRequestHeaders(),
+        signal: controller ? controller.signal : undefined
+      });
+      const data = await res.json().catch(() => null);
+      if (reqSeq !== _friendsMembersReqSeq) return;
+      if (res.ok && data && data.ok) {
+        const prev = friendsDashboardState.membersByLevel[lvl];
+        const incoming = Array.isArray(data.members) ? data.members.filter(m => m && typeof m === "object") : [];
+        // Backend already deduplicates strictly by childId and orders deterministically;
+        // only append disjoint subsequent pages so distinct members sharing a displayName never collide.
+        let merged;
+        if (append && prev && !prev.errorMessage && Number(data.page) > Number(prev.page || 0)) {
+          merged = [...prev.members, ...incoming];
+        } else {
+          merged = incoming;
+        }
+        friendsDashboardState.membersByLevel[lvl] = {
+          level: data.level,
+          rate: data.rate,
+          statusFilter: activeFilter,
+          totalMembers: data.totalMembers,
+          totalHistoryMembers: data.totalHistoryMembers ?? data.totalMembers,
+          verifiedMembers: data.verifiedMembers,
+          pendingMembers: data.pendingMembers ?? 0,
+          strictlyPendingMembers: data.strictlyPendingMembers ?? 0,
+          needsVerifyMembers: data.needsVerifyMembers ?? 0,
+          page: data.page,
+          totalPages: data.totalPages,
+          hasMore: Boolean(data.hasMore),
+          errorMessage: null,
+          allowRetry: true,
+          members: merged
+        };
+      } else if (!append) {
+        const isRuErr = typeof zvNormalizeLanguage === "function" && zvNormalizeLanguage(localStorage.getItem("zenivoraLanguage")) === "ru";
+        const errMsg = res.status === 401
+          ? (isRuErr ? `Откройте Zenivora внутри Telegram, чтобы увидеть рефералов (Уровень ${lvl}).` : `Open Zenivora inside Telegram to view your Level ${lvl} referral members.`)
+          : (data?.message || (isRuErr ? `Не удалось загрузить участников (Уровень ${lvl}).` : `Unable to load Level ${lvl} members.`));
+        friendsDashboardState.membersByLevel[lvl] = {
+          level: lvl,
+          rate: null,
+          statusFilter: activeFilter,
+          totalMembers: 0,
+          verifiedMembers: 0,
+          page: 1,
+          totalPages: 1,
+          hasMore: false,
+          errorMessage: errMsg,
+          allowRetry: res.status !== 401,
+          members: []
+        };
+      }
+    } catch (e) {
+      if (reqSeq !== _friendsMembersReqSeq) return;
+      const isTimeout = Boolean(e && (e.name === "AbortError" || /abort/i.test(String(e.message || ""))));
+      if (!append) {
+        friendsDashboardState.membersByLevel[lvl] = {
+          level: lvl,
+          rate: null,
+          statusFilter: activeFilter,
+          totalMembers: 0,
+          verifiedMembers: 0,
+          page: 1,
+          totalPages: 1,
+          hasMore: false,
+          errorMessage: isTimeout
+            ? `Request timed out loading Level ${lvl} members. Please tap Retry.`
+            : `Network error loading Level ${lvl} members.`,
+          allowRetry: true,
+          members: []
+        };
+      }
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
+      if (_friendsMembersAbortCtrl === controller) _friendsMembersAbortCtrl = null;
+      if (reqSeq === _friendsMembersReqSeq) {
+        friendsDashboardState.loadingMembers = false;
+        _friendsMembersInFlightKey = "";
+        _friendsMembersInFlightPromise = null;
+        renderFriendsMembersList(friendsDashboardState.activeLevel || lvl);
+      }
+    }
+  })();
+
+  _friendsMembersInFlightKey = reqKey;
+  _friendsMembersInFlightPromise = reqPromise;
+  return reqPromise;
 }
 
 function selectFriendsStatusFilter(statusVal) {
@@ -23344,36 +23426,81 @@ function loadMoreFriendsMembers() {
   fetchFriendsMembersPage(lvl, (bucket.page || 1) + 1, true);
 }
 
-async function loadFriendsDashboard(forceRefreshMembers = true) {
+async function loadFriendsDashboard(forceRefreshMembers = true, options = {}) {
   const userId = getActiveTelegramUserId();
   if (!userId || userId === "anonymous") return;
-  if (_friendsDashboardInFlight && !forceRefreshMembers) return _friendsDashboardInFlight;
+  const force = Boolean(options && options.force);
+  if (!force && _friendsDashboardInFlight) return _friendsDashboardInFlight;
+
+  if (_friendsDashboardAbortCtrl && force) {
+    try { _friendsDashboardAbortCtrl.abort(); } catch (e) {}
+    _friendsDashboardAbortCtrl = null;
+  }
 
   const refEl = document.getElementById("refLink");
   if (refEl) refEl.textContent = "https://t.me/ZenivoraBot?start=" + userId;
 
   const headers = buildReferralRequestHeaders();
   const dashUrl = `${API_BASE}/api/referrals/dashboard?userId=${encodeURIComponent(userId)}`;
-
   const activeLevel = friendsDashboardState.activeLevel || 1;
-  const shouldFetchMembers = forceRefreshMembers || !friendsDashboardState.membersByLevel[activeLevel];
+  const activeFilter = String(friendsDashboardState.statusFilter || "all");
+  const shouldFetchMembers = forceRefreshMembers || !friendsDashboardState.membersByLevel[activeLevel] || friendsDashboardState.membersByLevel[activeLevel].statusFilter !== activeFilter;
+  const canUseEmbeddedInitialMembers = shouldFetchMembers && activeLevel === 1 && activeFilter === "all";
+
+  const reqSeq = ++_friendsDashboardReqSeq;
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  _friendsDashboardAbortCtrl = controller;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 15000) : null;
+  friendsDashboardState.loadingDashboard = true;
+
+  if (canUseEmbeddedInitialMembers && !friendsDashboardState.membersByLevel[1]) {
+    friendsDashboardState.loadingMembers = true;
+    renderFriendsMembersList(1);
+  }
 
   const run = (async () => {
-    const membersPromise = shouldFetchMembers
-      ? fetchFriendsMembersPage(activeLevel, 1, false).catch(() => {})
-      : null;
-
+    let embeddedMembersApplied = false;
+    let dashStatus = 0;
     try {
-      const dashRes = await fetch(dashUrl, { cache: "no-store", headers });
-
+      const dashRes = await fetch(dashUrl, {
+        cache: "no-store",
+        headers,
+        signal: controller ? controller.signal : undefined
+      });
+      dashStatus = dashRes.status;
       const dashData = await dashRes.json().catch(() => null);
+      if (reqSeq !== _friendsDashboardReqSeq) return;
+
       if (dashRes.ok && dashData && dashData.ok) {
         friendsDashboardState.dashboard = dashData;
         renderFriendsSummaryAndChart(dashData);
+
+        if (canUseEmbeddedInitialMembers && dashData.initialMembers && dashData.initialMembers.ok) {
+          const im = dashData.initialMembers;
+          const incoming = Array.isArray(im.members) ? im.members.filter(m => m && typeof m === "object") : [];
+          friendsDashboardState.membersByLevel[1] = {
+            level: im.level || 1,
+            rate: im.rate,
+            statusFilter: "all",
+            totalMembers: im.totalMembers,
+            totalHistoryMembers: im.totalHistoryMembers ?? im.totalMembers,
+            verifiedMembers: im.verifiedMembers,
+            pendingMembers: im.pendingMembers ?? 0,
+            strictlyPendingMembers: im.strictlyPendingMembers ?? 0,
+            needsVerifyMembers: im.needsVerifyMembers ?? 0,
+            page: im.page || 1,
+            totalPages: im.totalPages || 1,
+            hasMore: Boolean(im.hasMore),
+            errorMessage: null,
+            allowRetry: true,
+            members: incoming
+          };
+          embeddedMembersApplied = true;
+          friendsDashboardState.loadingMembers = Boolean(_friendsMembersInFlightPromise);
+          renderFriendsMembersList(friendsDashboardState.activeLevel || 1);
+        }
       } else if (dashRes.status === 401) {
-        const cfgRates = (typeof publicAppConfig !== "undefined" && publicAppConfig.referralRates)
-          ? publicAppConfig.referralRates
-          : { level1: 10, level2: 3, level3: 2, level4: 1, level5: 1 };
+        const cfgRates = getFriendsActiveReferralRates();
         const previewLevels = [1, 2, 3, 4, 5].map(lvl => ({
           level: lvl,
           name: `Level ${lvl}`,
@@ -23398,18 +23525,49 @@ async function loadFriendsDashboard(forceRefreshMembers = true) {
           levels: previewLevels
         });
       } else {
-        const msg = escapeHtml(dashData?.message || "Unable to load referral dashboard.");
-        const chartGrid = document.getElementById("friendsCommissionChartGrid");
-        if (chartGrid) chartGrid.innerHTML = `<div class="friends-empty-box" style="grid-column: 1 / -1;">${msg}</div>`;
+        renderFriendsChartError(dashData?.message || "Unable to load referral dashboard.");
       }
     } catch (e) {
-      const chartGrid = document.getElementById("friendsCommissionChartGrid");
-      if (chartGrid) chartGrid.innerHTML = `<div class="friends-empty-box" style="grid-column: 1 / -1;">Network error loading commission chart.</div>`;
+      if (reqSeq !== _friendsDashboardReqSeq) return;
+      const isTimeout = Boolean(e && (e.name === "AbortError" || /abort/i.test(String(e.message || ""))));
+      renderFriendsChartError(
+        isTimeout
+          ? "Request timed out loading commission chart. Please tap Retry."
+          : "Network error loading commission chart."
+      );
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
+      if (_friendsDashboardAbortCtrl === controller) _friendsDashboardAbortCtrl = null;
+      if (reqSeq === _friendsDashboardReqSeq) {
+        friendsDashboardState.loadingDashboard = false;
+      }
     }
 
-    if (membersPromise) {
-      await membersPromise;
-    } else {
+    if (reqSeq !== _friendsDashboardReqSeq) return;
+    if (shouldFetchMembers && !embeddedMembersApplied) {
+      // Avoid cascading an extra request on deterministic 401 auth gate when user is outside Telegram
+      if (dashStatus === 401) {
+        const isRuErr = typeof zvNormalizeLanguage === "function" && zvNormalizeLanguage(localStorage.getItem("zenivoraLanguage")) === "ru";
+        friendsDashboardState.membersByLevel[activeLevel] = {
+          level: activeLevel,
+          rate: null,
+          statusFilter: activeFilter,
+          totalMembers: 0,
+          verifiedMembers: 0,
+          page: 1,
+          totalPages: 1,
+          hasMore: false,
+          errorMessage: isRuErr ? `Откройте Zenivora внутри Telegram, чтобы увидеть рефералов (Уровень ${activeLevel}).` : `Open Zenivora inside Telegram to view your Level ${activeLevel} referral members.`,
+          allowRetry: false,
+          members: []
+        };
+        friendsDashboardState.loadingMembers = false;
+        renderFriendsMembersList(activeLevel);
+      } else {
+        await fetchFriendsMembersPage(activeLevel, 1, false, { force });
+      }
+    } else if (!embeddedMembersApplied) {
+      friendsDashboardState.loadingMembers = false;
       renderFriendsMembersList(activeLevel);
     }
   })();

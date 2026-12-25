@@ -6480,12 +6480,420 @@ async function saveUserState(userId, state, env) {
 
 const ADMIN_USERS_CACHE_TTL_MS = 15 * 1000;
 const REFERRAL_GRAPH_CACHE_TTL_MS = 10 * 1000;
+const REFERRAL_GRAPH_SNAPSHOT_KEY = 'zenivora:referrals:graph:v1';
+const REFERRAL_GRAPH_PARTIAL_KEY = 'zenivora:referrals:graph:partial_v1';
+const REFERRAL_GRAPH_BUILD_STATE_KEY = 'zenivora:referrals:graph:build_v1';
+const REFERRAL_GRAPH_SNAPSHOT_VERSION = 1;
+const REFERRAL_GRAPH_SNAPSHOT_TTL_MS = 10 * 60 * 1000;
+const REFERRAL_GRAPH_SNAPSHOT_MEM_TTL_MS = 15 * 1000;
+const MAX_REFERRAL_SUBTREE_USERS = 650;
+const MAX_REFERRAL_SNAPSHOT_CHUNK_USERS = 350;
+
 let adminUsersReadCache = { kv: null, ts: 0, users: null };
 let adminUsersInFlight = { kv: null, promise: null };
+let referralSnapshotReadCache = { kv: null, ts: 0, updatedAt: 0, users: null };
+let referralSnapshotInFlight = { kv: null, promise: null };
 
 function invalidateAdminReadCache() {
   adminUsersReadCache = { kv: null, ts: 0, users: null };
   adminUsersInFlight = { kv: null, promise: null };
+  referralSnapshotReadCache = { kv: null, ts: 0, updatedAt: 0, users: null };
+  referralSnapshotInFlight = { kv: null, promise: null };
+}
+
+function projectReferralGraphUser(user) {
+  if (!user || typeof user !== 'object') return null;
+  const uid = cleanUserIdStr(user.userId);
+  if (!/^\d+$/.test(uid)) return null;
+  const rd = user.referralData && typeof user.referralData === 'object' ? user.referralData : {};
+  const sec = user.security && typeof user.security === 'object' ? user.security : {};
+  const rawRefs = Array.isArray(rd.referrals) ? rd.referrals : [];
+  const compactRefs = [];
+  for (const r of rawRefs) {
+    if (!r) continue;
+    if (typeof r === 'string' || typeof r === 'number') {
+      const rid = cleanUserIdStr(r);
+      if (/^\d+$/.test(rid)) compactRefs.push({ userId: rid });
+      continue;
+    }
+    if (typeof r === 'object') {
+      const rid = cleanUserIdStr(r.userId);
+      if (!/^\d+$/.test(rid)) continue;
+      const entry = { userId: rid };
+      if (r.verified !== undefined) entry.verified = Boolean(r.verified);
+      if (r.verifiedAt) entry.verifiedAt = Number(r.verifiedAt) || 0;
+      if (r.referredAt) entry.referredAt = Number(r.referredAt) || 0;
+      if (r.status) entry.status = String(r.status);
+      if (r.fake === true) entry.fake = true;
+      if (r.rejected === true) entry.rejected = true;
+      if (r.packAwarded === true) entry.packAwarded = true;
+      compactRefs.push(entry);
+    }
+  }
+  const mt = rd.mandatoryTasks && typeof rd.mandatoryTasks === 'object' ? rd.mandatoryTasks : undefined;
+  const compactMt = mt ? {
+    ...(mt.channel && typeof mt.channel === 'object' ? {
+      channel: {
+        joined: mt.channel.joined,
+        verified: mt.channel.verified,
+        status: mt.channel.status,
+        telegramStatus: mt.channel.telegramStatus,
+        ...(mt.channel.is_member !== undefined ? { is_member: mt.channel.is_member } : {}),
+        ...(mt.channel.isMember !== undefined ? { isMember: mt.channel.isMember } : {}),
+        checkedAt: mt.channel.checkedAt
+      }
+    } : {}),
+    ...(mt.group && typeof mt.group === 'object' ? {
+      group: {
+        joined: mt.group.joined,
+        verified: mt.group.verified,
+        status: mt.group.status,
+        telegramStatus: mt.group.telegramStatus,
+        ...(mt.group.is_member !== undefined ? { is_member: mt.group.is_member } : {}),
+        ...(mt.group.isMember !== undefined ? { isMember: mt.group.isMember } : {}),
+        checkedAt: mt.group.checkedAt
+      }
+    } : {})
+  } : undefined;
+  return {
+    userId: uid,
+    username: user.username || null,
+    firstName: user.firstName || null,
+    lastName: user.lastName || null,
+    photoUrl: user.photoUrl || null,
+    status: user.status || 'active',
+    createdAt: Number(user.createdAt) || 0,
+    security: {
+      ...(sec.telegramIsBot === true ? { telegramIsBot: true } : {}),
+      ...(sec.blockedByRisk === true ? { blockedByRisk: true } : {}),
+      ...(sec.commissionHold === true ? { commissionHold: true } : {})
+    },
+    referralData: {
+      referredBy: rd.referredBy ? cleanUserIdStr(rd.referredBy) : null,
+      ...(rd.referredAt ? { referredAt: Number(rd.referredAt) || 0 } : {}),
+      ...(rd.verified !== undefined ? { verified: Boolean(rd.verified) } : {}),
+      ...(rd.verifiedAt ? { verifiedAt: Number(rd.verifiedAt) || 0 } : {}),
+      ...(rd.status ? { status: String(rd.status) } : {}),
+      ...(rd.fake === true ? { fake: true } : {}),
+      ...(rd.blockedByRisk === true ? { blockedByRisk: true } : {}),
+      ...(rd.riskOverriddenByAdmin === true ? { riskOverriddenByAdmin: true } : {}),
+      ...(rd.commissionEligible !== undefined ? { commissionEligible: Boolean(rd.commissionEligible) } : {}),
+      ...(rd.commissionRevokedByAdmin === true ? { commissionRevokedByAdmin: true } : {}),
+      ...(rd.commissionHold === true ? { commissionHold: true } : {}),
+      ...(rd.membershipRevokedAt ? { membershipRevokedAt: Number(rd.membershipRevokedAt) || 0 } : {}),
+      ...(compactMt ? { mandatoryTasks: compactMt } : {}),
+      referrals: compactRefs
+    }
+  };
+}
+
+function mergeRootUserIntoList(users, rootState) {
+  const list = Array.isArray(users) ? users : [];
+  if (!rootState || !rootState.userId) return list;
+  const rootId = cleanUserIdStr(rootState.userId);
+  if (!/^\d+$/.test(rootId)) return list;
+  const projected = projectReferralGraphUser(rootState) || rootState;
+  const idx = list.findIndex(u => cleanUserIdStr(u?.userId) === rootId);
+  if (idx >= 0) {
+    const copy = list.slice();
+    copy[idx] = projected;
+    return copy;
+  }
+  return [projected, ...list];
+}
+
+async function readReferralGraphSnapshotFromKV(env) {
+  const kv = getKV(env);
+  if (!kv) return null;
+  const now = Date.now();
+  if (
+    referralSnapshotReadCache.kv === kv &&
+    Array.isArray(referralSnapshotReadCache.users) &&
+    (now - referralSnapshotReadCache.ts) < REFERRAL_GRAPH_SNAPSHOT_MEM_TTL_MS
+  ) {
+    return {
+      users: referralSnapshotReadCache.users,
+      updatedAt: referralSnapshotReadCache.updatedAt || now,
+      fromMemory: true
+    };
+  }
+  if (referralSnapshotInFlight.kv === kv && referralSnapshotInFlight.promise) {
+    return referralSnapshotInFlight.promise;
+  }
+  const promise = (async () => {
+    try {
+      const raw = await kv.get(REFERRAL_GRAPH_SNAPSHOT_KEY);
+      if (!raw) return null;
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (!parsed || parsed.version !== REFERRAL_GRAPH_SNAPSHOT_VERSION || !Array.isArray(parsed.users)) {
+        return null;
+      }
+      const updatedAt = Number(parsed.updatedAt) || 0;
+      referralSnapshotReadCache = { kv, ts: Date.now(), updatedAt, users: parsed.users };
+      return { users: parsed.users, updatedAt, fromMemory: false };
+    } catch (e) {
+      return null;
+    } finally {
+      if (referralSnapshotInFlight.promise === promise) {
+        referralSnapshotInFlight = { kv: null, promise: null };
+      }
+    }
+  })();
+  referralSnapshotInFlight = { kv, promise };
+  return promise;
+}
+
+async function writeReferralGraphSnapshotToKV(users, env) {
+  const kv = getKV(env);
+  if (!kv || !Array.isArray(users)) return false;
+  const projected = users.map(projectReferralGraphUser).filter(Boolean);
+  const updatedAt = Date.now();
+  try {
+    await kv.put(REFERRAL_GRAPH_SNAPSHOT_KEY, JSON.stringify({
+      version: REFERRAL_GRAPH_SNAPSHOT_VERSION,
+      updatedAt,
+      count: projected.length,
+      users: projected
+    }));
+    referralSnapshotReadCache = { kv, ts: updatedAt, updatedAt, users: projected };
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+async function loadReferralSubtreeUsersFromKV(rootUserId, env, options = {}) {
+  const kv = getKV(env);
+  if (!kv) throw new Error('KV_NOT_BOUND');
+  const cleanRoot = cleanUserIdStr(rootUserId);
+  const maxDepth = Math.min(MAX_REFERRAL_LEVELS, Math.max(1, Number(options.maxDepth) || MAX_REFERRAL_LEVELS));
+  const maxUsers = Math.min(MAX_REFERRAL_SUBTREE_USERS, Math.max(10, Number(options.maxUsers) || MAX_REFERRAL_SUBTREE_USERS));
+
+  const usersById = new Map();
+  let rootUser = options.rootState && cleanUserIdStr(options.rootState.userId) === cleanRoot
+    ? options.rootState
+    : null;
+  if (!rootUser && /^\d+$/.test(cleanRoot)) {
+    try {
+      const rawRoot = await kv.get(getCanonicalUserKey(cleanRoot));
+      if (rawRoot) {
+        const parsedRoot = typeof rawRoot === 'string' ? JSON.parse(rawRoot) : rawRoot;
+        rootUser = hydrateUserState(parsedRoot, cleanRoot);
+      }
+    } catch (e) {}
+  }
+  if (!rootUser) return { users: [], partial: false, loadedCount: 0 };
+  const projectedRoot = projectReferralGraphUser(rootUser);
+  if (projectedRoot) usersById.set(cleanRoot, projectedRoot);
+
+  let loadedCount = 1;
+  let partial = false;
+  let frontier = [projectedRoot || rootUser];
+  const queued = new Set([cleanRoot]);
+
+  for (let depth = 1; depth <= maxDepth; depth++) {
+    if (frontier.length === 0) break;
+    const childIds = [];
+    for (const parent of frontier) {
+      const refs = Array.isArray(parent?.referralData?.referrals) ? parent.referralData.referrals : [];
+      for (const entry of refs) {
+        const cid = typeof entry === 'object' && entry ? cleanUserIdStr(entry.userId) : cleanUserIdStr(entry);
+        if (!/^\d+$/.test(cid) || queued.has(cid)) continue;
+        queued.add(cid);
+        childIds.push(cid);
+      }
+    }
+    if (childIds.length === 0) break;
+
+    const remainingBudget = Math.max(0, maxUsers - loadedCount);
+    let idsToLoad = childIds;
+    if (childIds.length > remainingBudget) {
+      idsToLoad = childIds.slice(0, remainingBudget);
+      partial = true;
+    }
+
+    const nextFrontier = [];
+    const batchSize = 50;
+    for (let i = 0; i < idsToLoad.length; i += batchSize) {
+      const slice = idsToLoad.slice(i, i + batchSize);
+      const loaded = await Promise.all(
+        slice.map(async uid => {
+          try {
+            const raw = await kv.get(getCanonicalUserKey(uid));
+            if (!raw) return null;
+            const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+            return projectReferralGraphUser(hydrateUserState(parsed, uid));
+          } catch (e) {
+            partial = true;
+            return null;
+          }
+        })
+      );
+      loadedCount += slice.length;
+      for (const u of loaded) {
+        if (u && !usersById.has(u.userId)) {
+          usersById.set(u.userId, u);
+          nextFrontier.push(u);
+        }
+      }
+    }
+    frontier = nextFrontier;
+    if (partial) break;
+  }
+
+  return { users: Array.from(usersById.values()), partial, loadedCount };
+}
+
+async function advanceReferralGraphSnapshotChunk(env, options = {}) {
+  const kv = getKV(env);
+  if (!kv) return { ok: false, reason: 'KV_NOT_BOUND' };
+  const chunkLimit = Math.min(MAX_REFERRAL_SNAPSHOT_CHUNK_USERS, Math.max(25, Number(options.maxUsers) || MAX_REFERRAL_SNAPSHOT_CHUNK_USERS));
+  const now = Date.now();
+
+  let state = null;
+  try {
+    const rawState = await kv.get(REFERRAL_GRAPH_BUILD_STATE_KEY);
+    if (rawState) state = typeof rawState === 'string' ? JSON.parse(rawState) : rawState;
+  } catch (e) {}
+
+  let ids = Array.isArray(state?.ids) && state.ids.length > 0 ? state.ids : null;
+  let offset = Number(state?.offset) || 0;
+  let partialUsers = [];
+
+  if (!ids || offset >= ids.length) {
+    // Start a fresh build cycle from the populated user index (unioning a single list page when index is sparse).
+    ids = await getUserIdsFromIndexOnly(env);
+    if (ids.length < 50) {
+      try {
+        const res = await kv.list({ prefix: 'zenivora:user:', limit: 1000 });
+        const keys = Array.isArray(res?.keys) ? res.keys : [];
+        const mergedIds = new Set(ids);
+        for (const k of keys) {
+          if (k && k.name && k.name.startsWith('zenivora:user:')) {
+            const uid = cleanUserIdStr(k.name.slice('zenivora:user:'.length));
+            if (/^\d+$/.test(uid)) mergedIds.add(uid);
+          }
+        }
+        ids = Array.from(mergedIds);
+      } catch (e) {}
+    }
+    offset = 0;
+    partialUsers = [];
+    if (ids.length === 0) {
+      return { ok: true, complete: true, count: 0 };
+    }
+  } else if (offset > 0) {
+    try {
+      const rawPartial = await kv.get(REFERRAL_GRAPH_PARTIAL_KEY);
+      if (rawPartial) {
+        const parsed = typeof rawPartial === 'string' ? JSON.parse(rawPartial) : rawPartial;
+        if (Array.isArray(parsed)) partialUsers = parsed;
+      }
+    } catch (e) {}
+  }
+
+  const sliceIds = ids.slice(offset, offset + chunkLimit);
+  const loaded = await listUsersByIdsFromKV(env, sliceIds);
+  const projectedChunk = loaded.map(projectReferralGraphUser).filter(Boolean);
+  const mergedMap = new Map();
+  for (const u of partialUsers) {
+    if (u && u.userId) mergedMap.set(u.userId, u);
+  }
+  for (const u of projectedChunk) {
+    if (u && u.userId) mergedMap.set(u.userId, u);
+  }
+  const merged = Array.from(mergedMap.values());
+  const nextOffset = offset + sliceIds.length;
+
+  if (nextOffset >= ids.length) {
+    await writeReferralGraphSnapshotToKV(merged, env);
+    try {
+      await Promise.all([
+        kv.delete(REFERRAL_GRAPH_PARTIAL_KEY),
+        kv.delete(REFERRAL_GRAPH_BUILD_STATE_KEY)
+      ]);
+    } catch (e) {}
+    return { ok: true, complete: true, count: merged.length, processed: sliceIds.length };
+  }
+
+  try {
+    await Promise.all([
+      kv.put(REFERRAL_GRAPH_PARTIAL_KEY, JSON.stringify(merged)),
+      kv.put(REFERRAL_GRAPH_BUILD_STATE_KEY, JSON.stringify({
+        ids,
+        offset: nextOffset,
+        startedAt: state?.startedAt || now,
+        updatedAt: now
+      }))
+    ]);
+  } catch (e) {}
+  return { ok: true, complete: false, offset: nextOffset, total: ids.length, processed: sliceIds.length };
+}
+
+async function loadReferralUsersForRead(rootUserId, env, ctx = null, options = {}) {
+  const kv = getKV(env);
+  if (!kv) throw new Error('KV_NOT_BOUND');
+  const now = Date.now();
+  const rootState = options.rootState || null;
+
+  // 1. Hot in-isolate full user cache (if already populated by another recent call)
+  if (
+    adminUsersReadCache.kv === kv &&
+    Array.isArray(adminUsersReadCache.users) &&
+    (now - adminUsersReadCache.ts) < REFERRAL_GRAPH_CACHE_TTL_MS
+  ) {
+    return { users: mergeRootUserIntoList(adminUsersReadCache.users, rootState), source: 'mem_users', partial: false };
+  }
+
+  // 2. Compact KV referral graph snapshot (1 KV read, accurate across all 1,500+ users including referredBy-only records)
+  const snapshot = await readReferralGraphSnapshotFromKV(env);
+  if (snapshot && Array.isArray(snapshot.users)) {
+    if (
+      ctx &&
+      typeof ctx.waitUntil === 'function' &&
+      (now - (snapshot.updatedAt || 0)) > REFERRAL_GRAPH_SNAPSHOT_TTL_MS
+    ) {
+      ctx.waitUntil(advanceReferralGraphSnapshotChunk(env, { maxUsers: 250 }).catch(() => {}));
+    }
+    return { users: mergeRootUserIntoList(snapshot.users, rootState), source: snapshot.fromMemory ? 'mem_snapshot' : 'kv_snapshot', partial: false };
+  }
+
+  // 3. Snapshot not built yet: check index size so we NEVER exceed Cloudflare's 1,000 subrequest limit
+  //    AND never cache a partial snapshot if the user index is missing referenced child IDs.
+  const indexIds = await getUserIdsFromIndexOnly(env);
+  if (indexIds.length > 0 && indexIds.length <= MAX_REFERRAL_SUBTREE_USERS) {
+    const indexSet = new Set(indexIds);
+    const rootRefs = Array.isArray(rootState?.referralData?.referrals) ? rootState.referralData.referrals : [];
+    const hasUnindexedChild = rootRefs.some(entry => {
+      const cid = typeof entry === 'object' && entry ? cleanUserIdStr(entry.userId) : cleanUserIdStr(entry);
+      return /^\d+$/.test(cid) && !indexSet.has(cid);
+    });
+    const indexLooksTooSparse = !rootState && indexIds.length <= 5;
+    if (!hasUnindexedChild && !indexLooksTooSparse) {
+      const loaded = await listUsersByIdsFromKV(env, indexIds);
+      const projected = loaded.map(projectReferralGraphUser).filter(Boolean);
+      const saveTask = writeReferralGraphSnapshotToKV(projected, env).catch(() => {});
+      if (ctx && typeof ctx.waitUntil === 'function') {
+        ctx.waitUntil(saveTask);
+      } else {
+        await saveTask;
+      }
+      return { users: mergeRootUserIntoList(projected, rootState), source: 'index_built_snapshot', partial: false };
+    }
+  }
+
+  // 4. Large live database (e.g. 1,500+ users) with no snapshot yet:
+  //    Read ONLY the caller's referral subtree (capped strictly under Cloudflare subrequest limit)
+  //    and advance the compact snapshot build safely in the background.
+  const subtree = await loadReferralSubtreeUsersFromKV(rootUserId, env, {
+    rootState,
+    maxDepth: MAX_REFERRAL_LEVELS,
+    maxUsers: MAX_REFERRAL_SUBTREE_USERS
+  });
+  if (ctx && typeof ctx.waitUntil === 'function' && subtree.loadedCount < 450) {
+    ctx.waitUntil(advanceReferralGraphSnapshotChunk(env, { maxUsers: 200 }).catch(() => {}));
+  }
+  return { users: mergeRootUserIntoList(subtree.users, rootState), source: 'subtree_bfs', partial: Boolean(subtree.partial) };
 }
 
 async function getUserIdsFromIndexOnly(env) {
@@ -13823,11 +14231,12 @@ export default {
         const miningSync = await syncDepositMiningForUser(state, env, appConfig, now, { accrueOnly: true, skipSave: true });
         const freeMining = getFreeMiningTiming(state, now);
         const balances = calculateUserBalances(state);
-        const [allUsersForTasks, tasksConfigList] = await Promise.all([
-          listAllUsersFromKV(env, { maxAgeMs: REFERRAL_GRAPH_CACHE_TTL_MS }),
+        const [{ users: allUsersForTasks }, tasksConfigList] = await Promise.all([
+          loadReferralUsersForRead(state.userId, env, ctx, { rootState: state }),
           getTasksConfig(env)
         ]);
-        const refTreeForUser = buildReferralTreeForUser(state.userId, allUsersForTasks);
+        const tasksRefGraph = buildReferralGraph(allUsersForTasks);
+        const refTreeForUser = buildReferralTreeForUser(state.userId, tasksRefGraph);
         const milestoneStatus = buildReferralMilestoneStatus(state, allUsersForTasks);
         const mergedTasksForResponse = { ...(state.tasks || {}), ...milestoneStatus.tasksPatch };
         const referralVerification = getReferralVerificationStatusPayload(state, tasksConfigList, {
@@ -15315,12 +15724,15 @@ export default {
           }, auth.statusCode || 401);
         }
 
-        const [state, cfg, allUsers] = await Promise.all([
+        const [state, cfg] = await Promise.all([
           getUserState(auth.userId, env, true),
-          getAppConfig(env),
-          listAllUsersFromKV(env, { maxAgeMs: REFERRAL_GRAPH_CACHE_TTL_MS })
+          getAppConfig(env)
         ]);
-        await syncUserProfileFromRequest(request, state, env);
+        const [, graphRead] = await Promise.all([
+          syncUserProfileFromRequest(request, state, env),
+          loadReferralUsersForRead(auth.userId, env, ctx, { rootState: state })
+        ]);
+        const allUsers = graphRead.users;
         const graph = buildReferralGraph(allUsers);
         const payload = buildReferralDashboardPayload(state, allUsers, cfg, {
           now: Date.now(),
@@ -15328,6 +15740,18 @@ export default {
           historyPage: url.searchParams.get('historyPage'),
           historyLimit: url.searchParams.get('historyLimit')
         });
+        payload.initialMembers = buildReferralMembersPagePayload(auth.userId, allUsers, {
+          level: 1,
+          page: 1,
+          limit: 10,
+          includePending: true,
+          status: 'all',
+          graph,
+          config: cfg
+        });
+        if (graphRead.partial) {
+          payload.referralGraphPartial = true;
+        }
         return jsonResponse(payload, 200);
       }
 
@@ -15343,11 +15767,11 @@ export default {
           }, auth.statusCode || 401);
         }
 
-        const [, cfg, allUsers] = await Promise.all([
-          getUserState(auth.userId, env, true),
+        const [cfg, graphRead] = await Promise.all([
           getAppConfig(env),
-          listAllUsersFromKV(env, { maxAgeMs: REFERRAL_GRAPH_CACHE_TTL_MS })
+          loadReferralUsersForRead(auth.userId, env, ctx)
         ]);
+        const allUsers = graphRead.users;
         const graph = buildReferralGraph(allUsers);
         const payload = buildReferralMembersPagePayload(auth.userId, allUsers, {
           level: url.searchParams.get('level') ?? 1,
@@ -15361,6 +15785,9 @@ export default {
         });
         if (!payload.ok) {
           return jsonResponse({ ...payload, success: false }, payload.statusCode || 400);
+        }
+        if (graphRead.partial) {
+          payload.referralGraphPartial = true;
         }
         return jsonResponse(payload, 200);
       }
@@ -18312,7 +18739,10 @@ export default {
     const notifyTask = processScheduledUserNotifications(env, { now }).catch(err => {
       console.error('[Scheduled Notification Error]:', err);
     });
-    const combined = Promise.allSettled([depositTask, notifyTask]);
+    const graphTask = advanceReferralGraphSnapshotChunk(env, { maxUsers: MAX_REFERRAL_SNAPSHOT_CHUNK_USERS }).catch(err => {
+      console.error('[Scheduled Referral Graph Snapshot Error]:', err);
+    });
+    const combined = Promise.allSettled([depositTask, notifyTask, graphTask]);
     if (ctx && typeof ctx.waitUntil === 'function') {
       ctx.waitUntil(combined);
     } else {
