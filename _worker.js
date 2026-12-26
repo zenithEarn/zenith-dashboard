@@ -7341,6 +7341,10 @@ function projectReferralGraphUser(user) {
       if (r.verifiedAt) entry.verifiedAt = Number(r.verifiedAt) || 0;
       if (r.referredAt) entry.referredAt = Number(r.referredAt) || 0;
       if (r.status) entry.status = String(r.status);
+      if (r.firstName) entry.firstName = String(r.firstName);
+      if (r.lastName) entry.lastName = String(r.lastName);
+      if (r.username) entry.username = String(r.username);
+      if (r.photoUrl) entry.photoUrl = String(r.photoUrl);
       if (r.fake === true) entry.fake = true;
       if (r.rejected === true) entry.rejected = true;
       if (r.packAwarded === true) entry.packAwarded = true;
@@ -7355,9 +7359,12 @@ function projectReferralGraphUser(user) {
         verified: mt.channel.verified,
         status: mt.channel.status,
         telegramStatus: mt.channel.telegramStatus,
+        ...(mt.channel.source ? { source: String(mt.channel.source) } : {}),
+        ...(mt.channel.chatTarget ? { chatTarget: String(mt.channel.chatTarget) } : {}),
         ...(mt.channel.is_member !== undefined ? { is_member: mt.channel.is_member } : {}),
         ...(mt.channel.isMember !== undefined ? { isMember: mt.channel.isMember } : {}),
-        checkedAt: mt.channel.checkedAt
+        checkedAt: mt.channel.checkedAt,
+        ...(mt.channel.verifiedAt ? { verifiedAt: Number(mt.channel.verifiedAt) || 0 } : {})
       }
     } : {}),
     ...(mt.group && typeof mt.group === 'object' ? {
@@ -7366,9 +7373,12 @@ function projectReferralGraphUser(user) {
         verified: mt.group.verified,
         status: mt.group.status,
         telegramStatus: mt.group.telegramStatus,
+        ...(mt.group.source ? { source: String(mt.group.source) } : {}),
+        ...(mt.group.chatTarget ? { chatTarget: String(mt.group.chatTarget) } : {}),
         ...(mt.group.is_member !== undefined ? { is_member: mt.group.is_member } : {}),
         ...(mt.group.isMember !== undefined ? { isMember: mt.group.isMember } : {}),
-        checkedAt: mt.group.checkedAt
+        checkedAt: mt.group.checkedAt,
+        ...(mt.group.verifiedAt ? { verifiedAt: Number(mt.group.verifiedAt) || 0 } : {})
       }
     } : {})
   } : undefined;
@@ -7399,6 +7409,7 @@ function projectReferralGraphUser(user) {
       ...(rd.commissionRevokedByAdmin === true ? { commissionRevokedByAdmin: true } : {}),
       ...(rd.commissionHold === true ? { commissionHold: true } : {}),
       ...(rd.membershipRevokedAt ? { membershipRevokedAt: Number(rd.membershipRevokedAt) || 0 } : {}),
+      ...(rd.reverificationRequiredAt ? { reverificationRequiredAt: Number(rd.reverificationRequiredAt) || 0 } : {}),
       ...(compactMt ? { mandatoryTasks: compactMt } : {}),
       referrals: compactRefs
     }
@@ -7602,7 +7613,10 @@ async function loadReferralSubtreeUsersFromKV(rootUserId, env, options = {}) {
       for (const u of loaded) {
         if (u && !usersById.has(u.userId)) {
           usersById.set(u.userId, u);
-          nextFrontier.push(u);
+          // Traverse through pending, legacy, and re-verify intermediates; only stop at explicitly suspended users
+          if (u.status !== 'suspended') {
+            nextFrontier.push(u);
+          }
         }
       }
     }
@@ -7887,15 +7901,44 @@ async function loadReferralUsersForRead(rootUserId, env, ctx = null, options = {
   if (indexIds.length > 0 && indexIds.length <= MAX_REFERRAL_SUBTREE_USERS) {
     const indexSet = new Set(indexIds);
     const rootRefs = Array.isArray(rootState?.referralData?.referrals) ? rootState.referralData.referrals : [];
-    const hasUnindexedChild = rootRefs.some(entry => {
+    const unindexedRootChildIds = [];
+    const seenUnindexed = new Set();
+    for (const entry of rootRefs) {
       const cid = typeof entry === 'object' && entry ? cleanUserIdStr(entry.userId) : cleanUserIdStr(entry);
-      return /^\d+$/.test(cid) && !indexSet.has(cid);
-    });
+      if (/^\d+$/.test(cid) && !indexSet.has(cid) && !seenUnindexed.has(cid)) {
+        seenUnindexed.add(cid);
+        unindexedRootChildIds.push(cid);
+      }
+    }
     const indexLooksTooSparse = !rootState && indexIds.length <= 5;
-    if (!hasUnindexedChild && !indexLooksTooSparse) {
+    if (!indexLooksTooSparse) {
       const loadResult = await listUsersByIdsStrictFromKV(env, indexIds);
       const projected = loadResult.users.map(projectReferralGraphUser).filter(Boolean);
-      if (loadResult.readErrors === 0) {
+      const projectedSet = new Set(projected.map(u => cleanUserIdStr(u?.userId)));
+      let foundUnindexedInKV = false;
+      const unindexedBudget = Math.min(50, Math.max(0, MAX_REFERRAL_SUBTREE_USERS - indexIds.length));
+      if (unindexedRootChildIds.length > 0 && unindexedBudget > 0) {
+        const extraIds = unindexedRootChildIds.slice(0, unindexedBudget);
+        const extraLoaded = await Promise.all(extraIds.map(async uid => {
+          try {
+            const raw = await kv.get(getCanonicalUserKey(uid));
+            if (!raw) return null;
+            const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+            return projectReferralGraphUser(hydrateUserState(parsed, uid));
+          } catch (e) {
+            return null;
+          }
+        }));
+        for (const u of extraLoaded) {
+          if (u && !projectedSet.has(u.userId)) {
+            foundUnindexedInKV = true;
+            projectedSet.add(u.userId);
+            projected.push(u);
+          }
+        }
+      }
+      const snapshotSafe = loadResult.readErrors === 0 && !foundUnindexedInKV && unindexedRootChildIds.length <= unindexedBudget;
+      if (snapshotSafe) {
         const saveTask = writeReferralGraphSnapshotToKV(projected, env, {
           expectedGen: startGenObj.gen || 'initial',
           buildId: generateSnapshotBuildToken('rg-idx'),
@@ -8994,17 +9037,59 @@ function buildReferralGraph(allUsers = []) {
     return childrenByParent.get(pid);
   };
 
+  const selectBestReferralEntry = (entries, targetChildId) => {
+    let best = null;
+    let negativeFlag = null;
+    const entryTs = (e) => Math.max(
+      Number(e?.verifiedAt) || 0,
+      Number(e?.reverificationRequiredAt) || 0,
+      Number(e?.updatedAt) || 0,
+      Number(e?.checkedAt) || 0,
+      Number(e?.referredAt) || 0
+    );
+    const entryRank = (e) => {
+      const s = String(e?.status || '').trim().toLowerCase();
+      if (s === 'reverification_required' || s === 'on_hold' || s === 'review') return 2;
+      if (e?.verified === true || s === 'verified') return 1;
+      return 0;
+    };
+    for (const entry of entries) {
+      const eid = typeof entry === 'string' || typeof entry === 'number'
+        ? cleanReferralUserId(entry)
+        : cleanReferralUserId(entry?.userId);
+      if (eid !== targetChildId) continue;
+      if (!entry || typeof entry !== 'object') {
+        if (!best) best = { userId: eid };
+        continue;
+      }
+      const st = String(entry.status || '').trim().toLowerCase();
+      if (entry.rejected === true || entry.fake === true || /^(rejected|rejected_risk|fake|suspended)$/.test(st)) {
+        if (!negativeFlag || entryTs(entry) >= entryTs(negativeFlag)) {
+          negativeFlag = entry;
+        }
+        continue;
+      }
+      if (!best) {
+        best = entry;
+        continue;
+      }
+      const bestTs = entryTs(best);
+      const curTs = entryTs(entry);
+      const bestRank = entryRank(best);
+      const curRank = entryRank(entry);
+      if (curTs > bestTs || (curTs === bestTs && curRank > bestRank)) {
+        best = entry;
+      }
+    }
+    return negativeFlag || best;
+  };
+
   for (const [uid, user] of usersById.entries()) {
     const parentId = cleanReferralUserId(user?.referralData?.referredBy);
     if (!isValidNumericUserId(parentId) || parentId === uid) continue;
     const parentUser = usersById.get(parentId);
     const parentEntries = Array.isArray(parentUser?.referralData?.referrals) ? parentUser.referralData.referrals : [];
-    const matchingEntry = parentEntries.find((entry) => {
-      const eid = typeof entry === 'string' || typeof entry === 'number'
-        ? cleanReferralUserId(entry)
-        : cleanReferralUserId(entry?.userId);
-      return eid === uid;
-    });
+    const matchingEntry = selectBestReferralEntry(parentEntries, uid);
     const entryObj = matchingEntry && typeof matchingEntry === 'object' ? matchingEntry : null;
     const referredAt = Number(user?.referralData?.referredAt) || Number(entryObj?.referredAt) || Number(user?.createdAt) || Number(entryObj?.verifiedAt) || 0;
     const verifiedAt = Number(entryObj?.verifiedAt) || Number(user?.referralData?.verifiedAt) || 0;
@@ -16893,10 +16978,11 @@ export default {
           }, auth.statusCode || 401);
         }
 
-        const [cfg, graphRead] = await Promise.all([
-          getAppConfig(env),
-          loadReferralUsersForRead(auth.userId, env, ctx)
+        const [rootState, cfg] = await Promise.all([
+          getUserState(auth.userId, env, true),
+          getAppConfig(env)
         ]);
+        const graphRead = await loadReferralUsersForRead(auth.userId, env, ctx, { rootState });
         const allUsers = graphRead.users;
         const graph = buildReferralGraph(allUsers);
         const payload = buildReferralMembersPagePayload(auth.userId, allUsers, {

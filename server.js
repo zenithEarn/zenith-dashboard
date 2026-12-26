@@ -253,6 +253,16 @@ app.get('/assets/welcome-banner.jpg', (req, res) => {
   res.sendFile(publicBannerPath);
 });
 
+app.get('/assets/deposit-promo-banner.jpg', (req, res) => {
+  const publicBannerPath = path.join(__dirname, 'public', 'assets', 'deposit-promo-banner.jpg');
+  if (!fs.existsSync(publicBannerPath)) {
+    return res.status(404).json({ ok: false, error: 'ASSET_NOT_FOUND' });
+  }
+  res.setHeader('Content-Type', 'image/jpeg');
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.sendFile(publicBannerPath);
+});
+
 // Default official Telegram tasks (used only for initial seed; never recreates removed tasks)
 const INITIAL_TASKS = [
   {
@@ -6440,6 +6450,15 @@ app.get('/api/referrals/dashboard', (req, res) => {
       graph,
       historyPage: req.query.historyPage,
       historyLimit: req.query.historyLimit
+    });
+    payload.initialMembers = buildReferralMembersPagePayload(auth.userId, allUsers, {
+      level: 1,
+      page: 1,
+      limit: 10,
+      includePending: true,
+      status: 'all',
+      graph,
+      config: cfg
     });
     return res.json(payload);
   } catch (err) {
