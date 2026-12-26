@@ -11592,7 +11592,7 @@ body.is-page-hidden *::after {
           <div class="task-milestone-progress" id="progress-task_ref_50">
             <div class="task-milestone-meta">
               <span>Verified Level-1 Referrals</span>
-              <span class="task-milestone-count" id="count-task_ref_50">0/50</span>
+              <span class="task-milestone-count" id="count-task_ref_50">0 / 50 Verified Referrals</span>
             </div>
             <div class="task-milestone-track"><div class="task-milestone-fill" id="bar-task_ref_50" style="width:0%;"></div></div>
           </div>
@@ -11624,7 +11624,7 @@ body.is-page-hidden *::after {
           <div class="task-milestone-progress" id="progress-task_ref_100">
             <div class="task-milestone-meta">
               <span>Verified Level-1 Referrals</span>
-              <span class="task-milestone-count" id="count-task_ref_100">0/100</span>
+              <span class="task-milestone-count" id="count-task_ref_100">0 / 100 Verified Referrals</span>
             </div>
             <div class="task-milestone-track"><div class="task-milestone-fill" id="bar-task_ref_100" style="width:0%;"></div></div>
           </div>
@@ -11635,6 +11635,38 @@ body.is-page-hidden *::after {
         <span class="task-reward">+1.00 USDT</span>
         <div class="task-actions" id="actions-task_ref_100">
           <button class="task-btn-claim is-locked" id="btn-claim-task_ref_100" disabled>CLAIM 1.00 USDT</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TASK 5: REFER 200 FRIENDS (200 VERIFIED DIRECT REFERRALS MILESTONE) -->
+    <div class="task-card" id="card-task_ref_200">
+      <div class="task-top">
+        <div class="task-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+            <circle cx="9" cy="7" r="4"></circle>
+            <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
+            <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+          </svg>
+        </div>
+        <div class="task-content">
+          <div class="task-title">Refer 200 Friends</div>
+          <div class="task-desc">Invite 200 verified Level-1 direct referrals who joined both official Zenivora chats.</div>
+          <div class="task-milestone-progress" id="progress-task_ref_200">
+            <div class="task-milestone-meta">
+              <span>Verified Level-1 Referrals</span>
+              <span class="task-milestone-count" id="count-task_ref_200">0 / 200 Verified Referrals</span>
+            </div>
+            <div class="task-milestone-track"><div class="task-milestone-fill" id="bar-task_ref_200" style="width:0%;"></div></div>
+          </div>
+          <div class="task-msg-box" id="msg-task_ref_200"></div>
+        </div>
+      </div>
+      <div class="task-bottom">
+        <span class="task-reward">+2.00 USDT</span>
+        <div class="task-actions" id="actions-task_ref_200">
+          <button class="task-btn-claim is-locked" id="btn-claim-task_ref_200" disabled>CLAIM 2.00 USDT</button>
         </div>
       </div>
     </div>
@@ -12841,6 +12873,7 @@ body.is-page-hidden *::after {
 
     <div class="wallet-modal-footer">
       <button type="button" class="wallet-btn-cancel" onclick="closeWithdrawHistoryModal()">Close</button>
+      <button type="button" class="wallet-btn-cancel" onclick="refreshWithdrawHistoryNow()">Refresh</button>
       <button type="button" class="wallet-btn-save" onclick="openWithdrawFromHistory()">New Withdrawal</button>
     </div>
   </div>
@@ -15071,8 +15104,81 @@ function renderWithdrawLists() {
 }
 
 let _withdrawalFetchInFlight = null;
+let _withdrawalFetchForceActive = false;
+let _withdrawalReqSeq = 0;
+let _withdrawalLastUserId = "";
 let _withdrawalPollTimer = null;
 let _lastWithdrawalPollAt = 0;
+
+function getWithdrawalStatusRank(status) {
+  const s = String(status || "").trim().toLowerCase();
+  if (s === "paid" || s === "rejected") return 4;
+  if (s === "approved") return 2;
+  if (s === "processing") return 1;
+  return 0;
+}
+
+function isWithdrawalTerminalStatus(status) {
+  const s = String(status || "").trim().toLowerCase();
+  return s === "paid" || s === "rejected";
+}
+
+function getWithdrawalRecordKey(w) {
+  if (!w || typeof w !== "object") return "";
+  return String(w.id || w.referenceId || "").trim();
+}
+
+function mergeAuthoritativeWithdrawals(existingList, incomingList) {
+  const prev = Array.isArray(existingList) ? existingList : [];
+  const next = Array.isArray(incomingList) ? incomingList : [];
+  const prevByKey = new Map();
+  for (const item of prev) {
+    const k = getWithdrawalRecordKey(item);
+    if (k) prevByKey.set(k, item);
+  }
+  const newlyPaidIds = [];
+  const merged = next.map((inc) => {
+    if (!inc || typeof inc !== "object") return inc;
+    const k = getWithdrawalRecordKey(inc);
+    const old = k ? prevByKey.get(k) : null;
+    if (!old) return inc;
+
+    const oldRank = getWithdrawalStatusRank(old.status);
+    const newRank = getWithdrawalStatusRank(inc.status);
+    const oldUpdated = Number(old.updatedAt || old.paidAt || old.createdAt) || 0;
+    const newUpdated = Number(inc.updatedAt || inc.paidAt || inc.createdAt) || 0;
+
+    // Never allow a stale non-terminal status (Pending/Approved) to overwrite a confirmed terminal status (Paid/Rejected)
+    if (isWithdrawalTerminalStatus(old.status) && !isWithdrawalTerminalStatus(inc.status)) {
+      return old;
+    }
+    if (newRank < oldRank && newUpdated <= oldUpdated) {
+      return old;
+    }
+    if (!isWithdrawalTerminalStatus(old.status) && String(inc.status || "") === "Paid") {
+      newlyPaidIds.push(k);
+    }
+    if (old.status === inc.status && newUpdated < oldUpdated) {
+      return { ...inc, ...old };
+    }
+    return {
+      ...inc,
+      txHash: inc.txHash || old.txHash || null,
+      paidAt: inc.paidAt || old.paidAt || null,
+      adminNote: inc.adminNote !== undefined && inc.adminNote !== null ? inc.adminNote : (old.adminNote || null)
+    };
+  });
+
+  // Preserve any confirmed terminal item temporarily omitted from a stale list
+  const seenKeys = new Set(merged.map(getWithdrawalRecordKey).filter(Boolean));
+  for (const item of prev) {
+    const k = getWithdrawalRecordKey(item);
+    if (k && !seenKeys.has(k) && isWithdrawalTerminalStatus(item.status)) {
+      merged.push(item);
+    }
+  }
+  return { merged, newlyPaidIds };
+}
 
 function hasActiveNonTerminalWithdrawal() {
   const list = Array.isArray(withdrawalClientState.withdrawals) ? withdrawalClientState.withdrawals : [];
@@ -15101,22 +15207,23 @@ function syncWithdrawalPollingState() {
   const hasActive = hasActiveNonTerminalWithdrawal();
   if (!modalOpen && !hasActive) return;
 
-  const intervalMs = modalOpen ? 12000 : 25000;
+  // Poll faster when user is actively watching a non-terminal withdrawal; stay gentle when idle.
+  const intervalMs = modalOpen ? (hasActive ? 5000 : 15000) : 12000;
   _withdrawalPollTimer = setInterval(() => {
     if (document.visibilityState !== "visible") return;
     if (!isAnyWithdrawModalOpen() && !hasActiveNonTerminalWithdrawal()) {
       stopWithdrawalStatusPolling();
       return;
     }
-    loadWithdrawalData({ silent: true }).catch(() => {});
+    loadWithdrawalData({ silent: true, force: hasActive }).catch(() => {});
   }, intervalMs);
 }
 
 if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
-      if ((isAnyWithdrawModalOpen() || hasActiveNonTerminalWithdrawal()) && (Date.now() - _lastWithdrawalPollAt) > 5000) {
-        loadWithdrawalData({ silent: true }).catch(() => {});
+      if ((isAnyWithdrawModalOpen() || hasActiveNonTerminalWithdrawal()) && (Date.now() - _lastWithdrawalPollAt) > 2500) {
+        loadWithdrawalData({ silent: true, force: true }).catch(() => {});
       }
       syncWithdrawalPollingState();
     } else {
@@ -15124,22 +15231,52 @@ if (typeof document !== "undefined") {
     }
   });
 }
+if (typeof window !== "undefined") {
+  window.addEventListener("focus", () => {
+    if ((isAnyWithdrawModalOpen() || hasActiveNonTerminalWithdrawal()) && (Date.now() - _lastWithdrawalPollAt) > 2500) {
+      loadWithdrawalData({ silent: true, force: true }).catch(() => {});
+    }
+  });
+  window.addEventListener("pageshow", () => {
+    if ((isAnyWithdrawModalOpen() || hasActiveNonTerminalWithdrawal()) && (Date.now() - _lastWithdrawalPollAt) > 2500) {
+      loadWithdrawalData({ silent: true, force: true }).catch(() => {});
+    }
+  });
+}
 
 async function loadWithdrawalData(options = {}) {
-  if (_withdrawalFetchInFlight) return _withdrawalFetchInFlight;
+  const force = Boolean(options && options.force);
+  if (_withdrawalFetchInFlight && !force) return _withdrawalFetchInFlight;
   const userId = getActiveTelegramUserId();
   if (!userId || userId === "anonymous") return null;
+
+  if (_withdrawalLastUserId !== userId) {
+    _withdrawalLastUserId = userId;
+    withdrawalClientState.withdrawals = [];
+  }
+
+  const reqSeq = ++_withdrawalReqSeq;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 10000);
   _lastWithdrawalPollAt = Date.now();
-  _withdrawalFetchInFlight = (async () => {
+  _withdrawalFetchForceActive = force;
+
+  const headers = {};
+  if (typeof getTelegramInitData === "function") {
+    const initData = getTelegramInitData();
+    if (initData) headers["X-Telegram-Init-Data"] = initData;
+  }
+
+  const reqPromise = (async () => {
     try {
-      const res = await fetch(`${API_BASE}/api/withdrawals?userId=${encodeURIComponent(userId)}`, {
+      const res = await fetch(`${API_BASE}/api/withdrawals?userId=${encodeURIComponent(userId)}&_=${Date.now()}`, {
         method: "GET",
         cache: "no-store",
+        headers,
         signal: controller.signal
       });
       const data = await res.json().catch(() => null);
+      if (reqSeq !== _withdrawalReqSeq) return null;
       if (!res.ok || !data || !data.ok) {
         throw new Error((data && data.message) || "Failed to fetch withdrawal details from server.");
       }
@@ -15155,7 +15292,10 @@ async function loadWithdrawalData(options = {}) {
       withdrawalClientState.minWithdrawal = Number(data.minWithdrawal) || 0.10;
       withdrawalClientState.withdrawalFee = Number(data.withdrawalFee) || 0.00;
       withdrawalClientState.wallet = data.wallet || "";
-      withdrawalClientState.withdrawals = Array.isArray(data.withdrawals) ? data.withdrawals : [];
+
+      const incomingWithdrawals = Array.isArray(data.withdrawals) ? data.withdrawals : [];
+      const mergeResult = mergeAuthoritativeWithdrawals(withdrawalClientState.withdrawals, incomingWithdrawals);
+      withdrawalClientState.withdrawals = mergeResult.merged;
 
       updateDisplayedBalance(withdrawalClientState.balance, data.totalBalance);
       updateDisplayedLockedBalance(withdrawalClientState.lockedBalance, data.lockedDeposits, data.serverTime);
@@ -15174,18 +15314,27 @@ async function loadWithdrawalData(options = {}) {
       renderWithdrawSummaryUI();
       renderWithdrawLists();
       syncWithdrawalPollingState();
+
+      if (mergeResult.newlyPaidIds.length > 0 && typeof showZenivoraToast === "function") {
+        showZenivoraToast("✓ Withdrawal marked as Paid!", "success");
+      }
       return data;
     } catch (err) {
+      if (reqSeq !== _withdrawalReqSeq) return null;
       if (options && options.silent) {
         return null;
       }
       throw err;
     } finally {
       clearTimeout(timer);
-      _withdrawalFetchInFlight = null;
+      if (reqSeq === _withdrawalReqSeq) {
+        _withdrawalFetchInFlight = null;
+        _withdrawalFetchForceActive = false;
+      }
     }
   })();
-  return _withdrawalFetchInFlight;
+  _withdrawalFetchInFlight = reqPromise;
+  return reqPromise;
 }
 
 async function openWithdrawModal() {
@@ -15215,7 +15364,7 @@ async function openWithdrawModal() {
   renderWithdrawSummaryUI();
 
   try {
-    const data = await loadWithdrawalData();
+    const data = await loadWithdrawalData({ force: true });
     if (walletEl && !walletEl.value.trim() && data && data.wallet) {
       walletEl.value = data.wallet;
     }
@@ -15430,10 +15579,21 @@ async function openWithdrawHistoryModal() {
   }
   modal.style.display = "flex";
   try {
-    await loadWithdrawalData();
+    await loadWithdrawalData({ force: true });
   } catch (err) {
     if (listEl) {
       listEl.innerHTML = `<div class="withdraw-empty-state">${escapeWithdrawHtml((err && err.message) || "Failed to load withdrawal history.")}</div>`;
+    }
+  }
+}
+
+async function refreshWithdrawHistoryNow() {
+  const listEl = document.getElementById("withdrawHistoryList");
+  try {
+    await loadWithdrawalData({ force: true });
+  } catch (err) {
+    if (listEl) {
+      listEl.innerHTML = `<div class="withdraw-empty-state">${escapeWithdrawHtml((err && err.message) || "Failed to refresh withdrawal history.")}</div>`;
     }
   }
 }
@@ -15680,6 +15840,17 @@ const BUILTIN_REFERRAL_MILESTONES = [
     requiredCount: 100,
     reward: "1.00",
     enabled: true
+  },
+  {
+    id: "task_ref_200",
+    title: "Refer 200 Friends",
+    description: "Invite 200 verified Level-1 direct referrals who joined both official Zenivora chats.",
+    url: "",
+    username: "Refer 200 Friends",
+    verificationType: "referral_milestone",
+    requiredCount: 200,
+    reward: "2.00",
+    enabled: true
   }
 ];
 
@@ -15703,14 +15874,16 @@ let TELEGRAM_TASKS = {
     reward: "0.01"
   },
   task_ref_50: { ...BUILTIN_REFERRAL_MILESTONES[0] },
-  task_ref_100: { ...BUILTIN_REFERRAL_MILESTONES[1] }
+  task_ref_100: { ...BUILTIN_REFERRAL_MILESTONES[1] },
+  task_ref_200: { ...BUILTIN_REFERRAL_MILESTONES[2] }
 };
 
 const taskClientState = {
   task_channel: { verified: false, claimed: false },
   task_group: { verified: false, claimed: false },
   task_ref_50: { verified: false, claimed: false, currentCount: 0, requiredCount: 50, eligible: false, reward: 0.50 },
-  task_ref_100: { verified: false, claimed: false, currentCount: 0, requiredCount: 100, eligible: false, reward: 1.00 }
+  task_ref_100: { verified: false, claimed: false, currentCount: 0, requiredCount: 100, eligible: false, reward: 1.00 },
+  task_ref_200: { verified: false, claimed: false, currentCount: 0, requiredCount: 200, eligible: false, reward: 2.00 }
 };
 
 function renderHomeMiningTiersFromConfig() {
@@ -16517,7 +16690,7 @@ function renderTaskUI(taskId) {
     const pct = Math.min(100, Math.floor((Math.min(curCount, reqCount) / reqCount) * 100));
     const countEl = document.getElementById("count-" + taskId);
     const barEl = document.getElementById("bar-" + taskId);
-    if (countEl) countEl.textContent = `${curCount}/${reqCount}`;
+    if (countEl) countEl.textContent = `${curCount} / ${reqCount} Verified Referrals`;
     if (barEl) barEl.style.width = `${pct}%`;
 
     if (state.claimed === true) {
@@ -19718,6 +19891,17 @@ let adminUnlocked = false;
 let adminSessionMeta = null;
 let adminConfirmCallback = null;
 let adminConfirmOpts = {};
+let _adminConfirmSubmitting = false;
+let _adminTabReqSeq = 0;
+const _adminSearchTimers = new Map();
+
+function debounceAdminSearch(key, fn, delayMs = 300) {
+  if (_adminSearchTimers.has(key)) clearTimeout(_adminSearchTimers.get(key));
+  _adminSearchTimers.set(key, setTimeout(() => {
+    _adminSearchTimers.delete(key);
+    fn();
+  }, delayMs));
+}
 
 const adminUiState = {
   dashboard: null,
@@ -19802,10 +19986,7 @@ async function adminApiFetch(path, options = {}) {
   const method = (options.method || "GET").toUpperCase();
   const cacheTtlMs = method === "GET" ? Math.max(0, Number(options.cacheTtlMs) || 0) : 0;
   const force = Boolean(options.force);
-
-  if (method !== "GET") {
-    invalidateAdminClientCache();
-  }
+  const timeoutMs = Math.max(3000, Number(options.timeoutMs) || 15000);
 
   if (method === "GET" && cacheTtlMs > 0 && !force) {
     const cached = _adminApiCache.get(path);
@@ -19819,24 +20000,44 @@ async function adminApiFetch(path, options = {}) {
 
   const run = (async () => {
     const headers = getAdminAuthHeaders(method !== "GET");
-    const res = await fetch(`${API_BASE}${path}`, {
-      method,
-      headers,
-      cache: "no-store",
-      body: options.body ? JSON.stringify(options.body) : undefined
-    });
-    const data = await res.json().catch(() => null);
-    if (res.status === 401 || res.status === 403) {
-      if (res.status === 401) lockAdminPanel((data && data.message) || "Admin session expired.");
-      throw new Error((data && data.message) || "Unauthorized admin request.");
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      const res = await fetch(`${API_BASE}${path}`, {
+        method,
+        headers,
+        cache: "no-store",
+        signal: options.signal || (controller ? controller.signal : undefined),
+        body: options.body ? JSON.stringify(options.body) : undefined
+      });
+      const data = await res.json().catch(() => null);
+      if (res.status === 401 || res.status === 403) {
+        if (res.status === 401) lockAdminPanel((data && data.message) || "Admin session expired.");
+        throw new Error((data && data.message) || "Unauthorized admin request.");
+      }
+      if (!res.ok || !data || !data.ok) {
+        throw new Error((data && data.message) || "Admin request failed.");
+      }
+      if (method !== "GET") {
+        if (Array.isArray(options.invalidatePrefixes) && options.invalidatePrefixes.length > 0) {
+          options.invalidatePrefixes.forEach(p => invalidateAdminClientCache(p));
+        } else if (typeof options.invalidatePrefix === "string" && options.invalidatePrefix) {
+          invalidateAdminClientCache(options.invalidatePrefix);
+        } else if (options.skipInvalidate !== true) {
+          invalidateAdminClientCache();
+        }
+      } else if (cacheTtlMs > 0) {
+        _adminApiCache.set(path, { ts: Date.now(), data });
+      }
+      return data;
+    } catch (err) {
+      if (err && (err.name === "AbortError" || /abort/i.test(String(err.message || "")))) {
+        throw new Error("Admin request timed out. Please retry.");
+      }
+      throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
-    if (!res.ok || !data || !data.ok) {
-      throw new Error((data && data.message) || "Admin request failed.");
-    }
-    if (method === "GET" && cacheTtlMs > 0) {
-      _adminApiCache.set(path, { ts: Date.now(), data });
-    }
-    return data;
   })();
 
   if (method === "GET" && cacheTtlMs > 0 && !force) {
@@ -20206,7 +20407,9 @@ async function submitAdminConfirm() {
     if (errEl) { errEl.textContent = "TxHash must start with 0x and be 66 hex characters."; errEl.style.display = "block"; }
     return;
   }
-  if (okBtn) okBtn.disabled = true;
+  if (_adminConfirmSubmitting) return;
+  _adminConfirmSubmitting = true;
+  if (okBtn) { okBtn.disabled = true; okBtn.dataset.origText = okBtn.textContent || "Confirm"; okBtn.textContent = "Processing..."; }
   try {
     if (adminConfirmCallback) {
       await adminConfirmCallback({ reason, txHash });
@@ -20214,7 +20417,9 @@ async function submitAdminConfirm() {
     cancelAdminConfirm();
   } catch (err) {
     if (errEl) { errEl.textContent = (err && err.message) || "Action failed."; errEl.style.display = "block"; }
-    if (okBtn) okBtn.disabled = false;
+    if (okBtn) { okBtn.disabled = false; okBtn.textContent = okBtn.dataset.origText || "Confirm"; }
+  } finally {
+    _adminConfirmSubmitting = false;
   }
 }
 
@@ -20249,12 +20454,16 @@ function fmtUsd(v) {
 }
 
 // 1. DASHBOARD HOME
-async function loadAdminDashboard() {
+async function loadAdminDashboard(options = {}) {
   const body = document.getElementById("adminWorkspaceBody");
   if (!body) return;
-  body.innerHTML = `<div class="withdraw-empty-state">Loading live dashboard statistics...</div>`;
+  const reqSeq = ++_adminTabReqSeq;
+  if (!adminUiState.dashboard) {
+    body.innerHTML = `<div class="withdraw-empty-state">Loading live dashboard statistics...</div>`;
+  }
   try {
-    const data = await adminApiFetch("/api/admin/dashboard", { cacheTtlMs: 15000 });
+    const data = await adminApiFetch("/api/admin/dashboard", { cacheTtlMs: 15000, force: Boolean(options && options.force) });
+    if (reqSeq !== _adminTabReqSeq || activeAdminTab !== "dashboard") return;
     adminUiState.dashboard = data;
     renderAdminNav();
     const s = data.stats || {};
@@ -20367,8 +20576,11 @@ function openAdminUserFromAnywhere(userId) {
 async function loadAdminUsers(pageOverride) {
   const body = document.getElementById("adminWorkspaceBody");
   if (!body) return;
+  const reqSeq = ++_adminTabReqSeq;
   if (pageOverride) adminUiState.usersPage = pageOverride;
-  body.innerHTML = `<div class="withdraw-empty-state">Loading users...</div>`;
+  if (!adminUiState.users.length) {
+    body.innerHTML = `<div class="withdraw-empty-state">Loading users...</div>`;
+  }
   try {
     const qs = new URLSearchParams({
       search: adminUiState.usersSearch || "",
@@ -20377,6 +20589,7 @@ async function loadAdminUsers(pageOverride) {
       limit: "20"
     });
     const data = await adminApiFetch(`/api/admin/users?${qs.toString()}`, { cacheTtlMs: 12000 });
+    if (reqSeq !== _adminTabReqSeq || activeAdminTab !== "users" || adminUiState.selectedUser) return;
     adminUiState.users = data.users || [];
     adminUiState.usersTotal = data.total || 0;
     adminUiState.usersPage = data.page || 1;
@@ -20413,7 +20626,7 @@ async function loadAdminUsers(pageOverride) {
         </div>
       </div>
       <div class="admin-toolbar">
-        <input id="adminUserSearchInput" type="text" class="admin-input" style="flex:1;min-width:190px;" placeholder="Search Telegram ID, @username, or name" value="${escapeHtml(adminUiState.usersSearch)}" onkeydown="if(event.key==='Enter')searchAdminUsers()">
+        <input id="adminUserSearchInput" type="text" class="admin-input" style="flex:1;min-width:190px;" placeholder="Search Telegram ID, @username, or name" value="${escapeHtml(adminUiState.usersSearch)}" oninput="debounceAdminSearch('users', searchAdminUsers, 320)" onkeydown="if(event.key==='Enter')searchAdminUsers()">
         <select id="adminUserStatusFilter" class="admin-select" onchange="searchAdminUsers()">
           <option value="" ${adminUiState.usersStatus === "" ? "selected" : ""}>All Statuses</option>
           <option value="active" ${adminUiState.usersStatus === "active" ? "selected" : ""}>Active</option>
@@ -20630,8 +20843,11 @@ function promptUserBalanceAdjust(userId) {
 async function loadAdminDeposits(pageOverride) {
   const body = document.getElementById("adminWorkspaceBody");
   if (!body) return;
+  const reqSeq = ++_adminTabReqSeq;
   if (pageOverride) adminUiState.depositsPage = pageOverride;
-  body.innerHTML = `<div class="withdraw-empty-state">Loading deposits...</div>`;
+  if (!adminUiState.deposits.length) {
+    body.innerHTML = `<div class="withdraw-empty-state">Loading deposits...</div>`;
+  }
   try {
     const qs = new URLSearchParams({
       status: adminUiState.depositsStatus || "",
@@ -20639,7 +20855,8 @@ async function loadAdminDeposits(pageOverride) {
       page: String(adminUiState.depositsPage || 1),
       limit: "25"
     });
-    const data = await adminApiFetch(`/api/admin/deposits?${qs.toString()}`);
+    const data = await adminApiFetch(`/api/admin/deposits?${qs.toString()}`, { cacheTtlMs: 8000 });
+    if (reqSeq !== _adminTabReqSeq || activeAdminTab !== "deposits") return;
     adminUiState.deposits = data.deposits || [];
     adminUiState.depositsPage = data.page || 1;
     adminUiState.depositsTotalPages = data.totalPages || 1;
@@ -20686,7 +20903,7 @@ async function loadAdminDeposits(pageOverride) {
         </div>
       </div>
       <div class="admin-toolbar">
-        <input id="adminDepSearch" type="text" class="admin-input" style="flex:1;min-width:190px;" placeholder="Search User ID, TXID, or Deposit ID" value="${escapeHtml(adminUiState.depositsSearch)}" onkeydown="if(event.key==='Enter')searchAdminDeposits()">
+        <input id="adminDepSearch" type="text" class="admin-input" style="flex:1;min-width:190px;" placeholder="Search User ID, TXID, or Deposit ID" value="${escapeHtml(adminUiState.depositsSearch)}" oninput="debounceAdminSearch('deposits', searchAdminDeposits, 320)" onkeydown="if(event.key==='Enter')searchAdminDeposits()">
         <select id="adminDepStatus" class="admin-select" onchange="searchAdminDeposits()">
           <option value="" ${adminUiState.depositsStatus === "" ? "selected" : ""}>All Statuses</option>
           <option value="Pending Review" ${adminUiState.depositsStatus === "Pending Review" ? "selected" : ""}>Pending Review</option>
@@ -20826,11 +21043,138 @@ function copyAdminWalletAddress(evt, btnEl) {
   }
 }
 
-async function loadAdminWithdrawals(pageOverride) {
+function renderAdminWithdrawalsView(body) {
+  if (!body) body = document.getElementById("adminWorkspaceBody");
+  if (!body) return;
+  const statusFilter = adminUiState.withdrawalsStatus || "";
+  const listHtml = adminUiState.withdrawals.length
+    ? adminUiState.withdrawals.map(wd => {
+        const status = String(wd.status || "Pending");
+        const safeId = escapeHtml(wd.id || "");
+        const safeRefId = escapeHtml(wd.referenceId || wd.id || "");
+        const badgeCls = status === "Paid" ? "is-green" : (status === "Rejected" ? "is-red" : (status === "Approved" ? "is-blue" : "is-amber"));
+        const wdBscUrl = typeof buildBscScanUrlClient === "function" ? buildBscScanUrlClient(wd.txHash) : "";
+        const txLink = wdBscUrl
+          ? `<a class="admin-bscscan-link" href="${escapeHtml(wdBscUrl)}" target="_blank" rel="noopener noreferrer">Tx: ${escapeHtml(String(wd.txHash).slice(0, 14))}... ↗</a>`
+          : "";
+
+        let btns = "";
+        if (status === "Pending") {
+          btns += `<button type="button" class="admin-btn-sm admin-btn-blue" onclick="promptWithdrawalStatus('${safeId}', 'Approved', ${Number(wd.amount) || 0})">Approve</button>`;
+        }
+        if (status === "Pending" || status === "Approved") {
+          btns += `<button type="button" class="admin-btn-sm admin-btn-green" onclick="promptWithdrawalStatus('${safeId}', 'Paid', ${Number(wd.amount) || 0}, '${escapeHtml(wd.txHash || "")}')">Mark Paid</button>`;
+          btns += `<button type="button" class="admin-btn-sm admin-btn-red" onclick="promptWithdrawalStatus('${safeId}', 'Rejected', ${Number(wd.amount) || 0})">Reject &amp; Refund</button>`;
+        }
+        btns += `<button type="button" class="admin-btn-sm admin-btn-soft" onclick="promptWithdrawalTxHash('${safeId}', '${escapeHtml(wd.txHash || "")}')">${wd.txHash ? "Edit TxHash" : "Add TxHash"}</button>`;
+
+        return `
+          <div class="admin-record-card">
+            <div class="admin-record-top">
+              <strong class="admin-title-strong is-xl">${fmtUsd(wd.amount)} USDT <span class="admin-muted-text" style="font-size:11.5px;font-weight:600;">(Net ${fmtUsd(wd.netAmount !== undefined ? wd.netAmount : wd.amount)})</span></strong>
+              <span class="admin-badge ${badgeCls}">${escapeHtml(status)}</span>
+            </div>
+            <div class="admin-record-meta">User ID: <strong class="admin-link-id" onclick="openAdminUserFromAnywhere('${escapeHtml(wd.userId)}')">${escapeHtml(wd.userId || "")}</strong> · <span style="font-family:monospace;">${safeRefId}</span> · ${escapeHtml(formatDepositDate(wd.createdAt))}</div>
+            <div class="admin-record-meta">BEP20: ${wd.wallet ? `<button type="button" class="withdraw-copy-addr-btn" data-copy-ref="${safeRefId}" data-copy-src="wdList" data-orig-label="${escapeHtml(wd.wallet)}" onclick="copyAdminWalletAddress(event, this)" title="Tap to copy full address" style="max-width:100%;word-break:break-all;text-align:left;"><span class="withdraw-copy-addr-label">${escapeHtml(wd.wallet)}</span><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></button>` : ""}</div>
+            ${wd.adminNote ? `<div class="admin-record-meta">Note: ${escapeHtml(wd.adminNote)}</div>` : ""}
+            ${txLink}
+            <div class="admin-action-row">${btns}</div>
+          </div>`;
+      }).join("")
+    : `<div class="withdraw-empty-state">No withdrawals match your filter.</div>`;
+
+  const c = adminUiState.withdrawalCounts || {};
+  body.innerHTML = `
+    <div class="admin-section-header">
+      <div>
+        <h2 class="admin-section-title">Withdrawal Management</h2>
+        <p class="admin-section-sub">Pending: ${c.pending || 0} · Approved: ${c.approved || 0} · Paid: ${c.paid || 0} · Rejected: ${c.rejected || 0}</p>
+      </div>
+    </div>
+    <div class="admin-toolbar">
+      <input id="adminWdSearch" type="text" class="admin-input" style="flex:1;min-width:190px;" placeholder="Search User ID, Wallet, ID, or TxHash" value="${escapeHtml(adminUiState.withdrawalsSearch)}" oninput="debounceAdminSearch('withdrawals', searchAdminWithdrawals, 320)" onkeydown="if(event.key==='Enter')searchAdminWithdrawals()">
+      <select id="adminWdStatus" class="admin-select" onchange="searchAdminWithdrawals()">
+        <option value="" ${statusFilter === "" ? "selected" : ""}>All Statuses</option>
+        <option value="Pending" ${statusFilter === "Pending" ? "selected" : ""}>Pending</option>
+        <option value="Approved" ${statusFilter === "Approved" ? "selected" : ""}>Approved</option>
+        <option value="Paid" ${statusFilter === "Paid" ? "selected" : ""}>Paid</option>
+        <option value="Rejected" ${statusFilter === "Rejected" ? "selected" : ""}>Rejected</option>
+      </select>
+      <button type="button" class="admin-btn-sm admin-btn-blue" onclick="searchAdminWithdrawals()">Filter</button>
+    </div>
+    <div class="admin-record-list">${listHtml}</div>
+    <div class="admin-pagination">
+      <button type="button" class="admin-btn-sm admin-btn-soft" ${adminUiState.withdrawalsPage <= 1 ? "disabled" : ""} onclick="loadAdminWithdrawals(${adminUiState.withdrawalsPage - 1})">Previous</button>
+      <span>Page ${adminUiState.withdrawalsPage} of ${adminUiState.withdrawalsTotalPages}</span>
+      <button type="button" class="admin-btn-sm admin-btn-soft" ${adminUiState.withdrawalsPage >= adminUiState.withdrawalsTotalPages ? "disabled" : ""} onclick="loadAdminWithdrawals(${adminUiState.withdrawalsPage + 1})">Next</button>
+    </div>
+  `;
+}
+
+function applyConfirmedAdminWithdrawalUpdate(withdrawalId, res) {
+  if (!res || !res.ok || !res.withdrawal) return;
+  const updated = res.withdrawal;
+  const prevStatus = String(res.previousStatus || "");
+  const nextStatus = String(updated.status || "");
+
+  if (Array.isArray(adminUiState.withdrawals)) {
+    const idx = adminUiState.withdrawals.findIndex(w => w && (w.id === withdrawalId || w.referenceId === withdrawalId || w.id === updated.id));
+    if (idx !== -1) {
+      adminUiState.withdrawals[idx] = { ...adminUiState.withdrawals[idx], ...updated };
+    }
+  }
+
+  if (!res.idempotent && prevStatus && nextStatus && prevStatus !== nextStatus && adminUiState.withdrawalCounts) {
+    const pKey = prevStatus.toLowerCase();
+    const nKey = nextStatus.toLowerCase();
+    if (typeof adminUiState.withdrawalCounts[pKey] === "number") {
+      adminUiState.withdrawalCounts[pKey] = Math.max(0, adminUiState.withdrawalCounts[pKey] - 1);
+    }
+    if (typeof adminUiState.withdrawalCounts[nKey] === "number") {
+      adminUiState.withdrawalCounts[nKey] += 1;
+    }
+  }
+
+  if (!res.idempotent && prevStatus !== nextStatus && adminUiState.dashboard && adminUiState.dashboard.stats) {
+    const st = adminUiState.dashboard.stats;
+    const amt = Number(updated.amount) || 0;
+    const wasActive = prevStatus === "Pending" || prevStatus === "Approved";
+    const isPaidNow = nextStatus === "Paid";
+    if (wasActive && (isPaidNow || nextStatus === "Rejected")) {
+      st.pendingWithdrawalsCount = Math.max(0, (Number(st.pendingWithdrawalsCount) || 0) - 1);
+      st.pendingWithdrawalsAmount = Math.max(0, Math.round(((Number(st.pendingWithdrawalsAmount) || 0) - amt) * 100) / 100);
+    }
+    if (wasActive && isPaidNow) {
+      st.completedWithdrawalsCount = (Number(st.completedWithdrawalsCount) || 0) + 1;
+      st.completedWithdrawalsAmount = Math.round(((Number(st.completedWithdrawalsAmount) || 0) + amt) * 100) / 100;
+    }
+  }
+
+  // If the current admin session is viewing the same user's own withdrawal list in the Mini App, sync it monotonically
+  if (typeof withdrawalClientState !== "undefined" && Array.isArray(withdrawalClientState.withdrawals)) {
+    const myUid = typeof getActiveTelegramUserId === "function" ? getActiveTelegramUserId() : "";
+    if (myUid && String(updated.userId || "") === String(myUid)) {
+      const m = mergeAuthoritativeWithdrawals(withdrawalClientState.withdrawals, [updated]);
+      const others = withdrawalClientState.withdrawals.filter(w => getWithdrawalRecordKey(w) !== getWithdrawalRecordKey(updated));
+      withdrawalClientState.withdrawals = [...m.merged, ...others];
+      if (typeof renderWithdrawLists === "function") renderWithdrawLists();
+    }
+  }
+
+  renderAdminNav();
+  if (activeAdminTab === "withdrawals") {
+    renderAdminWithdrawalsView();
+  }
+}
+
+async function loadAdminWithdrawals(pageOverride, options = {}) {
   const body = document.getElementById("adminWorkspaceBody");
   if (!body) return;
+  const reqSeq = ++_adminTabReqSeq;
   if (pageOverride) adminUiState.withdrawalsPage = pageOverride;
-  body.innerHTML = `<div class="withdraw-empty-state">Loading withdrawals...</div>`;
+  if (!adminUiState.withdrawals.length) {
+    body.innerHTML = `<div class="withdraw-empty-state">Loading withdrawals...</div>`;
+  }
   try {
     const qs = new URLSearchParams({
       status: adminUiState.withdrawalsStatus || "",
@@ -20838,77 +21182,17 @@ async function loadAdminWithdrawals(pageOverride) {
       page: String(adminUiState.withdrawalsPage || 1),
       limit: "25"
     });
-    const data = await adminApiFetch(`/api/admin/withdrawals?${qs.toString()}`, { cacheTtlMs: 10000 });
+    const data = await adminApiFetch(`/api/admin/withdrawals?${qs.toString()}`, { cacheTtlMs: 8000, force: Boolean(options && options.force) });
+    if (reqSeq !== _adminTabReqSeq || activeAdminTab !== "withdrawals") return;
     adminUiState.withdrawals = data.withdrawals || [];
     adminUiState.withdrawalsPage = data.page || 1;
     adminUiState.withdrawalsTotalPages = data.totalPages || 1;
     adminUiState.withdrawalCounts = data.statusCounts || {};
     renderAdminNav();
-
-    const listHtml = adminUiState.withdrawals.length
-      ? adminUiState.withdrawals.map(wd => {
-          const status = String(wd.status || "Pending");
-          const safeId = escapeHtml(wd.id || "");
-          const safeRefId = escapeHtml(wd.referenceId || wd.id || "");
-          const badgeCls = status === "Paid" ? "is-green" : (status === "Rejected" ? "is-red" : (status === "Approved" ? "is-blue" : "is-amber"));
-          const wdBscUrl = typeof buildBscScanUrlClient === "function" ? buildBscScanUrlClient(wd.txHash) : "";
-          const txLink = wdBscUrl
-            ? `<a class="admin-bscscan-link" href="${escapeHtml(wdBscUrl)}" target="_blank" rel="noopener noreferrer">Tx: ${escapeHtml(String(wd.txHash).slice(0, 14))}... ↗</a>`
-            : "";
-
-          let btns = "";
-          if (status === "Pending") {
-            btns += `<button type="button" class="admin-btn-sm admin-btn-blue" onclick="promptWithdrawalStatus('${safeId}', 'Approved', ${Number(wd.amount) || 0})">Approve</button>`;
-          }
-          if (status === "Pending" || status === "Approved") {
-            btns += `<button type="button" class="admin-btn-sm admin-btn-green" onclick="promptWithdrawalStatus('${safeId}', 'Paid', ${Number(wd.amount) || 0}, '${escapeHtml(wd.txHash || "")}')">Mark Paid</button>`;
-            btns += `<button type="button" class="admin-btn-sm admin-btn-red" onclick="promptWithdrawalStatus('${safeId}', 'Rejected', ${Number(wd.amount) || 0})">Reject &amp; Refund</button>`;
-          }
-          btns += `<button type="button" class="admin-btn-sm admin-btn-soft" onclick="promptWithdrawalTxHash('${safeId}', '${escapeHtml(wd.txHash || "")}')">${wd.txHash ? "Edit TxHash" : "Add TxHash"}</button>`;
-
-          return `
-            <div class="admin-record-card">
-              <div class="admin-record-top">
-                <strong class="admin-title-strong is-xl">${fmtUsd(wd.amount)} USDT <span class="admin-muted-text" style="font-size:11.5px;font-weight:600;">(Net ${fmtUsd(wd.netAmount !== undefined ? wd.netAmount : wd.amount)})</span></strong>
-                <span class="admin-badge ${badgeCls}">${escapeHtml(status)}</span>
-              </div>
-              <div class="admin-record-meta">User ID: <strong class="admin-link-id" onclick="openAdminUserFromAnywhere('${escapeHtml(wd.userId)}')">${escapeHtml(wd.userId || "")}</strong> · <span style="font-family:monospace;">${safeRefId}</span> · ${escapeHtml(formatDepositDate(wd.createdAt))}</div>
-              <div class="admin-record-meta">BEP20: ${wd.wallet ? `<button type="button" class="withdraw-copy-addr-btn" data-copy-ref="${safeRefId}" data-copy-src="wdList" data-orig-label="${escapeHtml(wd.wallet)}" onclick="copyAdminWalletAddress(event, this)" title="Tap to copy full address" style="max-width:100%;word-break:break-all;text-align:left;"><span class="withdraw-copy-addr-label">${escapeHtml(wd.wallet)}</span><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></button>` : ""}</div>
-              ${wd.adminNote ? `<div class="admin-record-meta">Note: ${escapeHtml(wd.adminNote)}</div>` : ""}
-              ${txLink}
-              <div class="admin-action-row">${btns}</div>
-            </div>`;
-        }).join("")
-      : `<div class="withdraw-empty-state">No withdrawals match your filter.</div>`;
-
-    const c = adminUiState.withdrawalCounts;
-    body.innerHTML = `
-      <div class="admin-section-header">
-        <div>
-          <h2 class="admin-section-title">Withdrawal Management</h2>
-          <p class="admin-section-sub">Pending: ${c.pending || 0} · Approved: ${c.approved || 0} · Paid: ${c.paid || 0} · Rejected: ${c.rejected || 0}</p>
-        </div>
-      </div>
-      <div class="admin-toolbar">
-        <input id="adminWdSearch" type="text" class="admin-input" style="flex:1;min-width:190px;" placeholder="Search User ID, Wallet, ID, or TxHash" value="${escapeHtml(adminUiState.withdrawalsSearch)}" onkeydown="if(event.key==='Enter')searchAdminWithdrawals()">
-        <select id="adminWdStatus" class="admin-select" onchange="searchAdminWithdrawals()">
-          <option value="" ${adminUiState.withdrawalsStatus === "" ? "selected" : ""}>All Statuses</option>
-          <option value="Pending" ${adminUiState.withdrawalsStatus === "Pending" ? "selected" : ""}>Pending</option>
-          <option value="Approved" ${adminUiState.withdrawalsStatus === "Approved" ? "selected" : ""}>Approved</option>
-          <option value="Paid" ${adminUiState.withdrawalsStatus === "Paid" ? "selected" : ""}>Paid</option>
-          <option value="Rejected" ${adminUiState.withdrawalsStatus === "Rejected" ? "selected" : ""}>Rejected</option>
-        </select>
-        <button type="button" class="admin-btn-sm admin-btn-blue" onclick="searchAdminWithdrawals()">Filter</button>
-      </div>
-      <div class="admin-record-list">${listHtml}</div>
-      <div class="admin-pagination">
-        <button type="button" class="admin-btn-sm admin-btn-soft" ${adminUiState.withdrawalsPage <= 1 ? "disabled" : ""} onclick="loadAdminWithdrawals(${adminUiState.withdrawalsPage - 1})">Previous</button>
-        <span>Page ${adminUiState.withdrawalsPage} of ${adminUiState.withdrawalsTotalPages}</span>
-        <button type="button" class="admin-btn-sm admin-btn-soft" ${adminUiState.withdrawalsPage >= adminUiState.withdrawalsTotalPages ? "disabled" : ""} onclick="loadAdminWithdrawals(${adminUiState.withdrawalsPage + 1})">Next</button>
-      </div>
-    `;
+    renderAdminWithdrawalsView(body);
   } catch (err) {
-    body.innerHTML = `<div class="withdraw-empty-state">${escapeHtml(err.message)}<div style="margin-top:10px;"><button type="button" class="admin-btn-sm admin-btn-blue" onclick="loadAdminWithdrawals()">Retry</button></div></div>`;
+    if (reqSeq !== _adminTabReqSeq || activeAdminTab !== "withdrawals") return;
+    body.innerHTML = `<div class="withdraw-empty-state">${escapeHtml(err.message)}<div style="margin-top:10px;"><button type="button" class="admin-btn-sm admin-btn-blue" onclick="loadAdminWithdrawals(undefined, { force: true })">Retry</button></div></div>`;
   }
 }
 
@@ -20937,15 +21221,17 @@ function promptWithdrawalStatus(withdrawalId, nextStatus, amount, currentTx) {
     onConfirm: async ({ reason, txHash }) => {
       const res = await adminApiFetch("/api/admin/withdrawals/status", {
         method: "POST",
-        body: { withdrawalId, status: nextStatus, reason: reason || undefined, txHash: txHash || undefined }
+        body: { withdrawalId, status: nextStatus, reason: reason || undefined, txHash: txHash || undefined },
+        invalidatePrefixes: ["/api/admin/dashboard", "/api/admin/withdrawals", "/api/admin/users", "/api/admin/audit-logs"]
       });
-      if (res && res.withdrawal && Array.isArray(adminUiState.withdrawals)) {
-        const idx = adminUiState.withdrawals.findIndex(w => w && (w.id === withdrawalId || w.referenceId === withdrawalId));
-        if (idx !== -1) adminUiState.withdrawals[idx] = res.withdrawal;
-      }
-      invalidateAdminClientCache();
-      showAdminFeedback("success", `✓ Withdrawal ${withdrawalId} updated to ${nextStatus}.`);
-      await loadAdminWithdrawals();
+      // Apply confirmed server response immediately (never before backend confirms HTTP 200 ok: true)
+      applyConfirmedAdminWithdrawalUpdate(withdrawalId, res);
+      showAdminFeedback(
+        "success",
+        res && res.idempotent
+          ? `✓ Withdrawal ${withdrawalId} was already confirmed as ${res.withdrawal?.status || nextStatus}.`
+          : `✓ Withdrawal ${withdrawalId} updated to ${res.withdrawal?.status || nextStatus}.`
+      );
     }
   });
 }

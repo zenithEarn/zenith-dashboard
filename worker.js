@@ -453,6 +453,7 @@ async function hasDirectReferralQualifyingDepositKV(userState, env, minAmount = 
   if (!kv) return false;
 
   const seen = new Set([cleanParentId]);
+  const candidates = [];
   for (const rawEntry of entries) {
     if (!rawEntry) continue;
     const entryMeta = typeof rawEntry === 'object' ? rawEntry : null;
@@ -461,16 +462,30 @@ async function hasDirectReferralQualifyingDepositKV(userState, env, minAmount = 
       : cleanUserIdStr(rawEntry);
     if (!/^\d+$/.test(childId) || seen.has(childId)) continue;
     seen.add(childId);
+    candidates.push({ childId, entryMeta });
+  }
 
-    const raw = await kv.get(getCanonicalUserKey(childId));
-    if (!raw) continue;
-    const childUser = await getUserState(childId, env, false);
-    if (!childUser || typeof childUser !== 'object') continue;
-    if (!hasAuthoritativeMandatoryMemberships(childUser)) continue;
-    if (!isReferralVerified(cleanParentId, childUser, entryMeta)) continue;
-    if (hasQualifyingDeposit(childUser, minAmount)) {
-      return true;
-    }
+  // Batch direct child reads in parallel with a single kv.get per child (eliminates double sequential reads)
+  const batchSize = 10;
+  for (let i = 0; i < candidates.length; i += batchSize) {
+    const slice = candidates.slice(i, i + batchSize);
+    const loaded = await Promise.all(
+      slice.map(async ({ childId, entryMeta }) => {
+        try {
+          const raw = await kv.get(getCanonicalUserKey(childId));
+          if (!raw) return false;
+          const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+          if (!parsed || typeof parsed !== 'object') return false;
+          const childUser = hydrateUserState(parsed, childId);
+          if (!hasAuthoritativeMandatoryMemberships(childUser)) return false;
+          if (!isReferralVerified(cleanParentId, childUser, entryMeta)) return false;
+          return hasQualifyingDeposit(childUser, minAmount);
+        } catch (e) {
+          return false;
+        }
+      })
+    );
+    if (loaded.some(Boolean)) return true;
   }
   return false;
 }
@@ -4292,6 +4307,19 @@ const NOTIFY_SENDING_LEASE_MS_KV = 2 * 60 * 1000;
 const NOTIFY_BASE_RETRY_DELAY_MS_KV = 5 * 60 * 1000;
 const NOTIFY_MAX_RETRY_DELAY_MS_KV = 60 * 60 * 1000;
 const NOTIFY_BATCH_LIMIT_PER_RUN_KV = 50;
+const NOTIFY_SCAN_STATE_KEY_KV = 'zenivora:notify:scan:state_v1';
+const NOTIFY_SCAN_CHUNK_USERS_KV = 500;
+const NOTIFY_SCAN_CHUNK_USERS_ONE_REBUILD_KV = 250;
+const NOTIFY_SCAN_CHUNK_USERS_HEAVY_KV = 120;
+const NOTIFY_RETRY_DRAIN_LIMIT_PER_RUN_KV = 50;
+const NOTIFY_SUBREQUEST_BUDGET_PER_RUN_KV = 650;
+const NOTIFY_SUBREQUEST_BUDGET_ONE_REBUILD_KV = 380;
+const NOTIFY_SUBREQUEST_BUDGET_REBUILD_KV = 180;
+const NOTIFY_SCAN_LEASE_MS_KV = 45 * 1000;
+const NOTIFY_SCAN_MAX_ID_PAGE_KV = 1000;
+const NOTIFY_MAX_ISOLATED_READ_FAILURES_KV = 3;
+const NOTIFY_MAX_USER_READ_RETRIES_KV = 3;
+const NOTIFY_MAX_RETRY_USER_QUEUE_KV = 200;
 
 function resolveOfficialMiniAppUrlKV(env) {
   const candidates = [
@@ -4560,7 +4588,7 @@ async function enqueueUserEventNotificationKV(payload, env, now = Date.now()) {
   }
 }
 
-async function dispatchUserEventNotificationKV(payload, env, { now = Date.now(), fromQueue = false } = {}) {
+async function dispatchUserEventNotificationKV(payload, env, { now = Date.now(), fromQueue = false, prefetchedRecord = undefined, fromScanLease = false } = {}) {
   if (!payload || !payload.eventId) {
     return { sent: false, permanent: true, reason: 'INVALID_PAYLOAD' };
   }
@@ -4581,7 +4609,10 @@ async function dispatchUserEventNotificationKV(payload, env, { now = Date.now(),
   }
   activeTelegramNotifyInFlight.add(eventId);
   try {
-    let existing = kv ? await readNotifyRecordKV(kv, eventId) : null;
+    // Reuse prefetched KV notification record only when caller holds the scan lease (saves 1 KV read per eligible send).
+    let existing = (fromScanLease && prefetchedRecord !== undefined)
+      ? prefetchedRecord
+      : (kv ? await readNotifyRecordKV(kv, eventId) : null);
   if (existing) {
     if (existing.status === 'sent' || existing.sentAt) {
       sentTelegramNotifyKeys.add(eventId);
@@ -4823,7 +4854,24 @@ async function triggerMysteryPackNotificationKV({ userId, source, grantId, env, 
   }
 }
 
-async function processScheduledUserNotifications(env, { now = Date.now(), batchLimit = NOTIFY_BATCH_LIMIT_PER_RUN_KV } = {}) {
+async function readNotifyScanStateKV(kv) {
+  try {
+    const raw = await kv.get(NOTIFY_SCAN_STATE_KEY_KV);
+    if (!raw) return null;
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function processScheduledUserNotifications(env, {
+  now = Date.now(),
+  batchLimit = NOTIFY_BATCH_LIMIT_PER_RUN_KV,
+  scanLimit = NOTIFY_SCAN_CHUNK_USERS_KV,
+  retryDrainLimit = NOTIFY_RETRY_DRAIN_LIMIT_PER_RUN_KV,
+  subrequestBudget = NOTIFY_SUBREQUEST_BUDGET_PER_RUN_KV
+} = {}) {
   const summary = {
     retriesChecked: 0,
     retriesSent: 0,
@@ -4832,22 +4880,41 @@ async function processScheduledUserNotifications(env, { now = Date.now(), batchL
     mysteryPacksSent: 0,
     skippedDuplicates: 0,
     failures: 0,
-    deferred: 0
+    deferred: 0,
+    scanned: 0,
+    offset: 0,
+    totalUsers: 0,
+    cycleCompleted: false,
+    opsUsed: 0,
+    skippedLease: false,
+    isolatedReadRetriesQueued: 0,
+    isolatedReadDeadLettered: 0
   };
   const kv = getKV(env);
   if (!kv) return summary;
 
   let remainingBudget = Math.max(1, Math.min(200, Math.floor(Number(batchLimit) || NOTIFY_BATCH_LIMIT_PER_RUN_KV)));
+  const maxRetryChecks = Math.max(1, Math.min(remainingBudget, Math.floor(Number(retryDrainLimit) || NOTIFY_RETRY_DRAIN_LIMIT_PER_RUN_KV)));
+  const maxScanUsers = Math.max(1, Math.min(600, Math.floor(Number(scanLimit) || NOTIFY_SCAN_CHUNK_USERS_KV)));
+  const maxOps = Math.max(40, Math.min(700, Math.floor(Number(subrequestBudget) || NOTIFY_SUBREQUEST_BUDGET_PER_RUN_KV)));
+  const maxRetryInspections = Math.min(80, Math.max(10, Math.floor(maxOps / 4)));
+  const countOp = (n = 1) => { summary.opsUsed += n; };
 
-  // 1. Drain due items from durable retry/pending queue first
+  // 1. Drain a bounded slice of due items from durable retry/pending queue first (never head-of-line blocked by future retries)
+  countOp(1);
   const queueIds = await readNotifyRetryQueueKV(kv);
+  let retryChecksDone = 0;
+  let retryInspected = 0;
   for (const eventId of queueIds) {
-    if (remainingBudget <= 0) {
+    if (remainingBudget <= 0 || retryChecksDone >= maxRetryChecks || retryInspected >= maxRetryInspections || (maxOps - summary.opsUsed) < 25) {
       summary.deferred += 1;
       continue;
     }
+    retryInspected += 1;
+    countOp(1);
     const rec = await readNotifyRecordKV(kv, eventId);
     if (!rec || rec.status === 'sent' || rec.status === 'permanent_failure' || rec.status === 'ambiguous_timeout') {
+      countOp(2);
       await removeNotifyRetryQueueIdKV(kv, eventId);
       continue;
     }
@@ -4859,7 +4926,9 @@ async function processScheduledUserNotifications(env, { now = Date.now(), batchL
       continue;
     }
     summary.retriesChecked += 1;
+    retryChecksDone += 1;
     remainingBudget -= 1;
+    countOp(5); // authoritative read (no scan lease) + sending put + fetch + final put + queue update
     const res = await dispatchUserEventNotificationKV({
       eventId: rec.eventId || eventId,
       eventType: rec.eventType,
@@ -4882,88 +4951,369 @@ async function processScheduledUserNotifications(env, { now = Date.now(), batchL
     }
   }
 
-  // 2. Scan active users for newly eligible Daily Profit claim cycles & UTC Daily Deposit Bonus packs
+  // 2. Acquire resumable scan-chunk lease so overlapping cron runs never double-scan the same chunk
+  countOp(1);
+  let scanState = await readNotifyScanStateKV(kv);
+  if (scanState && Number(scanState.leaseUntil) > now) {
+    summary.skippedLease = true;
+    return summary;
+  }
+
+  const leaseOwner = generateSnapshotBuildToken('notify');
+  const prevCycleCount = Math.max(0, Number(scanState?.cyclesCompleted) || 0);
+  let mode = scanState?.mode === 'list' ? 'list' : 'index';
+  let cursor = typeof scanState?.cursor === 'string' ? scanState.cursor : null;
+  let ids = Array.isArray(scanState?.ids) ? scanState.ids : null;
+  let offset = Math.max(0, Number(scanState?.offset) || 0);
+  let runId = typeof scanState?.runId === 'string' && scanState.runId ? scanState.runId : leaseOwner;
+  let startedAt = Number(scanState?.startedAt) || now;
+  const prevRetryUsers = Array.isArray(scanState?.retryUserIds) ? scanState.retryUserIds : [];
+  let retryUserMap = new Map();
+  for (const item of prevRetryUsers) {
+    const rUid = cleanUserIdStr(typeof item === 'object' ? item?.uid : item);
+    if (!/^\d+$/.test(rUid)) continue;
+    retryUserMap.set(rUid, {
+      uid: rUid,
+      attempts: Math.max(0, Number(item?.attempts) || 0),
+      nextRetryAt: Math.max(0, Number(item?.nextRetryAt) || 0)
+    });
+  }
+
   let cfg;
-  let allUsers;
   try {
-    [cfg, allUsers] = await Promise.all([getAppConfig(env), listAllUsersFromKV(env)]);
+    countOp(1);
+    cfg = await getAppConfig(env);
   } catch {
     return summary;
   }
 
-  for (const user of allUsers) {
-    if (!user || typeof user !== 'object') continue;
-    if (user.status === 'suspended') continue;
-    const cleanUid = normalizePrivateTelegramChatIdKV(user.userId);
-    if (!cleanUid) continue;
+  // Start a new scan cycle when no active cycle exists or previous cycle completed
+  const needFreshCycle =
+    (mode === 'index' && (!ids || ids.length === 0 || offset >= ids.length)) ||
+    (mode === 'list' && scanState?.cycleDone === true);
 
-    // 2a. UTC Daily Deposit Bonus Mystery Pack (idempotent per UTC date key, NEVER Asia/Dhaka midnight)
-    try {
-      const checkBonus = hasQualifyingDeposit(user) && user.giftPackStats?.dailyDepositBonusDate !== getUtcDateKey(now);
-      if (checkBonus) {
-        const patchRes = await mutateUserStateSerializedKV(cleanUid, env, {
-          op: 'daily_deposit_bonus',
-          now
-        });
-        const bonusRes = patchRes?.meta?.bonusRes || null;
-        if (bonusRes && bonusRes.granted) {
-          summary.depositBonusGranted += 1;
-          const packPayload = buildMysteryPackNotificationPayloadKV({
-            userId: cleanUid,
-            source: 'deposit_bonus',
-            grantId: bonusRes.grantId || `${cleanUid}_${bonusRes.utcDate}`,
+  if (needFreshCycle) {
+    runId = leaseOwner;
+    startedAt = now;
+    offset = 0;
+    cursor = null;
+    countOp(1);
+    const indexedIds = await getUserIdsFromIndexOnly(env);
+    if (indexedIds.length > 0) {
+      mode = 'index';
+      const uniqueSorted = new Set(indexedIds.filter(id => /^\d+$/.test(id)));
+      // Only union a single list page when index looks sparse (< 50 users)
+      if (uniqueSorted.size < 50 && (maxOps - summary.opsUsed) > 15) {
+        try {
+          countOp(1);
+          const listRes = await kv.list({ prefix: 'zenivora:user:', limit: NOTIFY_SCAN_MAX_ID_PAGE_KV });
+          const keys = Array.isArray(listRes?.keys) ? listRes.keys : [];
+          for (const k of keys) {
+            if (k && k.name && k.name.startsWith('zenivora:user:')) {
+              const uid = cleanUserIdStr(k.name.slice('zenivora:user:'.length));
+              if (/^\d+$/.test(uid)) uniqueSorted.add(uid);
+            }
+          }
+          if (!listRes?.list_complete && listRes?.cursor && uniqueSorted.size === 0) {
+            mode = 'list';
+            cursor = String(listRes.cursor);
+          }
+        } catch {}
+      }
+      ids = Array.from(uniqueSorted).sort();
+    } else {
+      // Unpopulated USER_INDEX_KEY fallback: strictly paginated kv.list cursor scan
+      mode = 'list';
+      ids = [];
+      cursor = null;
+    }
+  }
+
+  // Claim lease before processing user records
+  const leasedState = {
+    runId,
+    mode,
+    ids: mode === 'index' ? ids : [],
+    offset,
+    cursor,
+    cycleDone: false,
+    startedAt,
+    updatedAt: now,
+    leaseOwner,
+    leaseUntil: now + NOTIFY_SCAN_LEASE_MS_KV,
+    cyclesCompleted: prevCycleCount,
+    retryUserIds: Array.from(retryUserMap.values()).slice(0, NOTIFY_MAX_RETRY_USER_QUEUE_KV)
+  };
+  try {
+    countOp(1);
+    await kv.put(NOTIFY_SCAN_STATE_KEY_KV, JSON.stringify(leasedState));
+  } catch {
+    return summary;
+  }
+
+  let nextOffset = offset;
+  let nextCursor = cursor;
+  let cycleCompleted = false;
+  let chunkIds = [];
+  let loadedById = new Map();
+  let failedIdsSet = new Set();
+
+  try {
+    // 2a. First re-attempt a tiny bounded slice of previously isolated failed user reads (never blocks the main queue)
+    const dueRetryUsers = [];
+    for (const rItem of retryUserMap.values()) {
+      if (dueRetryUsers.length >= 10) break;
+      if (rItem.nextRetryAt <= now) dueRetryUsers.push(rItem.uid);
+    }
+
+    // Bound how many user records we read based on remaining subrequest budget (leave margin for writes & sends)
+    const headroomForUsers = Math.max(0, maxOps - summary.opsUsed - 10 - dueRetryUsers.length);
+    const effectiveChunkLimit = Math.min(maxScanUsers, Math.max(1, headroomForUsers));
+    if (headroomForUsers < 1 && dueRetryUsers.length === 0) {
+      summary.deferred += 1;
+      return summary;
+    }
+
+    if (mode === 'index') {
+      summary.totalUsers = ids.length;
+      if (ids.length === 0 && dueRetryUsers.length === 0) {
+        cycleCompleted = true;
+        return summary;
+      }
+      if (headroomForUsers >= 1 && offset < ids.length) {
+        chunkIds = ids.slice(offset, offset + effectiveChunkLimit);
+      }
+    } else if (headroomForUsers >= 1) {
+      countOp(1);
+      const listRes = await kv.list({
+        prefix: 'zenivora:user:',
+        limit: Math.min(effectiveChunkLimit, NOTIFY_SCAN_MAX_ID_PAGE_KV),
+        ...(cursor ? { cursor } : {})
+      });
+      const keys = Array.isArray(listRes?.keys) ? listRes.keys : [];
+      chunkIds = keys
+        .map(k => (k && k.name && k.name.startsWith('zenivora:user:') ? cleanUserIdStr(k.name.slice('zenivora:user:'.length)) : ''))
+        .filter(uid => /^\d+$/.test(uid));
+      nextCursor = (!listRes?.list_complete && listRes?.cursor) ? String(listRes.cursor) : null;
+      cycleCompleted = !nextCursor;
+      summary.totalUsers = offset + chunkIds.length;
+    }
+
+    const idsToLoad = Array.from(new Set([...dueRetryUsers, ...chunkIds]));
+    if (idsToLoad.length > 0) {
+      const loadResult = await listUsersByIdsStrictFromKV(env, idsToLoad);
+      countOp(idsToLoad.length);
+      for (const u of loadResult.users) {
+        if (u && u.userId) loadedById.set(cleanUserIdStr(u.userId), u);
+      }
+      for (const fid of loadResult.failedIds) {
+        failedIdsSet.add(cleanUserIdStr(fid));
+      }
+    }
+
+    const processSingleUserNotifications = async (user) => {
+      if (!user || typeof user !== 'object') return;
+      if (user.status === 'suspended') return;
+      const cleanUid = normalizePrivateTelegramChatIdKV(user.userId);
+      if (!cleanUid) return;
+
+      // UTC Daily Deposit Bonus Mystery Pack (idempotent per UTC date key, NEVER Asia/Dhaka midnight)
+      try {
+        const checkBonus = hasQualifyingDeposit(user) && user.giftPackStats?.dailyDepositBonusDate !== getUtcDateKey(now);
+        if (checkBonus) {
+          countOp(2);
+          const patchRes = await mutateUserStateSerializedKV(cleanUid, env, {
+            op: 'daily_deposit_bonus',
+            now
+          });
+          const bonusRes = patchRes?.meta?.bonusRes || null;
+          if (bonusRes && bonusRes.granted) {
+            summary.depositBonusGranted += 1;
+            const packPayload = buildMysteryPackNotificationPayloadKV({
+              userId: cleanUid,
+              source: 'deposit_bonus',
+              grantId: bonusRes.grantId || `${cleanUid}_${bonusRes.utcDate}`,
+              env
+            });
+            if (packPayload) {
+              if (remainingBudget > 0 && (maxOps - summary.opsUsed) >= 8) {
+                countOp(1);
+                const existingPackRec = await readNotifyRecordKV(kv, packPayload.eventId);
+                if (!existingPackRec || !['sent', 'permanent_failure', 'retry_pending', 'ambiguous_timeout'].includes(existingPackRec.status)) {
+                  remainingBudget -= 1;
+                  countOp(4); // prefetchedRecord saves 1 KV read
+                  const sendRes = await dispatchUserEventNotificationKV(packPayload, env, {
+                    now,
+                    prefetchedRecord: existingPackRec,
+                    fromScanLease: true
+                  });
+                  if (sendRes.sent) summary.mysteryPacksSent += 1;
+                  else if (sendRes.duplicate) summary.skippedDuplicates += 1;
+                  else summary.failures += 1;
+                }
+              } else {
+                countOp(4);
+                await enqueueUserEventNotificationKV(packPayload, env, now);
+                summary.deferred += 1;
+              }
+            }
+          }
+        }
+      } catch {}
+
+      // Daily Profit Claim Available (strict backend 24h cooldown check)
+      try {
+        const accrual = calculateFreeMiningAccrual(user, cfg, now);
+        const elig = evaluateDailyProfitNotificationEligibilityKV(user, accrual, cfg, now);
+        if (elig.eligible) {
+          const profitPayload = buildDailyProfitNotificationPayloadKV({
+            userId: elig.userId,
+            nextClaimAt: elig.nextClaimAt,
             env
           });
-          if (packPayload) {
-            if (remainingBudget > 0) {
-              const existingPackRec = await readNotifyRecordKV(kv, packPayload.eventId);
-              if (!existingPackRec || !['sent', 'permanent_failure', 'retry_pending', 'ambiguous_timeout'].includes(existingPackRec.status)) {
-                remainingBudget -= 1;
-                const sendRes = await dispatchUserEventNotificationKV(packPayload, env, { now });
-                if (sendRes.sent) summary.mysteryPacksSent += 1;
-                else if (sendRes.duplicate) summary.skippedDuplicates += 1;
-                else summary.failures += 1;
-              }
+          if (profitPayload) {
+            countOp(1);
+            const existingProfitRec = await readNotifyRecordKV(kv, profitPayload.eventId);
+            if (existingProfitRec && ['sent', 'permanent_failure', 'retry_pending', 'ambiguous_timeout'].includes(existingProfitRec.status)) {
+              summary.skippedDuplicates += 1;
+            } else if (existingProfitRec && existingProfitRec.status === 'sending' && (now - (Number(existingProfitRec.startedAt) || 0)) < NOTIFY_SENDING_LEASE_MS_KV) {
+              summary.skippedDuplicates += 1;
+            } else if (remainingBudget > 0 && (maxOps - summary.opsUsed) >= 8) {
+              remainingBudget -= 1;
+              countOp(4); // prefetchedRecord saves 1 KV read
+              const sendRes = await dispatchUserEventNotificationKV(profitPayload, env, {
+                now,
+                prefetchedRecord: existingProfitRec,
+                fromScanLease: true
+              });
+              if (sendRes.sent) summary.dailyProfitSent += 1;
+              else if (sendRes.duplicate) summary.skippedDuplicates += 1;
+              else summary.failures += 1;
             } else {
-              await enqueueUserEventNotificationKV(packPayload, env, now);
+              countOp(4);
+              await enqueueUserEventNotificationKV(profitPayload, env, now);
               summary.deferred += 1;
             }
           }
         }
-      }
-    } catch {}
+      } catch {}
+    };
 
-    // 2b. Daily Profit Claim Available (strict backend 24h cooldown check)
-    try {
-      const accrual = calculateFreeMiningAccrual(user, cfg, now);
-      const elig = evaluateDailyProfitNotificationEligibilityKV(user, accrual, cfg, now);
-      if (elig.eligible) {
-        const profitPayload = buildDailyProfitNotificationPayloadKV({
-          userId: elig.userId,
-          nextClaimAt: elig.nextClaimAt,
-          env
-        });
-        if (profitPayload) {
-          const existingProfitRec = await readNotifyRecordKV(kv, profitPayload.eventId);
-          if (existingProfitRec && ['sent', 'permanent_failure', 'retry_pending', 'ambiguous_timeout'].includes(existingProfitRec.status)) {
-            summary.skippedDuplicates += 1;
-          } else if (existingProfitRec && existingProfitRec.status === 'sending' && (now - (Number(existingProfitRec.startedAt) || 0)) < NOTIFY_SENDING_LEASE_MS_KV) {
-            summary.skippedDuplicates += 1;
-          } else if (remainingBudget > 0) {
-            remainingBudget -= 1;
-            const sendRes = await dispatchUserEventNotificationKV(profitPayload, env, { now });
-            if (sendRes.sent) summary.dailyProfitSent += 1;
-            else if (sendRes.duplicate) summary.skippedDuplicates += 1;
-            else summary.failures += 1;
-          } else {
-            await enqueueUserEventNotificationKV(profitPayload, env, now);
-            summary.deferred += 1;
-          }
+    // Process due retry users first (clear on success or dead-letter after MAX retries)
+    for (const rUid of dueRetryUsers) {
+      if ((maxOps - summary.opsUsed) < 12) break;
+      if (failedIdsSet.has(rUid)) {
+        const prev = retryUserMap.get(rUid) || { uid: rUid, attempts: 0, nextRetryAt: 0 };
+        const nextAttempts = prev.attempts + 1;
+        summary.failures += 1;
+        if (nextAttempts >= NOTIFY_MAX_USER_READ_RETRIES_KV) {
+          retryUserMap.delete(rUid);
+          summary.isolatedReadDeadLettered += 1;
+        } else {
+          retryUserMap.set(rUid, { uid: rUid, attempts: nextAttempts, nextRetryAt: now + NOTIFY_BASE_RETRY_DELAY_MS_KV * nextAttempts });
         }
+        continue;
+      }
+      retryUserMap.delete(rUid);
+      const user = loadedById.get(rUid);
+      if (user) {
+        summary.scanned += 1;
+        await processSingleUserNotifications(user);
+      }
+    }
+
+    // Check if the chunk experienced a widespread KV outage (> NOTIFY_MAX_ISOLATED_READ_FAILURES_KV)
+    const dueRetrySet = new Set(dueRetryUsers);
+    const chunkFailedCount = chunkIds.reduce((n, id) => {
+      const clean = cleanUserIdStr(id);
+      return n + (!dueRetrySet.has(clean) && failedIdsSet.has(clean) ? 1 : 0);
+    }, 0);
+    const isWidespreadOutage = chunkFailedCount > NOTIFY_MAX_ISOLATED_READ_FAILURES_KV;
+
+    let advancedCount = 0;
+    let stopEarly = false;
+
+    for (const rawUid of chunkIds) {
+      const uid = cleanUserIdStr(rawUid);
+      if (dueRetrySet.has(uid)) {
+        // Already attempted in the dueRetryUsers pass on this tick; advance cursor without double-counting
+        advancedCount += 1;
+        continue;
+      }
+      if (failedIdsSet.has(uid)) {
+        summary.failures += 1;
+        if (isWidespreadOutage) {
+          // Widespread outage: hold cursor so we never skip healthy users during transient KV failure
+          stopEarly = true;
+          break;
+        }
+        // Isolated problematic/corrupt user: park in bounded retry queue so it NEVER blocks the rest of the 40K+ queue
+        const prev = retryUserMap.get(uid) || { uid, attempts: 0, nextRetryAt: 0 };
+        const nextAttempts = prev.attempts + 1;
+        if (nextAttempts >= NOTIFY_MAX_USER_READ_RETRIES_KV) {
+          retryUserMap.delete(uid);
+          summary.isolatedReadDeadLettered += 1;
+        } else if (retryUserMap.size < NOTIFY_MAX_RETRY_USER_QUEUE_KV || retryUserMap.has(uid)) {
+          retryUserMap.set(uid, { uid, attempts: nextAttempts, nextRetryAt: now + NOTIFY_BASE_RETRY_DELAY_MS_KV * nextAttempts });
+          summary.isolatedReadRetriesQueued += 1;
+        }
+        advancedCount += 1;
+        continue;
+      }
+
+      // Keep strict subrequest safety margin before processing potentially mutating notifications
+      if ((maxOps - summary.opsUsed) < 12) {
+        summary.deferred += 1;
+        stopEarly = true;
+        break;
+      }
+
+      const user = loadedById.get(uid);
+      advancedCount += 1;
+      summary.scanned += 1;
+      await processSingleUserNotifications(user);
+    }
+
+    if (mode === 'index') {
+      nextOffset = offset + advancedCount;
+      cycleCompleted = !stopEarly && nextOffset >= ids.length;
+    } else {
+      nextOffset = offset + advancedCount;
+      // In list cursor mode, if we stopped early due to outage or budget, keep previous cursor to avoid skipping keys
+      if (stopEarly) {
+        nextCursor = cursor;
+        cycleCompleted = false;
+      }
+    }
+  } finally {
+    // Always release lease (only if we still own it) so sequential ticks run immediately without waiting 45s
+    try {
+      countOp(1);
+      const latest = await readNotifyScanStateKV(kv);
+      if (!latest || latest.leaseOwner === leaseOwner) {
+        const finalCycles = cycleCompleted ? prevCycleCount + 1 : prevCycleCount;
+        const nextState = {
+          runId: cycleCompleted ? '' : runId,
+          mode: cycleCompleted ? 'index' : mode,
+          ids: (cycleCompleted || mode !== 'index') ? [] : ids,
+          offset: cycleCompleted ? 0 : nextOffset,
+          cursor: cycleCompleted ? null : nextCursor,
+          cycleDone: cycleCompleted,
+          startedAt,
+          updatedAt: now,
+          leaseOwner: '',
+          leaseUntil: 0,
+          cyclesCompleted: finalCycles,
+          retryUserIds: Array.from(retryUserMap.values()).slice(0, NOTIFY_MAX_RETRY_USER_QUEUE_KV)
+        };
+        countOp(1);
+        await kv.put(NOTIFY_SCAN_STATE_KEY_KV, JSON.stringify(nextState));
       }
     } catch {}
   }
 
+  summary.offset = cycleCompleted ? 0 : nextOffset;
+  summary.cycleCompleted = cycleCompleted;
   return summary;
 }
 
@@ -6459,7 +6809,7 @@ async function getUserState(userId, env, createIfMissing = false) {
   return hydrated;
 }
 
-async function saveUserState(userId, state, env) {
+async function saveUserState(userId, state, env, options = {}) {
   const cleanId = cleanUserIdStr(userId);
   if (!cleanId || cleanId === 'anonymous' || cleanId === 'undefined' || cleanId === 'null') {
     throw new Error('INVALID_USER_ID: A valid Telegram user ID is required.');
@@ -6475,30 +6825,497 @@ async function saveUserState(userId, state, env) {
   await kv.put(kvKey, JSON.stringify(normalized));
   await ensureUserInIndex(cleanId, kv);
   invalidateAdminReadCache();
+  if (options && options.invalidateReferralGraph === true) {
+    await invalidateReferralGraphSnapshotKV(env, { reason: options.invalidationReason || 'save_user' });
+  }
   return normalized;
 }
 
 const ADMIN_USERS_CACHE_TTL_MS = 15 * 1000;
 const REFERRAL_GRAPH_CACHE_TTL_MS = 10 * 1000;
 const REFERRAL_GRAPH_SNAPSHOT_KEY = 'zenivora:referrals:graph:v1';
+const REFERRAL_GRAPH_GEN_KEY = 'zenivora:referrals:graph:gen_v1';
 const REFERRAL_GRAPH_PARTIAL_KEY = 'zenivora:referrals:graph:partial_v1';
 const REFERRAL_GRAPH_BUILD_STATE_KEY = 'zenivora:referrals:graph:build_v1';
-const REFERRAL_GRAPH_SNAPSHOT_VERSION = 1;
+const REFERRAL_GRAPH_SNAPSHOT_VERSION = 2;
 const REFERRAL_GRAPH_SNAPSHOT_TTL_MS = 10 * 60 * 1000;
 const REFERRAL_GRAPH_SNAPSHOT_MEM_TTL_MS = 15 * 1000;
+const REFERRAL_GRAPH_BUILD_LEASE_MS = 45 * 1000;
 const MAX_REFERRAL_SUBTREE_USERS = 650;
 const MAX_REFERRAL_SNAPSHOT_CHUNK_USERS = 350;
 
-let adminUsersReadCache = { kv: null, ts: 0, users: null };
+const ADMIN_STATS_SNAPSHOT_KEY = 'zenivora:admin:dashboard:stats:v1';
+const ADMIN_STATS_PARTIAL_KEY = 'zenivora:admin:dashboard:stats:partial_v1';
+const ADMIN_STATS_BUILD_STATE_KEY = 'zenivora:admin:dashboard:stats:build_v1';
+const ADMIN_STATS_SNAPSHOT_VERSION = 2;
+const ADMIN_STATS_SNAPSHOT_TTL_MS = 5 * 60 * 1000;
+const ADMIN_STATS_MEM_TTL_MS = 15 * 1000;
+const ADMIN_STATS_BUILD_LEASE_MS = 45 * 1000;
+const MAX_ADMIN_STATS_CHUNK_USERS = 300;
+
+let adminUsersReadCache = { kv: null, ts: 0, gen: null, users: null };
 let adminUsersInFlight = { kv: null, promise: null };
-let referralSnapshotReadCache = { kv: null, ts: 0, updatedAt: 0, users: null };
+let referralSnapshotReadCache = { kv: null, ts: 0, updatedAt: 0, gen: null, buildId: null, users: null };
 let referralSnapshotInFlight = { kv: null, promise: null };
+let adminStatsMemCache = { kv: null, ts: 0, updatedAt: 0, buildId: null, data: null };
+let adminStatsInFlight = { kv: null, promise: null };
+
+let _snapshotTokenSeq = 0;
+function generateSnapshotBuildToken(prefix = 'snap') {
+  _snapshotTokenSeq = (_snapshotTokenSeq + 1) % 1000000;
+  let rand = '';
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      rand = crypto.randomUUID().replace(/-/g, '').slice(0, 12);
+    }
+  } catch {}
+  if (!rand) rand = Math.random().toString(36).slice(2, 12);
+  return `${prefix}-${Date.now().toString(36)}-${_snapshotTokenSeq.toString(36)}-${rand}`;
+}
 
 function invalidateAdminReadCache() {
-  adminUsersReadCache = { kv: null, ts: 0, users: null };
+  adminUsersReadCache = { kv: null, ts: 0, gen: null, users: null };
   adminUsersInFlight = { kv: null, promise: null };
-  referralSnapshotReadCache = { kv: null, ts: 0, updatedAt: 0, users: null };
+  referralSnapshotReadCache = { kv: null, ts: 0, updatedAt: 0, gen: null, buildId: null, users: null };
   referralSnapshotInFlight = { kv: null, promise: null };
+  adminStatsMemCache = { kv: null, ts: 0, updatedAt: 0, buildId: null, data: null };
+  adminStatsInFlight = { kv: null, promise: null };
+}
+
+async function readReferralGraphGenFromKV(env) {
+  const kv = getKV(env);
+  if (!kv) return { gen: 'initial', epoch: 0, updatedAt: 0 };
+  try {
+    const raw = await kv.get(REFERRAL_GRAPH_GEN_KEY);
+    if (!raw) return { gen: 'initial', epoch: 0, updatedAt: 0 };
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (parsed && typeof parsed === 'object' && typeof parsed.gen === 'string' && parsed.gen) {
+      return {
+        gen: parsed.gen,
+        epoch: Number(parsed.epoch) || 0,
+        updatedAt: Number(parsed.updatedAt) || 0
+      };
+    }
+  } catch {}
+  return { gen: 'initial', epoch: 0, updatedAt: 0 };
+}
+
+async function invalidateReferralGraphSnapshotKV(env, options = {}) {
+  referralSnapshotReadCache = { kv: null, ts: 0, updatedAt: 0, gen: null, buildId: null, users: null };
+  referralSnapshotInFlight = { kv: null, promise: null };
+  adminUsersReadCache = { kv: null, ts: 0, gen: null, users: null };
+  adminUsersInFlight = { kv: null, promise: null };
+  const kv = getKV(env);
+  if (!kv) return null;
+  const now = Date.now();
+  const gen = generateSnapshotBuildToken('rg');
+  let oldPartialKey = null;
+  try {
+    const rawBuild = await kv.get(REFERRAL_GRAPH_BUILD_STATE_KEY);
+    if (rawBuild) {
+      const parsed = typeof rawBuild === 'string' ? JSON.parse(rawBuild) : rawBuild;
+      if (parsed && typeof parsed.partialKey === 'string' && parsed.partialKey) {
+        oldPartialKey = parsed.partialKey;
+      }
+    }
+  } catch {}
+  const ops = [
+    kv.put(REFERRAL_GRAPH_GEN_KEY, JSON.stringify({
+      gen,
+      epoch: now,
+      updatedAt: now,
+      reason: String(options.reason || 'referral_mutation').slice(0, 64)
+    })),
+    kv.delete(REFERRAL_GRAPH_SNAPSHOT_KEY),
+    kv.delete(REFERRAL_GRAPH_PARTIAL_KEY),
+    kv.delete(REFERRAL_GRAPH_BUILD_STATE_KEY)
+  ];
+  if (oldPartialKey && oldPartialKey !== REFERRAL_GRAPH_PARTIAL_KEY) {
+    ops.push(kv.delete(oldPartialKey));
+  }
+  await Promise.allSettled(ops);
+  return { gen, epoch: now, updatedAt: now };
+}
+
+function isReferralGraphDirtyPatch(op, body = {}, meta = {}) {
+  if (
+    op === 'referral_membership_check' ||
+    op === 'referral_register_merge' ||
+    op === 'merge_referred_state' ||
+    op === 'task_mandatory_update' ||
+    op === 'admin_fraud_reject'
+  ) {
+    return true;
+  }
+  if (op === 'referral_risk_update') {
+    return Boolean(meta?.downgraded || body?.riskDecision === 'blocked' || body?.riskDecision === 'challenge' || body?.securityPatch?.telegramIsBot !== undefined || body?.securityPatch?.blockedByRisk !== undefined || body?.securityPatch?.commissionHold !== undefined);
+  }
+  if (op === 'admin_user_status') {
+    return Boolean(meta?.previous && meta?.next && meta.previous.status !== meta.next.status);
+  }
+  return false;
+}
+
+function emptyAdminUserAggregates() {
+  return {
+    totalUsers: 0,
+    activeUsers: 0,
+    suspendedUsers: 0,
+    totalMainBalance: 0,
+    totalLockedBalance: 0,
+    totalCombinedBalance: 0,
+    totalReservedBalance: 0,
+    totalMiningEarnings: 0,
+    totalReferralEarnings: 0,
+    recentRegistrations: []
+  };
+}
+
+function computeUserAggregates(users = []) {
+  const list = Array.isArray(users) ? users : [];
+  let activeUsers = 0;
+  let suspendedUsers = 0;
+  let totalMainBalance = 0;
+  let totalLockedBalance = 0;
+  let totalReservedBalance = 0;
+  let totalMiningEarnings = 0;
+  let totalReferralEarnings = 0;
+
+  for (const u of list) {
+    if (!u || typeof u !== 'object') continue;
+    if (u.status === 'suspended') suspendedUsers++;
+    else activeUsers++;
+    const main = Number(u.balance) || 0;
+    const locked = Number(u.lockedBalance) || 0;
+    totalMainBalance += main;
+    totalLockedBalance += locked;
+    totalReservedBalance += Number(u.reservedBalance) || 0;
+    totalMiningEarnings += Number(u.miningEarnings) || 0;
+    totalReferralEarnings += Number(u.referralEarnings) || 0;
+  }
+
+  const sortedRecent = list
+    .slice()
+    .sort((a, b) => (Number(b?.createdAt) || 0) - (Number(a?.createdAt) || 0))
+    .slice(0, 6)
+    .map(u => {
+      const b = calculateUserBalances(u);
+      return {
+        userId: u.userId,
+        username: u.username || null,
+        firstName: u.firstName || null,
+        status: u.status || 'active',
+        balance: b.withdrawableBalance,
+        withdrawableBalance: b.withdrawableBalance,
+        lockedBalance: b.lockedBalance,
+        totalBalance: b.totalBalance,
+        createdAt: Number(u.createdAt) || 0
+      };
+    });
+
+  return {
+    totalUsers: list.length,
+    activeUsers,
+    suspendedUsers,
+    totalMainBalance: roundUsd(totalMainBalance),
+    totalLockedBalance: roundUsd(totalLockedBalance),
+    totalCombinedBalance: roundUsd(totalMainBalance + totalLockedBalance),
+    totalReservedBalance: roundUsd(totalReservedBalance),
+    totalMiningEarnings: roundUsd(totalMiningEarnings),
+    totalReferralEarnings: roundUsd(totalReferralEarnings),
+    recentRegistrations: sortedRecent
+  };
+}
+
+async function readAdminStatsSnapshotFromKV(env) {
+  const kv = getKV(env);
+  if (!kv) return null;
+  const now = Date.now();
+  if (adminStatsMemCache.kv === kv && adminStatsMemCache.data && (now - adminStatsMemCache.ts) < ADMIN_STATS_MEM_TTL_MS) {
+    return { data: adminStatsMemCache.data, updatedAt: adminStatsMemCache.updatedAt || now, buildId: adminStatsMemCache.buildId || null, fromMemory: true };
+  }
+  if (adminStatsInFlight.kv === kv && adminStatsInFlight.promise) {
+    return adminStatsInFlight.promise;
+  }
+  const promise = (async () => {
+    try {
+      const raw = await kv.get(ADMIN_STATS_SNAPSHOT_KEY);
+      if (!raw) return null;
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (!parsed || (parsed.version !== ADMIN_STATS_SNAPSHOT_VERSION && parsed.version !== 1) || parsed.complete === false || !parsed.stats) return null;
+      const updatedAt = Number(parsed.updatedAt) || 0;
+      const buildId = typeof parsed.buildId === 'string' ? parsed.buildId : null;
+      adminStatsMemCache = { kv, ts: Date.now(), updatedAt, buildId, data: parsed.stats };
+      return { data: parsed.stats, updatedAt, buildId, fromMemory: false };
+    } catch (e) {
+      return null;
+    } finally {
+      if (adminStatsInFlight.promise === promise) {
+        adminStatsInFlight = { kv: null, promise: null };
+      }
+    }
+  })();
+  adminStatsInFlight = { kv, promise };
+  return promise;
+}
+
+async function writeAdminStatsSnapshotToKV(stats, env, options = {}) {
+  const kv = getKV(env);
+  if (!kv || !stats || options.complete === false) return false;
+  const updatedAt = Date.now();
+  const buildId = typeof options.buildId === 'string' && options.buildId ? options.buildId : generateSnapshotBuildToken('adm');
+  const buildStartedAt = Number(options.buildStartedAt) || updatedAt;
+  try {
+    // Reject stale writer if a newer complete snapshot already exists
+    const existingRaw = await kv.get(ADMIN_STATS_SNAPSHOT_KEY);
+    if (existingRaw) {
+      try {
+        const existing = typeof existingRaw === 'string' ? JSON.parse(existingRaw) : existingRaw;
+        if (existing && Number(existing.buildStartedAt) > buildStartedAt) {
+          return false;
+        }
+      } catch {}
+    }
+    await kv.put(ADMIN_STATS_SNAPSHOT_KEY, JSON.stringify({
+      version: ADMIN_STATS_SNAPSHOT_VERSION,
+      buildId,
+      buildStartedAt,
+      complete: true,
+      updatedAt,
+      stats
+    }));
+    adminStatsMemCache = { kv, ts: updatedAt, updatedAt, buildId, data: stats };
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+async function advanceAdminStatsSnapshotChunk(env, options = {}) {
+  const kv = getKV(env);
+  if (!kv) return { ok: false, reason: 'KV_NOT_BOUND' };
+  const chunkLimit = Math.min(MAX_ADMIN_STATS_CHUNK_USERS, Math.max(25, Number(options.maxUsers) || MAX_ADMIN_STATS_CHUNK_USERS));
+  const now = Date.now();
+  const leaseOwner = generateSnapshotBuildToken('adm-run');
+
+  let state = null;
+  try {
+    const rawState = await kv.get(ADMIN_STATS_BUILD_STATE_KEY);
+    if (rawState) state = typeof rawState === 'string' ? JSON.parse(rawState) : rawState;
+  } catch (e) {}
+
+  if (state && Number(state.leaseUntil) > now && options.force !== true) {
+    return { ok: true, skipped: true, reason: 'BUILD_LEASE_ACTIVE', buildId: state.buildId || null };
+  }
+
+  // Skip rebuilding when called from scheduled() and the existing snapshot is already complete and fresh
+  if (options.skipIfFresh === true && !state && options.force !== true) {
+    try {
+      const rawSnap = await kv.get(ADMIN_STATS_SNAPSHOT_KEY);
+      if (rawSnap) {
+        const parsedSnap = typeof rawSnap === 'string' ? JSON.parse(rawSnap) : rawSnap;
+        const snapTs = Number(parsedSnap?.updatedAt) || 0;
+        if (parsedSnap && parsedSnap.complete !== false && parsedSnap.stats && snapTs > 0 && (now - snapTs) < ADMIN_STATS_SNAPSHOT_TTL_MS) {
+          return { ok: true, skipped: true, reason: 'SNAPSHOT_FRESH', buildId: parsedSnap.buildId || null };
+        }
+      }
+    } catch {}
+  }
+
+  let buildId = typeof state?.buildId === 'string' && state.buildId ? state.buildId : null;
+  let buildStartedAt = Number(state?.startedAt) || now;
+  let ids = Array.isArray(state?.ids) && state.ids.length > 0 ? state.ids : null;
+  let offset = Number(state?.offset) || 0;
+  let hadReadError = Boolean(state?.hadReadError);
+  let acc = null;
+
+  if (!ids || !buildId || offset >= ids.length) {
+    ids = await getUserIdsFromIndexOnly(env);
+    if (ids.length === 0) {
+      return { ok: true, complete: true, totalUsers: 0 };
+    }
+    buildId = generateSnapshotBuildToken('adm-b');
+    buildStartedAt = now;
+    offset = 0;
+    hadReadError = false;
+    acc = emptyAdminUserAggregates();
+  } else {
+    const partialKey = typeof state?.partialKey === 'string' && state.partialKey ? state.partialKey : `${ADMIN_STATS_PARTIAL_KEY}:${buildId}`;
+    try {
+      const rawPartial = await kv.get(partialKey);
+      if (rawPartial) {
+        const parsed = typeof rawPartial === 'string' ? JSON.parse(rawPartial) : rawPartial;
+        if (parsed && typeof parsed === 'object' && (!parsed.buildId || parsed.buildId === buildId)) {
+          acc = parsed.stats && typeof parsed.stats === 'object' ? parsed.stats : parsed;
+        }
+      }
+    } catch (e) {}
+    if (!acc) {
+      buildId = generateSnapshotBuildToken('adm-b');
+      buildStartedAt = now;
+      offset = 0;
+      hadReadError = false;
+      acc = emptyAdminUserAggregates();
+    }
+  }
+
+  const partialKey = `${ADMIN_STATS_PARTIAL_KEY}:${buildId}`;
+  try {
+    await kv.put(ADMIN_STATS_BUILD_STATE_KEY, JSON.stringify({
+      buildId,
+      partialKey,
+      ids,
+      offset,
+      hadReadError,
+      startedAt: buildStartedAt,
+      updatedAt: now,
+      leaseOwner,
+      leaseUntil: now + ADMIN_STATS_BUILD_LEASE_MS
+    }));
+  } catch {}
+
+  const sliceIds = ids.slice(offset, offset + chunkLimit);
+  const loadResult = await listUsersByIdsStrictFromKV(env, sliceIds);
+  if (loadResult.readErrors > 0) {
+    hadReadError = true;
+    try {
+      const rawLatest = await kv.get(ADMIN_STATS_BUILD_STATE_KEY);
+      const latest = rawLatest ? (typeof rawLatest === 'string' ? JSON.parse(rawLatest) : rawLatest) : null;
+      if (!latest || latest.leaseOwner === leaseOwner) {
+        await kv.put(ADMIN_STATS_BUILD_STATE_KEY, JSON.stringify({
+          buildId,
+          partialKey,
+          ids,
+          offset,
+          hadReadError: true,
+          startedAt: buildStartedAt,
+          updatedAt: now,
+          leaseOwner: '',
+          leaseUntil: 0
+        }));
+      }
+    } catch {}
+    return { ok: false, complete: false, reason: 'CHUNK_READ_ERROR', buildId, readErrors: loadResult.readErrors };
+  }
+
+  const chunkAgg = computeUserAggregates(loadResult.users);
+  const mergedRecent = [...(Array.isArray(acc.recentRegistrations) ? acc.recentRegistrations : []), ...chunkAgg.recentRegistrations]
+    .reduce((map, item) => {
+      if (item && item.userId) map.set(item.userId, item);
+      return map;
+    }, new Map());
+
+  const merged = {
+    totalUsers: (Number(acc.totalUsers) || 0) + chunkAgg.totalUsers,
+    activeUsers: (Number(acc.activeUsers) || 0) + chunkAgg.activeUsers,
+    suspendedUsers: (Number(acc.suspendedUsers) || 0) + chunkAgg.suspendedUsers,
+    totalMainBalance: roundUsd((Number(acc.totalMainBalance) || 0) + chunkAgg.totalMainBalance),
+    totalLockedBalance: roundUsd((Number(acc.totalLockedBalance) || 0) + chunkAgg.totalLockedBalance),
+    totalCombinedBalance: roundUsd((Number(acc.totalCombinedBalance) || 0) + chunkAgg.totalCombinedBalance),
+    totalReservedBalance: roundUsd((Number(acc.totalReservedBalance) || 0) + chunkAgg.totalReservedBalance),
+    totalMiningEarnings: roundUsd((Number(acc.totalMiningEarnings) || 0) + chunkAgg.totalMiningEarnings),
+    totalReferralEarnings: roundUsd((Number(acc.totalReferralEarnings) || 0) + chunkAgg.totalReferralEarnings),
+    recentRegistrations: Array.from(mergedRecent.values())
+      .sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0))
+      .slice(0, 6)
+  };
+
+  const nextOffset = offset + sliceIds.length;
+  // Fencing check before committing partial or final snapshot
+  let latestState = null;
+  try {
+    const rawLatest = await kv.get(ADMIN_STATS_BUILD_STATE_KEY);
+    if (rawLatest) latestState = typeof rawLatest === 'string' ? JSON.parse(rawLatest) : rawLatest;
+  } catch {}
+  if (latestState && latestState.buildId && latestState.buildId !== buildId && (Number(latestState.startedAt) || 0) >= buildStartedAt) {
+    try { await kv.delete(partialKey); } catch {}
+    return { ok: true, skipped: true, reason: 'SUPERSEDED_BY_NEWER_BUILD', buildId };
+  }
+
+  if (nextOffset >= ids.length) {
+    if (hadReadError) {
+      try {
+        await Promise.allSettled([kv.delete(partialKey), kv.delete(ADMIN_STATS_BUILD_STATE_KEY)]);
+      } catch {}
+      return { ok: false, complete: false, reason: 'INCOMPLETE_BUILD_ABORTED', buildId };
+    }
+    const published = await writeAdminStatsSnapshotToKV(merged, env, { buildId, buildStartedAt, complete: true });
+    try {
+      const cleanup = [kv.delete(partialKey), kv.delete(ADMIN_STATS_PARTIAL_KEY)];
+      if (!latestState || latestState.buildId === buildId) {
+        cleanup.push(kv.delete(ADMIN_STATS_BUILD_STATE_KEY));
+      }
+      await Promise.allSettled(cleanup);
+    } catch (e) {}
+    return { ok: true, complete: true, published, buildId, stats: merged, processed: sliceIds.length };
+  }
+
+  try {
+    await Promise.all([
+      kv.put(partialKey, JSON.stringify({ buildId, startedAt: buildStartedAt, offset: nextOffset, stats: merged })),
+      kv.put(ADMIN_STATS_BUILD_STATE_KEY, JSON.stringify({
+        buildId,
+        partialKey,
+        ids,
+        offset: nextOffset,
+        hadReadError: false,
+        startedAt: buildStartedAt,
+        updatedAt: now,
+        leaseOwner: '',
+        leaseUntil: 0
+      }))
+    ]);
+  } catch (e) {}
+  return { ok: true, complete: false, buildId, offset: nextOffset, total: ids.length, processed: sliceIds.length };
+}
+
+async function loadAdminDashboardStats(env, ctx = null) {
+  const kv = getKV(env);
+  if (!kv) throw new Error('KV_NOT_BOUND');
+  const now = Date.now();
+
+  // 1. Hot in-memory full users cache (0 extra KV reads)
+  if (adminUsersReadCache.kv === kv && Array.isArray(adminUsersReadCache.users) && (now - adminUsersReadCache.ts) < ADMIN_USERS_CACHE_TTL_MS) {
+    return { stats: computeUserAggregates(adminUsersReadCache.users), partial: false, source: 'mem_users' };
+  }
+
+  // 2. Check index size so small/medium KVs return exact live stats immediately while 1,500+ user KVs NEVER exceed 1,000 subrequests
+  const indexIds = await getUserIdsFromIndexOnly(env);
+  if (indexIds.length > 0 && indexIds.length <= MAX_REFERRAL_SUBTREE_USERS) {
+    const users = await listUsersByIdsFromKV(env, indexIds);
+    users.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    adminUsersReadCache = { kv, ts: Date.now(), users };
+    const stats = computeUserAggregates(users);
+    return { stats, partial: false, source: 'live_indexed' };
+  }
+
+  if (indexIds.length === 0) {
+    const users = await listAllUsersFromKV(env, { maxAgeMs: ADMIN_USERS_CACHE_TTL_MS, indexOnlyIfPopulated: false });
+    return { stats: computeUserAggregates(users), partial: false, source: 'live_scan' };
+  }
+
+  // 3. Large database (e.g., 1,500+ users): read compact stats snapshot (1 KV read!)
+  const snap = await readAdminStatsSnapshotFromKV(env);
+  if (snap && snap.data) {
+    const isStale = (now - (snap.updatedAt || 0)) > ADMIN_STATS_SNAPSHOT_TTL_MS;
+    if (isStale && ctx && typeof ctx.waitUntil === 'function') {
+      ctx.waitUntil(advanceAdminStatsSnapshotChunk(env, { maxUsers: MAX_ADMIN_STATS_CHUNK_USERS }).catch(() => {}));
+    }
+    const stats = { ...snap.data, totalUsers: Math.max(Number(snap.data.totalUsers) || 0, indexIds.length) };
+    return { stats, partial: false, source: snap.fromMemory ? 'mem_stats_snapshot' : 'kv_stats_snapshot', updatedAt: snap.updatedAt };
+  }
+
+  // 4. Cold 1,500+ user database with no stats snapshot yet:
+  //    Return instant bounded recent-users slice + total user count from index, and start chunked snapshot build in background.
+  const recentIds = indexIds.slice().reverse().slice(0, 25);
+  const recentUsers = await listUsersByIdsFromKV(env, recentIds);
+  const partialAgg = computeUserAggregates(recentUsers);
+  partialAgg.totalUsers = indexIds.length;
+  partialAgg.activeUsers = indexIds.length;
+  if (ctx && typeof ctx.waitUntil === 'function') {
+    ctx.waitUntil(advanceAdminStatsSnapshotChunk(env, { maxUsers: MAX_ADMIN_STATS_CHUNK_USERS }).catch(() => {}));
+  }
+  return { stats: partialAgg, partial: true, source: 'partial_cold_index' };
 }
 
 function projectReferralGraphUser(user) {
@@ -6563,6 +7380,7 @@ function projectReferralGraphUser(user) {
     photoUrl: user.photoUrl || null,
     status: user.status || 'active',
     createdAt: Number(user.createdAt) || 0,
+    referralEarnings: roundUsd(Number(user.referralEarnings) || 0),
     security: {
       ...(sec.telegramIsBot === true ? { telegramIsBot: true } : {}),
       ...(sec.blockedByRisk === true ? { blockedByRisk: true } : {}),
@@ -6602,35 +7420,59 @@ function mergeRootUserIntoList(users, rootState) {
   return [projected, ...list];
 }
 
-async function readReferralGraphSnapshotFromKV(env) {
+async function readReferralGraphSnapshotFromKV(env, options = {}) {
   const kv = getKV(env);
   if (!kv) return null;
   const now = Date.now();
+  // Always validate cross-isolate generation marker (1 KV read) so invalidations propagate instantly across isolates.
+  const currentGen = typeof options.prefetchedGen === 'string' && options.prefetchedGen
+    ? options.prefetchedGen
+    : ((await readReferralGraphGenFromKV(env)).gen || 'initial');
+
   if (
     referralSnapshotReadCache.kv === kv &&
     Array.isArray(referralSnapshotReadCache.users) &&
+    referralSnapshotReadCache.gen === currentGen &&
     (now - referralSnapshotReadCache.ts) < REFERRAL_GRAPH_SNAPSHOT_MEM_TTL_MS
   ) {
     return {
       users: referralSnapshotReadCache.users,
       updatedAt: referralSnapshotReadCache.updatedAt || now,
+      gen: currentGen,
+      buildId: referralSnapshotReadCache.buildId || null,
       fromMemory: true
     };
   }
+  if (referralSnapshotReadCache.kv === kv && referralSnapshotReadCache.gen && referralSnapshotReadCache.gen !== currentGen) {
+    referralSnapshotReadCache = { kv: null, ts: 0, updatedAt: 0, gen: null, buildId: null, users: null };
+  }
   if (referralSnapshotInFlight.kv === kv && referralSnapshotInFlight.promise) {
-    return referralSnapshotInFlight.promise;
+    const inflightRes = await referralSnapshotInFlight.promise;
+    if (inflightRes && inflightRes.gen === currentGen) return inflightRes;
+    return null;
   }
   const promise = (async () => {
     try {
       const raw = await kv.get(REFERRAL_GRAPH_SNAPSHOT_KEY);
       if (!raw) return null;
       const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-      if (!parsed || parsed.version !== REFERRAL_GRAPH_SNAPSHOT_VERSION || !Array.isArray(parsed.users)) {
+      if (
+        !parsed ||
+        (parsed.version !== REFERRAL_GRAPH_SNAPSHOT_VERSION && parsed.version !== 1) ||
+        parsed.complete === false ||
+        !Array.isArray(parsed.users)
+      ) {
+        return null;
+      }
+      const snapGen = typeof parsed.gen === 'string' && parsed.gen ? parsed.gen : 'initial';
+      if (snapGen !== currentGen) {
+        // Stale snapshot from an earlier invalidation generation — refuse to serve it.
         return null;
       }
       const updatedAt = Number(parsed.updatedAt) || 0;
-      referralSnapshotReadCache = { kv, ts: Date.now(), updatedAt, users: parsed.users };
-      return { users: parsed.users, updatedAt, fromMemory: false };
+      const buildId = typeof parsed.buildId === 'string' ? parsed.buildId : null;
+      referralSnapshotReadCache = { kv, ts: Date.now(), updatedAt, gen: snapGen, buildId, users: parsed.users };
+      return { users: parsed.users, updatedAt, gen: snapGen, buildId, fromMemory: false };
     } catch (e) {
       return null;
     } finally {
@@ -6643,19 +7485,46 @@ async function readReferralGraphSnapshotFromKV(env) {
   return promise;
 }
 
-async function writeReferralGraphSnapshotToKV(users, env) {
+async function writeReferralGraphSnapshotToKV(users, env, options = {}) {
   const kv = getKV(env);
-  if (!kv || !Array.isArray(users)) return false;
+  if (!kv || !Array.isArray(users) || options.complete === false) return false;
   const projected = users.map(projectReferralGraphUser).filter(Boolean);
   const updatedAt = Date.now();
+  const buildId = typeof options.buildId === 'string' && options.buildId ? options.buildId : generateSnapshotBuildToken('rg-b');
+  const buildStartedAt = Number(options.buildStartedAt) || updatedAt;
+
   try {
+    // 1. Verify generation token has NOT been invalidated since this build started
+    const currentGenObj = await readReferralGraphGenFromKV(env);
+    const currentGen = currentGenObj.gen || 'initial';
+    const expectedGen = typeof options.expectedGen === 'string' && options.expectedGen ? options.expectedGen : currentGen;
+    if (expectedGen !== currentGen) {
+      return false;
+    }
+
+    // 2. Refuse to overwrite a newer complete snapshot for the same generation
+    const existingRaw = await kv.get(REFERRAL_GRAPH_SNAPSHOT_KEY);
+    if (existingRaw) {
+      try {
+        const existing = typeof existingRaw === 'string' ? JSON.parse(existingRaw) : existingRaw;
+        const existingGen = typeof existing?.gen === 'string' && existing.gen ? existing.gen : 'initial';
+        if (existingGen === currentGen && Number(existing?.buildStartedAt) > buildStartedAt) {
+          return false;
+        }
+      } catch {}
+    }
+
     await kv.put(REFERRAL_GRAPH_SNAPSHOT_KEY, JSON.stringify({
       version: REFERRAL_GRAPH_SNAPSHOT_VERSION,
+      gen: currentGen,
+      buildId,
+      buildStartedAt,
+      complete: true,
       updatedAt,
       count: projected.length,
       users: projected
     }));
-    referralSnapshotReadCache = { kv, ts: updatedAt, updatedAt, users: projected };
+    referralSnapshotReadCache = { kv, ts: updatedAt, updatedAt, gen: currentGen, buildId, users: projected };
     return true;
   } catch (e) {
     return false;
@@ -6749,18 +7618,66 @@ async function advanceReferralGraphSnapshotChunk(env, options = {}) {
   if (!kv) return { ok: false, reason: 'KV_NOT_BOUND' };
   const chunkLimit = Math.min(MAX_REFERRAL_SNAPSHOT_CHUNK_USERS, Math.max(25, Number(options.maxUsers) || MAX_REFERRAL_SNAPSHOT_CHUNK_USERS));
   const now = Date.now();
+  const leaseOwner = generateSnapshotBuildToken('rg-run');
+
+  const [currentGenObj, rawState] = await Promise.all([
+    readReferralGraphGenFromKV(env),
+    kv.get(REFERRAL_GRAPH_BUILD_STATE_KEY).catch(() => null)
+  ]);
+  const currentGen = currentGenObj.gen || 'initial';
 
   let state = null;
   try {
-    const rawState = await kv.get(REFERRAL_GRAPH_BUILD_STATE_KEY);
     if (rawState) state = typeof rawState === 'string' ? JSON.parse(rawState) : rawState;
   } catch (e) {}
 
+  // If another worker holds an active lease for the CURRENT generation, skip safely
+  if (
+    state &&
+    state.gen === currentGen &&
+    Number(state.leaseUntil) > now &&
+    options.force !== true
+  ) {
+    return { ok: true, skipped: true, reason: 'BUILD_LEASE_ACTIVE', buildId: state.buildId || null, gen: currentGen };
+  }
+
+  // Skip rebuilding when called from scheduled() and the active snapshot is already complete, valid for currentGen, and fresh
+  if (options.skipIfFresh === true && !state && options.force !== true) {
+    try {
+      const rawSnap = await kv.get(REFERRAL_GRAPH_SNAPSHOT_KEY);
+      if (rawSnap) {
+        const parsedSnap = typeof rawSnap === 'string' ? JSON.parse(rawSnap) : rawSnap;
+        const snapGen = typeof parsedSnap?.gen === 'string' && parsedSnap.gen ? parsedSnap.gen : 'initial';
+        const snapTs = Number(parsedSnap?.updatedAt) || 0;
+        if (
+          parsedSnap &&
+          parsedSnap.complete !== false &&
+          Array.isArray(parsedSnap.users) &&
+          snapGen === currentGen &&
+          snapTs > 0 &&
+          (now - snapTs) < REFERRAL_GRAPH_SNAPSHOT_TTL_MS
+        ) {
+          return { ok: true, skipped: true, reason: 'SNAPSHOT_FRESH', buildId: parsedSnap.buildId || null, gen: currentGen };
+        }
+      }
+    } catch {}
+  }
+
+  let buildId = typeof state?.buildId === 'string' && state.buildId ? state.buildId : null;
+  let buildGen = typeof state?.gen === 'string' && state.gen ? state.gen : null;
+  let buildStartedAt = Number(state?.startedAt) || now;
   let ids = Array.isArray(state?.ids) && state.ids.length > 0 ? state.ids : null;
   let offset = Number(state?.offset) || 0;
+  let hadReadError = Boolean(state?.hadReadError);
   let partialUsers = [];
 
-  if (!ids || offset >= ids.length) {
+  // Discard stale partial build if generation changed or build state is invalid/complete
+  const genMismatch = Boolean(buildGen && buildGen !== currentGen);
+  if (genMismatch && state?.partialKey) {
+    try { await kv.delete(state.partialKey); } catch {}
+  }
+
+  if (genMismatch || !ids || !buildId || offset >= ids.length) {
     // Start a fresh build cycle from the populated user index (unioning a single list page when index is sparse).
     ids = await getUserIdsFromIndexOnly(env);
     if (ids.length < 50) {
@@ -6777,24 +7694,81 @@ async function advanceReferralGraphSnapshotChunk(env, options = {}) {
         ids = Array.from(mergedIds);
       } catch (e) {}
     }
+    buildId = generateSnapshotBuildToken('rg-b');
+    buildGen = currentGen;
+    buildStartedAt = now;
     offset = 0;
+    hadReadError = false;
     partialUsers = [];
     if (ids.length === 0) {
-      return { ok: true, complete: true, count: 0 };
+      return { ok: true, complete: true, count: 0, buildId, gen: buildGen };
     }
   } else if (offset > 0) {
+    const existingPartialKey = typeof state?.partialKey === 'string' && state.partialKey ? state.partialKey : `${REFERRAL_GRAPH_PARTIAL_KEY}:${buildId}`;
+    let restoredPartial = false;
     try {
-      const rawPartial = await kv.get(REFERRAL_GRAPH_PARTIAL_KEY);
+      const rawPartial = await kv.get(existingPartialKey);
       if (rawPartial) {
         const parsed = typeof rawPartial === 'string' ? JSON.parse(rawPartial) : rawPartial;
-        if (Array.isArray(parsed)) partialUsers = parsed;
+        if (parsed && typeof parsed === 'object' && parsed.buildId === buildId && parsed.gen === buildGen && Array.isArray(parsed.users)) {
+          partialUsers = parsed.users;
+          restoredPartial = true;
+        }
       }
     } catch (e) {}
+    if (!restoredPartial) {
+      // Partial chunk missing or mismatched build token — restart cleanly so incomplete graphs are NEVER published
+      buildId = generateSnapshotBuildToken('rg-b');
+      buildGen = currentGen;
+      buildStartedAt = now;
+      offset = 0;
+      hadReadError = false;
+      partialUsers = [];
+    }
   }
 
+  const partialKey = `${REFERRAL_GRAPH_PARTIAL_KEY}:${buildId}`;
+  try {
+    await kv.put(REFERRAL_GRAPH_BUILD_STATE_KEY, JSON.stringify({
+      buildId,
+      gen: buildGen,
+      partialKey,
+      ids,
+      offset,
+      hadReadError,
+      startedAt: buildStartedAt,
+      updatedAt: now,
+      leaseOwner,
+      leaseUntil: now + REFERRAL_GRAPH_BUILD_LEASE_MS
+    }));
+  } catch {}
+
   const sliceIds = ids.slice(offset, offset + chunkLimit);
-  const loaded = await listUsersByIdsFromKV(env, sliceIds);
-  const projectedChunk = loaded.map(projectReferralGraphUser).filter(Boolean);
+  const loadResult = await listUsersByIdsStrictFromKV(env, sliceIds);
+  if (loadResult.readErrors > 0) {
+    hadReadError = true;
+    try {
+      const rawLatest = await kv.get(REFERRAL_GRAPH_BUILD_STATE_KEY);
+      const latest = rawLatest ? (typeof rawLatest === 'string' ? JSON.parse(rawLatest) : rawLatest) : null;
+      if (!latest || latest.leaseOwner === leaseOwner) {
+        await kv.put(REFERRAL_GRAPH_BUILD_STATE_KEY, JSON.stringify({
+          buildId,
+          gen: buildGen,
+          partialKey,
+          ids,
+          offset,
+          hadReadError: true,
+          startedAt: buildStartedAt,
+          updatedAt: now,
+          leaseOwner: '',
+          leaseUntil: 0
+        }));
+      }
+    } catch {}
+    return { ok: false, complete: false, reason: 'CHUNK_READ_ERROR', buildId, gen: buildGen, readErrors: loadResult.readErrors };
+  }
+
+  const projectedChunk = loadResult.users.map(projectReferralGraphUser).filter(Boolean);
   const mergedMap = new Map();
   for (const u of partialUsers) {
     if (u && u.userId) mergedMap.set(u.userId, u);
@@ -6805,29 +7779,74 @@ async function advanceReferralGraphSnapshotChunk(env, options = {}) {
   const merged = Array.from(mergedMap.values());
   const nextOffset = offset + sliceIds.length;
 
+  // Fencing check BEFORE publishing partial or final snapshot
+  const [latestGenObj, rawLatestState] = await Promise.all([
+    readReferralGraphGenFromKV(env),
+    kv.get(REFERRAL_GRAPH_BUILD_STATE_KEY).catch(() => null)
+  ]);
+  const latestGen = latestGenObj.gen || 'initial';
+  let latestState = null;
+  try {
+    if (rawLatestState) latestState = typeof rawLatestState === 'string' ? JSON.parse(rawLatestState) : rawLatestState;
+  } catch {}
+
+  if (latestGen !== buildGen) {
+    try { await kv.delete(partialKey); } catch {}
+    return { ok: true, skipped: true, published: false, reason: 'INVALIDATED_DURING_BUILD', buildId, gen: buildGen, currentGen: latestGen };
+  }
+  if (latestState && latestState.buildId && latestState.buildId !== buildId && (Number(latestState.startedAt) || 0) >= buildStartedAt) {
+    try { await kv.delete(partialKey); } catch {}
+    return { ok: true, skipped: true, published: false, reason: 'SUPERSEDED_BY_NEWER_BUILD', buildId, gen: buildGen };
+  }
+
   if (nextOffset >= ids.length) {
-    await writeReferralGraphSnapshotToKV(merged, env);
+    if (hadReadError) {
+      try {
+        await Promise.allSettled([kv.delete(partialKey), kv.delete(REFERRAL_GRAPH_BUILD_STATE_KEY)]);
+      } catch {}
+      return { ok: false, complete: false, published: false, reason: 'INCOMPLETE_BUILD_ABORTED', buildId, gen: buildGen };
+    }
+    const published = await writeReferralGraphSnapshotToKV(merged, env, {
+      expectedGen: buildGen,
+      buildId,
+      buildStartedAt,
+      complete: true
+    });
     try {
-      await Promise.all([
-        kv.delete(REFERRAL_GRAPH_PARTIAL_KEY),
-        kv.delete(REFERRAL_GRAPH_BUILD_STATE_KEY)
-      ]);
+      const cleanup = [kv.delete(partialKey), kv.delete(REFERRAL_GRAPH_PARTIAL_KEY)];
+      if (!latestState || latestState.buildId === buildId) {
+        cleanup.push(kv.delete(REFERRAL_GRAPH_BUILD_STATE_KEY));
+      }
+      await Promise.allSettled(cleanup);
     } catch (e) {}
-    return { ok: true, complete: true, count: merged.length, processed: sliceIds.length };
+    return { ok: true, complete: true, published, buildId, gen: buildGen, count: merged.length, processed: sliceIds.length };
   }
 
   try {
     await Promise.all([
-      kv.put(REFERRAL_GRAPH_PARTIAL_KEY, JSON.stringify(merged)),
+      kv.put(partialKey, JSON.stringify({
+        buildId,
+        gen: buildGen,
+        startedAt: buildStartedAt,
+        offset: nextOffset,
+        expectedCount: ids.length,
+        users: merged
+      })),
       kv.put(REFERRAL_GRAPH_BUILD_STATE_KEY, JSON.stringify({
+        buildId,
+        gen: buildGen,
+        partialKey,
         ids,
         offset: nextOffset,
-        startedAt: state?.startedAt || now,
-        updatedAt: now
+        hadReadError: false,
+        startedAt: buildStartedAt,
+        updatedAt: now,
+        leaseOwner: '',
+        leaseUntil: 0
       }))
     ]);
   } catch (e) {}
-  return { ok: true, complete: false, offset: nextOffset, total: ids.length, processed: sliceIds.length };
+  return { ok: true, complete: false, buildId, gen: buildGen, offset: nextOffset, total: ids.length, processed: sliceIds.length };
 }
 
 async function loadReferralUsersForRead(rootUserId, env, ctx = null, options = {}) {
@@ -6836,17 +7855,22 @@ async function loadReferralUsersForRead(rootUserId, env, ctx = null, options = {
   const now = Date.now();
   const rootState = options.rootState || null;
 
-  // 1. Hot in-isolate full user cache (if already populated by another recent call)
+  // Check cross-isolate generation marker ONCE for both in-isolate user cache and KV snapshot
+  const startGenObj = await readReferralGraphGenFromKV(env);
+  const currentGen = startGenObj.gen || 'initial';
+
+  // 1. Hot in-isolate full user cache (only if generation matches cross-isolate marker!)
   if (
     adminUsersReadCache.kv === kv &&
     Array.isArray(adminUsersReadCache.users) &&
-    (now - adminUsersReadCache.ts) < REFERRAL_GRAPH_CACHE_TTL_MS
+    (now - adminUsersReadCache.ts) < REFERRAL_GRAPH_CACHE_TTL_MS &&
+    (adminUsersReadCache.gen || 'initial') === currentGen
   ) {
     return { users: mergeRootUserIntoList(adminUsersReadCache.users, rootState), source: 'mem_users', partial: false };
   }
 
-  // 2. Compact KV referral graph snapshot (1 KV read, accurate across all 1,500+ users including referredBy-only records)
-  const snapshot = await readReferralGraphSnapshotFromKV(env);
+  // 2. Compact KV referral graph snapshot (validated against cross-isolate gen token!)
+  const snapshot = await readReferralGraphSnapshotFromKV(env, { prefetchedGen: currentGen });
   if (snapshot && Array.isArray(snapshot.users)) {
     if (
       ctx &&
@@ -6858,8 +7882,7 @@ async function loadReferralUsersForRead(rootUserId, env, ctx = null, options = {
     return { users: mergeRootUserIntoList(snapshot.users, rootState), source: snapshot.fromMemory ? 'mem_snapshot' : 'kv_snapshot', partial: false };
   }
 
-  // 3. Snapshot not built yet: check index size so we NEVER exceed Cloudflare's 1,000 subrequest limit
-  //    AND never cache a partial snapshot if the user index is missing referenced child IDs.
+  // 3. Snapshot not built yet or invalidated: use pre-read startGenObj so concurrent mutations reject stale writes
   const indexIds = await getUserIdsFromIndexOnly(env);
   if (indexIds.length > 0 && indexIds.length <= MAX_REFERRAL_SUBTREE_USERS) {
     const indexSet = new Set(indexIds);
@@ -6870,19 +7893,26 @@ async function loadReferralUsersForRead(rootUserId, env, ctx = null, options = {
     });
     const indexLooksTooSparse = !rootState && indexIds.length <= 5;
     if (!hasUnindexedChild && !indexLooksTooSparse) {
-      const loaded = await listUsersByIdsFromKV(env, indexIds);
-      const projected = loaded.map(projectReferralGraphUser).filter(Boolean);
-      const saveTask = writeReferralGraphSnapshotToKV(projected, env).catch(() => {});
-      if (ctx && typeof ctx.waitUntil === 'function') {
-        ctx.waitUntil(saveTask);
-      } else {
-        await saveTask;
+      const loadResult = await listUsersByIdsStrictFromKV(env, indexIds);
+      const projected = loadResult.users.map(projectReferralGraphUser).filter(Boolean);
+      if (loadResult.readErrors === 0) {
+        const saveTask = writeReferralGraphSnapshotToKV(projected, env, {
+          expectedGen: startGenObj.gen || 'initial',
+          buildId: generateSnapshotBuildToken('rg-idx'),
+          buildStartedAt: now,
+          complete: true
+        }).catch(() => {});
+        if (ctx && typeof ctx.waitUntil === 'function') {
+          ctx.waitUntil(saveTask);
+        } else {
+          await saveTask;
+        }
       }
-      return { users: mergeRootUserIntoList(projected, rootState), source: 'index_built_snapshot', partial: false };
+      return { users: mergeRootUserIntoList(projected, rootState), source: 'index_built_snapshot', partial: loadResult.readErrors > 0 };
     }
   }
 
-  // 4. Large live database (e.g. 1,500+ users) with no snapshot yet:
+  // 4. Large live database (e.g. 1,500+ users) with no valid snapshot yet:
   //    Read ONLY the caller's referral subtree (capped strictly under Cloudflare subrequest limit)
   //    and advance the compact snapshot build safely in the background.
   const subtree = await loadReferralSubtreeUsersFromKV(rootUserId, env, {
@@ -6915,10 +7945,12 @@ async function getUserIdsFromIndexOnly(env) {
   return Array.from(idsSet);
 }
 
-async function listUsersByIdsFromKV(env, ids = []) {
+async function listUsersByIdsStrictFromKV(env, ids = []) {
   const kv = getKV(env);
   if (!kv) throw new Error('KV_NOT_BOUND');
   const users = [];
+  const failedIds = [];
+  let readErrors = 0;
   const batchSize = 50;
   for (let i = 0; i < ids.length; i += batchSize) {
     const slice = ids.slice(i, i + batchSize);
@@ -6926,17 +7958,29 @@ async function listUsersByIdsFromKV(env, ids = []) {
       slice.map(async uid => {
         try {
           const raw = await kv.get(getCanonicalUserKey(uid));
-          if (!raw) return null;
+          if (!raw) return { ok: true, user: null, uid };
           const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-          return hydrateUserState(parsed, uid);
+          return { ok: true, user: hydrateUserState(parsed, uid), uid };
         } catch (e) {
-          return null;
+          return { ok: false, user: null, uid };
         }
       })
     );
-    loaded.forEach(u => { if (u) users.push(u); });
+    for (const item of loaded) {
+      if (!item.ok) {
+        readErrors += 1;
+        failedIds.push(item.uid);
+      } else if (item.user) {
+        users.push(item.user);
+      }
+    }
   }
-  return users;
+  return { users, failedIds, readErrors };
+}
+
+async function listUsersByIdsFromKV(env, ids = []) {
+  const res = await listUsersByIdsStrictFromKV(env, ids);
+  return res.users;
 }
 
 async function listAllUsersFromKV(env, options = {}) {
@@ -10735,6 +11779,18 @@ const REFERRAL_MILESTONE_TASKS = Object.freeze([
     enabled: true,
     url: '',
     chatTarget: ''
+  }),
+  Object.freeze({
+    id: 'task_ref_200',
+    title: 'Refer 200 Friends',
+    description: 'Invite 200 verified Level-1 direct referrals who joined both official Zenivora chats.',
+    reward: 2.00,
+    requiredCount: 200,
+    level: 1,
+    verificationType: 'referral_milestone',
+    enabled: true,
+    url: '',
+    chatTarget: ''
   })
 ]);
 
@@ -11394,6 +12450,9 @@ async function mutateUserStateSerializedKV(userId, env, payload = {}) {
         userId: cleanUid
       });
       if (res.data?.ok) {
+        if (res.data.updated && isReferralGraphDirtyPatch(String(payload.op || '').trim(), payload, res.data.meta)) {
+          invalidateAdminReadCache();
+        }
         return res.data;
       }
     } catch (err) {
@@ -11405,7 +12464,11 @@ async function mutateUserStateSerializedKV(userId, env, payload = {}) {
     const state = await getUserState(cleanUid, env, Boolean(payload.createIfMissing));
     const { changed, meta } = applyScopedUserPatchToState(state, payload);
     if (changed) {
-      await saveUserState(cleanUid, state, env);
+      const opName = String(payload.op || '').trim();
+      await saveUserState(cleanUid, state, env, {
+        invalidateReferralGraph: isReferralGraphDirtyPatch(opName, payload, meta),
+        invalidationReason: `patch:${opName}`
+      });
     }
     return { ok: true, updated: changed, meta, userState: state };
   });
@@ -11727,10 +12790,11 @@ export class ReferralGiftCoordinator {
       const appliedAwards = (await this.state.storage.get('applied_awards')) || {};
       const m50 = await this.state.storage.get('milestone_claim:task_ref_50');
       const m100 = await this.state.storage.get('milestone_claim:task_ref_100');
+      const m200 = await this.state.storage.get('milestone_claim:task_ref_200');
       return this.jsonRes({
         ok: true,
         appliedAwards,
-        milestones: { task_ref_50: m50 || null, task_ref_100: m100 || null }
+        milestones: { task_ref_50: m50 || null, task_ref_100: m100 || null, task_ref_200: m200 || null }
       }, 200);
     }
 
@@ -11904,7 +12968,10 @@ export class ReferralGiftCoordinator {
             return this.jsonRes({ ok: false, staleLease: true, error: 'STALE_CLAIM_TOKEN', message: 'Claim lease expired or was reclaimed before writing referrer state.' }, 409);
           }
 
-          await saveUserState(cleanRefId, freshReferrer, this.env);
+          await saveUserState(cleanRefId, freshReferrer, this.env, {
+            invalidateReferralGraph: true,
+            invalidationReason: 'do_award_gift'
+          });
 
           if (effectivePacks > 0 || (resOutcome?.ok && resOutcome?.verified && !appliedAwards[cleanReferredId])) {
             await this.runTxn(async (txn) => {
@@ -11952,7 +13019,10 @@ export class ReferralGiftCoordinator {
         const safeTotal = Math.floor(nextTotal);
         if (Number(rState.totalReferrals) !== safeTotal) {
           rState.totalReferrals = safeTotal;
-          await saveUserState(cleanRefId, rState, this.env);
+          await saveUserState(cleanRefId, rState, this.env, {
+            invalidateReferralGraph: true,
+            invalidationReason: 'do_update_total_referrals'
+          });
           return this.jsonRes({ ok: true, updated: true, totalReferrals: safeTotal }, 200);
         }
         return this.jsonRes({ ok: true, updated: false, totalReferrals: safeTotal }, 200);
@@ -11994,7 +13064,10 @@ export class ReferralGiftCoordinator {
           entries[idx] = nextEntry;
           rState.referralData.referrals = entries;
           // Intentionally does NOT modify giftPacksAvailable or awardedReferralIds.
-          await saveUserState(cleanRefId, rState, this.env);
+          await saveUserState(cleanRefId, rState, this.env, {
+            invalidateReferralGraph: true,
+            invalidationReason: 'do_sync_entry_status'
+          });
         }
         return this.jsonRes({ ok: true, updated: changed }, 200);
       });
@@ -12019,7 +13092,10 @@ export class ReferralGiftCoordinator {
           changed = true;
         }
         if (changed) {
-          await saveUserState(cleanRefId, rState, this.env);
+          await saveUserState(cleanRefId, rState, this.env, {
+            invalidateReferralGraph: Object.keys(patch).some(k => k === 'referralData' || k === 'totalReferrals' || k === 'status'),
+            invalidationReason: 'do_apply_patch'
+          });
         }
         return this.jsonRes({ ok: true, updated: changed, userState: rState }, 200);
       });
@@ -12272,7 +13348,11 @@ export class ReferralGiftCoordinator {
         const state = await getUserState(cleanUid, this.env, Boolean(body.createIfMissing));
         const { changed, meta } = applyScopedUserPatchToState(state, body);
         if (changed) {
-          await saveUserState(cleanUid, state, this.env);
+          const opName = String(body.op || '').trim();
+          await saveUserState(cleanUid, state, this.env, {
+            invalidateReferralGraph: isReferralGraphDirtyPatch(opName, body, meta),
+            invalidationReason: `do_patch:${opName}`
+          });
         }
         return this.jsonRes({ ok: true, updated: changed, meta, userState: state }, 200);
       });
@@ -12588,6 +13668,57 @@ export class ReferralGiftCoordinator {
           ? { ...record, ...userRec, status: userRec.status || record.status, refunded: Boolean(userRec.refunded || record.refunded) }
           : record;
 
+        const prevStatus = authoritativeRecord.status;
+        const prevBal = state.balance;
+        const prevRes = state.reservedBalance;
+        const refundMarkerKey = `wd_refunded:${authoritativeRecord.id}`;
+        const paidMarkerKey = `wd_paid:${authoritativeRecord.id}`;
+        const alreadyRefunded = Boolean(authoritativeRecord.refunded || await this.state.storage.get(refundMarkerKey));
+        const alreadyPaidSettled = Boolean(await this.state.storage.get(paidMarkerKey));
+
+        // Lost-response retry idempotency: same-status replays return authoritative 200 without repeating financial mutations.
+        if (prevStatus === nextStatus) {
+          let txHashUpdated = false;
+          let replayRecord = authoritativeRecord;
+          if (nextStatus === 'Paid' && cleanTxHash && !authoritativeRecord.txHash) {
+            replayRecord = { ...authoritativeRecord, txHash: cleanTxHash, updatedAt: now };
+            const rIdx = state.withdrawals.findIndex(w =>
+              w.id === authoritativeRecord.id ||
+              w.id === cleanWithdrawalId ||
+              (authoritativeRecord.referenceId && w.referenceId === authoritativeRecord.referenceId)
+            );
+            if (rIdx >= 0) state.withdrawals[rIdx] = replayRecord;
+            await saveUserState(record.userId, state, this.env);
+            await saveWithdrawalRecord(replayRecord, this.env);
+            txHashUpdated = true;
+          } else if (nextStatus === 'Paid' && record.status !== 'Paid') {
+            // Self-heal global withdrawal index if a previous request crashed between user save and index save.
+            await saveWithdrawalRecord(replayRecord, this.env);
+          }
+          const replayBalances = calculateUserBalances(state);
+          const replayCfg = await getAppConfig(this.env);
+          const replayDm = calculateDepositMiningSnapshot(state, replayCfg, now);
+          return this.jsonRes({
+            ok: true,
+            success: true,
+            idempotent: true,
+            txHashUpdated,
+            withdrawal: replayRecord,
+            previousStatus: prevStatus,
+            previousBalance: prevBal,
+            previousReservedBalance: prevRes,
+            userState: state,
+            userBalance: replayBalances.withdrawableBalance,
+            userWithdrawableBalance: replayBalances.withdrawableBalance,
+            userLockedBalance: replayBalances.lockedBalance,
+            userTotalBalance: replayBalances.totalBalance,
+            userReservedBalance: state.reservedBalance,
+            userMiningPower: state.miningPower || 0.00,
+            depositMining: replayDm.depositMining,
+            miningSummary: replayDm.miningSummary
+          }, 200);
+        }
+
         const allowedNext = WITHDRAWAL_TRANSITIONS[authoritativeRecord.status] || [];
         if (!allowedNext.includes(nextStatus)) {
           return this.jsonRes({
@@ -12597,14 +13728,6 @@ export class ReferralGiftCoordinator {
             message: `Cannot change withdrawal status from ${authoritativeRecord.status} to ${nextStatus}.`
           }, 400);
         }
-
-        const prevStatus = authoritativeRecord.status;
-        const prevBal = state.balance;
-        const prevRes = state.reservedBalance;
-        const refundMarkerKey = `wd_refunded:${authoritativeRecord.id}`;
-        const paidMarkerKey = `wd_paid:${authoritativeRecord.id}`;
-        const alreadyRefunded = Boolean(authoritativeRecord.refunded || await this.state.storage.get(refundMarkerKey));
-        const alreadyPaidSettled = Boolean(await this.state.storage.get(paidMarkerKey));
 
         const updatedRecord = {
           ...authoritativeRecord,
@@ -13905,7 +15028,10 @@ async function awardReferralGiftAtomicallyKV({
             message: 'Claim lease expired or was reclaimed before referrer mutation. Please retry.'
           };
         }
-        await saveUserState(cleanRefId, freshReferrer, env);
+        await saveUserState(cleanRefId, freshReferrer, env, {
+          invalidateReferralGraph: true,
+          invalidationReason: 'award_gift_fallback'
+        });
         if (packsAwarded > 0) rewardPersisted = true;
       }
     }
@@ -15664,7 +16790,7 @@ export default {
 
             outcome = atomicResult.outcome;
             finalReferredState = atomicResult.referredState || referredState;
-            invalidateAdminReadCache();
+            await invalidateReferralGraphSnapshotKV(env, { reason: 'verify_membership' });
             await saveSecurityStateKV(secStore, env, now);
           } else {
             outcome = verifyMandatoryReferralMembership(
@@ -15916,15 +17042,19 @@ export default {
           return jsonResponse({ ok: false, success: false, error: 'INVALID_USER_ID', message: 'Valid Telegram user ID is required.' }, 400);
         }
 
-        const state = await getUserState(cleanId, env);
         const now = Date.now();
+        const [state, cfg, globalWithdrawals] = await Promise.all([
+          getUserState(cleanId, env),
+          getAppConfig(env),
+          getGlobalWithdrawals(env)
+        ]);
         await unlockMatureDepositsForUser(state, env, now);
-        const cfg = await getAppConfig(env);
-        const miningSync = await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true, skipSave: true });
+        const [miningSync, eligibility] = await Promise.all([
+          syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true, skipSave: true }),
+          getWithdrawalEligibilityKV(state, globalWithdrawals, env, MIN_DEPOSIT_AMOUNT)
+        ]);
         const balances = calculateUserBalances(state);
-        const globalWithdrawals = await getGlobalWithdrawals(env);
-        const eligibility = await getWithdrawalEligibilityKV(state, globalWithdrawals, env, MIN_DEPOSIT_AMOUNT);
-        return jsonResponse({
+        return jsonNoStoreResponse({
           ok: true,
           success: true,
           userId: state.userId,
@@ -16823,28 +17953,34 @@ export default {
         const auth = await verifyAdminRequest(request, env);
         if (!auth.ok) return authFailResponse(auth);
 
-        await processMatureDepositsThrottled(env);
-        const [users, deposits, withdrawals, auditLogs] = await Promise.all([
-          listAllUsersFromKV(env, { maxAgeMs: ADMIN_USERS_CACHE_TTL_MS, indexOnlyIfPopulated: true }),
+        const sweepTask = processMatureDepositsThrottled(env).catch(() => {});
+        if (ctx && typeof ctx.waitUntil === 'function') {
+          ctx.waitUntil(sweepTask);
+        } else {
+          await sweepTask;
+        }
+        const [statsResult, deposits, withdrawals, auditLogs] = await Promise.all([
+          loadAdminDashboardStats(env, ctx),
           getGlobalDeposits(env),
           getGlobalWithdrawals(env),
           getAuditLogs(env)
         ]);
+        const userStats = statsResult.stats;
 
-        const activeUsers = users.filter(u => u.status !== 'suspended').length;
-        const suspendedUsers = users.filter(u => u.status === 'suspended').length;
         const pendingDeposits = deposits.filter(d => d.status === 'Pending Review');
         const approvedDeposits = deposits.filter(d => d.status === 'Locked (120h)' || d.status === 'Completed');
         const pendingWithdrawals = withdrawals.filter(w => w.status === 'Pending' || w.status === 'Approved');
         const completedWithdrawals = withdrawals.filter(w => w.status === 'Paid');
 
-        return jsonResponse({
+        return jsonNoStoreResponse({
           ok: true,
           success: true,
+          statsPartial: Boolean(statsResult.partial),
+          statsSource: statsResult.source || 'live',
           stats: {
-            totalUsers: users.length,
-            activeUsers,
-            suspendedUsers,
+            totalUsers: userStats.totalUsers,
+            activeUsers: userStats.activeUsers,
+            suspendedUsers: userStats.suspendedUsers,
             pendingDepositsCount: pendingDeposits.length,
             pendingDepositsAmount: roundUsd(pendingDeposits.reduce((s, d) => s + (Number(d.amount) || 0), 0)),
             approvedDepositsCount: approvedDeposits.length,
@@ -16853,28 +17989,15 @@ export default {
             pendingWithdrawalsAmount: roundUsd(pendingWithdrawals.reduce((s, w) => s + (Number(w.amount) || 0), 0)),
             completedWithdrawalsCount: completedWithdrawals.length,
             completedWithdrawalsAmount: roundUsd(completedWithdrawals.reduce((s, w) => s + (Number(w.amount) || 0), 0)),
-            totalMainBalance: roundUsd(users.reduce((s, u) => s + (Number(u.balance) || 0), 0)),
-            totalLockedBalance: roundUsd(users.reduce((s, u) => s + (Number(u.lockedBalance) || 0), 0)),
-            totalCombinedBalance: roundUsd(users.reduce((s, u) => s + (Number(u.balance) || 0) + (Number(u.lockedBalance) || 0), 0)),
-            totalReservedBalance: roundUsd(users.reduce((s, u) => s + (Number(u.reservedBalance) || 0), 0)),
-            totalMiningEarnings: roundUsd(users.reduce((s, u) => s + (Number(u.miningEarnings) || 0), 0)),
-            totalReferralEarnings: roundUsd(users.reduce((s, u) => s + (Number(u.referralEarnings) || 0), 0))
+            totalMainBalance: userStats.totalMainBalance,
+            totalLockedBalance: userStats.totalLockedBalance,
+            totalCombinedBalance: userStats.totalCombinedBalance,
+            totalReservedBalance: userStats.totalReservedBalance,
+            totalMiningEarnings: userStats.totalMiningEarnings,
+            totalReferralEarnings: userStats.totalReferralEarnings
           },
           recent: {
-            registrations: users.slice(0, 6).map(u => {
-              const b = calculateUserBalances(u);
-              return {
-                userId: u.userId,
-                username: u.username,
-                firstName: u.firstName,
-                status: u.status,
-                balance: b.withdrawableBalance,
-                withdrawableBalance: b.withdrawableBalance,
-                lockedBalance: b.lockedBalance,
-                totalBalance: b.totalBalance,
-                createdAt: u.createdAt
-              };
-            }),
+            registrations: userStats.recentRegistrations || [],
             deposits: deposits.slice(0, 6),
             withdrawals: withdrawals.slice(0, 6),
             adminActions: auditLogs.slice(0, 8)
@@ -16913,8 +18036,11 @@ export default {
           }
         }
 
-        // Fast-path 2: unfiltered pagination reads ONLY the requested slice from USER_INDEX_KEY (when cache is cold)
-        if (!pageUsers.length && !search && !statusFilter && adminUsersReadCache.kv !== getKV(env)) {
+        // Fast-path 2: unfiltered pagination reads ONLY the requested slice from USER_INDEX_KEY (when cache is cold or stale)
+        const usersCacheWarm = adminUsersReadCache.kv === getKV(env)
+          && Array.isArray(adminUsersReadCache.users)
+          && (Date.now() - adminUsersReadCache.ts) < ADMIN_USERS_CACHE_TTL_MS;
+        if (!pageUsers.length && !search && !statusFilter && !usersCacheWarm) {
           const indexedIds = await getUserIdsFromIndexOnly(env);
           if (indexedIds.length > 0) {
             // Index preserves creation order; newest users are appended last, so reverse for newest-first display.
@@ -16976,7 +18102,7 @@ export default {
           };
         });
 
-        return jsonResponse({ ok: true, success: true, total, page: safePage, limit, totalPages, users: paged }, 200);
+        return jsonNoStoreResponse({ ok: true, success: true, total, page: safePage, limit, totalPages, users: paged }, 200);
       }
 
       if (pathname.startsWith('/api/admin/users/') && request.method === 'GET' && !['status', 'balance'].includes(pathname.slice('/api/admin/users/'.length))) {
@@ -17042,7 +18168,11 @@ export default {
           reason: body.reason || (body.status === 'suspended' ? 'Suspended by admin' : 'Updated by admin')
         }, env);
 
-        invalidateAdminReadCache();
+        if (previous.status !== state.status) {
+          await invalidateReferralGraphSnapshotKV(env, { reason: 'admin_user_status' });
+        } else {
+          invalidateAdminReadCache();
+        }
         return jsonResponse({ ok: true, success: true, user: state }, 200);
       }
 
@@ -17118,7 +18248,7 @@ export default {
         const auth = await verifyAdminRequest(request, env);
         if (!auth.ok) return authFailResponse(auth);
 
-        await processMatureDeposits(env);
+        await processMatureDepositsThrottled(env);
         const cfg = await getAppConfig(env);
         const statusFilter = (url.searchParams.get('status') || '').trim();
         const search = (url.searchParams.get('search') || '').trim().toLowerCase();
@@ -17155,7 +18285,7 @@ export default {
         const safePage = Math.min(page, totalPages);
         const paged = list.slice((safePage - 1) * limit, safePage * limit);
 
-        return jsonResponse({
+        return jsonNoStoreResponse({
           ok: true,
           success: true,
           count: total,
@@ -17508,7 +18638,7 @@ export default {
         const safePage = Math.min(page, totalPages);
         const paged = list.slice((safePage - 1) * limit, safePage * limit);
 
-        return jsonResponse({ ok: true, success: true, count: total, page: safePage, limit, totalPages, statusCounts, withdrawals: paged }, 200);
+        return jsonNoStoreResponse({ ok: true, success: true, count: total, page: safePage, limit, totalPages, statusCounts, withdrawals: paged, serverTime: Date.now() }, 200);
       }
 
       if (pathname === '/api/admin/withdrawals/status' && request.method === 'POST') {
@@ -17560,27 +18690,38 @@ export default {
         }
 
         const updatedRecord = updRes.data.withdrawal;
+        const isIdempotentReplay = Boolean(updRes.data.idempotent);
+        const txHashUpdatedOnReplay = Boolean(updRes.data.txHashUpdated);
         const state = updRes.data.userState || await getUserState(record.userId, env);
 
-        await appendAuditLog({
-          adminId: auth.adminId,
-          authMethod: auth.authMethod,
-          action: `WITHDRAWAL_${nextStatus.toUpperCase()}`,
-          target: `withdrawal:${cleanWithdrawalId} (user:${record.userId})`,
-          previousValue: { status: updRes.data.previousStatus, balance: updRes.data.previousBalance, reservedBalance: updRes.data.previousReservedBalance },
-          newValue: { status: nextStatus, balance: state.balance, reservedBalance: state.reservedBalance, txHash: updatedRecord.txHash },
-          reason: noteStr || `Withdrawal marked ${nextStatus}`
-        }, env);
+        if (!isIdempotentReplay || txHashUpdatedOnReplay) {
+          await appendAuditLog({
+            adminId: auth.adminId,
+            authMethod: auth.authMethod,
+            action: isIdempotentReplay ? 'WITHDRAWAL_TXHASH_UPDATE' : `WITHDRAWAL_${nextStatus.toUpperCase()}`,
+            target: `withdrawal:${cleanWithdrawalId} (user:${record.userId})`,
+            previousValue: { status: updRes.data.previousStatus, balance: updRes.data.previousBalance, reservedBalance: updRes.data.previousReservedBalance },
+            newValue: { status: nextStatus, balance: state.balance, reservedBalance: state.reservedBalance, txHash: updatedRecord.txHash },
+            reason: noteStr || (isIdempotentReplay ? 'Attached TxHash on idempotent retry' : `Withdrawal marked ${nextStatus}`)
+          }, env);
+        }
 
         invalidateAdminReadCache();
         let notificationResult = null;
         if (nextStatus === 'Paid') {
-          notificationResult = await sendWithdrawalSuccessPhotoNotification(updatedRecord, state, env);
+          if (ctx && typeof ctx.waitUntil === 'function') {
+            ctx.waitUntil(sendWithdrawalSuccessPhotoNotification(updatedRecord, state, env).catch(() => {}));
+            notificationResult = { queued: true, sent: null, duplicate: false, reason: 'QUEUED_ASYNC' };
+          } else {
+            notificationResult = await sendWithdrawalSuccessPhotoNotification(updatedRecord, state, env);
+          }
         }
 
-        return jsonResponse({
+        return jsonNoStoreResponse({
           ok: true,
           success: true,
+          idempotent: isIdempotentReplay,
+          previousStatus: updRes.data.previousStatus,
           withdrawal: updatedRecord,
           userBalance: updRes.data.userBalance,
           userWithdrawableBalance: updRes.data.userWithdrawableBalance,
@@ -17592,11 +18733,13 @@ export default {
           miningSummary: updRes.data.miningSummary,
           notification: notificationResult
             ? {
-                sent: Boolean(notificationResult.sent),
+                queued: Boolean(notificationResult.queued),
+                sent: notificationResult.sent === null ? null : Boolean(notificationResult.sent),
                 duplicate: Boolean(notificationResult.duplicate),
                 reason: notificationResult.sent ? null : (notificationResult.reason || 'FAILED')
               }
-            : null
+            : null,
+          serverTime: Date.now()
         }, 200);
       }
 
@@ -17838,7 +18981,14 @@ export default {
 
         const [cfg, users] = await Promise.all([
           getAppConfig(env),
-          listAllUsersFromKV(env, { maxAgeMs: ADMIN_USERS_CACHE_TTL_MS, indexOnlyIfPopulated: true })
+          (async () => {
+            const idxIds = await getUserIdsFromIndexOnly(env);
+            if (idxIds.length > MAX_REFERRAL_SUBTREE_USERS) {
+              const snap = await readReferralGraphSnapshotFromKV(env);
+              if (snap && Array.isArray(snap.users)) return snap.users;
+            }
+            return listAllUsersFromKV(env, { maxAgeMs: ADMIN_USERS_CACHE_TTL_MS, indexOnlyIfPopulated: true });
+          })()
         ]);
         const graph = buildReferralGraph(users);
         const treeStatsByUser = new Map();
@@ -18211,6 +19361,7 @@ export default {
           now: Date.now()
         });
         if (!dryRun && result.ok) {
+          await invalidateReferralGraphSnapshotKV(env, { reason: 'admin_reconcile' });
           invalidateAdminReadCache();
           await appendAuditLog({
             adminId: auth.adminId,
@@ -18733,16 +19884,47 @@ export default {
 
   async scheduled(event, env, ctx) {
     const now = Number(event?.scheduledTime) || Date.now();
-    const depositTask = processMatureDeposits(env, now).catch(err => {
-      console.error('[Scheduled Deposit Unlock Error]:', err);
-    });
-    const notifyTask = processScheduledUserNotifications(env, { now }).catch(err => {
-      console.error('[Scheduled Notification Error]:', err);
-    });
-    const graphTask = advanceReferralGraphSnapshotChunk(env, { maxUsers: MAX_REFERRAL_SNAPSHOT_CHUNK_USERS }).catch(err => {
-      console.error('[Scheduled Referral Graph Snapshot Error]:', err);
-    });
-    const combined = Promise.allSettled([depositTask, notifyTask, graphTask]);
+    const runWork = async () => {
+      const depositTask = processMatureDeposits(env, now).catch(err => {
+        console.error('[Scheduled Deposit Unlock Error]:', err);
+      });
+      const graphTask = advanceReferralGraphSnapshotChunk(env, {
+        maxUsers: MAX_REFERRAL_SNAPSHOT_CHUNK_USERS,
+        skipIfFresh: true,
+        now
+      }).catch(err => {
+        console.error('[Scheduled Referral Graph Snapshot Error]:', err);
+        return { ok: false, skipped: false };
+      });
+      const adminStatsTask = advanceAdminStatsSnapshotChunk(env, {
+        maxUsers: MAX_ADMIN_STATS_CHUNK_USERS,
+        skipIfFresh: true,
+        now
+      }).catch(err => {
+        console.error('[Scheduled Admin Stats Snapshot Error]:', err);
+        return { ok: false, skipped: false };
+      });
+      const [, graphRes, adminRes] = await Promise.all([depositTask, graphTask, adminStatsTask]);
+
+      // Allocate remaining conservative subrequest budget dynamically to notifications so total stays safely under 1,000
+      const graphRanChunk = Boolean(graphRes && !graphRes.skipped);
+      const adminRanChunk = Boolean(adminRes && !adminRes.skipped);
+      const notifyScanLimit = (!graphRanChunk && !adminRanChunk)
+        ? NOTIFY_SCAN_CHUNK_USERS_KV
+        : (graphRanChunk && adminRanChunk ? NOTIFY_SCAN_CHUNK_USERS_HEAVY_KV : NOTIFY_SCAN_CHUNK_USERS_ONE_REBUILD_KV);
+      const notifySubrequestBudget = (!graphRanChunk && !adminRanChunk)
+        ? NOTIFY_SUBREQUEST_BUDGET_PER_RUN_KV
+        : (graphRanChunk && adminRanChunk ? NOTIFY_SUBREQUEST_BUDGET_REBUILD_KV : NOTIFY_SUBREQUEST_BUDGET_ONE_REBUILD_KV);
+
+      await processScheduledUserNotifications(env, {
+        now,
+        scanLimit: notifyScanLimit,
+        subrequestBudget: notifySubrequestBudget
+      }).catch(err => {
+        console.error('[Scheduled Notification Error]:', err);
+      });
+    };
+    const combined = runWork();
     if (ctx && typeof ctx.waitUntil === 'function') {
       ctx.waitUntil(combined);
     } else {
