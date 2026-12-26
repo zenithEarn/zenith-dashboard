@@ -982,14 +982,14 @@ button:active {
   position: relative;
   display: block;
   width: 100%;
-  margin: 0 0 12px;
-  padding: 15px 15px 14px;
-  border-radius: 18px;
-  border: 1px solid rgba(56, 189, 248, 0.34);
+  margin: 0 0 10px;
+  padding: 10px 13px 10px;
+  border-radius: var(--radius-card);
+  border: 1px solid rgba(56, 189, 248, 0.30);
   background:
-    linear-gradient(112deg, rgba(6, 13, 28, 0.94) 0%, rgba(10, 22, 46, 0.84) 56%, rgba(8, 28, 48, 0.66) 100%),
+    linear-gradient(112deg, rgba(6, 13, 28, 0.94) 0%, rgba(10, 22, 46, 0.86) 58%, rgba(8, 28, 48, 0.68) 100%),
     linear-gradient(135deg, #07101f 0%, #0d1d38 60%, #102a3d 100%);
-  box-shadow: 0 10px 26px rgba(2, 6, 23, 0.42), inset 0 1px 0 rgba(229, 193, 88, 0.24);
+  box-shadow: 0 8px 20px rgba(2, 6, 23, 0.38), inset 0 1px 0 rgba(229, 193, 88, 0.22);
   overflow: hidden;
   text-align: left;
   color: #f8fafc;
@@ -999,8 +999,8 @@ button:active {
 }
 
 .deposit-promo-banner:hover {
-  border-color: rgba(229, 193, 88, 0.52);
-  box-shadow: 0 12px 28px rgba(2, 6, 23, 0.52), inset 0 1px 0 rgba(229, 193, 88, 0.32);
+  border-color: rgba(229, 193, 88, 0.48);
+  box-shadow: 0 10px 22px rgba(2, 6, 23, 0.46), inset 0 1px 0 rgba(229, 193, 88, 0.28);
 }
 
 .deposit-promo-banner:active {
@@ -1019,7 +1019,7 @@ button:active {
   height: 100%;
   object-fit: cover;
   object-position: right center;
-  opacity: 0.7;
+  opacity: 0.62;
   pointer-events: none;
   z-index: 0;
 }
@@ -1027,8 +1027,23 @@ button:active {
 .deposit-promo-scrim {
   position: absolute;
   inset: 0;
-  background: linear-gradient(96deg, rgba(5, 11, 24, 0.94) 0%, rgba(7, 17, 36, 0.82) 58%, rgba(7, 17, 36, 0.38) 100%);
+  background: linear-gradient(96deg, rgba(5, 11, 24, 0.94) 0%, rgba(7, 17, 36, 0.84) 60%, rgba(7, 17, 36, 0.42) 100%);
   pointer-events: none;
+  z-index: 1;
+}
+
+.deposit-promo-usdt-wm {
+  position: absolute;
+  right: 4px;
+  top: 52%;
+  width: 98px;
+  height: 98px;
+  transform: translateY(-48%) rotate(14deg);
+  color: #cbd5e1;
+  opacity: 0.06;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
   z-index: 1;
 }
 
@@ -1037,20 +1052,20 @@ button:active {
   z-index: 2;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 5px;
 }
 
 .deposit-promo-top-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
 }
 
 .deposit-promo-brand {
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 800;
-  letter-spacing: 0.2em;
+  letter-spacing: 0.19em;
   color: #e5c158;
   text-transform: uppercase;
   line-height: 1;
@@ -1060,13 +1075,13 @@ button:active {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 7px;
 }
 
 .deposit-promo-rate-num {
-  font-size: clamp(27px, 8vw, 34px);
+  font-size: clamp(23px, 6.6vw, 27px);
   font-weight: 900;
-  line-height: 1;
+  line-height: 0.98;
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
   color: #f8fafc;
@@ -1077,30 +1092,28 @@ button:active {
 }
 
 .deposit-promo-rate-label {
-  font-size: 12px;
+  font-size: 10.5px;
   font-weight: 800;
-  letter-spacing: 0.09em;
+  letter-spacing: 0.08em;
   color: #7dd3fc;
-  line-height: 1.2;
+  line-height: 1.1;
 }
 
 .deposit-promo-examples {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  padding: 8px 0;
-  border-top: 1px solid rgba(148, 163, 184, 0.2);
-  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(148, 163, 184, 0.18);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  color: #e2e8f0;
 }
 
 .deposit-promo-example-item {
-  display: flex;
-  align-items: baseline;
-  gap: 4px;
-  font-size: 12.5px;
-  font-weight: 800;
-  font-variant-numeric: tabular-nums;
-  color: #e2e8f0;
   white-space: nowrap;
 }
 
@@ -1109,73 +1122,85 @@ button:active {
   font-weight: 900;
 }
 
+.deposit-promo-example-sep {
+  color: rgba(148, 163, 184, 0.7);
+  font-weight: 700;
+}
+
 .deposit-promo-bottom-row {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
 .deposit-promo-tagline {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 1.5px;
   min-width: 0;
 }
 
 .deposit-promo-journey {
-  font-size: 10.5px;
+  font-size: 9.5px;
   font-weight: 800;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.07em;
   color: #f1f5f9;
-  line-height: 1.25;
+  line-height: 1.2;
 }
 
 .deposit-promo-pillars {
-  font-size: 10.5px;
+  font-size: 9.5px;
   font-weight: 600;
   letter-spacing: 0.02em;
   color: #93c5fd;
-  line-height: 1.25;
+  line-height: 1.2;
 }
 
 .deposit-promo-cta {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  padding: 7px 11px;
-  border-radius: 9px;
+  gap: 3px;
+  padding: 5.5px 9.5px;
+  border-radius: 8px;
   background: #a3e635;
   color: #09130a;
-  font-size: 10.5px;
+  font-size: 9.5px;
   font-weight: 900;
   letter-spacing: 0.04em;
+  line-height: 1;
   white-space: nowrap;
   flex-shrink: 0;
-  box-shadow: 0 2px 10px rgba(132, 204, 22, 0.22);
+  box-shadow: 0 2px 8px rgba(132, 204, 22, 0.2);
 }
 
 html[data-theme="day"] .deposit-promo-banner {
-  border-color: rgba(14, 116, 144, 0.42);
-  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.16), inset 0 1px 0 rgba(229, 193, 88, 0.26);
+  border-color: rgba(14, 116, 144, 0.40);
+  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.14), inset 0 1px 0 rgba(229, 193, 88, 0.24);
 }
 
-@media (max-width: 360px) {
+@media (max-width: 350px) {
   .deposit-promo-banner {
-    padding: 13px 12px 12px;
+    padding: 9px 11px 9px;
   }
-  .deposit-promo-example-item {
-    font-size: 11.25px;
+  .deposit-promo-usdt-wm {
+    width: 82px;
+    height: 82px;
+    right: -2px;
+  }
+  .deposit-promo-examples {
+    font-size: 10.25px;
+    gap: 3px 5px;
   }
   .deposit-promo-journey,
   .deposit-promo-pillars {
-    font-size: 10px;
+    font-size: 9px;
   }
   .deposit-promo-cta {
-    padding: 6px 10px;
-    font-size: 10px;
+    padding: 5px 8px;
+    font-size: 9px;
   }
 }
 
@@ -11468,6 +11493,12 @@ body.is-page-hidden *::after {
       referrerpolicy="no-referrer"
       onerror="this.style.display='none'">
     <span class="deposit-promo-scrim" aria-hidden="true"></span>
+    <svg class="deposit-promo-usdt-wm" viewBox="0 0 120 120" fill="none" aria-hidden="true">
+      <polygon points="24,18 96,18 112,48 60,104 8,48" stroke="currentColor" stroke-width="5.5" stroke-linejoin="round"></polygon>
+      <rect x="34" y="34" width="52" height="10" rx="2" fill="currentColor"></rect>
+      <rect x="55" y="42" width="10" height="44" rx="2" fill="currentColor"></rect>
+      <ellipse cx="60" cy="54" rx="34" ry="8.5" stroke="currentColor" stroke-width="5"></ellipse>
+    </svg>
     <span class="deposit-promo-inner">
       <span class="deposit-promo-top-row">
         <span class="deposit-promo-brand">ZENIVORA</span>
@@ -11478,6 +11509,7 @@ body.is-page-hidden *::after {
       </span>
       <span class="deposit-promo-examples">
         <span class="deposit-promo-example-item">$3 &asymp; <strong>$1 DAILY</strong></span>
+        <span class="deposit-promo-example-sep" aria-hidden="true">&middot;</span>
         <span class="deposit-promo-example-item">$15 &asymp; <strong>$5 DAILY</strong></span>
       </span>
       <span class="deposit-promo-bottom-row">
