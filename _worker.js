@@ -1073,6 +1073,16 @@ function recordPendingReferralAttribution(referrerState, referredState, options 
       referredState.referralData.verified === true ||
       (Number(referredState.referralData.verifiedAt) > 0 && referredState.referralData.status !== 'pending')
     );
+    upsertReferralMirrorEntry(referrerState, {
+      userId: referredId,
+      username: referredState.username || null,
+      firstName: referredState.firstName || null,
+      referredAt: referredState.referralData.referredAt || now,
+      verified: false,
+      status: 'pending',
+      verifiedAt: null,
+      packAwarded: false
+    }, { pendingOnly: true, preserveTerminal: true, now });
     return {
       ok: true,
       pending: !alreadyVerified,
@@ -1127,6 +1137,17 @@ function recordPendingReferralAttribution(referrerState, referredState, options 
     },
     referrals: Array.isArray(referredState.referralData?.referrals) ? referredState.referralData.referrals : []
   };
+
+  upsertReferralMirrorEntry(referrerState, {
+    userId: referredId,
+    username: referredState.username || null,
+    firstName: referredState.firstName || null,
+    referredAt: now,
+    verified: false,
+    status: 'pending',
+    verifiedAt: null,
+    packAwarded: false
+  }, { pendingOnly: true, preserveTerminal: true, now });
 
   return {
     ok: true,
@@ -1198,26 +1219,20 @@ function verifyAndCreditReferral(referrerState, referredState, options = {}) {
     }
   }
 
-  const existingIdx = referrerState.referralData.referrals.findIndex(entry => {
-    if (!entry) return false;
-    const entryId = typeof entry === 'string' || typeof entry === 'number'
-      ? cleanGiftUserId(entry)
-      : cleanGiftUserId(entry.userId);
-    return entryId === referredId;
-  });
-
-  const existingEntryObj = existingIdx >= 0 && typeof referrerState.referralData.referrals[existingIdx] === 'object'
-    ? referrerState.referralData.referrals[existingIdx]
-    : null;
+  const existingEntryObj = selectBestReferralEntry(referrerState.referralData.referrals, referredId);
+  const hasExistingEntry = Boolean(existingEntryObj);
   const isUpgradablePendingEntry = Boolean(
     existingEntryObj &&
-    existingEntryObj.verified === false &&
+    existingEntryObj.verified !== true &&
+    existingEntryObj.rejected !== true &&
+    existingEntryObj.fake !== true &&
     existingEntryObj.packAwarded !== true &&
     !(Number(existingEntryObj.verifiedAt) > 0) &&
+    !/^(rejected|rejected_risk|fake|suspended)$/i.test(String(existingEntryObj.status || '').trim()) &&
     !referrerState.giftPackStats.awardedReferralIds.includes(referredId)
   );
 
-  if ((existingIdx >= 0 && !isUpgradablePendingEntry) || referrerState.giftPackStats.awardedReferralIds.includes(referredId)) {
+  if ((hasExistingEntry && !isUpgradablePendingEntry) || referrerState.giftPackStats.awardedReferralIds.includes(referredId)) {
     return { ok: false, credited: false, error: 'DUPLICATE_REFERRAL', message: 'Referral already verified and credited.' };
   }
 
@@ -1229,7 +1244,7 @@ function verifyAndCreditReferral(referrerState, referredState, options = {}) {
   referredState.referralData.commissionEligible = true;
   referredState.referralData.membershipRevokedAt = null;
 
-  const verifiedEntryRecord = {
+  upsertReferralMirrorEntry(referrerState, {
     userId: referredId,
     username: referredState.username || existingEntryObj?.username || null,
     firstName: referredState.firstName || existingEntryObj?.firstName || null,
@@ -1237,20 +1252,23 @@ function verifyAndCreditReferral(referrerState, referredState, options = {}) {
     verified: true,
     status: 'verified',
     verifiedAt: now,
-    packAwarded: true
-  };
-  if (existingIdx >= 0 && isUpgradablePendingEntry) {
-    referrerState.referralData.referrals[existingIdx] = verifiedEntryRecord;
-  } else {
-    referrerState.referralData.referrals.unshift(verifiedEntryRecord);
-  }
-  const verifiedEntryCount = referrerState.referralData.referrals.filter((entry) => {
-    if (!entry || typeof entry !== 'object') return false;
-    if (entry.verified !== true) return false;
+    packAwarded: true,
+    commissionEligible: true,
+    membershipRevokedAt: null,
+    updatedAt: now
+  }, { preserveTerminal: false, now });
+
+  const uniqueVerifiedIds = new Set();
+  for (const entry of referrerState.referralData.referrals) {
+    if (!entry || typeof entry !== 'object') continue;
+    const eid = cleanGiftUserId(entry.userId);
+    if (!/^\d+$/.test(eid) || eid === referrerId) continue;
+    if (entry.verified !== true || entry.rejected === true || entry.fake === true) continue;
     const st = typeof entry.status === 'string' ? entry.status.trim().toLowerCase() : '';
-    return !/^(unverified|pending|rejected|rejected_risk|flagged_high_risk|on_hold|fake|suspended|reverification_required)$/i.test(st);
-  }).length;
-  referrerState.totalReferrals = verifiedEntryCount;
+    if (/^(unverified|pending|legacy_unconfirmed|rejected|rejected_risk|flagged_high_risk|on_hold|suspicious|fake|suspended|reverification_required)$/i.test(st)) continue;
+    uniqueVerifiedIds.add(eid);
+  }
+  referrerState.totalReferrals = uniqueVerifiedIds.size;
 
   referrerState.giftPacksAvailable += 1;
   referrerState.giftPackStats.awardedReferralIds.push(referredId);
@@ -1332,6 +1350,7 @@ function verifyMandatoryReferralMembership(referrerState, referredState, members
         joined: channelJoined,
         verified: channelJoined,
         telegramStatus: channelRes.telegramStatus || null,
+        ...(channelRes.is_member !== undefined ? { is_member: Boolean(channelRes.is_member) } : (channelRes.isMember !== undefined ? { is_member: Boolean(channelRes.isMember) } : {})),
         checkedAt: now
       },
       group: {
@@ -1339,6 +1358,7 @@ function verifyMandatoryReferralMembership(referrerState, referredState, members
         joined: groupJoined,
         verified: groupJoined,
         telegramStatus: groupRes.telegramStatus || null,
+        ...(groupRes.is_member !== undefined ? { is_member: Boolean(groupRes.is_member) } : (groupRes.isMember !== undefined ? { is_member: Boolean(groupRes.isMember) } : {})),
         checkedAt: now
       }
     };
@@ -1377,6 +1397,7 @@ function verifyMandatoryReferralMembership(referrerState, referredState, members
         joined: channelJoined,
         verified: false,
         telegramStatus: channelRes.telegramStatus || null,
+        ...(channelRes.is_member !== undefined ? { is_member: Boolean(channelRes.is_member) } : (channelRes.isMember !== undefined ? { is_member: Boolean(channelRes.isMember) } : {})),
         checkedAt: now
       },
       group: {
@@ -1384,6 +1405,7 @@ function verifyMandatoryReferralMembership(referrerState, referredState, members
         joined: groupJoined,
         verified: false,
         telegramStatus: groupRes.telegramStatus || null,
+        ...(groupRes.is_member !== undefined ? { is_member: Boolean(groupRes.is_member) } : (groupRes.isMember !== undefined ? { is_member: Boolean(groupRes.isMember) } : {})),
         checkedAt: now
       }
     };
@@ -1392,6 +1414,15 @@ function verifyMandatoryReferralMembership(referrerState, referredState, members
       referredState.referralData.status = 'reverification_required';
       referredState.referralData.commissionEligible = false;
       referredState.referralData.membershipRevokedAt = referredState.referralData.membershipRevokedAt || now;
+      if (referrerState && cleanGiftUserId(referrerState.userId) === existingParent) {
+        syncAllReferralMirrorEntries(referrerState, referredId, {
+          verified: Boolean(referredState.referralData.verified),
+          status: 'reverification_required',
+          commissionEligible: false,
+          membershipRevokedAt: referredState.referralData.membershipRevokedAt,
+          updatedAt: now
+        });
+      }
     } else {
       referredState.referralData.verified = false;
       referredState.referralData.verifiedAt = null;
@@ -1455,6 +1486,30 @@ function verifyMandatoryReferralMembership(referrerState, referredState, members
     referredState.referralData.commissionEligible = true;
     referredState.referralData.membershipRevokedAt = null;
     if (!referredState.referralData.verifiedAt) referredState.referralData.verifiedAt = now;
+    if (referrerState && cleanGiftUserId(referrerState.userId) === existingParent) {
+      const syncRes = syncAllReferralMirrorEntries(referrerState, referredId, {
+        verified: true,
+        status: 'verified',
+        verifiedAt: referredState.referralData.verifiedAt,
+        commissionEligible: true,
+        membershipRevokedAt: null,
+        updatedAt: now
+      });
+      if (!syncRes.found) {
+        upsertReferralMirrorEntry(referrerState, {
+          userId: referredId,
+          username: referredState.username || null,
+          firstName: referredState.firstName || null,
+          referredAt: referredState.referralData.referredAt || referredState.referralData.verifiedAt || now,
+          verified: true,
+          status: 'verified',
+          verifiedAt: referredState.referralData.verifiedAt,
+          commissionEligible: true,
+          membershipRevokedAt: null,
+          updatedAt: now
+        }, { preserveTerminal: false, now });
+      }
+    }
 
     return {
       ok: true,
@@ -1500,6 +1555,16 @@ function verifyMandatoryReferralMembership(referrerState, referredState, members
     referredState.referralData.verifiedAt = referredState.referralData.verifiedAt || now;
     referredState.referralData.commissionEligible = true;
     referredState.referralData.membershipRevokedAt = null;
+    if (referrerState && cleanGiftUserId(referrerState.userId) === existingParent) {
+      syncAllReferralMirrorEntries(referrerState, referredId, {
+        verified: true,
+        status: 'verified',
+        verifiedAt: referredState.referralData.verifiedAt,
+        commissionEligible: true,
+        membershipRevokedAt: null,
+        updatedAt: now
+      });
+    }
   }
 
   return {
@@ -1563,6 +1628,15 @@ function adminResolveFlaggedReferral(referrerState, referredState, decision, opt
     referredState.security.riskLevel = 'HIGH';
     referredState.security.adminDecision = decisionEntry;
     referredState.security.adminReviewHistory.push(decisionEntry);
+    if (referrerState && referrerId && cleanGiftUserId(referrerState.userId) === referrerId) {
+      syncAllReferralMirrorEntries(referrerState, referredId, {
+        verified: false,
+        status: 'rejected_risk',
+        commissionEligible: false,
+        rejected: true,
+        updatedAt: now
+      });
+    }
     return {
       ok: true,
       statusCode: 200,
@@ -1637,12 +1711,14 @@ function adminResolveFlaggedReferral(referrerState, referredState, decision, opt
       channel: {
         ok: true,
         joined: chJoined,
-        telegramStatus: typeof chSaved.telegramStatus === 'string' && chSaved.telegramStatus ? chSaved.telegramStatus : null
+        telegramStatus: typeof chSaved.telegramStatus === 'string' && chSaved.telegramStatus ? chSaved.telegramStatus : null,
+        ...(chSaved.is_member !== undefined ? { is_member: Boolean(chSaved.is_member) } : (chSaved.isMember !== undefined ? { is_member: Boolean(chSaved.isMember) } : {}))
       },
       group: {
         ok: true,
         joined: grJoined,
-        telegramStatus: typeof grSaved.telegramStatus === 'string' && grSaved.telegramStatus ? grSaved.telegramStatus : null
+        telegramStatus: typeof grSaved.telegramStatus === 'string' && grSaved.telegramStatus ? grSaved.telegramStatus : null,
+        ...(grSaved.is_member !== undefined ? { is_member: Boolean(grSaved.is_member) } : (grSaved.isMember !== undefined ? { is_member: Boolean(grSaved.isMember) } : {}))
       }
     };
   }
@@ -7035,7 +7111,7 @@ const REFERRAL_GRAPH_SNAPSHOT_VERSION = 2;
 const REFERRAL_GRAPH_SNAPSHOT_TTL_MS = 10 * 60 * 1000;
 const REFERRAL_GRAPH_SNAPSHOT_MEM_TTL_MS = 15 * 1000;
 const REFERRAL_GRAPH_BUILD_LEASE_MS = 45 * 1000;
-const MAX_REFERRAL_SUBTREE_USERS = 650;
+const MAX_REFERRAL_SUBTREE_USERS = 850;
 const MAX_REFERRAL_SNAPSHOT_CHUNK_USERS = 350;
 
 const ADMIN_STATS_SNAPSHOT_KEY = 'zenivora:admin:dashboard:stats:v1';
@@ -7886,22 +7962,25 @@ async function advanceReferralGraphSnapshotChunk(env, options = {}) {
   }
 
   if (genMismatch || !ids || !buildId || offset >= ids.length) {
-    // Start a fresh build cycle from the populated user index (unioning a single list page when index is sparse).
-    ids = await getUserIdsFromIndexOnly(env);
-    if (ids.length < 50) {
+    // Start a fresh build cycle from the populated user index, always merging a cursor-bounded kv.list page
+    // so users missing from USER_INDEX_KEY cannot be silently omitted even when index size >= 50.
+    const indexIds = await getUserIdsFromIndexOnly(env);
+    const mergedIds = new Set(indexIds);
+    const shouldListUsers = indexIds.length < 50 || options.scanRawKeys !== false;
+    if (shouldListUsers) {
       try {
-        const res = await kv.list({ prefix: 'zenivora:user:', limit: 1000 });
+        const listCursor = typeof options.listCursor === 'string' && options.listCursor ? options.listCursor : undefined;
+        const res = await kv.list(listCursor ? { prefix: 'zenivora:user:', limit: 1000, cursor: listCursor } : { prefix: 'zenivora:user:', limit: 1000 });
         const keys = Array.isArray(res?.keys) ? res.keys : [];
-        const mergedIds = new Set(ids);
         for (const k of keys) {
           if (k && k.name && k.name.startsWith('zenivora:user:')) {
             const uid = cleanUserIdStr(k.name.slice('zenivora:user:'.length));
             if (/^\d+$/.test(uid)) mergedIds.add(uid);
           }
         }
-        ids = Array.from(mergedIds);
       } catch (e) {}
     }
+    ids = Array.from(mergedIds);
     buildId = generateSnapshotBuildToken('rg-b');
     buildGen = currentGen;
     buildStartedAt = now;
@@ -8952,7 +9031,7 @@ const HARD_REVOCABLE_FRAUD_SIGNALS = new Set([
   'identity_conflict'
 ]);
 
-function isReferralAdminOrRiskHeld(state) {
+function isReferralAdminOrRiskHeld(state, entryMeta = null) {
   if (!state || typeof state !== 'object') return false;
   if (state.status === 'suspended') return true;
   const rd = state.referralData && typeof state.referralData === 'object' ? state.referralData : {};
@@ -8970,6 +9049,24 @@ function isReferralAdminOrRiskHeld(state) {
   if (rd.commissionHold === true || sec.commissionHold === true) return true;
   if (rd.riskOverriddenByAdmin !== true && (rd.blockedByRisk === true || sec.blockedByRisk === true)) {
     return true;
+  }
+  if (entryMeta && typeof entryMeta === 'object') {
+    const entryStatus = typeof entryMeta.status === 'string' ? entryMeta.status.trim().toLowerCase() : '';
+    if (
+      entryMeta.rejected === true ||
+      entryMeta.fake === true ||
+      entryMeta.commissionRevokedByAdmin === true ||
+      entryMeta.commissionHold === true ||
+      entryStatus === 'rejected_risk' ||
+      entryStatus === 'rejected' ||
+      entryStatus === 'flagged_high_risk' ||
+      entryStatus === 'on_hold'
+    ) {
+      return true;
+    }
+    if (rd.riskOverriddenByAdmin !== true && entryMeta.blockedByRisk === true) {
+      return true;
+    }
   }
   return false;
 }
@@ -9244,6 +9341,192 @@ function getReferralVerificationStatusPayload(state, tasksConfig = [], options =
   };
 }
 
+function selectBestReferralEntry(entries, targetChildId) {
+  const cleanTarget = cleanReferralUserId(targetChildId);
+  if (!Array.isArray(entries) || !cleanTarget) return null;
+  let best = null;
+  let negativeFlag = null;
+  const entryTs = (e) => Math.max(
+    Number(e?.verifiedAt) || 0,
+    Number(e?.reverificationRequiredAt) || 0,
+    Number(e?.updatedAt) || 0,
+    Number(e?.checkedAt) || 0,
+    Number(e?.referredAt) || 0
+  );
+  const entryRank = (e) => {
+    const s = String(e?.status || '').trim().toLowerCase();
+    if (s === 'reverification_required' || s === 'on_hold' || s === 'review' || s === 'flagged_high_risk' || s === 'suspicious') return 2;
+    if (e?.verified === true || s === 'verified') return 1;
+    return 0;
+  };
+  for (const entry of entries) {
+    const eid = typeof entry === 'string' || typeof entry === 'number'
+      ? cleanReferralUserId(entry)
+      : cleanReferralUserId(entry?.userId);
+    if (eid !== cleanTarget) continue;
+    if (!entry || typeof entry !== 'object') {
+      if (!best) best = { userId: eid };
+      continue;
+    }
+    const st = String(entry.status || '').trim().toLowerCase();
+    if (entry.rejected === true || entry.fake === true || /^(rejected|rejected_risk|fake|suspended)$/.test(st)) {
+      if (!negativeFlag || entryTs(entry) >= entryTs(negativeFlag)) {
+        negativeFlag = entry;
+      }
+      continue;
+    }
+    if (!best) {
+      best = entry;
+      continue;
+    }
+    const bestTs = entryTs(best);
+    const curTs = entryTs(entry);
+    const bestRank = entryRank(best);
+    const curRank = entryRank(entry);
+    if (curTs > bestTs || (curTs === bestTs && curRank > bestRank)) {
+      best = entry;
+    }
+  }
+  return negativeFlag || best;
+}
+
+function upsertReferralMirrorEntry(referrerState, entryData = {}, options = {}) {
+  if (!referrerState || typeof referrerState !== 'object') {
+    return { changed: false, created: false, deduplicated: false, entry: null };
+  }
+  const childId = cleanReferralUserId(entryData.userId);
+  if (!isValidNumericUserId(childId) || childId === cleanReferralUserId(referrerState.userId)) {
+    return { changed: false, created: false, deduplicated: false, entry: null };
+  }
+  if (!referrerState.referralData || typeof referrerState.referralData !== 'object') {
+    referrerState.referralData = { referredBy: null, referrals: [] };
+  }
+  const rawEntries = Array.isArray(referrerState.referralData.referrals) ? referrerState.referralData.referrals : [];
+  const matchingIndexes = [];
+  for (let i = 0; i < rawEntries.length; i++) {
+    const raw = rawEntries[i];
+    if (!raw) continue;
+    const eid = typeof raw === 'string' || typeof raw === 'number'
+      ? cleanReferralUserId(raw)
+      : cleanReferralUserId(raw.userId);
+    if (eid === childId) matchingIndexes.push(i);
+  }
+  const preserveTerminal = options.preserveTerminal !== false;
+  const bestExisting = matchingIndexes.length > 0 ? selectBestReferralEntry(rawEntries, childId) : null;
+  const existingObj = bestExisting && typeof bestExisting === 'object' ? bestExisting : null;
+  const existingStatus = String(existingObj?.status || '').trim().toLowerCase();
+  const isExistingNegative = Boolean(
+    existingObj && (
+      existingObj.rejected === true ||
+      existingObj.fake === true ||
+      /^(rejected|rejected_risk|fake|suspended)$/.test(existingStatus)
+    )
+  );
+  const isExistingVerified = Boolean(existingObj && (existingObj.verified === true || Number(existingObj.verifiedAt) > 0));
+  const incomingIsPending = options.pendingOnly === true || (
+    entryData.verified === false && String(entryData.status || 'pending').trim().toLowerCase() === 'pending'
+  );
+  if (preserveTerminal && incomingIsPending && (isExistingVerified || isExistingNegative)) {
+    if (matchingIndexes.length > 1) {
+      const collapsed = rawEntries.filter((raw, idx) => !matchingIndexes.includes(idx) || idx === matchingIndexes[0]);
+      collapsed[matchingIndexes[0]] = existingObj;
+      referrerState.referralData.referrals = collapsed;
+      return { changed: true, created: false, deduplicated: true, preserved: true, entry: existingObj };
+    }
+    return { changed: false, created: false, deduplicated: false, preserved: true, entry: existingObj };
+  }
+  const mergedEntry = {
+    ...(existingObj || {}),
+    userId: childId,
+    username: entryData.username || existingObj?.username || null,
+    firstName: entryData.firstName || existingObj?.firstName || null,
+    referredAt: Number(existingObj?.referredAt) || Number(entryData.referredAt) || Number(options.now) || Date.now(),
+    verified: incomingIsPending && !existingObj ? false : (entryData.verified !== undefined ? Boolean(entryData.verified) : Boolean(existingObj?.verified)),
+    status: entryData.status || existingObj?.status || 'pending',
+    verifiedAt: entryData.verifiedAt !== undefined ? entryData.verifiedAt : (existingObj?.verifiedAt ?? null),
+    packAwarded: entryData.packAwarded !== undefined ? Boolean(entryData.packAwarded || existingObj?.packAwarded) : Boolean(existingObj?.packAwarded),
+    ...(entryData.commissionEligible !== undefined ? { commissionEligible: Boolean(entryData.commissionEligible) } : {}),
+    ...(entryData.membershipRevokedAt !== undefined ? { membershipRevokedAt: entryData.membershipRevokedAt || null } : {}),
+    ...(entryData.updatedAt !== undefined ? { updatedAt: Number(entryData.updatedAt) || Date.now() } : {})
+  };
+  if (matchingIndexes.length === 0) {
+    referrerState.referralData.referrals = [mergedEntry, ...rawEntries];
+    return { changed: true, created: true, deduplicated: false, entry: mergedEntry };
+  }
+  const deduplicated = matchingIndexes.length > 1;
+  const changed = deduplicated ||
+    existingObj?.verified !== mergedEntry.verified ||
+    String(existingObj?.status || '') !== String(mergedEntry.status || '') ||
+    (existingObj?.commissionEligible ?? null) !== (mergedEntry.commissionEligible ?? null) ||
+    (existingObj?.membershipRevokedAt || null) !== (mergedEntry.membershipRevokedAt || null) ||
+    Boolean(existingObj?.packAwarded) !== Boolean(mergedEntry.packAwarded) ||
+    (existingObj?.verifiedAt || null) !== (mergedEntry.verifiedAt || null) ||
+    (existingObj?.username || null) !== (mergedEntry.username || null) ||
+    (existingObj?.firstName || null) !== (mergedEntry.firstName || null);
+  if (changed) {
+    const keepIdx = matchingIndexes[0];
+    const nextList = [];
+    for (let i = 0; i < rawEntries.length; i++) {
+      if (i === keepIdx) nextList.push(mergedEntry);
+      else if (!matchingIndexes.includes(i)) nextList.push(rawEntries[i]);
+    }
+    referrerState.referralData.referrals = nextList;
+  }
+  return { changed, created: false, deduplicated, entry: mergedEntry };
+}
+
+function syncAllReferralMirrorEntries(referrerState, childId, statusPatch = {}) {
+  const cleanChild = cleanReferralUserId(childId);
+  if (!referrerState || typeof referrerState !== 'object' || !isValidNumericUserId(cleanChild)) {
+    return { changed: false, found: false, deduplicated: false, entry: null };
+  }
+  const entries = Array.isArray(referrerState.referralData?.referrals) ? referrerState.referralData.referrals : [];
+  if (!entries.some((e) => e && cleanReferralUserId(typeof e === 'object' ? e.userId : e) === cleanChild)) {
+    return { changed: false, found: false, deduplicated: false, entry: null };
+  }
+  const best = selectBestReferralEntry(entries, cleanChild);
+  const cur = best && typeof best === 'object' ? best : { userId: cleanChild };
+  const nextEntry = {
+    ...cur,
+    userId: cleanChild,
+    verified: statusPatch.verified !== undefined ? Boolean(statusPatch.verified) : Boolean(cur.verified),
+    status: String(statusPatch.status || cur.status || (statusPatch.verified ? 'verified' : 'reverification_required')),
+    commissionEligible: statusPatch.commissionEligible !== undefined ? Boolean(statusPatch.commissionEligible) : (cur.commissionEligible !== false),
+    membershipRevokedAt: statusPatch.membershipRevokedAt !== undefined ? (statusPatch.membershipRevokedAt || null) : (cur.membershipRevokedAt || null),
+    ...(statusPatch.verifiedAt !== undefined ? { verifiedAt: statusPatch.verifiedAt } : {}),
+    ...(statusPatch.rejected !== undefined ? { rejected: Boolean(statusPatch.rejected) } : {}),
+    ...(statusPatch.updatedAt !== undefined ? { updatedAt: Number(statusPatch.updatedAt) } : {})
+  };
+  let matchCount = 0;
+  let anyFieldDiff = false;
+  const nextList = [];
+  for (const raw of entries) {
+    const eid = raw ? cleanReferralUserId(typeof raw === 'object' ? raw.userId : raw) : '';
+    if (eid === cleanChild) {
+      matchCount += 1;
+      const obj = raw && typeof raw === 'object' ? raw : {};
+      if (
+        obj.verified !== nextEntry.verified ||
+        String(obj.status || '') !== nextEntry.status ||
+        (obj.commissionEligible !== false) !== nextEntry.commissionEligible ||
+        (obj.membershipRevokedAt || null) !== (nextEntry.membershipRevokedAt || null) ||
+        (statusPatch.rejected !== undefined && Boolean(obj.rejected) !== Boolean(nextEntry.rejected))
+      ) {
+        anyFieldDiff = true;
+      }
+      if (matchCount === 1) nextList.push(nextEntry);
+    } else {
+      nextList.push(raw);
+    }
+  }
+  const deduplicated = matchCount > 1;
+  const changed = anyFieldDiff || deduplicated;
+  if (changed) {
+    referrerState.referralData.referrals = nextList;
+  }
+  return { changed, found: true, deduplicated, entry: nextEntry };
+}
+
 function buildReferralGraph(allUsers = []) {
   const usersById = new Map();
   const childrenByParent = new Map();
@@ -9258,53 +9541,6 @@ function buildReferralGraph(allUsers = []) {
   const ensureParentBucket = (pid) => {
     if (!childrenByParent.has(pid)) childrenByParent.set(pid, new Map());
     return childrenByParent.get(pid);
-  };
-
-  const selectBestReferralEntry = (entries, targetChildId) => {
-    let best = null;
-    let negativeFlag = null;
-    const entryTs = (e) => Math.max(
-      Number(e?.verifiedAt) || 0,
-      Number(e?.reverificationRequiredAt) || 0,
-      Number(e?.updatedAt) || 0,
-      Number(e?.checkedAt) || 0,
-      Number(e?.referredAt) || 0
-    );
-    const entryRank = (e) => {
-      const s = String(e?.status || '').trim().toLowerCase();
-      if (s === 'reverification_required' || s === 'on_hold' || s === 'review') return 2;
-      if (e?.verified === true || s === 'verified') return 1;
-      return 0;
-    };
-    for (const entry of entries) {
-      const eid = typeof entry === 'string' || typeof entry === 'number'
-        ? cleanReferralUserId(entry)
-        : cleanReferralUserId(entry?.userId);
-      if (eid !== targetChildId) continue;
-      if (!entry || typeof entry !== 'object') {
-        if (!best) best = { userId: eid };
-        continue;
-      }
-      const st = String(entry.status || '').trim().toLowerCase();
-      if (entry.rejected === true || entry.fake === true || /^(rejected|rejected_risk|fake|suspended)$/.test(st)) {
-        if (!negativeFlag || entryTs(entry) >= entryTs(negativeFlag)) {
-          negativeFlag = entry;
-        }
-        continue;
-      }
-      if (!best) {
-        best = entry;
-        continue;
-      }
-      const bestTs = entryTs(best);
-      const curTs = entryTs(entry);
-      const bestRank = entryRank(best);
-      const curRank = entryRank(entry);
-      if (curTs > bestTs || (curTs === bestTs && curRank > bestRank)) {
-        best = entry;
-      }
-    }
-    return negativeFlag || best;
   };
 
   for (const [uid, user] of usersById.entries()) {
@@ -9573,6 +9809,8 @@ function buildReferralTreeForUser(currentUserId, graphOrUsers, maxLevels = MAX_R
     totalVerifiedReferrals,
     directReferrals: verifiedDirectReferrals,
     verifiedDirectReferrals,
+    verifiedDirectReferralCount: verifiedDirectReferrals,
+    pendingDirectReferralCount: totalPendingDirectReferrals,
     totalPendingDirectReferrals,
     totalPendingReferrals,
     totalStrictlyPendingDirectReferrals: l1Counts.strictlyPending,
@@ -9664,12 +9902,7 @@ function creditReferralCommissionsForTransaction(sourceUserId, baseAmount, sourc
 
     const childId = cleanReferralUserId(currentChild.userId);
     const parentEntries = Array.isArray(recipient?.referralData?.referrals) ? recipient.referralData.referrals : [];
-    const matchingEntry = parentEntries.find((entry) => {
-      const eid = typeof entry === 'string' || typeof entry === 'number'
-        ? cleanReferralUserId(entry)
-        : cleanReferralUserId(entry?.userId);
-      return eid === childId;
-    });
+    const matchingEntry = selectBestReferralEntry(parentEntries, childId);
     const entryMeta = matchingEntry && typeof matchingEntry === 'object' ? matchingEntry : null;
     if (!isReferralCommissionEligible(parentId, currentChild, entryMeta)) break;
 
@@ -10074,6 +10307,8 @@ function buildReferralDashboardPayload(state, allUsers, config = {}, options = {
       totalVerifiedReferrals: tree.totalVerifiedReferrals,
       directReferrals: tree.directReferrals,
       verifiedDirectReferrals: tree.verifiedDirectReferrals,
+      verifiedDirectReferralCount: tree.verifiedDirectReferralCount ?? tree.verifiedDirectReferrals,
+      pendingDirectReferralCount: tree.pendingDirectReferralCount ?? tree.totalPendingDirectReferrals,
       lifetimeTotalReferrals: tree.lifetimeTotalReferrals,
       lifetimeDirectReferrals: tree.totalDirectHistoryReferrals,
       totalDirectHistoryReferrals: tree.totalDirectHistoryReferrals,
@@ -10090,6 +10325,7 @@ function buildReferralDashboardPayload(state, allUsers, config = {}, options = {
       totalRejectedDirectReferrals: tree.totalRejectedDirectReferrals ?? 0,
       totalRejectedReferrals: tree.totalRejectedReferrals ?? 0,
       totalHistoryReferrals: tree.totalHistoryReferrals ?? tree.lifetimeTotalReferrals,
+      levelCounts: tree.levelCounts,
       totalCommissionEarned: ledger.totalCommissionEarned,
       availableReferralCommissionSupported: false,
       availableReferralCommission: null,
@@ -10201,6 +10437,11 @@ function buildReferralMembersPagePayload(currentUserId, allUsers, options = {}) 
     reverifyMembers: reverifyCountAll,
     onHoldMembers: onHoldCountAll,
     rejectedMembers: rejectedCountAll,
+    lifetimeTotalReferrals: tree.lifetimeTotalReferrals,
+    totalVerifiedReferrals: tree.totalVerifiedReferrals,
+    verifiedDirectReferralCount: tree.verifiedDirectReferralCount ?? tree.verifiedDirectReferrals,
+    pendingDirectReferralCount: tree.pendingDirectReferralCount ?? tree.totalPendingDirectReferrals,
+    levelCounts: tree.levelCounts,
     page: safePage,
     limit,
     total,
@@ -12140,7 +12381,7 @@ function buildReferralMilestoneIdempKey(userId, taskId) {
   return `zenivora:idemp:task_milestone:${cleanId}:${milestone.id}`;
 }
 
-const STRICT_EXCLUDED_REFERRAL_STATUS_RE = /^(unverified|pending|rejected|rejected_risk|flagged_high_risk|on_hold|suspicious|fake|suspended|reverification_required)$/i;
+const STRICT_EXCLUDED_REFERRAL_STATUS_RE = /^(unverified|pending|legacy_unconfirmed|rejected|rejected_risk|flagged_high_risk|on_hold|suspicious|fake|suspended|reverification_required)$/i;
 
 function countStrictVerifiedDirectReferrals(parentUserId, allUsers = []) {
   const cleanParent = cleanReferralUserId(parentUserId);
@@ -12158,18 +12399,7 @@ function countStrictVerifiedDirectReferrals(parentUserId, allUsers = []) {
   }
 
   const parentUser = usersById.get(cleanParent) || null;
-  const entryMetaByChild = new Map();
-  const parentEntries = parentUser?.referralData?.referrals;
-  if (Array.isArray(parentEntries)) {
-    for (const entry of parentEntries) {
-      if (!entry || typeof entry !== 'object') continue;
-      const cid = cleanReferralUserId(entry.userId);
-      if (!isValidNumericUserId(cid) || cid === cleanParent) continue;
-      if (!entryMetaByChild.has(cid)) {
-        entryMetaByChild.set(cid, entry);
-      }
-    }
-  }
+  const parentEntries = Array.isArray(parentUser?.referralData?.referrals) ? parentUser.referralData.referrals : [];
 
   const verifiedDirectIds = new Set();
   for (const [childId, childUser] of usersById.entries()) {
@@ -12182,7 +12412,8 @@ function countStrictVerifiedDirectReferrals(parentUserId, allUsers = []) {
     const rd = childUser.referralData && typeof childUser.referralData === 'object' ? childUser.referralData : {};
     if (cleanReferralUserId(rd.referredBy) !== cleanParent) continue;
 
-    const entryMeta = entryMetaByChild.get(childId) || null;
+    const bestEntry = selectBestReferralEntry(parentEntries, childId);
+    const entryMeta = bestEntry && typeof bestEntry === 'object' ? bestEntry : null;
     if (entryMeta) {
       if (entryMeta.verified === false || entryMeta.rejected === true || entryMeta.fake === true) continue;
       if (typeof entryMeta.status === 'string' && STRICT_EXCLUDED_REFERRAL_STATUS_RE.test(entryMeta.status.trim())) continue;
@@ -12190,8 +12421,14 @@ function countStrictVerifiedDirectReferrals(parentUserId, allUsers = []) {
 
     if (rd.verified !== true) continue;
     if (rd.fake === true) continue;
-    if (rd.blockedByRisk === true && rd.riskOverriddenByAdmin !== true) continue;
-    if (sec.blockedByRisk === true && rd.riskOverriddenByAdmin !== true) continue;
+    if (isReferralAdminOrRiskHeld(childUser, entryMeta)) continue;
+    if (
+      rd.riskOverriddenByAdmin !== true &&
+      (sec.requiresAdditionalCaptcha === true || rd.requiresAdditionalCaptcha === true) &&
+      sec.captchaVerified !== true
+    ) {
+      continue;
+    }
     if (typeof rd.status === 'string' && STRICT_EXCLUDED_REFERRAL_STATUS_RE.test(rd.status.trim())) continue;
 
     if (!hasAuthoritativeMandatoryMemberships(childUser)) continue;
@@ -12807,8 +13044,9 @@ async function refreshReferrerTotalCountBestEffortKV(referrerId, env) {
     }
     const raw = await kv.get(getCanonicalUserKey(cleanRef));
     if (!raw) return;
-    const refreshedUsers = await listAllUsersFromKV(env);
-    const updatedTree = buildReferralTreeForUser(cleanRef, refreshedUsers);
+    const graphRead = await loadReferralUsersForRead(cleanRef, env);
+    if (graphRead.partial) return;
+    const updatedTree = buildReferralTreeForUser(cleanRef, graphRead.users);
     await callReferralGiftDO(refStub, '/referrer/update-total-referrals', {
       referrerId: cleanRef,
       totalReferrals: updatedTree.totalVerifiedReferrals
@@ -13361,32 +13599,63 @@ export class ReferralGiftCoordinator {
         if (!rState.referralData || typeof rState.referralData !== 'object') {
           return this.jsonRes({ ok: true, updated: false }, 200);
         }
-        const entries = Array.isArray(rState.referralData.referrals) ? rState.referralData.referrals : [];
-        const idx = entries.findIndex(e => e && cleanReferralUserId(typeof e === 'object' ? e.userId : e) === cleanChildId);
-        if (idx < 0) return this.jsonRes({ ok: true, updated: false }, 200);
-        const cur = typeof entries[idx] === 'object' ? entries[idx] : { userId: cleanChildId };
-        const nextEntry = {
-          ...cur,
+        const syncRes = syncAllReferralMirrorEntries(rState, cleanChildId, {
           verified: Boolean(body.verified),
           status: String(body.status || (body.verified ? 'verified' : 'reverification_required')),
           commissionEligible: body.commissionEligible !== false,
-          membershipRevokedAt: body.membershipRevokedAt || null
-        };
-        const changed =
-          cur.verified !== nextEntry.verified ||
-          cur.status !== nextEntry.status ||
-          cur.commissionEligible !== nextEntry.commissionEligible ||
-          (cur.membershipRevokedAt || null) !== (nextEntry.membershipRevokedAt || null);
-        if (changed) {
-          entries[idx] = nextEntry;
-          rState.referralData.referrals = entries;
+          membershipRevokedAt: body.membershipRevokedAt || null,
+          ...(body.verifiedAt !== undefined ? { verifiedAt: body.verifiedAt } : {}),
+          ...(body.rejected !== undefined ? { rejected: Boolean(body.rejected) } : {}),
+          ...(body.updatedAt !== undefined ? { updatedAt: Number(body.updatedAt) } : {})
+        });
+        if (syncRes.changed) {
           // Intentionally does NOT modify giftPacksAvailable or awardedReferralIds.
           await saveUserState(cleanRefId, rState, this.env, {
             invalidateReferralGraph: true,
             invalidationReason: 'do_sync_entry_status'
           });
         }
-        return this.jsonRes({ ok: true, updated: changed }, 200);
+        return this.jsonRes({ ok: true, updated: syncRes.changed, deduplicated: syncRes.deduplicated }, 200);
+      });
+    }
+
+    if (path === '/referrer/upsert-pending-entry') {
+      return this.runExclusive(async () => {
+        const cleanRefId = cleanUserIdStr(body.referrerId);
+        const cleanChildId = cleanUserIdStr(body.referredId);
+        const kv = getKV(this.env);
+        if (!kv) return this.jsonRes({ ok: false, error: 'KV_NOT_BOUND' }, 503);
+        if (!cleanRefId || !/^\d+$/.test(cleanRefId) || !cleanChildId || !/^\d+$/.test(cleanChildId) || cleanRefId === cleanChildId) {
+          return this.jsonRes({ ok: false, error: 'INVALID_USER_ID' }, 400);
+        }
+        const raw = await kv.get(getCanonicalUserKey(cleanRefId));
+        if (!raw) return this.jsonRes({ ok: false, error: 'REFERRER_NOT_FOUND' }, 404);
+        const rState = await getUserState(cleanRefId, this.env, false);
+        const upsertNow = Number(body.now) || Date.now();
+        const res = upsertReferralMirrorEntry(rState, {
+          userId: cleanChildId,
+          username: body.username || null,
+          firstName: body.firstName || null,
+          referredAt: Number(body.referredAt) || upsertNow,
+          verified: false,
+          status: 'pending',
+          verifiedAt: null,
+          packAwarded: false
+        }, { pendingOnly: true, preserveTerminal: true, now: upsertNow });
+        if (res.changed) {
+          // Intentionally does NOT modify giftPacksAvailable, totalReferrals, or awardedReferralIds.
+          await saveUserState(cleanRefId, rState, this.env, {
+            invalidateReferralGraph: true,
+            invalidationReason: 'do_upsert_pending_entry'
+          });
+        }
+        return this.jsonRes({
+          ok: true,
+          updated: res.changed,
+          created: res.created,
+          deduplicated: res.deduplicated,
+          preserved: Boolean(res.preserved)
+        }, 200);
       });
     }
 
@@ -15879,6 +16148,8 @@ export default {
           lifetimeTotalReferrals: refTreeForUser.lifetimeTotalReferrals,
           totalDirectHistoryReferrals: refTreeForUser.totalDirectHistoryReferrals,
           totalPendingDirectReferrals: refTreeForUser.totalPendingDirectReferrals,
+          pendingDirectReferralCount: refTreeForUser.totalPendingDirectReferrals,
+          levelCounts: refTreeForUser.levelCounts,
           miningPower: state.miningPower,
           depositMining: miningSync.depositMining,
           miningSummary: miningSync.miningSummary,
@@ -16652,6 +16923,24 @@ export default {
             }, status);
           }
 
+          if (isValidNumericUserId(cleanReferrerId)) {
+            try {
+              const refStub = getReferrerCoordinatorStub(env, cleanReferrerId);
+              if (refStub) {
+                await callReferralGiftDO(refStub, '/referrer/upsert-pending-entry', {
+                  referrerId: cleanReferrerId,
+                  referredId: cleanReferredId,
+                  username: referredState.username || null,
+                  firstName: referredState.firstName || null,
+                  referredAt: referredState.referralData?.referredAt || now,
+                  now
+                });
+              }
+            } catch (syncErr) {
+              console.warn('[Worker register parent mirror upsert skipped]:', syncErr?.message || syncErr);
+            }
+          }
+
           return jsonResponse({
             ok: true,
             success: true,
@@ -17341,6 +17630,25 @@ export default {
             if (mergedPatch?.userState) {
               finalReferredState = mergedPatch.userState;
             }
+            if (outcome?.reverificationRequired && isValidNumericUserId(referrerId)) {
+              try {
+                const refStub = getReferrerCoordinatorStub(env, referrerId);
+                if (refStub) {
+                  await callReferralGiftDO(refStub, '/referrer/sync-entry-status', {
+                    referrerId,
+                    referredId: cleanId,
+                    verified: Boolean(finalReferredState.referralData?.verified),
+                    status: finalReferredState.referralData?.status || 'reverification_required',
+                    commissionEligible: finalReferredState.referralData?.commissionEligible !== false,
+                    membershipRevokedAt: finalReferredState.referralData?.membershipRevokedAt || now,
+                    updatedAt: now
+                  });
+                  await refreshReferrerTotalCountBestEffortKV(referrerId, env);
+                }
+              } catch (syncErr) {
+                console.warn('[Worker verify-membership parent mirror sync skipped]:', syncErr?.message || syncErr);
+              }
+            }
             await saveSecurityStateKV(secStore, env, now);
           }
 
@@ -17511,12 +17819,28 @@ export default {
                     const referrerState = await getUserState(referrerId, env, false);
                     const res = recordPendingReferralAttribution(referrerState, referredState, { now: Date.now() });
                     if (res.ok) {
+                      const webhookNow = Date.now();
                       await mutateUserStateSerializedKV(referredId, env, {
                         op: 'referral_register_merge',
                         createIfMissing: true,
                         referralData: referredState.referralData,
-                        now: Date.now()
+                        now: webhookNow
                       });
+                      try {
+                        const refStub = getReferrerCoordinatorStub(env, referrerId);
+                        if (refStub) {
+                          await callReferralGiftDO(refStub, '/referrer/upsert-pending-entry', {
+                            referrerId,
+                            referredId,
+                            username: referredState.username || null,
+                            firstName: referredState.firstName || null,
+                            referredAt: referredState.referralData?.referredAt || webhookNow,
+                            now: webhookNow
+                          });
+                        }
+                      } catch (syncErr) {
+                        console.warn('[Telegram Webhook parent mirror upsert skipped]:', syncErr?.message || syncErr);
+                      }
                     }
                     referralResult = res;
                   }
@@ -18602,9 +18926,67 @@ export default {
         }
 
         const cfg = await getAppConfig(env);
+        const currentKv = getKV(env);
+        const warmRefUsers = (
+          referralSnapshotReadCache.kv === currentKv &&
+          Array.isArray(referralSnapshotReadCache.users) &&
+          (Date.now() - referralSnapshotReadCache.ts) < REFERRAL_GRAPH_SNAPSHOT_MEM_TTL_MS
+        )
+          ? referralSnapshotReadCache.users
+          : (
+              adminUsersReadCache.kv === currentKv &&
+              Array.isArray(adminUsersReadCache.users) &&
+              (Date.now() - adminUsersReadCache.ts) < ADMIN_USERS_CACHE_TTL_MS
+                ? adminUsersReadCache.users
+                : null
+            );
+        const warmRefGraph = warmRefUsers ? buildReferralGraph(warmRefUsers) : null;
         const paged = pageUsers.map(u => {
           const b = calculateUserBalances(u);
           const dmSnap = calculateDepositMiningSnapshot(u, cfg);
+          let refCounts;
+          if (warmRefGraph) {
+            const t = buildReferralTreeForUser(u.userId, warmRefGraph);
+            refCounts = {
+              verifiedDirectReferralCount: t.verifiedDirectReferralCount ?? t.verifiedDirectReferrals ?? 0,
+              pendingDirectReferralCount: t.pendingDirectReferralCount ?? t.totalPendingDirectReferrals ?? 0,
+              lifetimeTotalReferrals: t.lifetimeTotalReferrals ?? t.totalHistoryReferrals ?? 0,
+              totalVerifiedReferrals: t.totalVerifiedReferrals ?? 0
+            };
+          } else {
+            const mirrorRaw = Array.isArray(u.referralData?.referrals) ? u.referralData.referrals : [];
+            const seenChildIds = new Set();
+            let verifiedDirectMirror = 0;
+            let pendingDirectMirror = 0;
+            for (const entry of mirrorRaw) {
+              const cid = cleanReferralUserId(typeof entry === 'object' ? entry?.userId : entry);
+              if (!isValidNumericUserId(cid) || cid === cleanReferralUserId(u.userId) || seenChildIds.has(cid)) continue;
+              seenChildIds.add(cid);
+              const best = selectBestReferralEntry(mirrorRaw, cid);
+              const bestObj = best && typeof best === 'object' ? best : null;
+              const bestStatus = String(bestObj?.status || '').trim().toLowerCase();
+              const isHeldOrRejected = Boolean(
+                bestObj && (
+                  bestObj.rejected === true ||
+                  bestObj.fake === true ||
+                  bestObj.commissionHold === true ||
+                  STRICT_EXCLUDED_REFERRAL_STATUS_RE.test(bestStatus)
+                )
+              );
+              if (bestObj && bestObj.verified === true && !isHeldOrRejected) {
+                verifiedDirectMirror += 1;
+              } else {
+                pendingDirectMirror += 1;
+              }
+            }
+            const storedTotal = Math.max(0, Number(u.totalReferrals) || 0);
+            refCounts = {
+              verifiedDirectReferralCount: verifiedDirectMirror,
+              pendingDirectReferralCount: pendingDirectMirror,
+              lifetimeTotalReferrals: Math.max(storedTotal, seenChildIds.size),
+              totalVerifiedReferrals: storedTotal
+            };
+          }
           return {
             userId: u.userId,
             username: u.username,
@@ -18622,6 +19004,10 @@ export default {
             depositMining: dmSnap.depositMining,
             referralEarnings: u.referralEarnings,
             totalReferrals: u.totalReferrals,
+            verifiedDirectReferralCount: refCounts.verifiedDirectReferralCount,
+            pendingDirectReferralCount: refCounts.pendingDirectReferralCount,
+            lifetimeTotalReferrals: refCounts.lifetimeTotalReferrals,
+            totalVerifiedReferrals: refCounts.totalVerifiedReferrals,
             wallet: u.wallet,
             depositCount: u.deposits.length,
             withdrawalCount: u.withdrawals.length,
@@ -19519,41 +19905,82 @@ export default {
         ]);
         const graph = buildReferralGraph(users);
         const treeStatsByUser = new Map();
-        const aggregateLevels = {
-          1: { level: 1, total: 0, verified: 0, pending: 0, strictlyPending: 0, needsVerify: 0, reverify: 0 },
-          2: { level: 2, total: 0, verified: 0, pending: 0, strictlyPending: 0, needsVerify: 0, reverify: 0 },
-          3: { level: 3, total: 0, verified: 0, pending: 0, strictlyPending: 0, needsVerify: 0, reverify: 0 },
-          4: { level: 4, total: 0, verified: 0, pending: 0, strictlyPending: 0, needsVerify: 0, reverify: 0 },
-          5: { level: 5, total: 0, verified: 0, pending: 0, strictlyPending: 0, needsVerify: 0, reverify: 0 }
+        const networkSlotLevels = {
+          1: { level: 1, total: 0, verified: 0, pending: 0, strictlyPending: 0, needsVerify: 0, reverify: 0, onHold: 0, rejected: 0 },
+          2: { level: 2, total: 0, verified: 0, pending: 0, strictlyPending: 0, needsVerify: 0, reverify: 0, onHold: 0, rejected: 0 },
+          3: { level: 3, total: 0, verified: 0, pending: 0, strictlyPending: 0, needsVerify: 0, reverify: 0, onHold: 0, rejected: 0 },
+          4: { level: 4, total: 0, verified: 0, pending: 0, strictlyPending: 0, needsVerify: 0, reverify: 0, onHold: 0, rejected: 0 },
+          5: { level: 5, total: 0, verified: 0, pending: 0, strictlyPending: 0, needsVerify: 0, reverify: 0, onHold: 0, rejected: 0 }
         };
-        let totalVerifiedCount = 0;
-        let totalHistoryCount = 0;
-        let totalPendingCount = 0;
-        let totalStrictlyPendingCount = 0;
-        let totalNeedsVerifyCount = 0;
-        let totalReverifyCount = 0;
+        let totalSlotVerifiedCount = 0;
+        let totalSlotHistoryCount = 0;
+        let totalSlotPendingCount = 0;
+        let totalSlotStrictlyPendingCount = 0;
+        let totalSlotNeedsVerifyCount = 0;
+        let totalSlotReverifyCount = 0;
 
         for (const u of users) {
           const uid = cleanReferralUserId(u.userId);
           const t = buildReferralTreeForUser(u.userId, graph);
           treeStatsByUser.set(uid, t);
-          totalVerifiedCount += t.totalVerifiedReferrals || 0;
-          totalHistoryCount += t.totalHistoryReferrals || 0;
-          totalPendingCount += t.totalPendingReferrals || 0;
-          totalStrictlyPendingCount += t.totalStrictlyPendingReferrals || 0;
-          totalNeedsVerifyCount += t.totalNeedsVerifyReferrals || 0;
-          totalReverifyCount += t.totalReverifyReferrals || 0;
+          totalSlotVerifiedCount += t.totalVerifiedReferrals || 0;
+          totalSlotHistoryCount += t.totalHistoryReferrals || 0;
+          totalSlotPendingCount += t.totalPendingReferrals || 0;
+          totalSlotStrictlyPendingCount += t.totalStrictlyPendingReferrals || 0;
+          totalSlotNeedsVerifyCount += t.totalNeedsVerifyReferrals || 0;
+          totalSlotReverifyCount += t.totalReverifyReferrals || 0;
           for (let lvl = 1; lvl <= 5; lvl++) {
             const lc = t.levelCounts?.[lvl];
             if (!lc) continue;
-            aggregateLevels[lvl].total += lc.total || 0;
-            aggregateLevels[lvl].verified += lc.verified || 0;
-            aggregateLevels[lvl].pending += lc.pending || 0;
-            aggregateLevels[lvl].strictlyPending += lc.strictlyPending || 0;
-            aggregateLevels[lvl].needsVerify += lc.needsVerify || 0;
-            aggregateLevels[lvl].reverify += lc.reverify || 0;
+            networkSlotLevels[lvl].total += lc.total || 0;
+            networkSlotLevels[lvl].verified += lc.verified || 0;
+            networkSlotLevels[lvl].pending += lc.pending || 0;
+            networkSlotLevels[lvl].strictlyPending += lc.strictlyPending || 0;
+            networkSlotLevels[lvl].needsVerify += lc.needsVerify || 0;
+            networkSlotLevels[lvl].reverify += lc.reverify || 0;
+            networkSlotLevels[lvl].onHold += lc.onHold || 0;
+            networkSlotLevels[lvl].rejected += lc.rejected || 0;
           }
         }
+
+        // Count unique canonical parent->child referral relationships so L2-L5 descendants
+        // are never double-counted in global admin headline totals.
+        const seenCanonicalChildren = new Set();
+        let uniqueLifetimeCount = 0;
+        let uniqueVerifiedCount = 0;
+        let uniquePendingCount = 0;
+        let uniqueStrictlyPendingCount = 0;
+        let uniqueNeedsVerifyCount = 0;
+        let uniqueReverifyCount = 0;
+        let uniqueOnHoldCount = 0;
+        let uniqueRejectedCount = 0;
+        for (const bucket of graph.childrenByParent.values()) {
+          for (const edge of bucket.values()) {
+            if (!edge || !isValidNumericUserId(edge.childId)) continue;
+            if (seenCanonicalChildren.has(edge.childId)) continue;
+            seenCanonicalChildren.add(edge.childId);
+            uniqueLifetimeCount += 1;
+            if (edge.verified) {
+              uniqueVerifiedCount += 1;
+              continue;
+            }
+            uniquePendingCount += 1;
+            const statusMeta = resolveReferralHistoryStatus(edge);
+            const st = String(statusMeta?.status || '').toLowerCase();
+            if (st === 'legacy_unconfirmed' || edge.legacyUnconfirmed) {
+              uniqueNeedsVerifyCount += 1;
+            } else if (st === 'reverification_required') {
+              uniqueReverifyCount += 1;
+            } else if (st === 'rejected_risk' || st === 'rejected') {
+              uniqueRejectedCount += 1;
+            } else if (st === 'flagged_high_risk' || st === 'on_hold' || st === 'suspicious') {
+              uniqueOnHoldCount += 1;
+            } else {
+              uniqueStrictlyPendingCount += 1;
+            }
+          }
+        }
+
         const totalReferralEarnings = roundUsd(users.reduce((s, u) => s + (Number(u.referralEarnings) || 0), 0));
         const allReferrers = users
           .filter(u => {
@@ -19585,6 +20012,8 @@ export default {
               username: u.username,
               totalReferrals: t ? t.totalVerifiedReferrals : 0,
               totalVerifiedReferrals: t ? t.totalVerifiedReferrals : 0,
+              verifiedDirectReferralCount: t ? (t.verifiedDirectReferralCount ?? t.verifiedDirectReferrals ?? 0) : 0,
+              pendingDirectReferralCount: t ? (t.pendingDirectReferralCount ?? t.totalPendingDirectReferrals ?? 0) : 0,
               lifetimeTotalReferrals: t ? t.lifetimeTotalReferrals : 0,
               totalHistoryReferrals: t ? t.totalHistoryReferrals : 0,
               totalPendingReferrals: t ? t.totalPendingReferrals : 0,
@@ -19603,18 +20032,36 @@ export default {
           success: true,
           referralRates: cfg.referralRates,
           stats: {
+            countingGrain: 'unique_canonical_relationships',
             totalReferrers: allReferrers.length,
             filteredReferrers: filteredReferrers.length,
-            totalReferrals: totalVerifiedCount,
-            totalVerifiedReferrals: totalVerifiedCount,
-            lifetimeTotalReferrals: totalHistoryCount,
-            totalHistoryReferrals: totalHistoryCount,
-            totalPendingReferrals: totalPendingCount,
-            totalStrictlyPendingReferrals: totalStrictlyPendingCount,
-            totalNeedsVerifyReferrals: totalNeedsVerifyCount,
-            totalReverifyReferrals: totalReverifyCount,
+            totalReferrals: uniqueVerifiedCount,
+            totalVerifiedReferrals: uniqueVerifiedCount,
+            verifiedDirectReferralCount: uniqueVerifiedCount,
+            pendingDirectReferralCount: uniquePendingCount,
+            lifetimeTotalReferrals: uniqueLifetimeCount,
+            totalHistoryReferrals: uniqueLifetimeCount,
+            totalPendingReferrals: uniquePendingCount,
+            totalStrictlyPendingReferrals: uniqueStrictlyPendingCount,
+            totalNeedsVerifyReferrals: uniqueNeedsVerifyCount,
+            totalReverifyReferrals: uniqueReverifyCount,
+            totalOnHoldReferrals: uniqueOnHoldCount,
+            totalRejectedReferrals: uniqueRejectedCount,
             totalReferralEarnings,
-            levels: [1, 2, 3, 4, 5].map(l => aggregateLevels[l])
+            levels: [1, 2, 3, 4, 5].map(l => ({
+              ...networkSlotLevels[l],
+              countingGrain: l === 1 ? 'unique_canonical_relationships' : 'tree_slots'
+            })),
+            networkSlotTotals: {
+              countingGrain: 'tree_slots',
+              totalVerifiedSlots: totalSlotVerifiedCount,
+              lifetimeSlots: totalSlotHistoryCount,
+              totalPendingSlots: totalSlotPendingCount,
+              totalStrictlyPendingSlots: totalSlotStrictlyPendingCount,
+              totalNeedsVerifySlots: totalSlotNeedsVerifyCount,
+              totalReverifySlots: totalSlotReverifyCount,
+              levels: [1, 2, 3, 4, 5].map(l => ({ ...networkSlotLevels[l] }))
+            }
           },
           page: safePage,
           limit,
@@ -19792,8 +20239,16 @@ export default {
               categories.inconsistentParentChild.count += 1;
               continue;
             }
-            if (entryObj && typeof entryObj.verified === 'boolean' && Boolean(childUser?.referralData?.verified) !== entryObj.verified) {
-              categories.inconsistentParentChild.count += 1;
+            if (entryObj) {
+              const entryVerifiedMismatch = typeof entryObj.verified === 'boolean' && Boolean(childUser?.referralData?.verified) !== entryObj.verified;
+              const childSt = String(childUser?.referralData?.status || '').trim().toLowerCase();
+              const entrySt = String(entryObj.status || '').trim().toLowerCase();
+              const entryReverifyMismatch =
+                (childSt === 'reverification_required' && entrySt === 'verified') ||
+                (childSt === 'verified' && entrySt === 'reverification_required');
+              if (entryVerifiedMismatch || entryReverifyMismatch) {
+                categories.inconsistentParentChild.count += 1;
+              }
             }
           }
           if (!rd.referredBy) continue;
@@ -19858,7 +20313,7 @@ export default {
         const totalMismatches = users.reduce((acc, u) => {
           const t = buildReferralTreeForUser(u.userId, graph);
           const storedTotal = Number(u.totalReferrals) || 0;
-          if (storedTotal !== t.verifiedDirectReferrals && storedTotal !== t.directReferrals) acc.count += 1;
+          if (storedTotal !== t.totalVerifiedReferrals && storedTotal !== t.verifiedDirectReferrals && storedTotal !== t.directReferrals) acc.count += 1;
           const ledger = extractReferralCommissionLedger(u, cfg);
           if (Math.abs(ledger.historyTotal - roundBalanceUsd(Number(u.referralEarnings) || 0)) > 0.0001) acc.comm += 1;
           return acc;
@@ -20009,6 +20464,26 @@ export default {
           outcome = rejRes.data?.meta?.outcome || { ok: false, error: rejRes.data?.error || 'ANTI_FRAUD_REJECT_FAILED' };
           if (!outcome.ok) {
             return jsonResponse({ ok: false, success: false, error: outcome.error, message: outcome.message }, outcome.statusCode || 400);
+          }
+          if (outcome.referrerId && isValidNumericUserId(cleanReferralUserId(outcome.referrerId))) {
+            const rejRefId = cleanReferralUserId(outcome.referrerId);
+            try {
+              const refStub = getReferrerCoordinatorStub(env, rejRefId);
+              if (refStub) {
+                await callReferralGiftDO(refStub, '/referrer/sync-entry-status', {
+                  referrerId: rejRefId,
+                  referredId: cleanUid,
+                  verified: false,
+                  status: 'rejected_risk',
+                  commissionEligible: false,
+                  rejected: true,
+                  updatedAt: now
+                });
+                await refreshReferrerTotalCountBestEffortKV(rejRefId, env);
+              }
+            } catch (syncErr) {
+              console.warn('[Worker anti-fraud reject parent mirror sync skipped]:', syncErr?.message || syncErr);
+            }
           }
         }
 

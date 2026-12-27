@@ -78,6 +78,7 @@ import {
   isReferralAdminOrRiskHeld,
   canRiskDowngradeVerifiedReferral,
   applyReferralMembershipCheckToState,
+  syncAllReferralMirrorEntries,
   buildReferralVerificationAuditReport
 } from './lib/referrals.js';
 import {
@@ -5435,6 +5436,7 @@ function handlePendingReferralAttribution(rawReferredId, rawReferrerId, options 
     };
   }
 
+  saveUserState(cleanReferrerId, referrerState);
   saveUserState(cleanReferredId, referredState);
   return {
     ok: true,
@@ -6044,18 +6046,14 @@ app.get('/api/referrals/verification-status', async (req, res) => {
       if ((applied.restored || applied.revoked) && isValidNumericUserId(refParentId)) {
         try {
           const parentState = getUserState(refParentId);
-          const entries = Array.isArray(parentState.referralData?.referrals) ? parentState.referralData.referrals : [];
-          const idx = entries.findIndex(e => e && cleanReferralUserId(typeof e === 'object' ? e.userId : e) === cleanReferralUserId(auth.userId));
-          if (idx >= 0) {
-            const cur = typeof entries[idx] === 'object' ? entries[idx] : { userId: cleanReferralUserId(auth.userId) };
-            entries[idx] = {
-              ...cur,
-              verified: Boolean(state.referralData.verified),
-              status: state.referralData.status || (applied.restored ? 'verified' : 'reverification_required'),
-              commissionEligible: state.referralData.commissionEligible !== false,
-              membershipRevokedAt: state.referralData.membershipRevokedAt || null
-            };
-            parentState.referralData.referrals = entries;
+          const syncRes = syncAllReferralMirrorEntries(parentState, auth.userId, {
+            verified: Boolean(state.referralData.verified),
+            status: state.referralData.status || (applied.restored ? 'verified' : 'reverification_required'),
+            commissionEligible: state.referralData.commissionEligible !== false,
+            membershipRevokedAt: state.referralData.membershipRevokedAt || null,
+            updatedAt: now
+          });
+          if (syncRes.changed) {
             saveUserState(refParentId, parentState);
           }
           refreshReferrerTotalCountBestEffortDisk(refParentId);
