@@ -3499,6 +3499,8 @@ function hydrateUserState(rawState, cleanId) {
     createdAt: Number(state.createdAt || state.created_at) || Date.now(),
     nextFreeMiningClaimAt: typeof state.nextFreeMiningClaimAt === 'number' ? state.nextFreeMiningClaimAt : null,
     lastFreeMiningClaimAt: typeof state.lastFreeMiningClaimAt === 'number' ? state.lastFreeMiningClaimAt : null,
+    lastMiningClaim: (state.lastMiningClaim && typeof state.lastMiningClaim === 'object') ? { ...state.lastMiningClaim } : null,
+    miningClaimHistory: Array.isArray(state.miningClaimHistory) ? [...state.miningClaimHistory] : [],
     claimedTasks,
     rewardHistory,
     heldCommissions: Array.isArray(state.heldCommissions) ? state.heldCommissions : [],
@@ -4664,6 +4666,8 @@ app.get('/api/mining/free/status', (req, res) => {
       freeMiningReward: cfg.freeMiningReward,
       depositMining: miningSync.depositMining,
       miningSummary: miningSync.miningSummary,
+      lastMiningClaim: state.lastMiningClaim || null,
+      authoritativeDO: true,
       ...freeMining
     });
   } catch (err) {
@@ -4697,6 +4701,8 @@ app.get('/api/mining/deposit/status', (req, res) => {
       miningPower: state.miningPower || 0.00,
       depositMining: miningSync.depositMining,
       miningSummary: miningSync.miningSummary,
+      lastMiningClaim: state.lastMiningClaim || null,
+      authoritativeDO: true,
       serverTime: now
     });
   } catch (err) {
@@ -4721,8 +4727,15 @@ function handleUnifiedMiningClaimRequest(req, res) {
     });
   }
 
-  const { userId } = req.body || {};
+  const { userId, idempotencyKey } = req.body || {};
   const cleanId = cleanUserIdStr(userId || req.query?.userId || req.zenivoraAuth?.userId);
+  const rawIdempKey = typeof idempotencyKey === 'string' && idempotencyKey.trim()
+    ? idempotencyKey.trim().slice(0, 96)
+    : (typeof req.headers?.['x-idempotency-key'] === 'string' && req.headers['x-idempotency-key'].trim()
+      ? req.headers['x-idempotency-key'].trim().slice(0, 96)
+      : (typeof req.headers?.['idempotency-key'] === 'string' && req.headers['idempotency-key'].trim()
+        ? req.headers['idempotency-key'].trim().slice(0, 96)
+        : null));
   if (!cleanId || cleanId === 'anonymous' || cleanId === 'undefined' || cleanId === 'null') {
     return res.status(400).json({
       ok: false,
@@ -4750,6 +4763,7 @@ function handleUnifiedMiningClaimRequest(req, res) {
     unlockMatureDepositsForUser(state, now);
 
     const claimResult = claimUnifiedDailyMining(state, cfg, now, {
+      idempotencyKey: rawIdempKey,
       persistFn: (updatedState) => saveUserState(cleanId, updatedState)
     });
 
@@ -4760,30 +4774,34 @@ function handleUnifiedMiningClaimRequest(req, res) {
       return res.status(claimResult.statusCode || 429).json({
         ...claimResult,
         success: false,
+        authoritativeDO: true,
         lockedDeposits: getActiveLockedDeposits(state.deposits)
       });
     }
 
     const depositClaimed = Number(claimResult.depositClaimed) || 0;
-    if ((Number(claimResult.freeClaimed) || 0) > 0 || depositClaimed > 0) {
-      recordRewardClaimTimestamp(state, now);
-      saveUserState(cleanId, state);
-    }
-    if (depositClaimed > 0 && hasQualifyingDeposit(state, MIN_DEPOSIT_AMOUNT)) {
-      const miningTxId = `MINING-DEP-${cleanId}-${claimResult.lastFreeMiningClaimAt || now}`;
-      distributeReferralCommissionsForUserEvent(
-        cleanId,
-        depositClaimed,
-        miningTxId,
-        cfg,
-        now,
-        { sourceType: 'deposit_mining', minDeposit: MIN_DEPOSIT_AMOUNT }
-      );
+    if (!claimResult.idempotentReplay) {
+      if ((Number(claimResult.freeClaimed) || 0) > 0 || depositClaimed > 0) {
+        recordRewardClaimTimestamp(state, now);
+        saveUserState(cleanId, state);
+      }
+      if (depositClaimed > 0 && hasQualifyingDeposit(state, MIN_DEPOSIT_AMOUNT)) {
+        const miningTxId = claimResult.commissionTxId || `MINING-DEP-${cleanId}-${claimResult.lastFreeMiningClaimAt || now}`;
+        distributeReferralCommissionsForUserEvent(
+          cleanId,
+          depositClaimed,
+          miningTxId,
+          cfg,
+          now,
+          { sourceType: 'deposit_mining', minDeposit: MIN_DEPOSIT_AMOUNT }
+        );
+      }
     }
 
     return res.status(200).json({
       ...claimResult,
       success: true,
+      authoritativeDO: true,
       lockedDeposits: getActiveLockedDeposits(state.deposits)
     });
   } catch (err) {

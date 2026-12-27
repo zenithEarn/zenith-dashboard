@@ -515,13 +515,32 @@ let cachedBscUsdtDecimals = null;
 function roundUsd(value) {
   const num = Number(value);
   if (!Number.isFinite(num)) return 0;
-  return Math.round((num + Number.EPSILON) * 100) / 100;
+  return Math.round((num + (num < 0 ? -Number.EPSILON : Number.EPSILON)) * 100) / 100;
 }
 
 function roundBalanceUsd(value) {
   const num = Number(value);
   if (!Number.isFinite(num)) return 0;
-  return Math.round((num + 1e-12) * 10000) / 10000;
+  return Math.round((num + (num < 0 ? -1e-12 : 1e-12)) * 10000) / 10000;
+}
+
+function toMicroUsd(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return 0n;
+  return BigInt(Math.round((num + (num < 0 ? -1e-12 : 1e-12)) * 1000000));
+}
+
+function fromMicroUsd(micro) {
+  const big = typeof micro === 'bigint' ? micro : BigInt(Math.trunc(Number(micro) || 0));
+  return Number(big) / 1000000;
+}
+
+function addBalanceUsd(a, b) {
+  const sumMicro = toMicroUsd(a) + toMicroUsd(b);
+  const roundedTenThousandths = sumMicro >= 0n
+    ? (sumMicro + 50n) / 100n
+    : -((-sumMicro + 50n) / 100n);
+  return Number(roundedTenThousandths) / 10000;
 }
 
 function calculateUserBalances(state) {
@@ -2116,12 +2135,39 @@ function mergeStoredGiftActivityFeed(existingEntries = [], incomingEntries = [],
 }
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const MS_PER_DAY_BIGINT = BigInt(MS_PER_DAY);
 const DEPOSIT_MINING_PERSIST_INTERVAL_MS = 15 * 1000;
+
+function calcDailyDepositRewardMicro(principalUsd, dailyRatePct) {
+  const principalMicro = toMicroUsd(principalUsd);
+  const rateNum = Number(dailyRatePct);
+  if (principalMicro <= 0n || !Number.isFinite(rateNum) || rateNum <= 0) return 0n;
+  const rateMicroPct = BigInt(Math.round((rateNum + 1e-12) * 1000000));
+  return (principalMicro * rateMicroPct + 50000000n) / 100000000n;
+}
+
+function calcElapsedAccrualMicro(elapsedMs, dailyRewardMicro, prevRemainder = 0) {
+  const safeMs = BigInt(Math.max(0, Math.floor(Number(elapsedMs) || 0)));
+  const safeDaily = typeof dailyRewardMicro === 'bigint'
+    ? (dailyRewardMicro > 0n ? dailyRewardMicro : 0n)
+    : BigInt(Math.max(0, Math.trunc(Number(dailyRewardMicro) || 0)));
+  const safePrevRem = BigInt(Math.max(0, Math.min(MS_PER_DAY - 1, Math.trunc(Number(prevRemainder) || 0))));
+  const totalNum = safePrevRem + safeMs * safeDaily;
+  return {
+    accruedMicro: totalNum / MS_PER_DAY_BIGINT,
+    remainder: Number(totalNum % MS_PER_DAY_BIGINT)
+  };
+}
+
+function roundMiningSettlementMicro(pendingMicro) {
+  if (pendingMicro <= 0n) return 0n;
+  return (pendingMicro / 1000n) * 1000n;
+}
 
 function roundMiningRate(value) {
   const num = Number(value);
   if (!Number.isFinite(num)) return 0;
-  return Math.round((num + 1e-12) * 1000000) / 1000000;
+  return fromMicroUsd(toMicroUsd(num));
 }
 
 function isDepositEligibleForMining(dep) {
@@ -2376,9 +2422,9 @@ function matchMiningTier(amount, tiers = DEFAULT_MINING_TIERS) {
 }
 
 function roundMiningSettlement(value) {
-  const num = Number(value);
-  if (!Number.isFinite(num) || num <= 0) return 0;
-  return roundBalanceUsd(Math.floor((num + 1e-12) * 1000) / 1000);
+  const micro = toMicroUsd(value);
+  if (micro <= 0n) return 0;
+  return fromMicroUsd(roundMiningSettlementMicro(micro));
 }
 
 function formatHms(seconds) {
@@ -2409,20 +2455,25 @@ function calculateFreeMiningAccrual(state, config = {}, now = Date.now()) {
   const remainingSeconds = remainingMs > 0 ? Math.ceil(remainingMs / 1000) : 0;
   const eligible = !miningPaused && remainingMs === 0;
 
-  let accrued = 0;
-  if (!miningPaused && freeDailyReward > 0) {
+  const freeDailyMicro = toMicroUsd(freeDailyReward);
+  let accruedMicro = 0n;
+  if (!miningPaused && freeDailyMicro > 0n) {
     if (!lastClaimAt && !nextClaimAt) {
-      accrued = freeDailyReward;
+      accruedMicro = freeDailyMicro;
+    } else if (remainingMs === 0) {
+      accruedMicro = freeDailyMicro;
     } else if (lastClaimAt) {
       const elapsedMs = Math.max(0, now - lastClaimAt);
-      accrued = Math.min(freeDailyReward, roundMiningRate((elapsedMs / MS_PER_DAY) * freeDailyReward));
+      const calc = calcElapsedAccrualMicro(elapsedMs, freeDailyMicro, 0);
+      accruedMicro = calc.accruedMicro < freeDailyMicro ? calc.accruedMicro : freeDailyMicro;
     } else {
-      const elapsedMs = remainingMs === 0 ? MS_PER_DAY : Math.max(0, MS_PER_DAY - remainingMs);
-      accrued = Math.min(freeDailyReward, roundMiningRate((elapsedMs / MS_PER_DAY) * freeDailyReward));
+      const elapsedMs = Math.max(0, MS_PER_DAY - remainingMs);
+      const calc = calcElapsedAccrualMicro(elapsedMs, freeDailyMicro, 0);
+      accruedMicro = calc.accruedMicro < freeDailyMicro ? calc.accruedMicro : freeDailyMicro;
     }
   }
-
-  const claimable = eligible ? roundBalanceUsd(roundMiningSettlement(accrued)) : 0;
+  const accrued = fromMicroUsd(accruedMicro);
+  const claimable = eligible ? roundBalanceUsd(accrued) : 0;
   return {
     freeDailyReward,
     lastFreeMiningClaimAt: lastClaimAt,
@@ -2457,33 +2508,41 @@ function calculateDepositMiningSnapshot(state, config = {}, now = Date.now()) {
   const active = Boolean(tier && activePrincipal > 0);
   const miningPaused = Boolean(config?.miningEnabled === false || state?.miningDisabled);
 
-  const depositDailyReward = active ? roundMiningRate(activePrincipal * (tier.dailyRate / 100)) : 0;
+  const depositDailyMicro = active ? calcDailyDepositRewardMicro(activePrincipal, tier.dailyRate) : 0n;
+  const depositDailyReward = fromMicroUsd(depositDailyMicro);
   const depositHourlyReward = roundMiningRate(depositDailyReward / 24);
-  const depositMonthlyReward = roundMiningRate(depositDailyReward * 30);
+  const depositMonthlyReward = fromMicroUsd(depositDailyMicro * 30n);
 
-  const combinedDailyReward = roundMiningRate(freeDailyReward + depositDailyReward);
+  const freeDailyMicro = toMicroUsd(freeDailyReward);
+  const combinedDailyMicro = freeDailyMicro + depositDailyMicro;
+  const combinedDailyReward = fromMicroUsd(combinedDailyMicro);
   const combinedHourlyReward = roundMiningRate(combinedDailyReward / 24);
-  const combinedMonthlyReward = roundMiningRate(combinedDailyReward * 30);
+  const combinedMonthlyReward = fromMicroUsd(combinedDailyMicro * 30n);
 
   const existingDm = state?.depositMining && typeof state.depositMining === 'object' ? state.depositMining : {};
-  const basePending = roundMiningRate(existingDm.pendingAccrued || 0);
+  const basePendingMicro = toMicroUsd(existingDm.pendingAccrued || 0);
+  const basePendingRem = Math.max(0, Math.min(MS_PER_DAY - 1, Math.trunc(Number(existingDm.pendingAccruedRem) || 0)));
   const baseCredited = roundBalanceUsd(existingDm.totalEarned || 0);
 
-  let livePending = basePending;
+  let livePendingMicro = basePendingMicro;
+  let elapsedDepositMs = 0;
   if (active && !miningPaused && typeof existingDm.lastAccruedAt === 'number' && now > existingDm.lastAccruedAt) {
-    const elapsedMs = now - existingDm.lastAccruedAt;
-    livePending = roundMiningRate(basePending + (elapsedMs / MS_PER_DAY) * depositDailyReward);
+    elapsedDepositMs = now - existingDm.lastAccruedAt;
+    const calc = calcElapsedAccrualMicro(elapsedDepositMs, depositDailyMicro, basePendingRem);
+    livePendingMicro = basePendingMicro + calc.accruedMicro;
   }
+  const livePending = fromMicroUsd(livePendingMicro);
+  const basePending = fromMicroUsd(basePendingMicro);
 
   const activatedDepositIds = Array.isArray(existingDm.activatedDepositIds)
     ? [...new Set(existingDm.activatedDepositIds.map(String))]
     : uniqueDeposits.map(d => String(d.id || '')).filter(Boolean);
 
-  const depositClaimable = !miningPaused ? roundMiningSettlement(livePending) : 0;
+  const depositClaimable = !miningPaused ? fromMicroUsd(roundMiningSettlementMicro(livePendingMicro)) : 0;
   const effectiveDepositPending = !miningPaused ? livePending : basePending;
-  const totalAccruedReward = roundMiningRate(freeAccrual.accrued + (!miningPaused ? livePending : 0));
+  const totalAccruedReward = fromMicroUsd(toMicroUsd(freeAccrual.accrued) + (!miningPaused ? livePendingMicro : 0n));
   const totalClaimableReward = freeAccrual.eligible
-    ? roundBalanceUsd(freeAccrual.claimable + depositClaimable)
+    ? addBalanceUsd(freeAccrual.claimable, depositClaimable)
     : 0;
   const claimedMiningRewards = roundBalanceUsd(state?.miningEarnings || 0);
 
@@ -2531,6 +2590,8 @@ function calculateDepositMiningSnapshot(state, config = {}, now = Date.now()) {
       depositMonthlyReward,
       depositPendingAccrued: effectiveDepositPending,
       depositClaimableReward: depositClaimable,
+      depositElapsedMs: elapsedDepositMs,
+      depositIsPartialCycle: Boolean(active && elapsedDepositMs > 0 && elapsedDepositMs < MS_PER_DAY && basePendingMicro === 0n),
       claimedMiningRewards,
       totalAccruedReward,
       totalClaimableReward,
@@ -2612,12 +2673,14 @@ function syncDepositMiningState(state, config = {}, now = Date.now(), options = 
 
   const tier = matchMiningTier(activePrincipal, tiers);
   const active = Boolean(tier && activePrincipal > 0);
-  const dailyReward = active ? roundMiningRate(activePrincipal * (tier.dailyRate / 100)) : 0;
+  const dailyRewardMicro = active ? calcDailyDepositRewardMicro(activePrincipal, tier.dailyRate) : 0n;
+  const dailyReward = fromMicroUsd(dailyRewardMicro);
   const hourlyReward = roundMiningRate(dailyReward / 24);
-  const monthlyReward = roundMiningRate(dailyReward * 30);
+  const monthlyReward = fromMicroUsd(dailyRewardMicro * 30n);
 
   let settledAmount = 0;
   let accruedUpdated = false;
+  const prevRem = Math.max(0, Math.min(MS_PER_DAY - 1, Math.trunc(Number(dm.pendingAccruedRem) || 0)));
 
   if (active) {
     if (typeof dm.activatedAt !== 'number' || dm.activatedAt <= 0) {
@@ -2627,35 +2690,39 @@ function syncDepositMiningState(state, config = {}, now = Date.now(), options = 
     if (typeof dm.lastAccruedAt !== 'number' || dm.lastAccruedAt <= 0) {
       dm.lastAccruedAt = typeof options.initialAccrualAnchor === 'number' ? options.initialAccrualAnchor : now;
       accruedUpdated = true;
-    } else if (now > dm.lastAccruedAt || (!options.accrueOnly && (dm.pendingAccrued || 0) >= 0.001)) {
+    } else if (now > dm.lastAccruedAt || (!options.accrueOnly && toMicroUsd(dm.pendingAccrued || 0) >= 1000n)) {
       const elapsedMs = Math.max(0, now - dm.lastAccruedAt);
-      if (!miningPaused && dailyReward > 0) {
-        const newlyAccrued = roundMiningRate((elapsedMs / MS_PER_DAY) * dailyReward);
-        const totalPending = roundMiningRate((dm.pendingAccrued || 0) + newlyAccrued);
-        const cleanSettled = roundMiningSettlement(totalPending);
+      if (!miningPaused && dailyRewardMicro > 0n) {
+        const calc = calcElapsedAccrualMicro(elapsedMs, dailyRewardMicro, prevRem);
+        const totalPendingMicro = toMicroUsd(dm.pendingAccrued || 0) + calc.accruedMicro;
+        const cleanSettledMicro = roundMiningSettlementMicro(totalPendingMicro);
+        const cleanSettled = fromMicroUsd(cleanSettledMicro);
 
         if (options.accrueOnly) {
           if (elapsedMs >= DEPOSIT_MINING_PERSIST_INTERVAL_MS || options.forceCommitAccrual) {
-            dm.pendingAccrued = totalPending;
+            dm.pendingAccrued = fromMicroUsd(totalPendingMicro);
+            dm.pendingAccruedRem = calc.remainder;
             dm.lastAccruedAt = now;
             accruedUpdated = true;
           }
-        } else if (cleanSettled >= 0.001) {
-          settledAmount = cleanSettled;
-          state.balance = roundBalanceUsd((state.balance || 0) + cleanSettled);
-          state.totalEarned = roundBalanceUsd((state.totalEarned || 0) + cleanSettled);
-          state.miningEarnings = roundBalanceUsd((state.miningEarnings || 0) + cleanSettled);
-          dm.totalEarned = roundBalanceUsd((dm.totalEarned || 0) + cleanSettled);
-          dm.pendingAccrued = roundRateSafe(totalPending - cleanSettled);
+        } else if (cleanSettledMicro >= 1000n) {
+          settledAmount = roundBalanceUsd(cleanSettled);
+          state.balance = addBalanceUsd(state.balance || 0, settledAmount);
+          state.totalEarned = addBalanceUsd(state.totalEarned || 0, settledAmount);
+          state.miningEarnings = addBalanceUsd(state.miningEarnings || 0, settledAmount);
+          dm.totalEarned = addBalanceUsd(dm.totalEarned || 0, settledAmount);
+          dm.pendingAccrued = fromMicroUsd(totalPendingMicro - cleanSettledMicro);
+          dm.pendingAccruedRem = calc.remainder;
           if (!Array.isArray(state.rewardHistory)) state.rewardHistory = [];
           state.rewardHistory.push({
+            ...(options.depositHistoryId ? { id: String(options.depositHistoryId) } : {}),
             type: 'deposit_mining',
             taskId: 'deposit_mining',
             tierId: tier.id,
             tierName: tier.name,
             principal: activePrincipal,
             dailyRate: tier.dailyRate,
-            amount: cleanSettled,
+            amount: settledAmount,
             claimedAt: now,
             periodStart: dm.lastAccruedAt,
             periodEnd: now
@@ -2663,7 +2730,8 @@ function syncDepositMiningState(state, config = {}, now = Date.now(), options = 
           dm.lastAccruedAt = now;
           accruedUpdated = true;
         } else if (elapsedMs >= DEPOSIT_MINING_PERSIST_INTERVAL_MS || options.forceCommitAccrual) {
-          dm.pendingAccrued = totalPending;
+          dm.pendingAccrued = fromMicroUsd(totalPendingMicro);
+          dm.pendingAccruedRem = calc.remainder;
           dm.lastAccruedAt = now;
           accruedUpdated = true;
         }
@@ -2673,24 +2741,26 @@ function syncDepositMiningState(state, config = {}, now = Date.now(), options = 
       }
     }
   } else {
-    const existingPending = roundMiningRate(dm.pendingAccrued || 0);
-    const cleanSettled = roundMiningSettlement(existingPending);
-    if (!options.accrueOnly && !miningPaused && cleanSettled >= 0.001) {
-      settledAmount = cleanSettled;
-      state.balance = roundBalanceUsd((state.balance || 0) + cleanSettled);
-      state.totalEarned = roundBalanceUsd((state.totalEarned || 0) + cleanSettled);
-      state.miningEarnings = roundBalanceUsd((state.miningEarnings || 0) + cleanSettled);
-      dm.totalEarned = roundBalanceUsd((dm.totalEarned || 0) + cleanSettled);
-      dm.pendingAccrued = roundRateSafe(existingPending - cleanSettled);
+    const existingPendingMicro = toMicroUsd(dm.pendingAccrued || 0);
+    const cleanSettledMicro = roundMiningSettlementMicro(existingPendingMicro);
+    const cleanSettled = fromMicroUsd(cleanSettledMicro);
+    if (!options.accrueOnly && !miningPaused && cleanSettledMicro >= 1000n) {
+      settledAmount = roundBalanceUsd(cleanSettled);
+      state.balance = addBalanceUsd(state.balance || 0, settledAmount);
+      state.totalEarned = addBalanceUsd(state.totalEarned || 0, settledAmount);
+      state.miningEarnings = addBalanceUsd(state.miningEarnings || 0, settledAmount);
+      dm.totalEarned = addBalanceUsd(dm.totalEarned || 0, settledAmount);
+      dm.pendingAccrued = fromMicroUsd(existingPendingMicro - cleanSettledMicro);
       if (!Array.isArray(state.rewardHistory)) state.rewardHistory = [];
       state.rewardHistory.push({
+        ...(options.depositHistoryId ? { id: String(options.depositHistoryId) } : {}),
         type: 'deposit_mining',
         taskId: 'deposit_mining',
         tierId: dm.tierId || null,
         tierName: dm.tierName || 'Previous Tier',
         principal: dm.activePrincipal || activePrincipal,
         dailyRate: dm.dailyRate || 0,
-        amount: cleanSettled,
+        amount: settledAmount,
         claimedAt: now,
         periodStart: dm.lastAccruedAt || now,
         periodEnd: now
@@ -2779,6 +2849,120 @@ function migrateSingleMiningPackageForUser(state, config = {}, now = Date.now())
     activePrincipal: syncRes.depositMining?.activePrincipal || 0,
     hadLegacyMultiTier: hadLegacyMulti
   };
+}
+
+function reconcileMiningCommitIntoState(state, commitRecord) {
+  if (!state || typeof state !== 'object' || !commitRecord || typeof commitRecord !== 'object') {
+    return { reconciled: false, reason: 'no_commit' };
+  }
+  const commitClaimedAt = Number(commitRecord.claimedAt || commitRecord.lastFreeMiningClaimAt) || 0;
+  if (!(commitClaimedAt > 0)) {
+    return { reconciled: false, reason: 'invalid_commit_ts' };
+  }
+  const commitNextAt = Number(commitRecord.nextFreeMiningClaimAt) || (commitClaimedAt + FREE_MINING_COOLDOWN_MS);
+  const stateLastClaimAt = Number(state.lastFreeMiningClaimAt) || 0;
+  const compactCommit = {
+    claimTxId: commitRecord.claimTxId ? String(commitRecord.claimTxId) : null,
+    commissionTxId: commitRecord.commissionTxId ? String(commitRecord.commissionTxId) : null,
+    idempotencyKey: commitRecord.idempotencyKey ? String(commitRecord.idempotencyKey) : null,
+    claimedAt: commitClaimedAt,
+    lastFreeMiningClaimAt: commitClaimedAt,
+    nextFreeMiningClaimAt: commitNextAt,
+    freeClaimed: roundBalanceUsd(commitRecord.freeClaimed || 0),
+    depositClaimed: roundBalanceUsd(commitRecord.depositClaimed || 0),
+    reward: roundBalanceUsd(commitRecord.reward || 0),
+    balanceBefore: roundBalanceUsd(commitRecord.balanceBefore || 0),
+    balanceAfter: roundBalanceUsd(commitRecord.balanceAfter || 0)
+  };
+
+  // State already reflects this claim or a newer claim: NEVER reverse balance, timestamps, or accrual.
+  if (stateLastClaimAt >= commitClaimedAt) {
+    let touched = false;
+    const minNext = stateLastClaimAt + FREE_MINING_COOLDOWN_MS;
+    if ((Number(state.nextFreeMiningClaimAt) || 0) < minNext) {
+      state.nextFreeMiningClaimAt = minNext;
+      touched = true;
+    }
+    if (stateLastClaimAt === commitClaimedAt && (!state.lastMiningClaim || state.lastMiningClaim.claimTxId !== compactCommit.claimTxId)) {
+      state.lastMiningClaim = compactCommit;
+      touched = true;
+    }
+    return { reconciled: touched, reason: touched ? 'metadata_aligned' : 'already_current' };
+  }
+
+  // Stale KV snapshot detected (stateLastClaimAt < commitClaimedAt): reconcile strictly forward.
+  if (!Array.isArray(state.rewardHistory)) state.rewardHistory = [];
+  const existingIds = new Set(
+    state.rewardHistory
+      .map((entry) => (entry && entry.id ? String(entry.id) : ''))
+      .filter(Boolean)
+  );
+  const committedEntries = Array.isArray(commitRecord.ledgerEntries) ? commitRecord.ledgerEntries : [];
+  let missingAmountMicro = 0n;
+  for (const entry of committedEntries) {
+    if (!entry || typeof entry !== 'object') continue;
+    const entryId = entry.id ? String(entry.id) : '';
+    if (entryId && existingIds.has(entryId)) continue;
+    state.rewardHistory.push({ ...entry });
+    if (entryId) existingIds.add(entryId);
+    missingAmountMicro += toMicroUsd(entry.amount || 0);
+  }
+
+  if (missingAmountMicro > 0n) {
+    const missingAmount = fromMicroUsd(missingAmountMicro);
+    state.balance = addBalanceUsd(state.balance || 0, missingAmount);
+    state.totalEarned = addBalanceUsd(state.totalEarned || 0, missingAmount);
+    state.miningEarnings = addBalanceUsd(state.miningEarnings || 0, missingAmount);
+  } else if (committedEntries.length === 0) {
+    const expectedReward = roundBalanceUsd(commitRecord.reward || 0);
+    if (expectedReward > 0 && toMicroUsd(state.balance || 0) < toMicroUsd(commitRecord.balanceAfter || 0)) {
+      state.balance = addBalanceUsd(state.balance || 0, expectedReward);
+      state.totalEarned = addBalanceUsd(state.totalEarned || 0, expectedReward);
+      state.miningEarnings = addBalanceUsd(state.miningEarnings || 0, expectedReward);
+    }
+  }
+
+  if (commitRecord.depositMiningSnapshot && typeof commitRecord.depositMiningSnapshot === 'object') {
+    const snap = commitRecord.depositMiningSnapshot;
+    const currentDm = state.depositMining && typeof state.depositMining === 'object' ? state.depositMining : {};
+    if ((Number(currentDm.lastAccruedAt) || 0) < (Number(snap.lastAccruedAt) || 0)) {
+      state.depositMining = { ...currentDm, ...JSON.parse(JSON.stringify(snap)) };
+    }
+  }
+
+  state.lastFreeMiningClaimAt = commitClaimedAt;
+  state.nextFreeMiningClaimAt = Math.max(Number(state.nextFreeMiningClaimAt) || 0, commitNextAt);
+  state.lastMiningClaim = compactCommit;
+
+  if (!Array.isArray(state.miningClaimHistory)) state.miningClaimHistory = [];
+  if (compactCommit.claimTxId && !state.miningClaimHistory.some((h) => h && h.claimTxId === compactCommit.claimTxId)) {
+    state.miningClaimHistory.push(compactCommit);
+    if (state.miningClaimHistory.length > 5) {
+      state.miningClaimHistory = state.miningClaimHistory.slice(-5);
+    }
+  }
+
+  recordRewardClaimTimestampKV(state, commitClaimedAt);
+  return { reconciled: true, reason: 'stale_kv_healed', claimTxId: compactCommit.claimTxId };
+}
+
+async function getUserMiningCommit(env, userId) {
+  const cleanId = cleanUserIdStr(userId);
+  if (!cleanId || !/^\d+$/.test(cleanId)) return { authoritativeDO: false, commit: null };
+  const userStub = getUserCoordinatorStub(env, cleanId);
+  if (!userStub) return { authoritativeDO: false, commit: null };
+  try {
+    const res = await callReferralGiftDO(userStub, '/user/mining-status', { userId: cleanId });
+    if (res.data?.ok) {
+      return {
+        authoritativeDO: true,
+        commit: res.data.lastMiningClaim || null
+      };
+    }
+  } catch (err) {
+    console.warn('[User mining status DO read skipped]:', err?.message || err);
+  }
+  return { authoritativeDO: false, commit: null };
 }
 
 async function syncDepositMiningForUser(state, env, cfg = null, now = Date.now(), options = {}) {
@@ -6078,6 +6262,10 @@ async function executeWithdrawalRequestCore(params, env, doStorage = null) {
   }
 
   const state = await getUserState(cleanId, env);
+  if (doStorage) {
+    const lastMiningCommit = await doStorage.get('last_mining_claim');
+    reconcileMiningCommitIntoState(state, lastMiningCommit);
+  }
   if (state.status === 'suspended') {
     return {
       status: 403,
@@ -6715,6 +6903,8 @@ function hydrateUserState(rawState, cleanId) {
     createdAt: Number(data.createdAt || data.created_at) || Date.now(),
     nextFreeMiningClaimAt: typeof data.nextFreeMiningClaimAt === 'number' ? data.nextFreeMiningClaimAt : null,
     lastFreeMiningClaimAt: typeof data.lastFreeMiningClaimAt === 'number' ? data.lastFreeMiningClaimAt : null,
+    lastMiningClaim: (data.lastMiningClaim && typeof data.lastMiningClaim === 'object') ? { ...data.lastMiningClaim } : null,
+    miningClaimHistory: Array.isArray(data.miningClaimHistory) ? [...data.miningClaimHistory] : [],
     claimedTasks,
     rewardHistory,
     heldCommissions: Array.isArray(data.heldCommissions) ? data.heldCommissions : [],
@@ -12646,6 +12836,13 @@ export class ReferralGiftCoordinator {
     return p;
   }
 
+  async reconcileMiningCommit(state) {
+    if (!state || typeof state !== 'object') return { reconciled: false, reason: 'no_state' };
+    const lastCommit = await this.state.storage.get('last_mining_claim');
+    if (!lastCommit || typeof lastCommit !== 'object') return { reconciled: false, reason: 'no_commit' };
+    return reconcileMiningCommitIntoState(state, lastCommit);
+  }
+
   async runTxn(fn) {
     const storage = this.state?.storage;
     if (!storage) {
@@ -13466,15 +13663,16 @@ export class ReferralGiftCoordinator {
           return this.jsonRes({ ok: false, error: 'INVALID_USER_ID' }, 400);
         }
         const state = await getUserState(cleanUid, this.env, Boolean(body.createIfMissing));
+        const miningRecon = await this.reconcileMiningCommit(state);
         const { changed, meta } = applyScopedUserPatchToState(state, body);
-        if (changed) {
+        if (changed || miningRecon.reconciled) {
           const opName = String(body.op || '').trim();
           await saveUserState(cleanUid, state, this.env, {
-            invalidateReferralGraph: isReferralGraphDirtyPatch(opName, body, meta),
+            invalidateReferralGraph: changed && isReferralGraphDirtyPatch(opName, body, meta),
             invalidationReason: `do_patch:${opName}`
           });
         }
-        return this.jsonRes({ ok: true, updated: changed, meta, userState: state }, 200);
+        return this.jsonRes({ ok: true, updated: changed, miningReconciled: miningRecon.reconciled, meta, userState: state }, 200);
       });
     }
 
@@ -13779,6 +13977,7 @@ export class ReferralGiftCoordinator {
         }
 
         const state = await getUserState(record.userId, this.env);
+        await this.reconcileMiningCommit(state);
         const userRec = state.withdrawals.find(w =>
           w.id === record.id ||
           w.id === cleanWithdrawalId ||
@@ -13940,6 +14139,7 @@ export class ReferralGiftCoordinator {
         }
 
         const state = await getUserState(record.userId, this.env);
+        await this.reconcileMiningCommit(state);
         const userIdx = state.withdrawals.findIndex(w => w.id === cleanWdId || (record.referenceId && w.referenceId === record.referenceId));
         const baseRec = userIdx >= 0 ? { ...record, ...state.withdrawals[userIdx] } : record;
         const prevHash = baseRec.txHash || null;
@@ -13955,6 +14155,17 @@ export class ReferralGiftCoordinator {
           }
         });
         return this.jsonRes({ ok: true, success: true, previousHash: prevHash, withdrawal: updatedRecord, userState: state }, 200);
+      });
+    }
+
+    if (path === '/user/mining-status') {
+      return this.runExclusive(async () => {
+        const lastMiningClaim = await this.state.storage.get('last_mining_claim');
+        return this.jsonRes({
+          ok: true,
+          authoritativeDO: true,
+          lastMiningClaim: lastMiningClaim || null
+        }, 200);
       });
     }
 
@@ -13978,15 +14189,88 @@ export class ReferralGiftCoordinator {
         }
 
         const now = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+        const reqIdempotencyKey = typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim()
+          ? body.idempotencyKey.trim().slice(0, 96)
+          : null;
+
+        // Read strongly-consistent DO commit state BEFORE touching KV-derived eligibility or balances.
+        const lastCommit = await this.state.storage.get('last_mining_claim');
+        const claimHistoryRaw = await this.state.storage.get('mining_claim_history');
+        const claimHistory = Array.isArray(claimHistoryRaw) ? claimHistoryRaw : [];
+
+        // 1. Exact idempotencyKey replay: return the ORIGINAL committed HTTP 200 result with zero re-credit/reversal.
+        if (reqIdempotencyKey) {
+          const matchedCommit = (lastCommit && lastCommit.idempotencyKey === reqIdempotencyKey)
+            ? lastCommit
+            : claimHistory.find((item) => item && item.idempotencyKey === reqIdempotencyKey) || null;
+          if (matchedCommit) {
+            const reconReplay = reconcileMiningCommitIntoState(state, matchedCommit);
+            if (reconReplay.reconciled) {
+              await saveUserState(cleanId, state, this.env);
+            }
+            const replayTiming = getFreeMiningTiming(state, now, cfg);
+            const replayBalances = calculateUserBalances(state);
+            const replaySnap = calculateDepositMiningSnapshot(state, cfg, now);
+            const basePayload = matchedCommit.responsePayload && typeof matchedCommit.responsePayload === 'object'
+              ? { ...matchedCommit.responsePayload }
+              : {
+                  success: true,
+                  ok: true,
+                  claimed: true,
+                  claimTxId: matchedCommit.claimTxId || null,
+                  commissionTxId: matchedCommit.commissionTxId || null,
+                  reward: roundBalanceUsd(matchedCommit.reward || 0),
+                  freeClaimed: roundBalanceUsd(matchedCommit.freeClaimed || 0),
+                  depositClaimed: roundBalanceUsd(matchedCommit.depositClaimed || 0),
+                  balanceBefore: roundBalanceUsd(matchedCommit.balanceBefore || 0),
+                  balanceAfter: roundBalanceUsd(matchedCommit.balanceAfter || 0)
+                };
+            return this.jsonRes({
+              ...basePayload,
+              ok: true,
+              success: true,
+              claimed: true,
+              idempotentReplay: true,
+              authoritativeDO: true,
+              idempotencyKey: reqIdempotencyKey,
+              newBalance: replayBalances.withdrawableBalance,
+              balance: replayBalances.withdrawableBalance,
+              withdrawableBalance: replayBalances.withdrawableBalance,
+              lockedBalance: replayBalances.lockedBalance,
+              totalBalance: replayBalances.totalBalance,
+              totalEarned: roundBalanceUsd(state.totalEarned || 0),
+              miningEarnings: roundBalanceUsd(state.miningEarnings || 0),
+              miningPower: state.miningPower || 0.00,
+              depositMining: replaySnap.depositMining,
+              miningSummary: replaySnap.miningSummary,
+              lockedDeposits: getActiveLockedDeposits(state.deposits),
+              lastMiningClaim: state.lastMiningClaim || null,
+              ...replayTiming
+            }, 200);
+          }
+        }
+
+        // 2. Reconcile any unpropagated DO mining commit forward into stale KV state BEFORE preCheck.
+        const commitRecon = reconcileMiningCommitIntoState(state, lastCommit);
+        if (commitRecon.reconciled) {
+          await saveUserState(cleanId, state, this.env);
+        }
+
         const pendingUnlocks = [];
         const unlockedChanged = await unlockMatureDepositsForUser(state, this.env, now, { insideUserDO: true, pendingUnlocks });
 
-        // Deterministic cycle key anchored to previous claim timestamp (guarantees 1 commission tx ID per 24h cycle)
+        // Deterministic cycle key anchored to previous claim timestamp (guarantees 1 claim & 1 commission tx ID per 24h cycle)
         const prevClaimAnchor = Number(state.lastFreeMiningClaimAt) > 0 ? String(Number(state.lastFreeMiningClaimAt)) : 'initial';
+        const claimTxId = `MINING-CLAIM-${cleanId}-${prevClaimAnchor}`;
         const commissionTxId = `MINING-DEP-${cleanId}-${prevClaimAnchor}`;
+        const freeTxId = `MINING-FREE-${cleanId}-${prevClaimAnchor}`;
+
+        const duplicateCycleCommit = (lastCommit && lastCommit.claimTxId === claimTxId)
+          ? lastCommit
+          : claimHistory.find((item) => item && item.claimTxId === claimTxId) || null;
 
         const preCheck = calculateFreeMiningAccrual(state, cfg, now);
-        if (!preCheck.eligible || preCheck.remainingSeconds > 0) {
+        if (duplicateCycleCommit || !preCheck.eligible || preCheck.remainingSeconds > 0) {
           if (unlockedChanged) {
             await saveUserState(cleanId, state, this.env);
             await flushDepositUnlockGuardsKV(pendingUnlocks, this.env);
@@ -14002,6 +14286,7 @@ export class ReferralGiftCoordinator {
             success: false,
             ok: false,
             claimed: false,
+            authoritativeDO: true,
             error: 'COOLDOWN_ACTIVE',
             message: cooldownMsg,
             freeClaimed: 0,
@@ -14018,6 +14303,7 @@ export class ReferralGiftCoordinator {
             miningPower: state.miningPower || 0.00,
             depositMining: passiveSync.depositMining,
             miningSummary: passiveSync.miningSummary,
+            lastMiningClaim: state.lastMiningClaim || null,
             nextFreeMiningClaimAt: preCheck.nextFreeMiningClaimAt,
             lastFreeMiningClaimAt: preCheck.lastFreeMiningClaimAt,
             remainingSeconds: preCheck.remainingSeconds,
@@ -14026,16 +14312,26 @@ export class ReferralGiftCoordinator {
           }, 429);
         }
 
-        const miningSync = await syncDepositMiningForUser(state, this.env, cfg, now, { forceCommitAccrual: true, skipSave: true });
+        const balanceBefore = roundBalanceUsd(state.balance || 0);
+        const rewardHistoryBeforeLen = Array.isArray(state.rewardHistory) ? state.rewardHistory.length : 0;
+        const preSnap = calculateDepositMiningSnapshot(state, cfg, now);
+        const depositPendingBefore = roundMiningRate(preSnap.depositMining?.pendingAccrued || 0);
+        const depositElapsedMs = Number(preSnap.miningSummary?.depositElapsedMs || 0);
+
+        const miningSync = await syncDepositMiningForUser(state, this.env, cfg, now, {
+          forceCommitAccrual: true,
+          skipSave: true,
+          depositHistoryId: commissionTxId
+        });
         const depositClaimed = roundBalanceUsd(miningSync.settledAmount || 0);
         const freeClaimed = roundBalanceUsd(preCheck.claimable || 0);
         if (freeClaimed > 0) {
-          state.balance = roundBalanceUsd((Number(state.balance) || 0) + freeClaimed);
-          state.totalEarned = roundBalanceUsd((Number(state.totalEarned) || 0) + freeClaimed);
-          state.miningEarnings = roundBalanceUsd((Number(state.miningEarnings) || 0) + freeClaimed);
+          state.balance = addBalanceUsd(state.balance || 0, freeClaimed);
+          state.totalEarned = addBalanceUsd(state.totalEarned || 0, freeClaimed);
+          state.miningEarnings = addBalanceUsd(state.miningEarnings || 0, freeClaimed);
           if (!Array.isArray(state.rewardHistory)) state.rewardHistory = [];
           state.rewardHistory.push({
-            id: `MINING-FREE-${cleanId}-${prevClaimAnchor}`,
+            id: freeTxId,
             type: 'free_mining',
             taskId: 'free_mining',
             amount: freeClaimed,
@@ -14047,15 +14343,17 @@ export class ReferralGiftCoordinator {
           recordRewardClaimTimestampKV(state, now);
         }
 
-        const totalClaimed = roundBalanceUsd(freeClaimed + depositClaimed);
+        const totalClaimed = addBalanceUsd(freeClaimed, depositClaimed);
         if (!(totalClaimed > 0)) {
           const freshUnmutated = await getUserState(cleanId, this.env, false);
+          await this.reconcileMiningCommit(freshUnmutated);
           const balances = calculateUserBalances(freshUnmutated);
           const snap = calculateDepositMiningSnapshot(freshUnmutated, cfg, now);
           return this.jsonRes({
             success: false,
             ok: false,
             claimed: false,
+            authoritativeDO: true,
             error: 'NO_CLAIMABLE_REWARDS',
             message: 'No accrued mining rewards are ready to claim yet.',
             freeClaimed: 0,
@@ -14070,6 +14368,7 @@ export class ReferralGiftCoordinator {
             miningPower: freshUnmutated.miningPower || 0.00,
             depositMining: snap.depositMining,
             miningSummary: snap.miningSummary,
+            lastMiningClaim: freshUnmutated.lastMiningClaim || null,
             nextFreeMiningClaimAt: preCheck.nextFreeMiningClaimAt,
             lastFreeMiningClaimAt: preCheck.lastFreeMiningClaimAt,
             remainingSeconds: preCheck.remainingSeconds,
@@ -14078,30 +14377,66 @@ export class ReferralGiftCoordinator {
           }, 429);
         }
 
+        const balanceAfter = roundBalanceUsd(state.balance || 0);
+        const qualifiedForCommission = Boolean(depositClaimed > 0 && hasQualifyingDeposit(state, MIN_DEPOSIT_AMOUNT));
+        const commitSummary = {
+          claimTxId,
+          commissionTxId: qualifiedForCommission ? commissionTxId : null,
+          idempotencyKey: reqIdempotencyKey,
+          claimedAt: now,
+          lastFreeMiningClaimAt: now,
+          nextFreeMiningClaimAt: now + FREE_MINING_COOLDOWN_MS,
+          freeClaimed,
+          depositClaimed,
+          reward: totalClaimed,
+          balanceBefore,
+          balanceAfter
+        };
+
         state.lastFreeMiningClaimAt = now;
         state.nextFreeMiningClaimAt = now + FREE_MINING_COOLDOWN_MS;
+        state.lastMiningClaim = commitSummary;
+        if (!Array.isArray(state.miningClaimHistory)) state.miningClaimHistory = [];
+        state.miningClaimHistory.push(commitSummary);
+        if (state.miningClaimHistory.length > 5) {
+          state.miningClaimHistory = state.miningClaimHistory.slice(-5);
+        }
+
+        // Persist user state to KV FIRST so a failed KV write never records a false DO commit.
         await saveUserState(cleanId, state, this.env);
         await flushDepositUnlockGuardsKV(pendingUnlocks, this.env);
-        await this.state.storage.put('last_mining_claim', {
-          commissionTxId,
-          claimedAt: now,
-          freeClaimed,
-          depositClaimed
-        });
 
         const timing = getFreeMiningTiming(state, now, cfg);
         const balances = calculateUserBalances(state);
         const snap = calculateDepositMiningSnapshot(state, cfg, now);
-        const qualifiedForCommission = Boolean(depositClaimed > 0 && hasQualifyingDeposit(state, MIN_DEPOSIT_AMOUNT));
-        return this.jsonRes({
+        const addedLedgerEntries = Array.isArray(state.rewardHistory)
+          ? state.rewardHistory.slice(rewardHistoryBeforeLen).map((e) => ({ ...e }))
+          : [];
+        const responsePayload = {
           success: true,
           ok: true,
           claimed: true,
+          authoritativeDO: true,
+          claimTxId,
+          idempotencyKey: reqIdempotencyKey,
           reward: totalClaimed,
           freeClaimed,
           depositClaimed,
+          balanceBefore,
+          balanceAfter: balances.withdrawableBalance,
+          rewardBreakdown: {
+            freeDailyReward: preCheck.freeDailyReward,
+            freeClaimed,
+            depositDailyReward: preSnap.depositMining?.dailyReward || 0,
+            depositClaimed,
+            depositPendingBefore,
+            depositPendingCarryover: roundMiningRate(snap.depositMining?.pendingAccrued || 0),
+            depositElapsedMs,
+            isPartialCycle: Boolean(preSnap.miningSummary?.depositIsPartialCycle)
+          },
           commissionTxId: qualifiedForCommission ? commissionTxId : null,
           commissionEligible: qualifiedForCommission,
+          lastMiningClaim: commitSummary,
           newBalance: balances.withdrawableBalance,
           balance: balances.withdrawableBalance,
           withdrawableBalance: balances.withdrawableBalance,
@@ -14115,7 +14450,23 @@ export class ReferralGiftCoordinator {
           depositMining: snap.depositMining,
           miningSummary: snap.miningSummary,
           ...timing
-        }, 200);
+        };
+
+        const fullCommitRecord = {
+          version: 2,
+          ...commitSummary,
+          prevClaimAnchor,
+          totalEarnedAfter: roundBalanceUsd(state.totalEarned || 0),
+          miningEarningsAfter: roundBalanceUsd(state.miningEarnings || 0),
+          depositMiningSnapshot: state.depositMining ? JSON.parse(JSON.stringify(state.depositMining)) : null,
+          ledgerEntries: addedLedgerEntries,
+          responsePayload
+        };
+        await this.state.storage.put('last_mining_claim', fullCommitRecord);
+        const nextHistory = [...claimHistory.filter((item) => item && item.claimTxId !== claimTxId), fullCommitRecord].slice(-5);
+        await this.state.storage.put('mining_claim_history', nextHistory);
+
+        return this.jsonRes(responsePayload, 200);
       });
     }
 
@@ -14130,6 +14481,7 @@ export class ReferralGiftCoordinator {
           return this.jsonRes({ ok: false, success: false, opened: false, error: 'MAINTENANCE_MODE', message: cfg.maintenanceMessage }, 503);
         }
         const state = await getUserState(cleanId, this.env, false);
+        await this.reconcileMiningCommit(state);
         if (body.profilePatch && typeof body.profilePatch === 'object') {
           applyScopedUserPatchToState(state, { op: 'profile_sync', ...body.profilePatch });
         }
@@ -14194,6 +14546,7 @@ export class ReferralGiftCoordinator {
           return this.jsonRes({ ok: false, success: false, claimed: false, error: 'MAINTENANCE_MODE', message: cfg.maintenanceMessage }, 503);
         }
         const state = await getUserState(cleanId, this.env, false);
+        await this.reconcileMiningCommit(state);
         if (body.profilePatch && typeof body.profilePatch === 'object') {
           applyScopedUserPatchToState(state, { op: 'profile_sync', ...body.profilePatch });
         }
@@ -14253,6 +14606,7 @@ export class ReferralGiftCoordinator {
           return this.jsonRes({ ok: false, success: false, error: 'INVALID_INPUT' }, 400);
         }
         const state = await getUserState(cleanId, this.env, false);
+        await this.reconcileMiningCommit(state);
         if (state.status === 'suspended') {
           return this.jsonRes({ ok: false, success: false, error: 'USER_SUSPENDED', message: 'Your account is suspended.' }, 403);
         }
@@ -14305,6 +14659,7 @@ export class ReferralGiftCoordinator {
         const now = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
         const cfg = await getAppConfig(this.env);
         const state = await getUserState(cleanId, this.env, false);
+        await this.reconcileMiningCommit(state);
 
         const existingMarker = await this.state.storage.get(markerKey);
         const existingCreditedOnUser = (state.deposits || []).find(
@@ -14436,6 +14791,7 @@ export class ReferralGiftCoordinator {
         const cfg = await getAppConfig(this.env);
         const now = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
         const state = await getUserState(cleanId, this.env, false);
+        await this.reconcileMiningCommit(state);
         const existingDup = (state.deposits || []).find(d => d && String(d.txid || '').toLowerCase() === txidLower);
         if (existingDup) {
           return this.jsonRes({ ok: false, success: false, error: 'DUPLICATE_TXID', message: 'This TXID has already been submitted.', deposit: existingDup }, 409);
@@ -14480,6 +14836,7 @@ export class ReferralGiftCoordinator {
         }
 
         const state = await getUserState(record.userId, this.env, false);
+        await this.reconcileMiningCommit(state);
         const idx = state.deposits.findIndex(d => d.id === cleanDepositId);
         const baseRec = idx >= 0 ? { ...record, ...state.deposits[idx] } : record;
         if (baseRec.status !== 'Pending Review' || baseRec.credited) {
@@ -14519,6 +14876,7 @@ export class ReferralGiftCoordinator {
           return this.jsonRes({ success: false, ok: false, claimed: false, error: 'INVALID_INPUT' }, 400);
         }
         const state = await getUserState(cleanId, this.env, true);
+        await this.reconcileMiningCommit(state);
         if (body.profilePatch && typeof body.profilePatch === 'object') {
           applyScopedUserPatchToState(state, { op: 'profile_sync', ...body.profilePatch });
         }
@@ -14618,6 +14976,7 @@ export class ReferralGiftCoordinator {
         }
 
         const state = await getUserState(cleanId, this.env);
+        await this.reconcileMiningCommit(state);
         // Crash recovery: if saveUserState persisted balanceAdjustments before DO/KV markers, return original record instead of double-applying.
         if (cleanIdem && Array.isArray(state.balanceAdjustments)) {
           const existingOnUser = state.balanceAdjustments.find(a => a && a.idempotencyKey === cleanIdem);
@@ -14703,6 +15062,7 @@ export class ReferralGiftCoordinator {
           return this.jsonRes({ ok: false, success: false, error: 'USER_NOT_FOUND', message: 'Recipient account not found.' }, 404);
         }
         const recipientState = await getUserState(cleanUid, this.env, false);
+        await this.reconcileMiningCommit(recipientState);
         const outcome = resolveHeldCommission(recipientState, commissionId, body.decision, {
           now,
           adminId: body.adminId,
@@ -14759,6 +15119,7 @@ export class ReferralGiftCoordinator {
           return this.jsonRes({ ok: false, error: 'RECIPIENT_NOT_FOUND' }, 404);
         }
         const recipient = await getUserState(recipientId, this.env, false);
+        await this.reconcileMiningCommit(recipient);
         if (recipient.status === 'suspended') {
           return this.jsonRes({ ok: true, duplicated: false, skippedSuspended: true, status: 'skipped_suspended', commissionId }, 200);
         }
@@ -15444,6 +15805,8 @@ export default {
         }
 
         const state = await getUserState(userId, env, true);
+        const miningCommitMeta = await getUserMiningCommit(env, state.userId);
+        reconcileMiningCommitIntoState(state, miningCommitMeta.commit);
         await syncUserProfileFromRequest(request, state, env);
         const now = Date.now();
         await unlockMatureDepositsForUser(state, env, now);
@@ -15475,7 +15838,7 @@ export default {
           buildPublicAppConfigPayload(env)
         ]);
         const miningSync = await syncDepositMiningForUser(state, env, appConfig, now, { accrueOnly: true, skipSave: true });
-        const freeMining = getFreeMiningTiming(state, now);
+        const freeMining = getFreeMiningTiming(state, now, rawCfg);
         const balances = calculateUserBalances(state);
         const [{ users: allUsersForTasks }, tasksConfigList] = await Promise.all([
           loadReferralUsersForRead(state.userId, env, ctx, { rootState: state }),
@@ -15519,6 +15882,8 @@ export default {
           miningPower: state.miningPower,
           depositMining: miningSync.depositMining,
           miningSummary: miningSync.miningSummary,
+          lastMiningClaim: state.lastMiningClaim || null,
+          authoritativeDO: miningCommitMeta.authoritativeDO,
           wallet: state.wallet || null,
           createdAt: state.createdAt || null,
           claimedTasks: state.claimedTasks || [],
@@ -15543,11 +15908,13 @@ export default {
         }
 
         const state = await getUserState(userId, env);
+        const miningCommitMeta = await getUserMiningCommit(env, state.userId);
+        reconcileMiningCommitIntoState(state, miningCommitMeta.commit);
         const now = Date.now();
         await unlockMatureDepositsForUser(state, env, now);
         const cfg = await getAppConfig(env);
         const miningSync = await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true, skipSave: true });
-        const freeMining = getFreeMiningTiming(state, now);
+        const freeMining = getFreeMiningTiming(state, now, cfg);
         const balances = calculateUserBalances(state);
         return jsonResponse({
           success: true,
@@ -15566,6 +15933,8 @@ export default {
           freeMiningReward: cfg.freeMiningReward,
           depositMining: miningSync.depositMining,
           miningSummary: miningSync.miningSummary,
+          lastMiningClaim: state.lastMiningClaim || null,
+          authoritativeDO: miningCommitMeta.authoritativeDO,
           ...freeMining
         }, 200);
       }
@@ -15577,10 +15946,13 @@ export default {
           return jsonResponse({ ok: false, success: false, error: 'INVALID_USER_ID', message: 'Valid Telegram user ID is required.' }, 400);
         }
         const state = await getUserState(cleanId, env);
+        const miningCommitMeta = await getUserMiningCommit(env, state.userId);
+        reconcileMiningCommitIntoState(state, miningCommitMeta.commit);
         const now = Date.now();
         await unlockMatureDepositsForUser(state, env, now);
         const cfg = await getAppConfig(env);
         const miningSync = await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true, skipSave: true });
+        const freeMining = getFreeMiningTiming(state, now, cfg);
         const balances = calculateUserBalances(state);
         return jsonResponse({
           ok: true,
@@ -15595,6 +15967,9 @@ export default {
           miningPower: state.miningPower || 0.00,
           depositMining: miningSync.depositMining,
           miningSummary: miningSync.miningSummary,
+          lastMiningClaim: state.lastMiningClaim || null,
+          authoritativeDO: miningCommitMeta.authoritativeDO,
+          ...freeMining,
           serverTime: now
         }, 200);
       }
@@ -15619,6 +15994,9 @@ export default {
 
         const body = await request.json().catch(() => ({}));
         const cleanId = cleanUserIdStr(body.userId || url.searchParams.get('userId') || guardAuthUserId);
+        const reqIdempotencyKey = typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim()
+          ? body.idempotencyKey.trim().slice(0, 96)
+          : (request.headers.get('X-Idempotency-Key') || request.headers.get('Idempotency-Key') || '').trim().slice(0, 96) || null;
 
         if (!cleanId || cleanId === 'anonymous' || cleanId === 'undefined' || cleanId === 'null') {
           return jsonResponse({
@@ -15644,10 +16022,11 @@ export default {
         const nowClaim = Date.now();
         const miningRes = await callReferralGiftDO(userStub, '/user/mining-claim', {
           userId: cleanId,
-          now: nowClaim
+          now: nowClaim,
+          idempotencyKey: reqIdempotencyKey
         });
         const mData = miningRes.data || { success: false, ok: false, claimed: false, error: 'MINING_COORDINATOR_ERROR', message: 'Failed to process mining claim.' };
-        if (mData.ok && mData.claimed && mData.commissionEligible && mData.commissionTxId && Number(mData.depositClaimed) > 0) {
+        if (mData.ok && mData.claimed && !mData.idempotentReplay && mData.commissionEligible && mData.commissionTxId && Number(mData.depositClaimed) > 0) {
           await distributeReferralCommissionsForUserEventKV(
             cleanId,
             Number(mData.depositClaimed),

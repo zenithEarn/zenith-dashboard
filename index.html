@@ -14698,9 +14698,63 @@ let freeMiningServerOffsetMs = 0;
 let freeMiningStatusLoaded = false;
 let isClaimingFreeMining = false;
 let freeMiningMsgTimer = null;
+let _miningStateEpoch = 0;
+let _lastCommittedClaimAt = 0;
 
 function getFreeMiningCacheKey(userId) {
   return "zenivora_free_mining_next_" + userId;
+}
+
+function getFreeMiningLastCacheKey(userId) {
+  return "zenivora_free_mining_last_" + userId;
+}
+
+function getPendingClaimIdempotencyKeyStorage(userId) {
+  return "zenivora_pending_claim_key_" + userId;
+}
+
+function getOrCreatePendingClaimIdempotencyKey(userId) {
+  try {
+    const keyName = getPendingClaimIdempotencyKeyStorage(userId);
+    const existing = localStorage.getItem(keyName);
+    if (existing && existing.length >= 8) return existing;
+    const rand = (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function")
+      ? crypto.randomUUID()
+      : (Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12));
+    const created = `mc_${userId}_${rand}`.slice(0, 96);
+    localStorage.setItem(keyName, created);
+    return created;
+  } catch (e) {
+    return `mc_${userId}_${Date.now().toString(36)}`;
+  }
+}
+
+function clearPendingClaimIdempotencyKey(userId) {
+  try {
+    localStorage.removeItem(getPendingClaimIdempotencyKeyStorage(userId));
+  } catch (e) {}
+}
+
+function isStaleMiningResponse(data, reqEpoch) {
+  if (!data || typeof data !== "object") return true;
+  const incomingLast = Number(data.lastFreeMiningClaimAt || (data.lastMiningClaim && data.lastMiningClaim.claimedAt)) || 0;
+  if (_lastCommittedClaimAt > 0 && incomingLast > 0 && incomingLast < _lastCommittedClaimAt) {
+    return true;
+  }
+  if (typeof reqEpoch === "number" && reqEpoch !== _miningStateEpoch) {
+    if (incomingLast < _lastCommittedClaimAt) return true;
+    if (data.authoritativeDO !== true && _lastCommittedClaimAt > 0) return true;
+  }
+  if (
+    _lastCommittedClaimAt > 0 &&
+    data.authoritativeDO !== true &&
+    typeof nextFreeMiningClaimAt === "number" &&
+    nextFreeMiningClaimAt > (Date.now() + freeMiningServerOffsetMs) &&
+    incomingLast < _lastCommittedClaimAt
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function getFreeMiningRemainingSeconds() {
@@ -14735,12 +14789,23 @@ function showFreeMiningMessage(type, text, autoHideMs = 5000) {
   }
 }
 
-function applyFreeMiningState(data, userIdOverride) {
-  if (!data) return;
+function applyFreeMiningState(data, userIdOverride, reqEpoch) {
+  if (!data) return false;
+  if (isStaleMiningResponse(data, reqEpoch)) {
+    return false;
+  }
   const userId = userIdOverride || (typeof getActiveTelegramUserId === "function" ? getActiveTelegramUserId() : (localStorage.getItem("zenivora_uid") || "363361802"));
 
   if (typeof data.serverTime === "number" && data.serverTime > 0) {
     freeMiningServerOffsetMs = data.serverTime - Date.now();
+  }
+
+  const incomingLast = Number(data.lastFreeMiningClaimAt || (data.lastMiningClaim && data.lastMiningClaim.claimedAt)) || 0;
+  if (incomingLast > 0 && incomingLast >= _lastCommittedClaimAt) {
+    _lastCommittedClaimAt = incomingLast;
+    try {
+      localStorage.setItem(getFreeMiningLastCacheKey(userId), String(incomingLast));
+    } catch (e) {}
   }
 
   let resolvedNext = undefined;
@@ -14751,22 +14816,37 @@ function applyFreeMiningState(data, userIdOverride) {
   }
 
   if (resolvedNext === null) {
-    nextFreeMiningClaimAt = null;
-    try {
-      localStorage.removeItem(getFreeMiningCacheKey(userId));
-    } catch (e) {}
+    if (data.authoritativeDO === true || _lastCommittedClaimAt === 0) {
+      nextFreeMiningClaimAt = null;
+      if (data.authoritativeDO === true && !incomingLast) {
+        _lastCommittedClaimAt = 0;
+        try { localStorage.removeItem(getFreeMiningLastCacheKey(userId)); } catch (e) {}
+      }
+      try {
+        localStorage.removeItem(getFreeMiningCacheKey(userId));
+      } catch (e) {}
+    }
   } else if (resolvedNext !== undefined) {
     const parsedTs = Number(resolvedNext);
     if (!isNaN(parsedTs) && parsedTs > 0) {
-      nextFreeMiningClaimAt = parsedTs;
-      try {
-        localStorage.setItem(getFreeMiningCacheKey(userId), String(parsedTs));
-      } catch (e) {}
+      const hasActiveLocalFuture = (
+        data.authoritativeDO !== true &&
+        typeof nextFreeMiningClaimAt === "number" &&
+        nextFreeMiningClaimAt > parsedTs &&
+        nextFreeMiningClaimAt > (Date.now() + freeMiningServerOffsetMs)
+      );
+      if (!hasActiveLocalFuture) {
+        nextFreeMiningClaimAt = parsedTs;
+        try {
+          localStorage.setItem(getFreeMiningCacheKey(userId), String(parsedTs));
+        } catch (e) {}
+      }
     }
   }
 
   freeMiningStatusLoaded = true;
   updateTimer();
+  return true;
 }
 
 (function restoreCachedFreeMiningTimer() {
@@ -14775,6 +14855,13 @@ function applyFreeMiningState(data, userIdOverride) {
     const q = new URLSearchParams(raw);
     const u = q.get("userId") || q.get("uid") || localStorage.getItem("zenivora_uid") || "363361802";
     const clean = String(u).trim().replace(/^tg_/, "").replace(/_tg$/, "");
+    const cachedLast = localStorage.getItem(getFreeMiningLastCacheKey(clean));
+    if (cachedLast) {
+      const parsedLast = Number(cachedLast);
+      if (!isNaN(parsedLast) && parsedLast > 0) {
+        _lastCommittedClaimAt = parsedLast;
+      }
+    }
     const cachedNext = localStorage.getItem(getFreeMiningCacheKey(clean));
     if (cachedNext) {
       const parsed = Number(cachedNext);
@@ -14876,6 +14963,7 @@ async function fetchFreeMiningStatus(options = {}) {
   if (!force && _lastFreeMiningStatusAt > 0 && (nowMs - _lastFreeMiningStatusAt) < 3000) return;
 
   const userId = (typeof getActiveTelegramUserId === "function") ? getActiveTelegramUserId() : (localStorage.getItem("zenivora_uid") || "363361802");
+  const reqEpoch = _miningStateEpoch;
   const controller = typeof AbortController === "function" ? new AbortController() : null;
   const timeoutId = controller ? setTimeout(() => controller.abort(), 10000) : null;
   _lastFreeMiningStatusAt = nowMs;
@@ -14888,7 +14976,10 @@ async function fetchFreeMiningStatus(options = {}) {
       if (res.ok) {
         const data = await res.json();
         if (data && (data.ok || data.success)) {
-          applyFreeMiningState(data, userId);
+          const accepted = applyFreeMiningState(data, userId, reqEpoch);
+          if (!accepted) {
+            return;
+          }
           if (typeof data.balance === "number" && typeof updateDisplayedBalance === "function") {
             updateDisplayedBalance(data.balance, data.totalBalance);
           }
@@ -14981,13 +15072,16 @@ async function claimFreeMining(options = {}) {
     timeoutId = setTimeout(() => abortCtrl.abort(), 10000);
 
     let res;
+    const claimIdempotencyKey = (typeof getOrCreatePendingClaimIdempotencyKey === "function")
+      ? getOrCreatePendingClaimIdempotencyKey(userId)
+      : `mc_${userId}_${Date.now().toString(36)}`;
     if (typeof zenivoraClaimHandlesCaptcha !== "undefined") zenivoraClaimHandlesCaptcha = true;
     try {
       res = await fetch(`${API_BASE}/api/mining/claim`, {
         method: "POST",
         signal: abortCtrl.signal,
         headers: claimHeaders,
-        body: JSON.stringify({ userId, initData })
+        body: JSON.stringify({ userId, initData, idempotencyKey: claimIdempotencyKey })
       });
     } finally {
       if (typeof zenivoraClaimHandlesCaptcha !== "undefined") zenivoraClaimHandlesCaptcha = false;
@@ -14998,6 +15092,8 @@ async function claimFreeMining(options = {}) {
     const data = await res.json().catch(() => ({}));
 
     if (res.ok && (data.ok || data.success) && data.claimed) {
+      if (typeof _miningStateEpoch === "number") _miningStateEpoch += 1;
+      if (typeof clearPendingClaimIdempotencyKey === "function") clearPendingClaimIdempotencyKey(userId);
       if (typeof data.newBalance === "number" && typeof updateDisplayedBalance === "function") {
         updateDisplayedBalance(data.newBalance, data.totalBalance);
       } else if (typeof data.balance === "number" && typeof updateDisplayedBalance === "function") {
@@ -15019,29 +15115,38 @@ async function claimFreeMining(options = {}) {
 
       const freeClaimed = Number(data.freeClaimed || 0);
       const depositClaimed = Number(data.depositClaimed || 0);
-      const claimedReward = typeof data.reward === "number"
-        ? data.reward
-        : (freeClaimed + depositClaimed || (liveAppConfig.freeMiningReward || 0.01));
+      const claimedReward = Number.isFinite(Number(data.reward))
+        ? roundClientUsd(data.reward)
+        : roundClientUsd(freeClaimed + depositClaimed);
 
       applyFreeMiningState(data, userId);
       if (typeof applyDepositMiningUI === "function") {
         applyDepositMiningUI(data, userId);
       }
+      if (typeof activeMiningSummaryState !== "undefined" && activeMiningSummaryState && typeof activeMiningSummaryState === "object") {
+        activeMiningSummaryState.canClaim = false;
+      }
 
       if (freeClaimed > 0 && depositClaimed > 0) {
-        showFreeMiningMessage("success", `✓ Claimed +$${formatClientUsdValue(claimedReward)} USDT ($${formatClientUsdValue(freeClaimed)} Free + $${formatClientUsdValue(depositClaimed)} Deposit)!`, 6500);
+        const partialNote = data.rewardBreakdown && data.rewardBreakdown.isPartialCycle ? " (accrued so far)" : "";
+        showFreeMiningMessage("success", `✓ Claimed +$${formatClientUsdValue(claimedReward)} USDT ($${formatClientUsdValue(freeClaimed)} Free + $${formatClientUsdValue(depositClaimed)} Deposit${partialNote})!`, 6500);
       } else if (depositClaimed > 0) {
         showFreeMiningMessage("success", `✓ Claimed +$${formatClientUsdValue(depositClaimed)} USDT from Deposit Mining!`, 6000);
-      } else {
+      } else if (claimedReward > 0) {
         showFreeMiningMessage("success", `✓ Claimed! +$${formatClientUsdValue(claimedReward)} USDT added to your balance.`);
       }
     } else if (data && data.error === "COOLDOWN_ACTIVE") {
+      if (typeof _miningStateEpoch === "number") _miningStateEpoch += 1;
+      if (typeof clearPendingClaimIdempotencyKey === "function") clearPendingClaimIdempotencyKey(userId);
       if (typeof data.balance === "number" && typeof updateDisplayedBalance === "function") {
         updateDisplayedBalance(data.balance, data.totalBalance);
       }
       applyFreeMiningState(data, userId);
       if (typeof applyDepositMiningUI === "function") {
         applyDepositMiningUI(data, userId);
+      }
+      if (typeof activeMiningSummaryState !== "undefined" && activeMiningSummaryState && typeof activeMiningSummaryState === "object") {
+        activeMiningSummaryState.canClaim = false;
       }
       showFreeMiningMessage("info", data.message || "Your mining reward is still on cooldown.", 6500);
     } else if (data && data.error === "CLAIM_IN_PROGRESS") {
@@ -16794,14 +16899,42 @@ function renderDepositMiningSummaryUI() {
   const freeRewardEl = document.getElementById("freeMiningRewardDisplay");
   const freeDescEl = document.getElementById("freeMiningCardDesc");
 
+  const totalClaimable = Number.isFinite(Number(summary.totalClaimableReward))
+    ? roundClientUsd(summary.totalClaimableReward)
+    : null;
+  const freeClaimable = Number.isFinite(Number(summary.freeClaimableReward))
+    ? roundClientUsd(summary.freeClaimableReward)
+    : 0;
+  const depositClaimable = Number.isFinite(Number(summary.depositClaimableReward))
+    ? roundClientUsd(summary.depositClaimableReward)
+    : (Number.isFinite(Number(dm.claimableReward)) ? roundClientUsd(dm.claimableReward) : 0);
+  const canShowExactClaimable = Boolean(
+    freeMiningStatusLoaded &&
+    summary.canClaim === true &&
+    totalClaimable !== null &&
+    totalClaimable > 0 &&
+    !dm.paused &&
+    summary.miningEnabled !== false
+  );
+
   if (freeRewardEl) {
-    const perDayTxt = (typeof window.zvT === "function") ? window.zvT("/ day") : "/ day";
-    freeRewardEl.innerHTML = `${escapeHtml(formatMiningRateUsd(combinedDaily, "daily"))} <span data-i18n-key="/ day">${escapeHtml(perDayTxt)}</span>`;
+    if (canShowExactClaimable) {
+      const claimableTxt = "$" + formatClientUsdValue(totalClaimable);
+      const labelTxt = (typeof window.zvT === "function") ? window.zvT("claimable") : "claimable";
+      freeRewardEl.innerHTML = `${escapeHtml(claimableTxt)} <span>${escapeHtml(labelTxt)}</span>`;
+    } else {
+      const perDayTxt = (typeof window.zvT === "function") ? window.zvT("/ day") : "/ day";
+      freeRewardEl.innerHTML = `${escapeHtml(formatMiningRateUsd(combinedDaily, "daily"))} <span data-i18n-key="/ day">${escapeHtml(perDayTxt)}</span>`;
+    }
   }
   if (freeDescEl) {
     if (dm && dm.active) {
       freeDescEl.dataset.i18nKey = "";
-      freeDescEl.textContent = `Free ($${freeDaily.toFixed(2)}) + ${dm.tierName} Deposit (${formatMiningRateUsd(depositDaily, "daily")})`;
+      if (canShowExactClaimable && (summary.depositIsPartialCycle || depositClaimable < depositDaily - 0.001)) {
+        freeDescEl.textContent = `Ready: $${formatClientUsdValue(freeClaimable)} Free + $${formatClientUsdValue(depositClaimable)} accrued · Rate ${formatMiningRateUsd(combinedDaily, "daily")}/day`;
+      } else {
+        freeDescEl.textContent = `Free ($${formatClientUsdValue(freeDaily)}) + ${dm.tierName} Deposit (${formatMiningRateUsd(depositDaily, "daily")})`;
+      }
     } else {
       freeDescEl.dataset.i18nKey = "Login daily and earn free USDT";
       freeDescEl.textContent = (typeof window.zvT === "function") ? window.zvT("Login daily and earn free USDT") : "Login daily and earn free USDT";
@@ -17092,6 +17225,7 @@ async function fetchTaskStatuses(options = {}) {
   // 2. Authoritative server restore from Cloudflare KV / backend
   const controller = typeof AbortController === "function" ? new AbortController() : null;
   const timeoutId = controller ? setTimeout(() => controller.abort(), 10000) : null;
+  const reqEpoch = _miningStateEpoch;
   const reqPromise = (async () => {
   try {
     const headers = typeof buildReferralRequestHeaders === "function" ? buildReferralRequestHeaders() : {};
@@ -17108,6 +17242,7 @@ async function fetchTaskStatuses(options = {}) {
     if (res.ok) {
       const data = await res.json();
       if (data && (data.ok || data.success)) {
+        const miningResponseIsStale = isStaleMiningResponse(data, reqEpoch);
         if (data.appConfig) {
           applyPublicAppConfig(data.appConfig);
         }
@@ -17151,17 +17286,17 @@ async function fetchTaskStatuses(options = {}) {
             localStorage.setItem("zenivora_tasks_" + userId, JSON.stringify(taskClientState));
           } catch (e) {}
         }
-        if (typeof data.balance === "number") {
+        if (!miningResponseIsStale && typeof data.balance === "number") {
           updateDisplayedBalance(data.balance, data.totalBalance);
         }
-        if (typeof data.lockedBalance === "number" || Array.isArray(data.lockedDeposits)) {
+        if (!miningResponseIsStale && (typeof data.lockedBalance === "number" || Array.isArray(data.lockedDeposits))) {
           updateDisplayedLockedBalance(data.lockedBalance, data.lockedDeposits, data.serverTime);
           if ((Number(data.lockedBalance) || 0) > 0 && !Array.isArray(data.lockedDeposits) && !lockedDepositsFallbackFetchTriggered) {
             lockedDepositsFallbackFetchTriggered = true;
             loadDepositData().catch(() => {});
           }
         }
-        if (typeof data.totalEarned === "number") {
+        if (!miningResponseIsStale && typeof data.totalEarned === "number") {
           try {
             const formattedEarned = formatClientUsdValue(data.totalEarned);
             localStorage.setItem("zenivora_total_earned_" + userId, formattedEarned);
@@ -17180,7 +17315,7 @@ async function fetchTaskStatuses(options = {}) {
             if (refEl) refEl.textContent = String(syncedLifetimeReferrals);
           } catch (e) {}
         }
-        if (typeof data.miningPower === "number") {
+        if (!miningResponseIsStale && typeof data.miningPower === "number") {
           try {
             localStorage.setItem("zenivora_mining_power", data.miningPower.toFixed(2));
           } catch (e) {}
@@ -17205,9 +17340,11 @@ async function fetchTaskStatuses(options = {}) {
             applyZenivoraUserAvatar(data.photoUrl, userId);
           }
         }
-        applyFreeMiningState(data, userId);
-        if (typeof applyDepositMiningUI === "function") {
-          applyDepositMiningUI(data, userId);
+        if (!miningResponseIsStale) {
+          applyFreeMiningState(data, userId, reqEpoch);
+          if (typeof applyDepositMiningUI === "function") {
+            applyDepositMiningUI(data, userId);
+          }
         }
         if (data.giftPacks && typeof applyGiftPackStatusUI === "function") {
           applyGiftPackStatusUI(data.giftPacks, userId);
