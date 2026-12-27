@@ -1412,6 +1412,8 @@ function verifyMandatoryReferralMembership(referrerState, referredState, members
       joined: true,
       verified: true,
       telegramStatus: channelRes.telegramStatus || 'member',
+      source: 'telegram_bot_api',
+      ...(channelRes.is_member !== undefined ? { is_member: Boolean(channelRes.is_member) } : (channelRes.isMember !== undefined ? { is_member: Boolean(channelRes.isMember) } : {})),
       checkedAt: now
     },
     group: {
@@ -1419,6 +1421,8 @@ function verifyMandatoryReferralMembership(referrerState, referredState, members
       joined: true,
       verified: true,
       telegramStatus: groupRes.telegramStatus || 'member',
+      source: 'telegram_bot_api',
+      ...(groupRes.is_member !== undefined ? { is_member: Boolean(groupRes.is_member) } : (groupRes.isMember !== undefined ? { is_member: Boolean(groupRes.isMember) } : {})),
       checkedAt: now
     }
   };
@@ -7901,24 +7905,36 @@ async function loadReferralUsersForRead(rootUserId, env, ctx = null, options = {
   if (indexIds.length > 0 && indexIds.length <= MAX_REFERRAL_SUBTREE_USERS) {
     const indexSet = new Set(indexIds);
     const rootRefs = Array.isArray(rootState?.referralData?.referrals) ? rootState.referralData.referrals : [];
-    const unindexedRootChildIds = [];
+    const unindexedChildIds = [];
     const seenUnindexed = new Set();
-    for (const entry of rootRefs) {
-      const cid = typeof entry === 'object' && entry ? cleanUserIdStr(entry.userId) : cleanUserIdStr(entry);
-      if (/^\d+$/.test(cid) && !indexSet.has(cid) && !seenUnindexed.has(cid)) {
-        seenUnindexed.add(cid);
-        unindexedRootChildIds.push(cid);
+    const queueUnindexedFromRefs = (refs) => {
+      if (!Array.isArray(refs)) return;
+      for (const entry of refs) {
+        const cid = typeof entry === 'object' && entry ? cleanUserIdStr(entry.userId) : cleanUserIdStr(entry);
+        if (/^\d+$/.test(cid) && !indexSet.has(cid) && !seenUnindexed.has(cid)) {
+          seenUnindexed.add(cid);
+          unindexedChildIds.push(cid);
+        }
       }
-    }
+    };
+    queueUnindexedFromRefs(rootRefs);
     const indexLooksTooSparse = !rootState && indexIds.length <= 5;
     if (!indexLooksTooSparse) {
       const loadResult = await listUsersByIdsStrictFromKV(env, indexIds);
       const projected = loadResult.users.map(projectReferralGraphUser).filter(Boolean);
       const projectedSet = new Set(projected.map(u => cleanUserIdStr(u?.userId)));
+      for (const u of projected) {
+        queueUnindexedFromRefs(u?.referralData?.referrals);
+      }
       let foundUnindexedInKV = false;
       const unindexedBudget = Math.min(50, Math.max(0, MAX_REFERRAL_SUBTREE_USERS - indexIds.length));
-      if (unindexedRootChildIds.length > 0 && unindexedBudget > 0) {
-        const extraIds = unindexedRootChildIds.slice(0, unindexedBudget);
+      let unindexedCursor = 0;
+      let unindexedAttempted = 0;
+      while (unindexedCursor < unindexedChildIds.length && unindexedAttempted < unindexedBudget) {
+        const remainingBudget = unindexedBudget - unindexedAttempted;
+        const extraIds = unindexedChildIds.slice(unindexedCursor, unindexedCursor + remainingBudget);
+        unindexedCursor += extraIds.length;
+        unindexedAttempted += extraIds.length;
         const extraLoaded = await Promise.all(extraIds.map(async uid => {
           try {
             const raw = await kv.get(getCanonicalUserKey(uid));
@@ -7934,10 +7950,11 @@ async function loadReferralUsersForRead(rootUserId, env, ctx = null, options = {
             foundUnindexedInKV = true;
             projectedSet.add(u.userId);
             projected.push(u);
+            queueUnindexedFromRefs(u?.referralData?.referrals);
           }
         }
       }
-      const snapshotSafe = loadResult.readErrors === 0 && !foundUnindexedInKV && unindexedRootChildIds.length <= unindexedBudget;
+      const snapshotSafe = loadResult.readErrors === 0 && !foundUnindexedInKV && unindexedChildIds.length <= unindexedBudget;
       if (snapshotSafe) {
         const saveTask = writeReferralGraphSnapshotToKV(projected, env, {
           expectedGen: startGenObj.gen || 'initial',
@@ -7963,7 +7980,7 @@ async function loadReferralUsersForRead(rootUserId, env, ctx = null, options = {
     maxDepth: MAX_REFERRAL_LEVELS,
     maxUsers: MAX_REFERRAL_SUBTREE_USERS
   });
-  if (ctx && typeof ctx.waitUntil === 'function' && subtree.loadedCount < 450) {
+  if (ctx && typeof ctx.waitUntil === 'function' && subtree.loadedCount <= 700) {
     ctx.waitUntil(advanceReferralGraphSnapshotChunk(env, { maxUsers: 200 }).catch(() => {}));
   }
   return { users: mergeRootUserIntoList(subtree.users, rootState), source: 'subtree_bfs', partial: Boolean(subtree.partial) };
@@ -8495,7 +8512,15 @@ function evaluateTelegramChatMemberResponse(apiJson, httpOk = true, httpStatus =
       (rawStatus === 'restricted' && apiJson.result.is_member === true);
 
     if (joined) {
-      return { ok: true, joined: true, isBot: false, ...(safeTgUserId ? { telegramUserId: safeTgUserId } : {}), status: 'SUCCESS', telegramStatus: rawStatus };
+      return {
+        ok: true,
+        joined: true,
+        isBot: false,
+        ...(safeTgUserId ? { telegramUserId: safeTgUserId } : {}),
+        status: 'SUCCESS',
+        telegramStatus: rawStatus,
+        ...(typeof apiJson.result.is_member === 'boolean' ? { is_member: apiJson.result.is_member } : {})
+      };
     }
 
     const authoritativeLeft =
@@ -8511,6 +8536,7 @@ function evaluateTelegramChatMemberResponse(apiJson, httpOk = true, httpStatus =
         ...(safeTgUserId ? { telegramUserId: safeTgUserId } : {}),
         status: 'NOT_JOINED',
         telegramStatus: rawStatus === 'restricted' ? 'restricted_left' : rawStatus,
+        ...(typeof apiJson.result.is_member === 'boolean' ? { is_member: apiJson.result.is_member } : {}),
         error: 'NOT_JOINED'
       };
     }
@@ -8609,6 +8635,7 @@ function hasConfirmedTelegramJoin(record) {
   if (record.is_member === false || record.isMember === false) return false;
   const tgStatus = typeof record.telegramStatus === 'string' ? record.telegramStatus.trim() : '';
   if (!tgStatus || tgStatus.toLowerCase() === 'admin_approved') return false;
+  if (tgStatus.toLowerCase() === 'restricted' && record.is_member !== true && record.isMember !== true) return false;
   return LIVE_TELEGRAM_JOIN_STATUS_RE.test(tgStatus);
 }
 
@@ -8834,12 +8861,16 @@ function applyReferralMembershipCheckToState(state, membershipResult, now = Date
   const nextGrVerified = grJoined ? (hasRef ? effectiveRefVerified : true) : false;
   const nextGrTgStatus = grTgRaw || (grJoined ? 'member' : 'left');
 
+  const nextChIsMember = ch.is_member !== undefined ? Boolean(ch.is_member) : (ch.isMember !== undefined ? Boolean(ch.isMember) : undefined);
+  const nextGrIsMember = gr.is_member !== undefined ? Boolean(gr.is_member) : (gr.isMember !== undefined ? Boolean(gr.isMember) : undefined);
   rd.mandatoryTasks.channel = {
     ...prevCh,
     status: nextChStatus,
     joined: chJoined,
     verified: nextChVerified,
     telegramStatus: nextChTgStatus,
+    source: 'telegram_bot_api',
+    ...(nextChIsMember !== undefined ? { is_member: nextChIsMember } : {}),
     checkedAt: now
   };
   rd.mandatoryTasks.group = {
@@ -8848,6 +8879,8 @@ function applyReferralMembershipCheckToState(state, membershipResult, now = Date
     joined: grJoined,
     verified: nextGrVerified,
     telegramStatus: nextGrTgStatus,
+    source: 'telegram_bot_api',
+    ...(nextGrIsMember !== undefined ? { is_member: nextGrIsMember } : {}),
     checkedAt: now
   };
 
@@ -8866,8 +8899,8 @@ function applyReferralMembershipCheckToState(state, membershipResult, now = Date
   }
 
   const changed =
-    prevCh.status !== nextChStatus || prevCh.joined !== chJoined || prevCh.verified !== nextChVerified || prevCh.telegramStatus !== nextChTgStatus ||
-    prevGr.status !== nextGrStatus || prevGr.joined !== grJoined || prevGr.verified !== nextGrVerified || prevGr.telegramStatus !== nextGrTgStatus ||
+    prevCh.status !== nextChStatus || prevCh.joined !== chJoined || prevCh.verified !== nextChVerified || prevCh.telegramStatus !== nextChTgStatus || (nextChIsMember !== undefined && prevCh.is_member !== nextChIsMember) ||
+    prevGr.status !== nextGrStatus || prevGr.joined !== grJoined || prevGr.verified !== nextGrVerified || prevGr.telegramStatus !== nextGrTgStatus || (nextGrIsMember !== undefined && prevGr.is_member !== nextGrIsMember) ||
     prevRdStatus !== rd.status || prevRdVerified !== rd.verified || prevRdCommEligible !== rd.commissionEligible ||
     (prevRevokedAt || null) !== (rd.membershipRevokedAt || null);
 
@@ -12239,6 +12272,8 @@ function applyScopedUserPatchToState(state, body = {}) {
           joined: true,
           verified: taskVerifiedFlag,
           telegramStatus: body.telegramStatus || 'member',
+          source: 'telegram_bot_api',
+          ...(body.is_member !== undefined ? { is_member: Boolean(body.is_member) } : (body.isMember !== undefined ? { is_member: Boolean(body.isMember) } : {})),
           checkedAt: now
         };
         changed = true;
@@ -16517,13 +16552,40 @@ export default {
         }
 
         const now = Date.now();
+        const cachedParam = String(url.searchParams.get('cached') || url.searchParams.get('mode') || '').trim().toLowerCase();
+        const cachedOnly = cachedParam === '1' || cachedParam === 'true' || cachedParam === 'cached';
+        const botConfigured = Boolean(resolveTelegramBotToken(env));
+        const turnstileEnabled = resolveTurnstileConfig(env).enabled;
+        if (cachedOnly) {
+          const kv = getKV(env);
+          const [rawUser, tasksConfig] = await Promise.all([
+            kv ? kv.get(getCanonicalUserKey(auth.userId)) : Promise.resolve(null),
+            getTasksConfig(env)
+          ]);
+          const parsedUser = rawUser ? (typeof rawUser === 'string' ? JSON.parse(rawUser) : rawUser) : {};
+          const state = hydrateUserState(parsedUser && typeof parsedUser === 'object' ? parsedUser : {}, auth.userId);
+          const referralVerification = getReferralVerificationStatusPayload(state, tasksConfig, {
+            botConfigured,
+            turnstileEnabled,
+            liveChecked: false,
+            liveCheckOk: false
+          });
+          return jsonResponse({
+            ok: true,
+            success: true,
+            cached: true,
+            liveChecked: false,
+            verified: Boolean(referralVerification.verified),
+            userId: state.userId,
+            referralVerification,
+            serverTime: now
+          }, 200);
+        }
         const [state, tasksConfig] = await Promise.all([
           getUserState(auth.userId, env, true),
           getTasksConfig(env)
         ]);
         await syncUserProfileFromRequest(request, state, env);
-        const botConfigured = Boolean(resolveTelegramBotToken(env));
-        const turnstileEnabled = resolveTurnstileConfig(env).enabled;
 
         const membershipApiCheck = await verifyBothMandatoryTelegramMembershipsKV(tasksConfig, auth.userId, env);
         if (!membershipApiCheck.ok || membershipApiCheck.channel?.ok === false || membershipApiCheck.group?.ok === false) {
@@ -16544,7 +16606,7 @@ export default {
           return jsonResponse({
             ok: false,
             success: false,
-            verified: false,
+            verified: Boolean(referralVerification.verified),
             liveChecked: false,
             error: errCode,
             message: failed.message || 'Unable to verify current Telegram membership.',

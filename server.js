@@ -5962,11 +5962,33 @@ app.get('/api/referrals/verification-status', async (req, res) => {
 
   try {
     const now = Date.now();
+    const cachedParam = String(req.query?.cached || req.query?.mode || '').trim().toLowerCase();
+    const cachedOnly = cachedParam === '1' || cachedParam === 'true' || cachedParam === 'cached';
     const state = getUserState(auth.userId);
-    syncUserProfileFromHeaders(req, state);
+    if (!cachedOnly) {
+      syncUserProfileFromHeaders(req, state);
+    }
     const tasksConfig = getTasksConfig();
     const botConfigured = Boolean(resolveTelegramBotToken());
     const turnstileEnabled = resolveTurnstileConfig().enabled;
+    if (cachedOnly) {
+      const referralVerification = getReferralVerificationStatusPayload(state, tasksConfig, {
+        botConfigured,
+        turnstileEnabled,
+        liveChecked: false,
+        liveCheckOk: false
+      });
+      return res.json({
+        ok: true,
+        success: true,
+        cached: true,
+        liveChecked: false,
+        verified: Boolean(referralVerification.verified),
+        userId: state.userId,
+        referralVerification,
+        serverTime: now
+      });
+    }
 
     const membershipApiCheck = await verifyBothMandatoryTelegramMemberships(tasksConfig, auth.userId);
     if (!membershipApiCheck.ok || membershipApiCheck.channel?.ok === false || membershipApiCheck.group?.ok === false) {
@@ -5987,7 +6009,7 @@ app.get('/api/referrals/verification-status', async (req, res) => {
       return res.status(statusCode).json({
         ok: false,
         success: false,
-        verified: false,
+        verified: Boolean(referralVerification.verified),
         liveChecked: false,
         error: errCode,
         message: failed.message || 'Unable to verify current Telegram membership.',

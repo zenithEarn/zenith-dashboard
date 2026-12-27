@@ -18199,12 +18199,12 @@ function switchTab(tab, pushToHistory = true) {
       fetchFreeMiningStatus();
     }
     if (typeof fetchReferralVerificationStatus === "function") {
-      fetchReferralVerificationStatus();
+      fetchReferralVerificationStatus(false, { cachedOnly: true });
     }
   } else if (tab === "task") {
     if (typeof fetchTaskStatuses === "function") fetchTaskStatuses();
   } else if (tab === "friends") {
-    if (typeof fetchReferralVerificationStatus === "function") fetchReferralVerificationStatus();
+    if (typeof fetchReferralVerificationStatus === "function") fetchReferralVerificationStatus(false, { cachedOnly: true });
     if (typeof loadFriendsDashboard === "function") loadFriendsDashboard(false);
   } else if (tab === "gift") {
     if (typeof startGiftPackResetCountdownTimer === "function") startGiftPackResetCountdownTimer();
@@ -18214,7 +18214,7 @@ function switchTab(tab, pushToHistory = true) {
   } else if (tab === "profile") {
     populateProfileData();
     if (typeof refreshProfileAdminAccess === "function") refreshProfileAdminAccess();
-    if (typeof fetchReferralVerificationStatus === "function") fetchReferralVerificationStatus();
+    if (typeof fetchReferralVerificationStatus === "function") fetchReferralVerificationStatus(false, { cachedOnly: true });
   }
   if (tab !== "gift" && typeof stopLiveGiftActivityPolling === "function") {
     stopLiveGiftActivityPolling();
@@ -23691,6 +23691,7 @@ function renderFriendsSummaryAndChart(data) {
     if (sRev > 0) parts.push(`Re-verify: ${sRev}`);
     if (sHold > 0) parts.push(`On Hold: ${sHold}`);
     if (sRej > 0) parts.push(`Rejected: ${sRej}`);
+    if (data.referralGraphPartial === true) parts.push("Partial tree loaded — refreshing full network");
     if (parts.length > 0) {
       breakdownEl.textContent = parts.join(" · ");
       breakdownEl.style.display = "block";
@@ -24876,27 +24877,34 @@ async function runAdminReferralReconcileDryRun() {
   }
 }
 
-async function fetchReferralVerificationStatus(force = false) {
+let _referralStatusReqSeq = 0;
+
+async function fetchReferralVerificationStatus(force = false, options = {}) {
   const userId = getActiveTelegramUserId();
   if (!userId || userId === "anonymous") return;
+  const cachedOnly = !force && Boolean(options && options.cachedOnly);
   const nowMs = Date.now();
   if (!force && _lastReferralStatusFetchAt > 0 && (nowMs - _lastReferralStatusFetchAt) < 20000) {
     return;
   }
   if (_referralStatusFetchInFlight) return _referralStatusFetchInFlight;
+  const reqSeq = ++_referralStatusReqSeq;
   _lastReferralStatusFetchAt = nowMs;
   const controller = typeof AbortController === "function" ? new AbortController() : null;
   const timeoutId = controller ? setTimeout(() => controller.abort(), 10000) : null;
   _referralStatusFetchInFlight = (async () => {
   try {
-    const res = await fetch(`${API_BASE}/api/referrals/verification-status?userId=${encodeURIComponent(userId)}`, {
+    const qs = `userId=${encodeURIComponent(userId)}${cachedOnly ? "&cached=1" : ""}`;
+    const res = await fetch(`${API_BASE}/api/referrals/verification-status?${qs}`, {
       cache: "no-store",
       headers: buildReferralRequestHeaders(),
       signal: controller ? controller.signal : undefined
     });
     const data = await res.json().catch(() => null);
+    if (reqSeq !== _referralStatusReqSeq) return;
     if (res.ok && data && data.ok && data.referralVerification) {
       const rv = data.referralVerification;
+      const isCachedResponse = Boolean(data.cached || cachedOnly);
       if (rv.verified && !rv.reverificationRequired && !referralVerificationJustCompleted) {
         referralVerificationFeedback = null;
       }
@@ -24913,11 +24921,21 @@ async function fetchReferralVerificationStatus(force = false) {
           type: "info",
           text: "Additional security verification is required in Friends or Tasks before verification can complete."
         });
+      } else if (isCachedResponse) {
+        // Cached read-only state load (Profile/Friends/Farm open): never overwrite Verified with a live-check error.
+        if (rv.verified && !rv.reverificationRequired) {
+          setProfileVerifyFeedback(null);
+        }
       } else if (rv.liveChecked !== true || rv.liveCheckOk !== true) {
-        setProfileVerifyFeedback({
-          type: "error",
-          text: "Unable to confirm current Telegram membership right now. Please tap Re-check."
-        });
+        if (rv.verified && !rv.reverificationRequired) {
+          // Keep previously verified status intact during temporary Telegram API failures
+          setProfileVerifyFeedback(null);
+        } else {
+          setProfileVerifyFeedback({
+            type: "error",
+            text: "Unable to confirm current Telegram membership right now. Please tap Re-check."
+          });
+        }
       } else {
         setProfileVerifyFeedback(null);
         const canAutoVerifyPending = Boolean(
@@ -24944,25 +24962,34 @@ async function fetchReferralVerificationStatus(force = false) {
       }
     } else if (!res.ok) {
       const classified = classifyMembershipVerifyFailure(res.status, data);
+      const prevVerified = Boolean(referralVerificationState && referralVerificationState.verified === true && !referralVerificationState.reverificationRequired);
+      const nextBase = (data && data.referralVerification) || referralVerificationState || {};
       const clearedRv = {
-        ...((data && data.referralVerification) || referralVerificationState || {}),
+        ...nextBase,
+        ...(prevVerified && res.status >= 500 ? { verified: true } : {}),
         liveChecked: false,
         liveCheckOk: false
       };
       applyReferralVerificationUI(clearedRv);
-      setProfileVerifyFeedback(classified);
+      if (!(prevVerified && res.status >= 500)) {
+        setProfileVerifyFeedback(classified);
+      }
     }
   } catch (e) {
+    if (reqSeq !== _referralStatusReqSeq) return;
+    const prevVerified = Boolean(referralVerificationState && referralVerificationState.verified === true && !referralVerificationState.reverificationRequired);
     const clearedRv = {
       ...(referralVerificationState || {}),
       liveChecked: false,
       liveCheckOk: false
     };
+    if (!prevVerified) {
+      setProfileVerifyFeedback({
+        type: "error",
+        text: "Network error while checking Telegram membership. Please tap Re-check."
+      });
+    }
     applyReferralVerificationUI(clearedRv);
-    setProfileVerifyFeedback({
-      type: "error",
-      text: "Network error while checking Telegram membership. Please tap Re-check."
-    });
   } finally {
     if (timeoutId) clearTimeout(timeoutId);
     _referralStatusFetchInFlight = null;
