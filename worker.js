@@ -1325,6 +1325,38 @@ function verifyMandatoryReferralMembership(referrerState, referredState, members
   }
   const bothJoined = channelJoined && groupJoined;
 
+  const prevMt = referredState.referralData?.mandatoryTasks && typeof referredState.referralData.mandatoryTasks === 'object'
+    ? referredState.referralData.mandatoryTasks
+    : {};
+  const prevChTs = Number(prevMt.channel?.checkedAt || prevMt.channel?.lastCheckedAt) || 0;
+  const prevGrTs = Number(prevMt.group?.checkedAt || prevMt.group?.lastCheckedAt) || 0;
+  const chCheckTs = Number(channelRes.checkedAt || membershipResult?.checkedAt) > 0 ? Number(channelRes.checkedAt || membershipResult?.checkedAt) : now;
+  const grCheckTs = Number(groupRes.checkedAt || membershipResult?.checkedAt) > 0 ? Number(groupRes.checkedAt || membershipResult?.checkedAt) : now;
+  if (prevChTs > 0 && prevGrTs > 0 && chCheckTs < prevChTs && grCheckTs < prevGrTs) {
+    const curVerified = Boolean(
+      existingParent &&
+      referredState.referralData?.verified === true &&
+      referredState.referralData?.status !== 'reverification_required'
+    );
+    return {
+      ok: curVerified,
+      skippedStale: true,
+      statusCode: 200,
+      hasReferrer: Boolean(existingParent),
+      verified: curVerified,
+      newlyVerified: false,
+      alreadyVerified: curVerified,
+      reverificationRequired: Boolean(existingParent && referredState.referralData?.status === 'reverification_required'),
+      credited: false,
+      packsAwarded: 0,
+      referrerId: existingParent || null,
+      referredId,
+      incompleteTasks: [],
+      mandatoryTasks: prevMt,
+      message: 'A newer authoritative Telegram membership check is already saved.'
+    };
+  }
+
   const wasPreviouslyVerified = Boolean(
     existingParent && (
       referredState.referralData.verified === true ||
@@ -9170,6 +9202,14 @@ function applyReferralMembershipCheckToState(state, membershipResult, now = Date
     return { changed: false, skipped: true };
   }
 
+  const chCheckedAt = Number(ch.checkedAt || membershipResult?.checkedAt) > 0
+    ? Number(ch.checkedAt || membershipResult?.checkedAt)
+    : now;
+  const grCheckedAt = Number(gr.checkedAt || membershipResult?.checkedAt) > 0
+    ? Number(gr.checkedAt || membershipResult?.checkedAt)
+    : now;
+  const effectiveNow = Math.max(chCheckedAt, grCheckedAt, now);
+
   if (!state.referralData || typeof state.referralData !== 'object') {
     state.referralData = { referredBy: null, referrals: [] };
   }
@@ -9185,15 +9225,35 @@ function applyReferralMembershipCheckToState(state, membershipResult, now = Date
 
   const prevCh = rd.mandatoryTasks.channel || {};
   const prevGr = rd.mandatoryTasks.group || {};
+  const prevChTs = Number(prevCh.checkedAt || prevCh.lastCheckedAt) || 0;
+  const prevGrTs = Number(prevGr.checkedAt || prevGr.lastCheckedAt) || 0;
+  const chIsStale = prevChTs > 0 && chCheckedAt < prevChTs;
+  const grIsStale = prevGrTs > 0 && grCheckedAt < prevGrTs;
+  if (chIsStale && grIsStale) {
+    return { changed: false, restored: false, revoked: false, eligibleForAutoVerify: false, skipped: true, reason: 'STALE_CHECK' };
+  }
+
   const prevRdStatus = rd.status;
   const prevRdVerified = rd.verified;
   const prevRdCommEligible = rd.commissionEligible;
   const prevRevokedAt = rd.membershipRevokedAt || null;
 
+  const effChJoined = chIsStale ? hasConfirmedTelegramJoin(prevCh) : chJoined;
+  const effGrJoined = grIsStale ? hasConfirmedTelegramJoin(prevGr) : grJoined;
+  const effChTgRaw = chIsStale ? (typeof prevCh.telegramStatus === 'string' ? prevCh.telegramStatus.trim() : '') : chTgRaw;
+  const effGrTgRaw = grIsStale ? (typeof prevGr.telegramStatus === 'string' ? prevGr.telegramStatus.trim() : '') : grTgRaw;
+  const effChIsMember = chIsStale
+    ? prevCh.is_member
+    : (ch.is_member !== undefined ? Boolean(ch.is_member) : (ch.isMember !== undefined ? Boolean(ch.isMember) : undefined));
+  const effGrIsMember = grIsStale
+    ? prevGr.is_member
+    : (gr.is_member !== undefined ? Boolean(gr.is_member) : (gr.isMember !== undefined ? Boolean(gr.isMember) : undefined));
+
   let restored = false;
   let revoked = false;
+  let eligibleForAutoVerify = false;
 
-  if (hasRef && chJoined && grJoined && prevRefVerified && !adminOrRiskHeld) {
+  if (hasRef && effChJoined && effGrJoined && prevRefVerified && !adminOrRiskHeld) {
     const canRestore =
       rd.status === 'reverification_required' ||
       rd.status === 'legacy_unconfirmed' ||
@@ -9205,9 +9265,11 @@ function applyReferralMembershipCheckToState(state, membershipResult, now = Date
       rd.status = 'verified';
       rd.commissionEligible = true;
       rd.membershipRevokedAt = null;
-      if (!Number(rd.verifiedAt)) rd.verifiedAt = now;
+      if (!Number(rd.verifiedAt)) rd.verifiedAt = effectiveNow;
       restored = true;
     }
+  } else if (hasRef && effChJoined && effGrJoined && !prevRefVerified && !adminOrRiskHeld) {
+    eligibleForAutoVerify = true;
   }
 
   const effectiveRefVerified = Boolean(
@@ -9216,43 +9278,45 @@ function applyReferralMembershipCheckToState(state, membershipResult, now = Date
     rd.status !== 'reverification_required' &&
     rd.verified === true
   );
-  const nextChStatus = chJoined ? ((hasRef && !effectiveRefVerified) ? 'joined' : 'verified') : 'not_joined';
-  const nextChVerified = chJoined ? (hasRef ? effectiveRefVerified : true) : false;
-  const nextChTgStatus = chTgRaw || (chJoined ? 'member' : 'left');
-  const nextGrStatus = grJoined ? ((hasRef && !effectiveRefVerified) ? 'joined' : 'verified') : 'not_joined';
-  const nextGrVerified = grJoined ? (hasRef ? effectiveRefVerified : true) : false;
-  const nextGrTgStatus = grTgRaw || (grJoined ? 'member' : 'left');
+  const nextChStatus = effChJoined ? ((hasRef && !effectiveRefVerified) ? 'joined' : 'verified') : 'not_joined';
+  const nextChVerified = effChJoined ? (hasRef ? effectiveRefVerified : true) : false;
+  const nextChTgStatus = effChTgRaw || (effChJoined ? 'member' : 'left');
+  const nextGrStatus = effGrJoined ? ((hasRef && !effectiveRefVerified) ? 'joined' : 'verified') : 'not_joined';
+  const nextGrVerified = effGrJoined ? (hasRef ? effectiveRefVerified : true) : false;
+  const nextGrTgStatus = effGrTgRaw || (effGrJoined ? 'member' : 'left');
 
-  const nextChIsMember = ch.is_member !== undefined ? Boolean(ch.is_member) : (ch.isMember !== undefined ? Boolean(ch.isMember) : undefined);
-  const nextGrIsMember = gr.is_member !== undefined ? Boolean(gr.is_member) : (gr.isMember !== undefined ? Boolean(gr.isMember) : undefined);
-  rd.mandatoryTasks.channel = {
-    ...prevCh,
-    status: nextChStatus,
-    joined: chJoined,
-    verified: nextChVerified,
-    telegramStatus: nextChTgStatus,
-    source: 'telegram_bot_api',
-    ...(nextChIsMember !== undefined ? { is_member: nextChIsMember } : {}),
-    checkedAt: now
-  };
-  rd.mandatoryTasks.group = {
-    ...prevGr,
-    status: nextGrStatus,
-    joined: grJoined,
-    verified: nextGrVerified,
-    telegramStatus: nextGrTgStatus,
-    source: 'telegram_bot_api',
-    ...(nextGrIsMember !== undefined ? { is_member: nextGrIsMember } : {}),
-    checkedAt: now
-  };
+  if (!chIsStale) {
+    rd.mandatoryTasks.channel = {
+      ...prevCh,
+      status: nextChStatus,
+      joined: effChJoined,
+      verified: nextChVerified,
+      telegramStatus: nextChTgStatus,
+      source: 'telegram_bot_api',
+      ...(effChIsMember !== undefined ? { is_member: effChIsMember } : {}),
+      checkedAt: chCheckedAt
+    };
+  }
+  if (!grIsStale) {
+    rd.mandatoryTasks.group = {
+      ...prevGr,
+      status: nextGrStatus,
+      joined: effGrJoined,
+      verified: nextGrVerified,
+      telegramStatus: nextGrTgStatus,
+      source: 'telegram_bot_api',
+      ...(effGrIsMember !== undefined ? { is_member: effGrIsMember } : {}),
+      checkedAt: grCheckedAt
+    };
+  }
 
-  if (hasRef && (!chJoined || !grJoined)) {
+  if (hasRef && (!effChJoined || !effGrJoined)) {
     if (prevRefVerified) {
       if (!adminOrRiskHeld) {
         rd.status = 'reverification_required';
       }
       rd.commissionEligible = false;
-      rd.membershipRevokedAt = rd.membershipRevokedAt || now;
+      rd.membershipRevokedAt = rd.membershipRevokedAt || effectiveNow;
       revoked = true;
     } else if (rd.status !== 'rejected_risk' && rd.status !== 'flagged_high_risk' && rd.status !== 'on_hold') {
       rd.verified = false;
@@ -9261,12 +9325,17 @@ function applyReferralMembershipCheckToState(state, membershipResult, now = Date
   }
 
   const changed =
-    prevCh.status !== nextChStatus || prevCh.joined !== chJoined || prevCh.verified !== nextChVerified || prevCh.telegramStatus !== nextChTgStatus || (nextChIsMember !== undefined && prevCh.is_member !== nextChIsMember) ||
-    prevGr.status !== nextGrStatus || prevGr.joined !== grJoined || prevGr.verified !== nextGrVerified || prevGr.telegramStatus !== nextGrTgStatus || (nextGrIsMember !== undefined && prevGr.is_member !== nextGrIsMember) ||
+    (!chIsStale && (prevCh.status !== nextChStatus || prevCh.joined !== effChJoined || prevCh.verified !== nextChVerified || prevCh.telegramStatus !== nextChTgStatus || (effChIsMember !== undefined && prevCh.is_member !== effChIsMember))) ||
+    (!grIsStale && (prevGr.status !== nextGrStatus || prevGr.joined !== effGrJoined || prevGr.verified !== nextGrVerified || prevGr.telegramStatus !== nextGrTgStatus || (effGrIsMember !== undefined && prevGr.is_member !== effGrIsMember))) ||
     prevRdStatus !== rd.status || prevRdVerified !== rd.verified || prevRdCommEligible !== rd.commissionEligible ||
     (prevRevokedAt || null) !== (rd.membershipRevokedAt || null);
 
-  return { changed, restored, revoked, skipped: false };
+  if (changed || !chIsStale || !grIsStale) {
+    const maxTs = Math.max(Number(rd.membershipUpdatedAt) || 0, chIsStale ? prevChTs : chCheckedAt, grIsStale ? prevGrTs : grCheckedAt);
+    if (maxTs > 0) rd.membershipUpdatedAt = maxTs;
+  }
+
+  return { changed, restored, revoked, eligibleForAutoVerify, skipped: false };
 }
 
 function mergeMandatoryTasksIfNewer(targetRd, fallbackMt) {
@@ -9561,6 +9630,11 @@ function syncAllReferralMirrorEntries(referrerState, childId, statusPatch = {}) 
   }
   const best = selectBestReferralEntry(entries, cleanChild);
   const cur = best && typeof best === 'object' ? best : { userId: cleanChild };
+  const incomingUpdatedAt = statusPatch.updatedAt !== undefined ? Number(statusPatch.updatedAt) : 0;
+  const currentUpdatedAt = Number(cur.updatedAt) || 0;
+  if (incomingUpdatedAt > 0 && currentUpdatedAt > 0 && incomingUpdatedAt < currentUpdatedAt) {
+    return { changed: false, found: true, deduplicated: false, skippedStale: true, entry: cur };
+  }
   const nextEntry = {
     ...cur,
     userId: cleanChild,
@@ -11952,8 +12026,22 @@ async function tryAutoVerifyPendingReferralKV(referredState, env, {
       operation: {
         type: 'verify_membership',
         membershipResult: {
-          channel: { ok: true, joined: true, telegramStatus: mt.channel.telegramStatus },
-          group: { ok: true, joined: true, telegramStatus: mt.group.telegramStatus }
+          channel: {
+            ok: true,
+            joined: true,
+            telegramStatus: mt.channel.telegramStatus,
+            ...(mt.channel.is_member !== undefined ? { is_member: mt.channel.is_member } : {}),
+            ...(mt.channel.isMember !== undefined ? { isMember: mt.channel.isMember } : {}),
+            checkedAt: Number(mt.channel.checkedAt) || now
+          },
+          group: {
+            ok: true,
+            joined: true,
+            telegramStatus: mt.group.telegramStatus,
+            ...(mt.group.is_member !== undefined ? { is_member: mt.group.is_member } : {}),
+            ...(mt.group.isMember !== undefined ? { isMember: mt.group.isMember } : {}),
+            checkedAt: Number(mt.group.checkedAt) || now
+          }
         },
         clearBlockedByRisk: true,
         requireNewlyVerifiedForPersist: false
@@ -12415,7 +12503,7 @@ const REFERRAL_MILESTONE_TASKS = Object.freeze([
     id: 'task_ref_200',
     title: 'Refer 200 Friends',
     description: 'Invite 200 verified Level-1 direct referrals who joined both official Zenivora chats.',
-    reward: 3.00,
+    reward: 4.00,
     requiredCount: 200,
     level: 1,
     verificationType: 'referral_milestone',
@@ -12768,7 +12856,11 @@ function applyScopedUserPatchToState(state, body = {}) {
       const prevRefVerified = Boolean(hasRef && (rd.verified === true || Number(rd.verifiedAt) > 0));
       const adminOrRiskHeld = isReferralAdminOrRiskHeld(state);
 
-      if (body.joined === true) {
+      const prevTaskRec = rd.mandatoryTasks[mandatoryKind] || {};
+      const prevTaskTs = Number(prevTaskRec.checkedAt || prevTaskRec.lastCheckedAt) || 0;
+      if (prevTaskTs > 0 && now < prevTaskTs) {
+        meta = { skippedStale: true, revoked: false, restored: false };
+      } else if (body.joined === true) {
         if (body.markTaskVerified === true) {
           state.tasks[taskId] = { ...(state.tasks[taskId] || {}), verified: true };
         }
@@ -12776,7 +12868,7 @@ function applyScopedUserPatchToState(state, body = {}) {
           ? Boolean(!adminOrRiskHeld && rd.status !== 'reverification_required' && (rd.verified === true || (Number(rd.verifiedAt) > 0 && rd.status === 'verified')))
           : true;
         rd.mandatoryTasks[mandatoryKind] = {
-          ...(rd.mandatoryTasks[mandatoryKind] || {}),
+          ...prevTaskRec,
           status: taskVerifiedFlag ? 'verified' : 'joined',
           joined: true,
           verified: taskVerifiedFlag,
@@ -12785,27 +12877,34 @@ function applyScopedUserPatchToState(state, body = {}) {
           ...(body.is_member !== undefined ? { is_member: Boolean(body.is_member) } : (body.isMember !== undefined ? { is_member: Boolean(body.isMember) } : {})),
           checkedAt: now
         };
+        rd.membershipUpdatedAt = Math.max(Number(rd.membershipUpdatedAt) || 0, now);
         changed = true;
       } else if (body.joined === false && body.authoritativeNotJoined === true) {
         if (body.clearTaskVerified === true && !state.tasks[taskId]?.claimed) {
           state.tasks[taskId] = { ...(state.tasks[taskId] || {}), verified: false };
         }
         rd.mandatoryTasks[mandatoryKind] = {
-          ...(rd.mandatoryTasks[mandatoryKind] || {}),
+          ...prevTaskRec,
           status: 'not_joined',
           joined: false,
           verified: false,
           telegramStatus: body.telegramStatus || 'left',
+          source: 'telegram_bot_api',
+          ...(body.is_member !== undefined ? { is_member: Boolean(body.is_member) } : (body.isMember !== undefined ? { is_member: Boolean(body.isMember) } : {})),
           checkedAt: now
         };
+        let revoked = false;
         if (hasRef && prevRefVerified) {
           if (!adminOrRiskHeld) {
             rd.status = 'reverification_required';
           }
           rd.commissionEligible = false;
           rd.membershipRevokedAt = rd.membershipRevokedAt || now;
+          revoked = true;
         }
+        rd.membershipUpdatedAt = Math.max(Number(rd.membershipUpdatedAt) || 0, now);
         changed = true;
+        meta = { revoked, restored: false, skippedStale: false };
       }
     }
   } else if (op === 'referral_risk_update') {
@@ -12948,14 +13047,43 @@ function applyScopedUserPatchToState(state, body = {}) {
       const curMt = state.referralData.mandatoryTasks && typeof state.referralData.mandatoryTasks === 'object'
         ? { ...state.referralData.mandatoryTasks }
         : {};
+      const curMemTs = Math.max(
+        Number(state.referralData.membershipUpdatedAt) || 0,
+        Number(curMt.channel?.checkedAt || curMt.channel?.lastCheckedAt) || 0,
+        Number(curMt.group?.checkedAt || curMt.group?.lastCheckedAt) || 0
+      );
+      const incMt = incomingRd.mandatoryTasks && typeof incomingRd.mandatoryTasks === 'object' ? incomingRd.mandatoryTasks : {};
+      const incMemTs = Math.max(
+        Number(incomingRd.membershipUpdatedAt) || 0,
+        Number(incMt.channel?.checkedAt || incMt.channel?.lastCheckedAt) || 0,
+        Number(incMt.group?.checkedAt || incMt.group?.lastCheckedAt) || 0
+      );
+      const incomingIsStale = curMemTs > 0 && incMemTs > 0 && incMemTs < curMemTs;
+      const prevStatus = state.referralData.status;
+      const prevVerified = state.referralData.verified;
+      const prevVerifiedAt = state.referralData.verifiedAt;
+      const prevCommEligible = state.referralData.commissionEligible;
+      const prevRevokedAt = state.referralData.membershipRevokedAt;
+
       state.referralData = {
         ...state.referralData,
         ...incomingRd,
+        ...(incomingIsStale ? {
+          status: prevStatus,
+          verified: prevVerified,
+          verifiedAt: prevVerifiedAt,
+          commissionEligible: prevCommEligible,
+          membershipRevokedAt: prevRevokedAt,
+          membershipUpdatedAt: curMemTs
+        } : {}),
         referrals: existingRefs,
         mandatoryTasks: curMt
       };
       if (incomingRd.mandatoryTasks && typeof incomingRd.mandatoryTasks === 'object') {
         mergeMandatoryTasksIfNewer(state.referralData, incomingRd.mandatoryTasks);
+      }
+      if (incMemTs > curMemTs) {
+        state.referralData.membershipUpdatedAt = incMemTs;
       }
       changed = true;
     }
@@ -15969,6 +16097,224 @@ async function awardReferralGiftAtomicallyKV({
   }
 }
 
+const REFERRAL_REVERIFY_STATE_KEY = 'zenivora:referrals:reverify:state_v1';
+const REFERRAL_REVERIFY_LEASE_MS = 2 * 60 * 1000;
+const REFERRAL_REVERIFY_PENDING_INTERVAL_MS = 10 * 60 * 1000;
+const REFERRAL_REVERIFY_VERIFIED_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const REFERRAL_REVERIFY_RATE_LIMIT_BACKOFF_MS = 5 * 60 * 1000;
+
+async function processScheduledMembershipReverification(env, {
+  now = Date.now(),
+  batchLimit = 10,
+  scanLimit = 40,
+  concurrency = 2,
+  pendingIntervalMs = REFERRAL_REVERIFY_PENDING_INTERVAL_MS,
+  verifiedIntervalMs = REFERRAL_REVERIFY_VERIFIED_INTERVAL_MS
+} = {}) {
+  const summary = {
+    skippedNoBot: false,
+    skippedLease: false,
+    skippedBackoff: false,
+    scanned: 0,
+    checked: 0,
+    autoVerified: 0,
+    restored: 0,
+    revoked: 0,
+    errors: 0,
+    rateLimited: false,
+    offset: 0,
+    totalUsers: 0
+  };
+  const kv = getKV(env);
+  if (!kv) return summary;
+  const botToken = resolveTelegramBotToken(env);
+  if (!botToken) {
+    summary.skippedNoBot = true;
+    return summary;
+  }
+
+  let cursorState = {};
+  try {
+    const raw = await kv.get(REFERRAL_REVERIFY_STATE_KEY);
+    if (raw) cursorState = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  } catch {}
+  if (Number(cursorState?.backoffUntil) > now) {
+    summary.skippedBackoff = true;
+    return summary;
+  }
+  if (Number(cursorState?.leaseUntil) > now) {
+    summary.skippedLease = true;
+    return summary;
+  }
+
+  const leaseOwner = generateSnapshotBuildToken('reverify');
+  const startOffset = Math.max(0, Math.floor(Number(cursorState?.offset) || 0));
+  const writeState = async (patch) => {
+    try {
+      await kv.put(REFERRAL_REVERIFY_STATE_KEY, JSON.stringify({
+        offset: startOffset,
+        ...cursorState,
+        ...patch,
+        updatedAt: now
+      }));
+    } catch {}
+  };
+  await writeState({ leaseOwner, leaseUntil: now + REFERRAL_REVERIFY_LEASE_MS });
+
+  let nextOffset = startOffset;
+  let backoffUntil = 0;
+  try {
+    const [indexedIds, tasksConfig] = await Promise.all([
+      getUserIdsFromIndexOnly(env),
+      getTasksConfig(env)
+    ]);
+    summary.totalUsers = indexedIds.length;
+    if (indexedIds.length === 0) {
+      nextOffset = 0;
+      return summary;
+    }
+
+    const safeStart = startOffset >= indexedIds.length ? 0 : startOffset;
+    const maxScan = Math.max(1, Math.min(200, Math.floor(Number(scanLimit) || 40)));
+    const maxChecks = Math.max(1, Math.min(50, Math.floor(Number(batchLimit) || 10)));
+    const safeConcurrency = Math.max(1, Math.min(4, Math.floor(Number(concurrency) || 2)));
+    const slice = indexedIds.slice(safeStart, safeStart + maxScan);
+    nextOffset = (safeStart + slice.length) >= indexedIds.length ? 0 : (safeStart + slice.length);
+
+    const candidates = [];
+    for (const uidRaw of slice) {
+      if (candidates.length >= maxChecks) break;
+      const uid = cleanUserIdStr(uidRaw);
+      if (!isValidNumericUserId(uid) || referralRegisterLocks.has(uid)) continue;
+      summary.scanned += 1;
+      let userRaw = null;
+      try {
+        userRaw = await kv.get(getCanonicalUserKey(uid));
+      } catch {
+        continue;
+      }
+      if (!userRaw) continue;
+      let parsed = null;
+      try {
+        parsed = typeof userRaw === 'string' ? JSON.parse(userRaw) : userRaw;
+      } catch {
+        continue;
+      }
+      const userState = hydrateUserState(parsed && typeof parsed === 'object' ? parsed : {}, uid);
+      if (userState.status === 'suspended') continue;
+      const rd = userState.referralData && typeof userState.referralData === 'object' ? userState.referralData : {};
+      if (rd.status === 'rejected_risk' || rd.status === 'flagged_high_risk' || rd.status === 'on_hold') continue;
+      const hasRef = isValidNumericUserId(rd.referredBy);
+      const mt = rd.mandatoryTasks && typeof rd.mandatoryTasks === 'object' ? rd.mandatoryTasks : {};
+      const hasAnyMandatoryHistory = Boolean(mt.channel || mt.group || hasRef);
+      if (!hasAnyMandatoryHistory) continue;
+
+      const lastCheckTs = Math.max(
+        Number(mt.channel?.checkedAt || mt.channel?.lastCheckedAt) || 0,
+        Number(mt.group?.checkedAt || mt.group?.lastCheckedAt) || 0
+      );
+      const isVerifiedNow = hasRef
+        ? isReferralVerified(rd.referredBy, userState)
+        : (hasConfirmedTelegramJoin(mt.channel) && hasConfirmedTelegramJoin(mt.group));
+      const minInterval = isVerifiedNow ? verifiedIntervalMs : pendingIntervalMs;
+      if (lastCheckTs > 0 && (now - lastCheckTs) < minInterval) continue;
+      candidates.push(userState);
+    }
+
+    let graphDirty = false;
+    let cursor = 0;
+    const workerFn = async () => {
+      while (cursor < candidates.length && !summary.rateLimited) {
+        const idx = cursor++;
+        const userState = candidates[idx];
+        const uid = cleanUserIdStr(userState.userId);
+        if (referralRegisterLocks.has(uid)) continue;
+        referralRegisterLocks.add(uid);
+        try {
+          const check = await verifyBothMandatoryTelegramMembershipsKV(tasksConfig, uid, env);
+          if (!check.ok || check.channel?.ok === false || check.group?.ok === false) {
+            const failed = !check.ok ? check : (check.channel?.ok === false ? check.channel : check.group);
+            if (failed?.error === 'RATE_LIMITED' || failed?.status === 'RATE_LIMITED' || failed?.statusCode === 429) {
+              summary.rateLimited = true;
+              backoffUntil = now + REFERRAL_REVERIFY_RATE_LIMIT_BACKOFF_MS;
+            }
+            summary.errors += 1;
+            continue;
+          }
+
+          summary.checked += 1;
+          const checkTs = now;
+          const patch = await mutateUserStateSerializedKV(uid, env, {
+            op: 'referral_membership_check',
+            membershipResult: {
+              channel: { ...check.channel, checkedAt: checkTs },
+              group: { ...check.group, checkedAt: checkTs },
+              checkedAt: checkTs
+            },
+            now: checkTs
+          });
+          let latest = patch?.userState || userState;
+          const refParentId = cleanReferralUserId(latest.referralData?.referredBy);
+          if (patch?.meta?.eligibleForAutoVerify && isValidNumericUserId(refParentId)) {
+            referralRegisterLocks.delete(uid);
+            const autoRes = await tryAutoVerifyPendingReferralKV(latest, env, {
+              botConfigured: true,
+              tgVerified: true,
+              now: checkTs
+            });
+            if (autoRes?.autoVerified) {
+              summary.autoVerified += 1;
+              graphDirty = true;
+            }
+          } else if ((patch?.meta?.restored || patch?.meta?.revoked) && isValidNumericUserId(refParentId)) {
+            const refStub = getReferrerCoordinatorStub(env, refParentId);
+            if (refStub) {
+              await callReferralGiftDO(refStub, '/referrer/sync-entry-status', {
+                referrerId: refParentId,
+                referredId: uid,
+                verified: Boolean(latest.referralData?.verified),
+                status: latest.referralData?.status || (patch.meta.restored ? 'verified' : 'reverification_required'),
+                commissionEligible: latest.referralData?.commissionEligible !== false,
+                membershipRevokedAt: latest.referralData?.membershipRevokedAt || null,
+                ...(latest.referralData?.verifiedAt ? { verifiedAt: latest.referralData.verifiedAt } : {}),
+                updatedAt: checkTs
+              });
+              await refreshReferrerTotalCountBestEffortKV(refParentId, env);
+            }
+            if (patch.meta.restored) summary.restored += 1;
+            if (patch.meta.revoked) summary.revoked += 1;
+            graphDirty = true;
+          }
+        } catch {
+          summary.errors += 1;
+        } finally {
+          referralRegisterLocks.delete(uid);
+        }
+      }
+    };
+
+    const runners = [];
+    for (let i = 0; i < Math.min(safeConcurrency, candidates.length); i++) {
+      runners.push(workerFn());
+    }
+    await Promise.allSettled(runners);
+
+    if (graphDirty) {
+      await invalidateReferralGraphSnapshotKV(env, { reason: 'scheduled_membership_reverify' });
+    }
+  } finally {
+    summary.offset = nextOffset;
+    await writeState({
+      offset: nextOffset,
+      leaseOwner: '',
+      leaseUntil: 0,
+      backoffUntil: backoffUntil > now ? backoffUntil : 0
+    });
+  }
+
+  return summary;
+}
+
 export default {
   async fetch(request, env, ctx) {
     try {
@@ -17379,14 +17725,33 @@ export default {
         const membershipPatch = await mutateUserStateSerializedKV(auth.userId, env, {
           op: 'referral_membership_check',
           membershipResult: {
-            channel: membershipApiCheck.channel,
-            group: membershipApiCheck.group
+            channel: { ...membershipApiCheck.channel, checkedAt: now },
+            group: { ...membershipApiCheck.group, checkedAt: now },
+            checkedAt: now
           },
           now
         });
-        const latestState = membershipPatch?.userState || state;
+        let latestState = membershipPatch?.userState || state;
         const refParentId = cleanReferralUserId(latestState.referralData?.referredBy);
-        if ((membershipPatch?.meta?.restored || membershipPatch?.meta?.revoked) && isValidNumericUserId(refParentId)) {
+        if (membershipPatch?.meta?.eligibleForAutoVerify && isValidNumericUserId(refParentId)) {
+          try {
+            const autoRes = await tryAutoVerifyPendingReferralKV(latestState, env, {
+              botConfigured,
+              tgVerified: Boolean(auth.verifiedTelegram),
+              now
+            });
+            if (autoRes?.referredState) {
+              latestState = autoRes.referredState;
+            } else {
+              latestState = await getUserState(auth.userId, env, false);
+            }
+            if (autoRes?.autoVerified) {
+              await invalidateReferralGraphSnapshotKV(env, { reason: 'verification_status_auto_verify' });
+            }
+          } catch (autoErr) {
+            console.warn('[Worker verification-status auto-verify skipped]:', autoErr?.message || autoErr);
+          }
+        } else if ((membershipPatch?.meta?.restored || membershipPatch?.meta?.revoked) && isValidNumericUserId(refParentId)) {
           try {
             const refStub = getReferrerCoordinatorStub(env, refParentId);
             if (refStub) {
@@ -17396,10 +17761,13 @@ export default {
                 verified: Boolean(latestState.referralData?.verified),
                 status: latestState.referralData?.status || (membershipPatch.meta.restored ? 'verified' : 'reverification_required'),
                 commissionEligible: latestState.referralData?.commissionEligible !== false,
-                membershipRevokedAt: latestState.referralData?.membershipRevokedAt || null
+                membershipRevokedAt: latestState.referralData?.membershipRevokedAt || null,
+                ...(latestState.referralData?.verifiedAt ? { verifiedAt: latestState.referralData.verifiedAt } : {}),
+                updatedAt: now
               });
               await refreshReferrerTotalCountBestEffortKV(refParentId, env);
             }
+            await invalidateReferralGraphSnapshotKV(env, { reason: 'verification_status_sync' });
           } catch (syncErr) {
             console.warn('[Worker verification-status parent mirror sync skipped]:', syncErr?.message || syncErr);
           }
@@ -17662,8 +18030,9 @@ export default {
               operation: {
                 type: 'verify_membership',
                 membershipResult: {
-                  channel: membershipApiCheck.channel,
-                  group: membershipApiCheck.group
+                  channel: { ...membershipApiCheck.channel, checkedAt: now },
+                  group: { ...membershipApiCheck.group, checkedAt: now },
+                  checkedAt: now
                 },
                 clearBlockedByRisk: true
               },
@@ -17705,8 +18074,9 @@ export default {
               referrerState,
               referredState,
               {
-                channel: membershipApiCheck.channel,
-                group: membershipApiCheck.group
+                channel: { ...membershipApiCheck.channel, checkedAt: now },
+                group: { ...membershipApiCheck.group, checkedAt: now },
+                checkedAt: now
               },
               { now }
             );
@@ -17737,6 +18107,7 @@ export default {
                     updatedAt: now
                   });
                   await refreshReferrerTotalCountBestEffortKV(referrerId, env);
+                  await invalidateReferralGraphSnapshotKV(env, { reason: 'verify_membership_reverify' });
                 }
               } catch (syncErr) {
                 console.warn('[Worker verify-membership parent mirror sync skipped]:', syncErr?.message || syncErr);
@@ -18524,6 +18895,7 @@ export default {
                 joined: true,
                 markTaskVerified: false,
                 telegramStatus: liveCheck.telegramStatus || 'member',
+                ...(liveCheck.is_member !== undefined ? { is_member: Boolean(liveCheck.is_member) } : {}),
                 now
               });
               const updatedEarly = patchEarly?.userState || state;
@@ -18553,10 +18925,32 @@ export default {
                 authoritativeNotJoined: true,
                 clearTaskVerified: false,
                 telegramStatus: liveCheck.telegramStatus || 'left',
+                ...(liveCheck.is_member !== undefined ? { is_member: Boolean(liveCheck.is_member) } : {}),
                 now
               });
-              await saveSecurityStateKV(secStore, env, now);
               const latestNotJoined = patchNotJoined?.userState || await getUserState(verifiedUserId, env, false);
+              const taskParentId = cleanReferralUserId(latestNotJoined.referralData?.referredBy);
+              if (patchNotJoined?.meta?.revoked && isValidNumericUserId(taskParentId)) {
+                try {
+                  const refStub = getReferrerCoordinatorStub(env, taskParentId);
+                  if (refStub) {
+                    await callReferralGiftDO(refStub, '/referrer/sync-entry-status', {
+                      referrerId: taskParentId,
+                      referredId: verifiedUserId,
+                      verified: Boolean(latestNotJoined.referralData?.verified),
+                      status: latestNotJoined.referralData?.status || 'reverification_required',
+                      commissionEligible: false,
+                      membershipRevokedAt: latestNotJoined.referralData?.membershipRevokedAt || now,
+                      updatedAt: now
+                    });
+                    await refreshReferrerTotalCountBestEffortKV(taskParentId, env);
+                  }
+                  await invalidateReferralGraphSnapshotKV(env, { reason: 'task_verify_leave' });
+                } catch (syncErr) {
+                  console.warn('[Worker task verify parent mirror sync skipped]:', syncErr?.message || syncErr);
+                }
+              }
+              await saveSecurityStateKV(secStore, env, now);
               return jsonResponse({
                 success: false,
                 joined: false,
@@ -18637,6 +19031,7 @@ export default {
               joined: true,
               markTaskVerified: true,
               telegramStatus: result.telegramStatus || 'member',
+              ...(result.is_member !== undefined ? { is_member: Boolean(result.is_member) } : {}),
               now
             });
             updatedTaskState = patchJoined?.userState || state;
@@ -18684,7 +19079,7 @@ export default {
 
         if (result.status === 'NOT_JOINED') {
           if (mandatoryKind) {
-            await mutateUserStateSerializedKV(verifiedUserId, env, {
+            const patchNotJoined = await mutateUserStateSerializedKV(verifiedUserId, env, {
               op: 'task_mandatory_update',
               mandatoryKind,
               taskId: targetKey,
@@ -18692,8 +19087,31 @@ export default {
               authoritativeNotJoined: true,
               clearTaskVerified: true,
               telegramStatus: result.telegramStatus || 'left',
+              ...(result.is_member !== undefined ? { is_member: Boolean(result.is_member) } : {}),
               now
             });
+            const latestNotJoined = patchNotJoined?.userState || null;
+            const taskParentId = cleanReferralUserId(latestNotJoined?.referralData?.referredBy);
+            if (patchNotJoined?.meta?.revoked && isValidNumericUserId(taskParentId)) {
+              try {
+                const refStub = getReferrerCoordinatorStub(env, taskParentId);
+                if (refStub) {
+                  await callReferralGiftDO(refStub, '/referrer/sync-entry-status', {
+                    referrerId: taskParentId,
+                    referredId: verifiedUserId,
+                    verified: Boolean(latestNotJoined.referralData?.verified),
+                    status: latestNotJoined.referralData?.status || 'reverification_required',
+                    commissionEligible: false,
+                    membershipRevokedAt: latestNotJoined.referralData?.membershipRevokedAt || now,
+                    updatedAt: now
+                  });
+                  await refreshReferrerTotalCountBestEffortKV(taskParentId, env);
+                }
+                await invalidateReferralGraphSnapshotKV(env, { reason: 'task_verify_leave' });
+              } catch (syncErr) {
+                console.warn('[Worker task verify parent mirror sync skipped]:', syncErr?.message || syncErr);
+              }
+            }
           } else {
             state.tasks[targetKey].verified = false;
           }
@@ -21021,6 +21439,15 @@ export default {
         subrequestBudget: notifySubrequestBudget
       }).catch(err => {
         console.error('[Scheduled Notification Error]:', err);
+      });
+
+      await processScheduledMembershipReverification(env, {
+        now,
+        batchLimit: (!graphRanChunk && !adminRanChunk) ? 10 : 5,
+        scanLimit: (!graphRanChunk && !adminRanChunk) ? 40 : 20,
+        concurrency: 2
+      }).catch(err => {
+        console.error('[Scheduled Membership Reverification Error]:', err);
       });
     };
     const combined = runWork();
