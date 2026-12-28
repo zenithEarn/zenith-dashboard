@@ -17351,7 +17351,14 @@ async function fetchTaskStatuses(options = {}) {
         const syncedLifetimeReferrals = (typeof data.lifetimeTotalReferrals === "number")
           ? data.lifetimeTotalReferrals
           : ((typeof data.totalReferrals === "number") ? data.totalReferrals : null);
-        if (typeof syncedLifetimeReferrals === "number") {
+        const hasFreshFullFriendsCount = Boolean(
+          typeof friendsDashboardState !== "undefined" &&
+          friendsDashboardState &&
+          friendsDashboardState.dashboard &&
+          friendsDashboardState.dashboard.referralGraphPartial !== true &&
+          typeof friendsDashboardState.dashboard.summary?.lifetimeTotalReferrals === "number"
+        );
+        if (typeof syncedLifetimeReferrals === "number" && !(data.referralGraphPartial === true && hasFreshFullFriendsCount)) {
           try {
             localStorage.setItem("zenivora_referrals_count", String(syncedLifetimeReferrals));
             const refEl = document.getElementById("profileTotalReferrals");
@@ -21184,7 +21191,7 @@ async function loadAdminUserDetail(userId) {
         <div class="admin-kpi-card"><div class="admin-kpi-label">Locked Balance</div><div class="admin-kpi-val">${fmtUsd(u.lockedBalance)}</div></div>
         <div class="admin-kpi-card"><div class="admin-kpi-label">Reserved Payouts</div><div class="admin-kpi-val">${fmtUsd(u.reservedBalance)}</div></div>
         <div class="admin-kpi-card"><div class="admin-kpi-label">Deposit Mining</div><div class="admin-kpi-val">${u.depositMining && u.depositMining.active ? `${escapeHtml(u.depositMining.tierName)} (${u.depositMining.dailyRate}%)` : "Inactive"}</div><div class="admin-kpi-sub">${u.depositMining && u.depositMining.active ? `+$${Number(u.depositMining.dailyReward || 0).toFixed(3)}/day · Earned ${fmtUsd(u.depositMining.totalEarned || 0)}` : "Free $0.01/day"}</div></div>
-        <div class="admin-kpi-card"><div class="admin-kpi-label">Referrals / Earnings</div><div class="admin-kpi-val">${u.totalReferrals || 0}</div><div class="admin-kpi-sub">${fmtUsd(u.referralEarnings)}</div></div>
+        <div class="admin-kpi-card"><div class="admin-kpi-label">Referrals / Earnings</div><div class="admin-kpi-val">${u.totalVerifiedReferrals ?? u.totalReferrals ?? 0}${(typeof u.lifetimeTotalReferrals === "number" && u.lifetimeTotalReferrals > (u.totalVerifiedReferrals ?? u.totalReferrals ?? 0)) ? ` / ${u.lifetimeTotalReferrals}` : ""}</div><div class="admin-kpi-sub">${fmtUsd(u.referralEarnings)}${typeof u.verifiedDirectReferralCount === "number" ? ` · L1: ${u.verifiedDirectReferralCount}${Number(u.pendingDirectReferralCount) > 0 ? ` (${u.pendingDirectReferralCount} pending)` : ""}` : ""}</div></div>
       </div>
 
       <div class="admin-panel-card">
@@ -23876,7 +23883,13 @@ function renderFriendsSummaryAndChart(data) {
     if (sRev > 0) parts.push(`Re-verify: ${sRev}`);
     if (sHold > 0) parts.push(`On Hold: ${sHold}`);
     if (sRej > 0) parts.push(`Rejected: ${sRej}`);
-    if (data.referralGraphPartial === true) parts.push("Partial tree loaded — refreshing full network");
+    if (data.referralGraphPartial === true) {
+      parts.push(
+        data.referralGraphReason === "budget_exhausted"
+          ? "Partial tree loaded (network exceeds live scan limit) — rebuilding full graph"
+          : "Partial tree loaded — refreshing full network"
+      );
+    }
     if (parts.length > 0) {
       breakdownEl.textContent = parts.join(" · ");
       breakdownEl.style.display = "block";
@@ -24127,6 +24140,43 @@ async function fetchFriendsMembersPage(levelNum, pageNum = 1, append = false, op
               tabCountEl.textContent = String(lc.total);
             }
           }
+          if (friendsDashboardState.dashboard && friendsDashboardState.dashboard.summary) {
+            if (typeof data.lifetimeTotalReferrals === "number") {
+              friendsDashboardState.dashboard.summary.lifetimeTotalReferrals = data.lifetimeTotalReferrals;
+              const totalRefEl = document.getElementById("friendsStatTotalReferrals");
+              if (totalRefEl) totalRefEl.textContent = String(data.lifetimeTotalReferrals);
+              const profileRefEl = document.getElementById("profileTotalReferrals");
+              if (profileRefEl) profileRefEl.textContent = String(data.lifetimeTotalReferrals);
+              try { localStorage.setItem("zenivora_referrals_count", String(data.lifetimeTotalReferrals)); } catch (e) {}
+            }
+            if (typeof data.totalVerifiedReferrals === "number") {
+              friendsDashboardState.dashboard.summary.totalVerifiedReferrals = data.totalVerifiedReferrals;
+              const verifiedRefEl = document.getElementById("friendsStatVerifiedReferrals");
+              if (verifiedRefEl) verifiedRefEl.textContent = String(data.totalVerifiedReferrals);
+            }
+            friendsDashboardState.dashboard.summary.levelCounts = data.levelCounts;
+            if (Array.isArray(friendsDashboardState.dashboard.levels)) {
+              for (const lvlObj of friendsDashboardState.dashboard.levels) {
+                const lc = data.levelCounts[Number(lvlObj.level)];
+                if (lc && typeof lc.total === "number") {
+                  lvlObj.totalHistoryMembers = lc.total;
+                  lvlObj.verifiedMembers = lc.verified ?? lvlObj.verifiedMembers;
+                  lvlObj.totalMembers = lc.verified ?? lvlObj.totalMembers;
+                  lvlObj.pendingMembers = lc.pending ?? lvlObj.pendingMembers;
+                  lvlObj.strictlyPendingMembers = lc.strictlyPending ?? lvlObj.strictlyPendingMembers;
+                  lvlObj.needsVerifyMembers = lc.needsVerify ?? lvlObj.needsVerifyMembers;
+                  lvlObj.reverifyMembers = lc.reverify ?? lvlObj.reverifyMembers;
+                  lvlObj.onHoldMembers = lc.onHold ?? lvlObj.onHoldMembers;
+                  lvlObj.rejectedMembers = lc.rejected ?? lvlObj.rejectedMembers;
+                }
+              }
+              if (data.referralGraphPartial !== true && friendsDashboardState.dashboard.referralGraphPartial === true) {
+                friendsDashboardState.dashboard.referralGraphPartial = false;
+                delete friendsDashboardState.dashboard.referralGraphReason;
+              }
+              renderFriendsSummaryAndChart(friendsDashboardState.dashboard);
+            }
+          }
         }
       } else if (!append) {
         const isRuErr = typeof zvNormalizeLanguage === "function" && zvNormalizeLanguage(localStorage.getItem("zenivoraLanguage")) === "ru";
@@ -24280,7 +24330,7 @@ async function loadFriendsDashboard(forceRefreshMembers = true, options = {}) {
       if (dashRes.ok && dashData && dashData.ok) {
         dashOk = true;
         friendsDashboardState.dashboard = dashData;
-        if (forceRefreshMembers) {
+        if (forceRefreshMembers || dashData.referralGraphPartial === true) {
           // Clear stale cached buckets across ALL levels (L1-L5) so switching tabs after verification/refresh shows fresh data
           friendsDashboardState.membersByLevel = {};
         }

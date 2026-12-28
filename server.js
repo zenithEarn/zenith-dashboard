@@ -8158,9 +8158,12 @@ app.get('/api/admin/users', (req, res) => {
     const safePage = Math.min(page, totalPages);
     const offset = (safePage - 1) * limit;
     const cfg = getAppConfig();
+    const allUsersForGraph = listAllUsersFromDisk();
+    const refGraph = buildReferralGraph(allUsersForGraph);
     const paged = users.slice(offset, offset + limit).map(u => {
       const b = calculateUserBalances(u);
       const dmSnap = calculateDepositMiningSnapshot(u, cfg);
+      const t = buildReferralTreeForUser(u.userId, refGraph, MAX_REFERRAL_LEVELS);
       return {
         userId: u.userId,
         username: u.username,
@@ -8177,7 +8180,13 @@ app.get('/api/admin/users', (req, res) => {
         miningPower: dmSnap.miningSummary.miningPower || u.miningPower || 0,
         depositMining: dmSnap.depositMining,
         referralEarnings: u.referralEarnings,
-        totalReferrals: u.totalReferrals,
+        totalReferrals: t.totalVerifiedReferrals,
+        totalVerifiedReferrals: t.totalVerifiedReferrals,
+        lifetimeTotalReferrals: t.lifetimeTotalReferrals,
+        verifiedDirectReferralCount: t.verifiedDirectReferralCount ?? t.verifiedDirectReferrals ?? 0,
+        pendingDirectReferralCount: t.pendingDirectReferralCount ?? t.totalPendingDirectReferrals ?? 0,
+        levelCounts: t.levelCounts,
+        referralCountsApproximate: false,
         wallet: u.wallet,
         depositCount: u.deposits.length,
         withdrawalCount: u.withdrawals.length,
@@ -8214,11 +8223,19 @@ app.get('/api/admin/users/:userId', (req, res) => {
     const now = Date.now();
     unlockMatureDepositsForUser(state, now);
     const miningSync = syncDepositMiningForUser(state, cfg, now, { accrueOnly: true });
+    const refGraph = buildReferralGraph(listAllUsersFromDisk());
+    const userTree = buildReferralTreeForUser(cleanId, refGraph, MAX_REFERRAL_LEVELS);
     res.json({
       ok: true,
       success: true,
       user: {
         ...state,
+        totalReferrals: userTree.totalVerifiedReferrals,
+        totalVerifiedReferrals: userTree.totalVerifiedReferrals,
+        lifetimeTotalReferrals: userTree.lifetimeTotalReferrals,
+        verifiedDirectReferralCount: userTree.verifiedDirectReferralCount ?? userTree.verifiedDirectReferrals ?? 0,
+        pendingDirectReferralCount: userTree.pendingDirectReferralCount ?? userTree.totalPendingDirectReferrals ?? 0,
+        levelCounts: userTree.levelCounts,
         depositMining: miningSync.depositMining,
         miningSummary: miningSync.miningSummary
       }

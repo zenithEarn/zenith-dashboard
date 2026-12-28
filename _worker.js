@@ -7077,7 +7077,12 @@ async function saveUserState(userId, state, env, options = {}) {
   await ensureUserInIndex(cleanId, kv);
   invalidateAdminReadCache();
   if (options && options.invalidateReferralGraph === true) {
-    await invalidateReferralGraphSnapshotKV(env, { reason: options.invalidationReason || 'save_user' });
+    await invalidateReferralGraphSnapshotKV(env, {
+      reason: options.invalidationReason || 'save_user',
+      changedUserIds: Array.isArray(options.changedUserIds) && options.changedUserIds.length > 0
+        ? options.changedUserIds
+        : [cleanId]
+    });
   }
   return normalized;
 }
@@ -7088,6 +7093,8 @@ const REFERRAL_GRAPH_SNAPSHOT_KEY = 'zenivora:referrals:graph:v1';
 const REFERRAL_GRAPH_GEN_KEY = 'zenivora:referrals:graph:gen_v1';
 const REFERRAL_GRAPH_PARTIAL_KEY = 'zenivora:referrals:graph:partial_v1';
 const REFERRAL_GRAPH_BUILD_STATE_KEY = 'zenivora:referrals:graph:build_v1';
+const REFERRAL_GRAPH_DIRTY_KEY = 'zenivora:referrals:graph:dirty_v1';
+const MAX_REFERRAL_DIRTY_IDS = 500;
 const REFERRAL_GRAPH_SNAPSHOT_VERSION = 2;
 const REFERRAL_GRAPH_SNAPSHOT_TTL_MS = 10 * 60 * 1000;
 const REFERRAL_GRAPH_SNAPSHOT_MEM_TTL_MS = 15 * 1000;
@@ -7135,20 +7142,21 @@ function invalidateAdminReadCache() {
 
 async function readReferralGraphGenFromKV(env) {
   const kv = getKV(env);
-  if (!kv) return { gen: 'initial', epoch: 0, updatedAt: 0 };
+  if (!kv) return { gen: 'initial', hardGen: 'initial', epoch: 0, updatedAt: 0 };
   try {
     const raw = await kv.get(REFERRAL_GRAPH_GEN_KEY);
-    if (!raw) return { gen: 'initial', epoch: 0, updatedAt: 0 };
+    if (!raw) return { gen: 'initial', hardGen: 'initial', epoch: 0, updatedAt: 0 };
     const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
     if (parsed && typeof parsed === 'object' && typeof parsed.gen === 'string' && parsed.gen) {
       return {
         gen: parsed.gen,
+        hardGen: typeof parsed.hardGen === 'string' && parsed.hardGen ? parsed.hardGen : parsed.gen,
         epoch: Number(parsed.epoch) || 0,
         updatedAt: Number(parsed.updatedAt) || 0
       };
     }
   } catch {}
-  return { gen: 'initial', epoch: 0, updatedAt: 0 };
+  return { gen: 'initial', hardGen: 'initial', epoch: 0, updatedAt: 0 };
 }
 
 async function invalidateReferralGraphSnapshotKV(env, options = {}) {
@@ -7160,6 +7168,56 @@ async function invalidateReferralGraphSnapshotKV(env, options = {}) {
   if (!kv) return null;
   const now = Date.now();
   const gen = generateSnapshotBuildToken('rg');
+  const rawChangedIds = Array.isArray(options.changedUserIds) ? options.changedUserIds : [];
+  const cleanChangedIds = Array.from(new Set(
+    rawChangedIds.map(id => cleanUserIdStr(id)).filter(id => /^\d+$/.test(id))
+  ));
+  const wantSoftDirtyUpdate = options.hardReset !== true && cleanChangedIds.length > 0 && cleanChangedIds.length <= MAX_REFERRAL_DIRTY_IDS;
+
+  let canSoftDirty = false;
+  let currentHardGen = 'initial';
+  let mergedDirtyIds = [];
+  if (wantSoftDirtyUpdate) {
+    try {
+      const [genObj, rawDirty] = await Promise.all([
+        readReferralGraphGenFromKV(env),
+        kv.get(REFERRAL_GRAPH_DIRTY_KEY).catch(() => null)
+      ]);
+      currentHardGen = genObj.hardGen || 'initial';
+      const existingDirty = rawDirty ? (typeof rawDirty === 'string' ? JSON.parse(rawDirty) : rawDirty) : null;
+      const dirtySet = new Set(
+        existingDirty && existingDirty.hardGen === currentHardGen && Array.isArray(existingDirty.ids)
+          ? existingDirty.ids.map(id => cleanUserIdStr(id)).filter(id => /^\d+$/.test(id))
+          : []
+      );
+      for (const id of cleanChangedIds) dirtySet.add(id);
+      if (dirtySet.size <= MAX_REFERRAL_DIRTY_IDS) {
+        mergedDirtyIds = Array.from(dirtySet);
+        canSoftDirty = true;
+      }
+    } catch {}
+  }
+
+  if (canSoftDirty) {
+    await Promise.allSettled([
+      kv.put(REFERRAL_GRAPH_GEN_KEY, JSON.stringify({
+        gen,
+        hardGen: currentHardGen,
+        epoch: now,
+        updatedAt: now,
+        reason: String(options.reason || 'referral_mutation').slice(0, 64)
+      })),
+      kv.put(REFERRAL_GRAPH_DIRTY_KEY, JSON.stringify({
+        hardGen: currentHardGen,
+        ids: mergedDirtyIds,
+        updatedAt: now
+      })),
+      kv.delete(REFERRAL_GRAPH_SNAPSHOT_KEY)
+    ]);
+    return { gen, hardGen: currentHardGen, epoch: now, updatedAt: now, soft: true };
+  }
+
+  const hardGen = generateSnapshotBuildToken('rgh');
   let oldPartialKey = null;
   try {
     const rawBuild = await kv.get(REFERRAL_GRAPH_BUILD_STATE_KEY);
@@ -7173,19 +7231,21 @@ async function invalidateReferralGraphSnapshotKV(env, options = {}) {
   const ops = [
     kv.put(REFERRAL_GRAPH_GEN_KEY, JSON.stringify({
       gen,
+      hardGen,
       epoch: now,
       updatedAt: now,
       reason: String(options.reason || 'referral_mutation').slice(0, 64)
     })),
     kv.delete(REFERRAL_GRAPH_SNAPSHOT_KEY),
     kv.delete(REFERRAL_GRAPH_PARTIAL_KEY),
-    kv.delete(REFERRAL_GRAPH_BUILD_STATE_KEY)
+    kv.delete(REFERRAL_GRAPH_BUILD_STATE_KEY),
+    kv.delete(REFERRAL_GRAPH_DIRTY_KEY)
   ];
   if (oldPartialKey && oldPartialKey !== REFERRAL_GRAPH_PARTIAL_KEY) {
     ops.push(kv.delete(oldPartialKey));
   }
   await Promise.allSettled(ops);
-  return { gen, epoch: now, updatedAt: now };
+  return { gen, hardGen, epoch: now, updatedAt: now, soft: false };
 }
 
 function isReferralGraphDirtyPatch(op, body = {}, meta = {}) {
@@ -7819,13 +7879,14 @@ async function loadReferralSubtreeUsersFromKV(rootUserId, env, options = {}) {
       }
     } catch (e) {}
   }
-  if (!rootUser) return { users: [], partial: false, loadedCount: 0 };
+  if (!rootUser) return { users: [], partial: false, budgetExhausted: false, readErrors: 0, partialReason: null, loadedCount: 0 };
   const projectedRoot = projectReferralGraphUser(rootUser);
   if (projectedRoot) usersById.set(cleanRoot, projectedRoot);
 
   let loadedCount = 1;
   let partial = false;
   let budgetExhausted = false;
+  let readErrors = 0;
   let frontier = [projectedRoot || rootUser];
   const queued = new Set([cleanRoot]);
 
@@ -7864,6 +7925,7 @@ async function loadReferralSubtreeUsersFromKV(rootUserId, env, options = {}) {
             return projectReferralGraphUser(hydrateUserState(parsed, uid));
           } catch (e) {
             partial = true;
+            readErrors += 1;
             return null;
           }
         })
@@ -7883,7 +7945,8 @@ async function loadReferralSubtreeUsersFromKV(rootUserId, env, options = {}) {
     if (budgetExhausted) break;
   }
 
-  return { users: Array.from(usersById.values()), partial, loadedCount };
+  const partialReason = budgetExhausted ? 'budget_exhausted' : (readErrors > 0 ? 'kv_read_error' : null);
+  return { users: Array.from(usersById.values()), partial, budgetExhausted, readErrors, partialReason, loadedCount };
 }
 
 async function advanceReferralGraphSnapshotChunk(env, options = {}) {
@@ -7898,16 +7961,17 @@ async function advanceReferralGraphSnapshotChunk(env, options = {}) {
     kv.get(REFERRAL_GRAPH_BUILD_STATE_KEY).catch(() => null)
   ]);
   const currentGen = currentGenObj.gen || 'initial';
+  const currentHardGen = currentGenObj.hardGen || 'initial';
 
   let state = null;
   try {
     if (rawState) state = typeof rawState === 'string' ? JSON.parse(rawState) : rawState;
   } catch (e) {}
 
-  // If another worker holds an active lease for the CURRENT generation, skip safely
+  // If another worker holds an active lease for the CURRENT hard generation, skip safely
   if (
     state &&
-    state.gen === currentGen &&
+    (state.hardGen || state.gen || 'initial') === currentHardGen &&
     Number(state.leaseUntil) > now &&
     options.force !== true
   ) {
@@ -7938,6 +8002,7 @@ async function advanceReferralGraphSnapshotChunk(env, options = {}) {
 
   let buildId = typeof state?.buildId === 'string' && state.buildId ? state.buildId : null;
   let buildGen = typeof state?.gen === 'string' && state.gen ? state.gen : null;
+  let buildHardGen = typeof state?.hardGen === 'string' && state.hardGen ? state.hardGen : (buildGen || 'initial');
   let buildStartedAt = Number(state?.startedAt) || now;
   let ids = Array.isArray(state?.ids) ? state.ids : null;
   let offset = Number(state?.offset) || 0;
@@ -7947,14 +8012,14 @@ async function advanceReferralGraphSnapshotChunk(env, options = {}) {
   let listComplete = state?.listComplete === true;
   let partialUsers = [];
 
-  // Discard stale partial build if generation changed or build state is invalid/complete
-  const genMismatch = Boolean(buildGen && buildGen !== currentGen);
-  if (genMismatch && state?.partialKey) {
+  // Discard stale partial build only if HARD generation changed or build state is invalid/complete
+  const hardGenMismatch = Boolean(state && buildHardGen !== currentHardGen);
+  if (hardGenMismatch && state?.partialKey) {
     try { await kv.delete(state.partialKey); } catch {}
   }
 
   const isFreshStart = (
-    genMismatch ||
+    hardGenMismatch ||
     !buildId ||
     !ids ||
     (scanPhase !== 'listing' && (ids.length === 0 || offset >= ids.length))
@@ -7965,6 +8030,7 @@ async function advanceReferralGraphSnapshotChunk(env, options = {}) {
     ids = Array.from(new Set(indexIds));
     buildId = generateSnapshotBuildToken('rg-b');
     buildGen = currentGen;
+    buildHardGen = currentHardGen;
     buildStartedAt = now;
     offset = 0;
     hadReadError = false;
@@ -7980,21 +8046,25 @@ async function advanceReferralGraphSnapshotChunk(env, options = {}) {
       const rawPartial = await kv.get(existingPartialKey);
       if (rawPartial) {
         const parsed = typeof rawPartial === 'string' ? JSON.parse(rawPartial) : rawPartial;
-        if (parsed && typeof parsed === 'object' && parsed.buildId === buildId && parsed.gen === buildGen && Array.isArray(parsed.users)) {
+        if (parsed && typeof parsed === 'object' && parsed.buildId === buildId && (parsed.hardGen || parsed.gen || 'initial') === buildHardGen && Array.isArray(parsed.users)) {
           partialUsers = parsed.users;
           restoredPartial = true;
         }
       }
     } catch (e) {}
     if (!restoredPartial) {
-      // Partial chunk missing or mismatched build token — restart cleanly so incomplete graphs are NEVER published
+      // Partial chunk missing or mismatched — restart cleanly from full KV listing so truncated ids never publish
       buildId = generateSnapshotBuildToken('rg-b');
       buildGen = currentGen;
+      buildHardGen = currentHardGen;
       buildStartedAt = now;
       offset = 0;
       hadReadError = false;
       partialUsers = [];
-      scanPhase = listComplete ? 'fetching' : 'listing';
+      const shouldListUsers = options.scanRawKeys !== false;
+      listCursor = null;
+      listComplete = !shouldListUsers;
+      scanPhase = shouldListUsers ? 'listing' : 'fetching';
     }
   }
 
@@ -8006,6 +8076,7 @@ async function advanceReferralGraphSnapshotChunk(env, options = {}) {
       await kv.put(REFERRAL_GRAPH_BUILD_STATE_KEY, JSON.stringify({
         buildId,
         gen: buildGen,
+        hardGen: buildHardGen,
         partialKey,
         ids,
         offset: 0,
@@ -8035,6 +8106,7 @@ async function advanceReferralGraphSnapshotChunk(env, options = {}) {
           await kv.put(REFERRAL_GRAPH_BUILD_STATE_KEY, JSON.stringify({
             buildId,
             gen: buildGen,
+            hardGen: buildHardGen,
             partialKey,
             ids,
             offset: 0,
@@ -8069,13 +8141,13 @@ async function advanceReferralGraphSnapshotChunk(env, options = {}) {
       readReferralGraphGenFromKV(env),
       kv.get(REFERRAL_GRAPH_BUILD_STATE_KEY).catch(() => null)
     ]);
-    const postListGen = postListGenObj.gen || 'initial';
+    const postListHardGen = postListGenObj.hardGen || 'initial';
     let postListState = null;
     try {
       if (rawPostListState) postListState = typeof rawPostListState === 'string' ? JSON.parse(rawPostListState) : rawPostListState;
     } catch {}
-    if (postListGen !== buildGen) {
-      return { ok: true, skipped: true, published: false, phase: 'listing', reason: 'INVALIDATED_DURING_BUILD', buildId, gen: buildGen, currentGen: postListGen };
+    if (postListHardGen !== buildHardGen) {
+      return { ok: true, skipped: true, published: false, phase: 'listing', reason: 'INVALIDATED_DURING_BUILD', buildId, gen: buildGen, currentGen: postListGenObj.gen || 'initial' };
     }
     if (postListState && postListState.buildId && postListState.buildId !== buildId && (Number(postListState.startedAt) || 0) >= buildStartedAt) {
       return { ok: true, skipped: true, published: false, phase: 'listing', reason: 'SUPERSEDED_BY_NEWER_BUILD', buildId, gen: buildGen };
@@ -8085,7 +8157,8 @@ async function advanceReferralGraphSnapshotChunk(env, options = {}) {
       try {
         await kv.put(REFERRAL_GRAPH_BUILD_STATE_KEY, JSON.stringify({
           buildId,
-          gen: buildGen,
+          gen: postListGenObj.gen || buildGen,
+          hardGen: buildHardGen,
           partialKey,
           ids,
           offset: 0,
@@ -8104,7 +8177,7 @@ async function advanceReferralGraphSnapshotChunk(env, options = {}) {
         complete: false,
         phase: 'listing',
         buildId,
-        gen: buildGen,
+        gen: postListGenObj.gen || buildGen,
         listCursor: nextCursor,
         listComplete: false,
         discoveredCount: ids.length
@@ -8125,6 +8198,7 @@ async function advanceReferralGraphSnapshotChunk(env, options = {}) {
     await kv.put(REFERRAL_GRAPH_BUILD_STATE_KEY, JSON.stringify({
       buildId,
       gen: buildGen,
+      hardGen: buildHardGen,
       partialKey,
       ids,
       offset,
@@ -8150,6 +8224,7 @@ async function advanceReferralGraphSnapshotChunk(env, options = {}) {
         await kv.put(REFERRAL_GRAPH_BUILD_STATE_KEY, JSON.stringify({
           buildId,
           gen: buildGen,
+          hardGen: buildHardGen,
           partialKey,
           ids,
           offset,
@@ -8175,7 +8250,7 @@ async function advanceReferralGraphSnapshotChunk(env, options = {}) {
   for (const u of projectedChunk) {
     if (u && u.userId) mergedMap.set(u.userId, u);
   }
-  const merged = Array.from(mergedMap.values());
+  let merged = Array.from(mergedMap.values());
   const nextOffset = offset + sliceIds.length;
 
   // Fencing check BEFORE publishing partial or final snapshot
@@ -8184,12 +8259,13 @@ async function advanceReferralGraphSnapshotChunk(env, options = {}) {
     kv.get(REFERRAL_GRAPH_BUILD_STATE_KEY).catch(() => null)
   ]);
   const latestGen = latestGenObj.gen || 'initial';
+  const latestHardGen = latestGenObj.hardGen || 'initial';
   let latestState = null;
   try {
     if (rawLatestState) latestState = typeof rawLatestState === 'string' ? JSON.parse(rawLatestState) : rawLatestState;
   } catch {}
 
-  if (latestGen !== buildGen) {
+  if (latestHardGen !== buildHardGen) {
     try { await kv.delete(partialKey); } catch {}
     return { ok: true, skipped: true, published: false, reason: 'INVALIDATED_DURING_BUILD', buildId, gen: buildGen, currentGen: latestGen };
   }
@@ -8205,27 +8281,63 @@ async function advanceReferralGraphSnapshotChunk(env, options = {}) {
       } catch {}
       return { ok: false, complete: false, published: false, reason: 'INCOMPLETE_BUILD_ABORTED', buildId, gen: buildGen };
     }
+
+    // Re-read any per-user IDs modified during this multi-tick build so live traffic never starves snapshot completion
+    let targetPublishGen = latestGen;
+    try {
+      const rawDirty = await kv.get(REFERRAL_GRAPH_DIRTY_KEY);
+      const dirtyObj = rawDirty ? (typeof rawDirty === 'string' ? JSON.parse(rawDirty) : rawDirty) : null;
+      const dirtyIds = (dirtyObj && (dirtyObj.hardGen || 'initial') === buildHardGen && Array.isArray(dirtyObj.ids))
+        ? Array.from(new Set(dirtyObj.ids.map(id => cleanUserIdStr(id)).filter(id => /^\d+$/.test(id))))
+        : [];
+      if (dirtyIds.length > 0) {
+        const preDirtyGenObj = await readReferralGraphGenFromKV(env);
+        if ((preDirtyGenObj.hardGen || 'initial') !== buildHardGen) {
+          try { await kv.delete(partialKey); } catch {}
+          return { ok: true, skipped: true, published: false, reason: 'INVALIDATED_DURING_BUILD', buildId, gen: buildGen, currentGen: preDirtyGenObj.gen || 'initial' };
+        }
+        targetPublishGen = preDirtyGenObj.gen || latestGen;
+        const dirtyLoad = await listUsersByIdsStrictFromKV(env, dirtyIds);
+        if (dirtyLoad.readErrors > 0) {
+          return { ok: false, complete: false, published: false, reason: 'DIRTY_REFRESH_ERROR', buildId, gen: targetPublishGen, readErrors: dirtyLoad.readErrors };
+        }
+        const dirtyLoadedSet = new Set();
+        for (const du of dirtyLoad.users) {
+          const proj = projectReferralGraphUser(du);
+          if (proj && proj.userId) {
+            mergedMap.set(proj.userId, proj);
+            dirtyLoadedSet.add(proj.userId);
+          }
+        }
+        merged = Array.from(mergedMap.values());
+      }
+    } catch {}
+
     const published = await writeReferralGraphSnapshotToKV(merged, env, {
-      expectedGen: buildGen,
+      expectedGen: targetPublishGen,
       buildId,
       buildStartedAt,
       complete: true
     });
     try {
       const cleanup = [kv.delete(partialKey), kv.delete(REFERRAL_GRAPH_PARTIAL_KEY)];
+      if (published) {
+        cleanup.push(kv.delete(REFERRAL_GRAPH_DIRTY_KEY));
+      }
       if (!latestState || latestState.buildId === buildId) {
         cleanup.push(kv.delete(REFERRAL_GRAPH_BUILD_STATE_KEY));
       }
       await Promise.allSettled(cleanup);
     } catch (e) {}
-    return { ok: true, complete: true, published, buildId, gen: buildGen, count: merged.length, processed: sliceIds.length, listComplete: true };
+    return { ok: true, complete: true, published, buildId, gen: targetPublishGen, count: merged.length, processed: sliceIds.length, listComplete: true };
   }
 
   try {
     await Promise.all([
       kv.put(partialKey, JSON.stringify({
         buildId,
-        gen: buildGen,
+        gen: latestGen,
+        hardGen: buildHardGen,
         startedAt: buildStartedAt,
         offset: nextOffset,
         expectedCount: ids.length,
@@ -8233,7 +8345,8 @@ async function advanceReferralGraphSnapshotChunk(env, options = {}) {
       })),
       kv.put(REFERRAL_GRAPH_BUILD_STATE_KEY, JSON.stringify({
         buildId,
-        gen: buildGen,
+        gen: latestGen,
+        hardGen: buildHardGen,
         partialKey,
         ids,
         offset: nextOffset,
@@ -8248,7 +8361,7 @@ async function advanceReferralGraphSnapshotChunk(env, options = {}) {
       }))
     ]);
   } catch (e) {}
-  return { ok: true, complete: false, phase: 'fetching', buildId, gen: buildGen, offset: nextOffset, total: ids.length, processed: sliceIds.length, listComplete: true };
+  return { ok: true, complete: false, phase: 'fetching', buildId, gen: latestGen, offset: nextOffset, total: ids.length, processed: sliceIds.length, listComplete: true };
 }
 
 async function loadReferralUsersForRead(rootUserId, env, ctx = null, options = {}) {
@@ -8354,7 +8467,14 @@ async function loadReferralUsersForRead(rootUserId, env, ctx = null, options = {
           await saveTask;
         }
       }
-      return { users: mergeRootUserIntoList(projected, rootState), source: 'index_built_snapshot', partial: loadResult.readErrors > 0 || extraReadErrors > 0 };
+      const isPartial = loadResult.readErrors > 0 || extraReadErrors > 0;
+      return {
+        users: mergeRootUserIntoList(projected, rootState),
+        source: 'index_built_snapshot',
+        partial: isPartial,
+        partialReason: isPartial ? 'kv_read_error' : null,
+        loadedCount: projected.length
+      };
     }
   }
 
@@ -8369,7 +8489,13 @@ async function loadReferralUsersForRead(rootUserId, env, ctx = null, options = {
   if (ctx && typeof ctx.waitUntil === 'function' && subtree.loadedCount <= 700) {
     ctx.waitUntil(advanceReferralGraphSnapshotChunk(env, { maxUsers: 200 }).catch(() => {}));
   }
-  return { users: mergeRootUserIntoList(subtree.users, rootState), source: 'subtree_bfs', partial: Boolean(subtree.partial) };
+  return {
+    users: mergeRootUserIntoList(subtree.users, rootState),
+    source: 'subtree_bfs',
+    partial: Boolean(subtree.partial),
+    partialReason: subtree.partialReason || null,
+    loadedCount: subtree.loadedCount
+  };
 }
 
 async function getUserIdsFromIndexOnly(env) {
@@ -16236,6 +16362,8 @@ async function processScheduledMembershipReverification(env, {
     }
 
     let graphDirty = false;
+    const dirtyReferrerIds = new Set();
+    const dirtyGraphUserIds = new Set();
     let cursor = 0;
     const workerFn = async () => {
       while (cursor < candidates.length && !summary.rateLimited) {
@@ -16279,6 +16407,9 @@ async function processScheduledMembershipReverification(env, {
             if (autoRes?.autoVerified) {
               summary.autoVerified += 1;
               graphDirty = true;
+              dirtyGraphUserIds.add(uid);
+              dirtyGraphUserIds.add(refParentId);
+              dirtyReferrerIds.add(refParentId);
             }
           } else if ((patch?.meta?.restored || patch?.meta?.revoked) && isValidNumericUserId(refParentId)) {
             const refStub = getReferrerCoordinatorStub(env, refParentId);
@@ -16293,7 +16424,9 @@ async function processScheduledMembershipReverification(env, {
                 ...(latest.referralData?.verifiedAt ? { verifiedAt: latest.referralData.verifiedAt } : {}),
                 updatedAt: checkTs
               });
-              await refreshReferrerTotalCountBestEffortKV(refParentId, env);
+              dirtyReferrerIds.add(refParentId);
+              dirtyGraphUserIds.add(uid);
+              dirtyGraphUserIds.add(refParentId);
             }
             if (patch.meta.restored) summary.restored += 1;
             if (patch.meta.revoked) summary.revoked += 1;
@@ -16314,7 +16447,13 @@ async function processScheduledMembershipReverification(env, {
     await Promise.allSettled(runners);
 
     if (graphDirty) {
-      await invalidateReferralGraphSnapshotKV(env, { reason: 'scheduled_membership_reverify' });
+      await invalidateReferralGraphSnapshotKV(env, {
+        reason: 'scheduled_membership_reverify',
+        ...(dirtyGraphUserIds.size > 0 ? { changedUserIds: Array.from(dirtyGraphUserIds) } : {})
+      });
+      for (const dirtyRefId of dirtyReferrerIds) {
+        await refreshReferrerTotalCountBestEffortKV(dirtyRefId, env);
+      }
     }
   } finally {
     summary.offset = nextOffset;
@@ -16562,7 +16701,7 @@ export default {
         const miningSync = await syncDepositMiningForUser(state, env, appConfig, now, { accrueOnly: true, skipSave: true });
         const freeMining = getFreeMiningTiming(state, now, rawCfg);
         const balances = calculateUserBalances(state);
-        const [{ users: allUsersForTasks }, tasksConfigList] = await Promise.all([
+        const [{ users: allUsersForTasks, partial: refGraphPartial, partialReason: refGraphReason }, tasksConfigList] = await Promise.all([
           loadReferralUsersForRead(state.userId, env, ctx, { rootState: state }),
           getTasksConfig(env)
         ]);
@@ -16603,6 +16742,7 @@ export default {
           totalPendingDirectReferrals: refTreeForUser.totalPendingDirectReferrals,
           pendingDirectReferralCount: refTreeForUser.totalPendingDirectReferrals,
           levelCounts: refTreeForUser.levelCounts,
+          ...(refGraphPartial ? { referralGraphPartial: true, referralGraphReason: refGraphReason || 'kv_read_error' } : {}),
           miningPower: state.miningPower,
           depositMining: miningSync.depositMining,
           miningSummary: miningSync.miningSummary,
@@ -17779,9 +17919,14 @@ export default {
                 ...(latestState.referralData?.verifiedAt ? { verifiedAt: latestState.referralData.verifiedAt } : {}),
                 updatedAt: now
               });
+            }
+            await invalidateReferralGraphSnapshotKV(env, {
+              reason: 'verification_status_sync',
+              changedUserIds: [auth.userId, refParentId]
+            });
+            if (refStub) {
               await refreshReferrerTotalCountBestEffortKV(refParentId, env);
             }
-            await invalidateReferralGraphSnapshotKV(env, { reason: 'verification_status_sync' });
           } catch (syncErr) {
             console.warn('[Worker verification-status parent mirror sync skipped]:', syncErr?.message || syncErr);
           }
@@ -18051,6 +18196,10 @@ export default {
                 clearBlockedByRisk: true
               },
               afterPersist: async ({ packsAwarded, outcome: resOutcome }) => {
+                await invalidateReferralGraphSnapshotKV(env, {
+                  reason: 'verify_membership',
+                  changedUserIds: [cleanId, referrerId]
+                });
                 if (resOutcome.ok && resOutcome.verified && referrerId) {
                   await refreshReferrerTotalCountBestEffortKV(referrerId, env);
                 }
@@ -18081,7 +18230,6 @@ export default {
 
             outcome = atomicResult.outcome;
             finalReferredState = atomicResult.referredState || referredState;
-            await invalidateReferralGraphSnapshotKV(env, { reason: 'verify_membership' });
             await saveSecurityStateKV(secStore, env, now);
           } else {
             outcome = verifyMandatoryReferralMembership(
@@ -18120,8 +18268,11 @@ export default {
                     membershipRevokedAt: finalReferredState.referralData?.membershipRevokedAt || now,
                     updatedAt: now
                   });
+                  await invalidateReferralGraphSnapshotKV(env, {
+                    reason: 'verify_membership_reverify',
+                    changedUserIds: [cleanId, referrerId]
+                  });
                   await refreshReferrerTotalCountBestEffortKV(referrerId, env);
-                  await invalidateReferralGraphSnapshotKV(env, { reason: 'verify_membership_reverify' });
                 }
               } catch (syncErr) {
                 console.warn('[Worker verify-membership parent mirror sync skipped]:', syncErr?.message || syncErr);
@@ -18189,7 +18340,10 @@ export default {
         });
         if (graphRead.partial) {
           payload.referralGraphPartial = true;
+          payload.referralGraphReason = graphRead.partialReason || 'kv_read_error';
+          payload.referralGraphLoadedCount = graphRead.loadedCount ?? allUsers.length;
         }
+        payload.referralGraphSource = graphRead.source || null;
         return jsonResponse(payload, 200);
       }
 
@@ -18227,7 +18381,10 @@ export default {
         }
         if (graphRead.partial) {
           payload.referralGraphPartial = true;
+          payload.referralGraphReason = graphRead.partialReason || 'kv_read_error';
+          payload.referralGraphLoadedCount = graphRead.loadedCount ?? allUsers.length;
         }
+        payload.referralGraphSource = graphRead.source || null;
         return jsonResponse(payload, 200);
       }
 
@@ -18957,9 +19114,14 @@ export default {
                       membershipRevokedAt: latestNotJoined.referralData?.membershipRevokedAt || now,
                       updatedAt: now
                     });
+                  }
+                  await invalidateReferralGraphSnapshotKV(env, {
+                    reason: 'task_verify_leave',
+                    changedUserIds: [verifiedUserId, taskParentId]
+                  });
+                  if (refStub) {
                     await refreshReferrerTotalCountBestEffortKV(taskParentId, env);
                   }
-                  await invalidateReferralGraphSnapshotKV(env, { reason: 'task_verify_leave' });
                 } catch (syncErr) {
                   console.warn('[Worker task verify parent mirror sync skipped]:', syncErr?.message || syncErr);
                 }
@@ -19119,9 +19281,14 @@ export default {
                     membershipRevokedAt: latestNotJoined.referralData?.membershipRevokedAt || now,
                     updatedAt: now
                   });
+                }
+                await invalidateReferralGraphSnapshotKV(env, {
+                  reason: 'task_verify_leave',
+                  changedUserIds: [verifiedUserId, taskParentId]
+                });
+                if (refStub) {
                   await refreshReferrerTotalCountBestEffortKV(taskParentId, env);
                 }
-                await invalidateReferralGraphSnapshotKV(env, { reason: 'task_verify_leave' });
               } catch (syncErr) {
                 console.warn('[Worker task verify parent mirror sync skipped]:', syncErr?.message || syncErr);
               }
@@ -19480,44 +19647,29 @@ export default {
               verifiedDirectReferralCount: t.verifiedDirectReferralCount ?? t.verifiedDirectReferrals ?? 0,
               pendingDirectReferralCount: t.pendingDirectReferralCount ?? t.totalPendingDirectReferrals ?? 0,
               lifetimeTotalReferrals: t.lifetimeTotalReferrals ?? t.totalHistoryReferrals ?? 0,
-              totalVerifiedReferrals: t.totalVerifiedReferrals ?? 0
+              totalVerifiedReferrals: t.totalVerifiedReferrals ?? 0,
+              totalReferrals: t.totalVerifiedReferrals ?? 0,
+              levelCounts: t.levelCounts,
+              referralCountsApproximate: false
             };
           } else {
             const mirrorRaw = Array.isArray(u.referralData?.referrals) ? u.referralData.referrals : [];
             const seenChildIds = new Set();
-            let verifiedDirectMirror = 0;
-            let pendingDirectMirror = 0;
             for (const entry of mirrorRaw) {
               const cid = cleanReferralUserId(typeof entry === 'object' ? entry?.userId : entry);
               if (!isValidNumericUserId(cid) || cid === cleanReferralUserId(u.userId) || seenChildIds.has(cid)) continue;
               seenChildIds.add(cid);
-              const best = selectBestReferralEntry(mirrorRaw, cid);
-              const bestObj = best && typeof best === 'object' ? best : null;
-              const bestStatus = String(bestObj?.status || '').trim().toLowerCase();
-              const isHeldOrRejected = Boolean(
-                bestObj && (
-                  bestObj.rejected === true ||
-                  bestObj.fake === true ||
-                  bestObj.commissionHold === true ||
-                  bestObj.blockedByRisk === true ||
-                  bestObj.suspended === true ||
-                  (bestObj.requiresAdditionalCaptcha === true && bestObj.riskOverriddenByAdmin !== true) ||
-                  STRICT_EXCLUDED_REFERRAL_STATUS_RE.test(bestStatus)
-                )
-              );
-              if (bestObj && bestObj.verified === true && !isHeldOrRejected) {
-                verifiedDirectMirror += 1;
-              } else {
-                pendingDirectMirror += 1;
-              }
             }
             const storedTotal = Math.max(0, Number(u.totalReferrals) || 0);
             const lifetimeBound = Math.max(storedTotal, seenChildIds.size);
             refCounts = {
-              verifiedDirectReferralCount: verifiedDirectMirror,
-              pendingDirectReferralCount: pendingDirectMirror,
+              verifiedDirectReferralCount: null,
+              pendingDirectReferralCount: null,
               lifetimeTotalReferrals: lifetimeBound,
-              totalVerifiedReferrals: Math.max(verifiedDirectMirror, Math.min(storedTotal, lifetimeBound))
+              totalVerifiedReferrals: storedTotal,
+              totalReferrals: storedTotal,
+              levelCounts: null,
+              referralCountsApproximate: true
             };
           }
           return {
@@ -19536,11 +19688,13 @@ export default {
             miningPower: dmSnap.miningSummary.miningPower || u.miningPower || 0,
             depositMining: dmSnap.depositMining,
             referralEarnings: u.referralEarnings,
-            totalReferrals: u.totalReferrals,
+            totalReferrals: refCounts.totalReferrals,
             verifiedDirectReferralCount: refCounts.verifiedDirectReferralCount,
             pendingDirectReferralCount: refCounts.pendingDirectReferralCount,
             lifetimeTotalReferrals: refCounts.lifetimeTotalReferrals,
             totalVerifiedReferrals: refCounts.totalVerifiedReferrals,
+            levelCounts: refCounts.levelCounts,
+            referralCountsApproximate: refCounts.referralCountsApproximate,
             wallet: u.wallet,
             depositCount: u.deposits.length,
             withdrawalCount: u.withdrawals.length,
@@ -19561,16 +19715,28 @@ export default {
         if (!exists) {
           return jsonResponse({ ok: false, success: false, error: 'USER_NOT_FOUND', message: 'User not found.' }, 404);
         }
-        const cfg = await getAppConfig(env);
-        const state = await getUserState(cleanId, env);
+        const [cfg, state, graphRead] = await Promise.all([
+          getAppConfig(env),
+          getUserState(cleanId, env),
+          loadReferralUsersForRead(cleanId, env, ctx)
+        ]);
         const now = Date.now();
         await unlockMatureDepositsForUser(state, env, now);
         const miningSync = await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true, skipSave: true });
+        const userGraph = buildReferralGraph(mergeRootUserIntoList(graphRead.users, state));
+        const userTree = buildReferralTreeForUser(cleanId, userGraph, MAX_REFERRAL_LEVELS);
         return jsonResponse({
           ok: true,
           success: true,
           user: {
             ...state,
+            totalReferrals: userTree.totalVerifiedReferrals,
+            totalVerifiedReferrals: userTree.totalVerifiedReferrals,
+            lifetimeTotalReferrals: userTree.lifetimeTotalReferrals,
+            verifiedDirectReferralCount: userTree.verifiedDirectReferralCount ?? userTree.verifiedDirectReferrals ?? 0,
+            pendingDirectReferralCount: userTree.pendingDirectReferralCount ?? userTree.totalPendingDirectReferrals ?? 0,
+            levelCounts: userTree.levelCounts,
+            ...(graphRead.partial ? { referralGraphPartial: true, referralGraphReason: graphRead.partialReason || 'kv_read_error' } : {}),
             depositMining: miningSync.depositMining,
             miningSummary: miningSync.miningSummary
           }
@@ -20425,17 +20591,28 @@ export default {
         const page = Math.max(1, parseInt(url.searchParams.get('page'), 10) || 1);
         const limit = Math.min(100, Math.max(5, parseInt(url.searchParams.get('limit'), 10) || 50));
 
-        const [cfg, users] = await Promise.all([
-          getAppConfig(env),
-          (async () => {
-            const idxIds = await getUserIdsFromIndexOnly(env);
-            if (idxIds.length > MAX_REFERRAL_SUBTREE_USERS) {
-              const snap = await readReferralGraphSnapshotFromKV(env);
-              if (snap && Array.isArray(snap.users)) return snap.users;
+        const idxIds = await getUserIdsFromIndexOnly(env);
+        let users;
+        if (idxIds.length > MAX_REFERRAL_SUBTREE_USERS) {
+          const snap = await readReferralGraphSnapshotFromKV(env);
+          if (!snap || !Array.isArray(snap.users)) {
+            if (ctx && typeof ctx.waitUntil === 'function') {
+              ctx.waitUntil(advanceReferralGraphSnapshotChunk(env, { maxUsers: MAX_REFERRAL_SNAPSHOT_CHUNK_USERS }).catch(() => {}));
             }
-            return listAllUsersFromKV(env, { maxAgeMs: ADMIN_USERS_CACHE_TTL_MS, indexOnlyIfPopulated: true });
-          })()
-        ]);
+            return jsonNoStoreResponse({
+              ok: false,
+              success: false,
+              snapshotBuilding: true,
+              retryAfterSeconds: 30,
+              error: 'REFERRAL_SNAPSHOT_BUILDING',
+              message: 'Full referral graph snapshot is currently rebuilding for >850 users. Please retry shortly.'
+            }, 503);
+          }
+          users = snap.users;
+        } else {
+          users = await listAllUsersFromKV(env, { maxAgeMs: ADMIN_USERS_CACHE_TTL_MS, indexOnlyIfPopulated: true });
+        }
+        const cfg = await getAppConfig(env);
         const graph = buildReferralGraph(users);
         const treeStatsByUser = new Map();
         const networkSlotLevels = {
