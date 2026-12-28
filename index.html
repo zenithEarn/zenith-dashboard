@@ -24119,6 +24119,15 @@ async function fetchFriendsMembersPage(levelNum, pageNum = 1, append = false, op
           allowRetry: true,
           members: merged
         };
+        if (data.levelCounts && typeof data.levelCounts === "object") {
+          for (let i = 1; i <= 5; i++) {
+            const lc = data.levelCounts[i];
+            const tabCountEl = document.getElementById("friendsTabCount" + i);
+            if (tabCountEl && lc && typeof lc.total === "number") {
+              tabCountEl.textContent = String(lc.total);
+            }
+          }
+        }
       } else if (!append) {
         const isRuErr = typeof zvNormalizeLanguage === "function" && zvNormalizeLanguage(localStorage.getItem("zenivoraLanguage")) === "ru";
         const errMsg = res.status === 401
@@ -24195,6 +24204,7 @@ function selectFriendsLevelTab(levelNum) {
   const needsFetch =
     !cached ||
     cached.statusFilter !== friendsDashboardState.statusFilter ||
+    Boolean(friendsDashboardState.dashboard && friendsDashboardState.dashboard.referralGraphPartial === true) ||
     Boolean(cached.errorMessage && cached.allowRetry !== false);
   if (!needsFetch) {
     // Switching to an already-fresh cached level: cancel any obsolete in-flight load for another level

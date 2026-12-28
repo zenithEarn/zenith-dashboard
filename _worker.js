@@ -7598,6 +7598,12 @@ function projectReferralGraphUser(user) {
       if (r.photoUrl) entry.photoUrl = String(r.photoUrl);
       if (r.fake === true) entry.fake = true;
       if (r.rejected === true) entry.rejected = true;
+      if (r.blockedByRisk === true) entry.blockedByRisk = true;
+      if (r.commissionHold === true) entry.commissionHold = true;
+      if (r.commissionEligible !== undefined) entry.commissionEligible = Boolean(r.commissionEligible);
+      if (r.requiresAdditionalCaptcha === true) entry.requiresAdditionalCaptcha = true;
+      if (r.riskOverriddenByAdmin === true) entry.riskOverriddenByAdmin = true;
+      if (r.suspended === true) entry.suspended = true;
       if (r.packAwarded === true) entry.packAwarded = true;
       compactRefs.push(entry);
     }
@@ -7819,6 +7825,7 @@ async function loadReferralSubtreeUsersFromKV(rootUserId, env, options = {}) {
 
   let loadedCount = 1;
   let partial = false;
+  let budgetExhausted = false;
   let frontier = [projectedRoot || rootUser];
   const queued = new Set([cleanRoot]);
 
@@ -7841,6 +7848,7 @@ async function loadReferralSubtreeUsersFromKV(rootUserId, env, options = {}) {
     if (childIds.length > remainingBudget) {
       idsToLoad = childIds.slice(0, remainingBudget);
       partial = true;
+      budgetExhausted = true;
     }
 
     const nextFrontier = [];
@@ -7872,7 +7880,7 @@ async function loadReferralSubtreeUsersFromKV(rootUserId, env, options = {}) {
       }
     }
     frontier = nextFrontier;
-    if (partial) break;
+    if (budgetExhausted) break;
   }
 
   return { users: Array.from(usersById.values()), partial, loadedCount };
@@ -8303,7 +8311,8 @@ async function loadReferralUsersForRead(rootUserId, env, ctx = null, options = {
         queueUnindexedFromRefs(u?.referralData?.referrals);
       }
       let foundUnindexedInKV = false;
-      const unindexedBudget = Math.min(50, Math.max(0, MAX_REFERRAL_SUBTREE_USERS - indexIds.length));
+      let extraReadErrors = 0;
+      const unindexedBudget = Math.max(0, MAX_REFERRAL_SUBTREE_USERS - indexIds.length);
       let unindexedCursor = 0;
       let unindexedAttempted = 0;
       while (unindexedCursor < unindexedChildIds.length && unindexedAttempted < unindexedBudget) {
@@ -8318,6 +8327,7 @@ async function loadReferralUsersForRead(rootUserId, env, ctx = null, options = {
             const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
             return projectReferralGraphUser(hydrateUserState(parsed, uid));
           } catch (e) {
+            extraReadErrors++;
             return null;
           }
         }));
@@ -8330,7 +8340,7 @@ async function loadReferralUsersForRead(rootUserId, env, ctx = null, options = {
           }
         }
       }
-      const snapshotSafe = loadResult.readErrors === 0 && !foundUnindexedInKV && unindexedChildIds.length <= unindexedBudget;
+      const snapshotSafe = loadResult.readErrors === 0 && extraReadErrors === 0 && !foundUnindexedInKV && unindexedChildIds.length <= unindexedBudget;
       if (snapshotSafe) {
         const saveTask = writeReferralGraphSnapshotToKV(projected, env, {
           expectedGen: startGenObj.gen || 'initial',
@@ -8344,7 +8354,7 @@ async function loadReferralUsersForRead(rootUserId, env, ctx = null, options = {
           await saveTask;
         }
       }
-      return { users: mergeRootUserIntoList(projected, rootState), source: 'index_built_snapshot', partial: loadResult.readErrors > 0 };
+      return { users: mergeRootUserIntoList(projected, rootState), source: 'index_built_snapshot', partial: loadResult.readErrors > 0 || extraReadErrors > 0 };
     }
   }
 
@@ -10551,7 +10561,11 @@ function buildReferralMembersPagePayload(currentUserId, allUsers, options = {}) 
     if (statusFilter === 'verified') {
       filteredMembers = filteredMembers.filter(m => m.verified);
     } else if (statusFilter === 'pending') {
-      filteredMembers = filteredMembers.filter(m => !m.verified && String(m.status || '').toLowerCase() === 'pending');
+      filteredMembers = filteredMembers.filter(m => {
+        if (m.verified || m.legacyUnconfirmed) return false;
+        const st = String(m.status || '').toLowerCase();
+        return !['legacy_unconfirmed', 'reverification_required', 'rejected_risk', 'rejected', 'flagged_high_risk', 'on_hold', 'suspicious'].includes(st);
+      });
     } else if (statusFilter === 'unverified') {
       filteredMembers = filteredMembers.filter(m => !m.verified);
     } else if (statusFilter === 'legacy_unconfirmed') {
@@ -19438,15 +19452,19 @@ export default {
 
         const cfg = await getAppConfig(env);
         const currentKv = getKV(env);
+        const currentGenObj = await readReferralGraphGenFromKV(env);
+        const currentGen = currentGenObj.gen || 'initial';
         const warmRefUsers = (
           referralSnapshotReadCache.kv === currentKv &&
           Array.isArray(referralSnapshotReadCache.users) &&
+          (referralSnapshotReadCache.gen || 'initial') === currentGen &&
           (Date.now() - referralSnapshotReadCache.ts) < REFERRAL_GRAPH_SNAPSHOT_MEM_TTL_MS
         )
           ? referralSnapshotReadCache.users
           : (
               adminUsersReadCache.kv === currentKv &&
               Array.isArray(adminUsersReadCache.users) &&
+              (adminUsersReadCache.gen || 'initial') === currentGen &&
               (Date.now() - adminUsersReadCache.ts) < ADMIN_USERS_CACHE_TTL_MS
                 ? adminUsersReadCache.users
                 : null
