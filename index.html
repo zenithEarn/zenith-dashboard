@@ -11876,9 +11876,9 @@ body.is-page-hidden *::after {
         </div>
       </div>
       <div class="task-bottom">
-        <span class="task-reward">+0.50 USDT</span>
+        <span class="task-reward">+1.00 USDT</span>
         <div class="task-actions" id="actions-task_ref_50">
-          <button class="task-btn-claim is-locked" id="btn-claim-task_ref_50" disabled>CLAIM 0.50 USDT</button>
+          <button class="task-btn-claim is-locked" id="btn-claim-task_ref_50" disabled>CLAIM 1.00 USDT</button>
         </div>
       </div>
     </div>
@@ -11908,9 +11908,9 @@ body.is-page-hidden *::after {
         </div>
       </div>
       <div class="task-bottom">
-        <span class="task-reward">+1.00 USDT</span>
+        <span class="task-reward">+2.00 USDT</span>
         <div class="task-actions" id="actions-task_ref_100">
-          <button class="task-btn-claim is-locked" id="btn-claim-task_ref_100" disabled>CLAIM 1.00 USDT</button>
+          <button class="task-btn-claim is-locked" id="btn-claim-task_ref_100" disabled>CLAIM 2.00 USDT</button>
         </div>
       </div>
     </div>
@@ -11940,9 +11940,9 @@ body.is-page-hidden *::after {
         </div>
       </div>
       <div class="task-bottom">
-        <span class="task-reward">+2.00 USDT</span>
+        <span class="task-reward">+3.00 USDT</span>
         <div class="task-actions" id="actions-task_ref_200">
-          <button class="task-btn-claim is-locked" id="btn-claim-task_ref_200" disabled>CLAIM 2.00 USDT</button>
+          <button class="task-btn-claim is-locked" id="btn-claim-task_ref_200" disabled>CLAIM 3.00 USDT</button>
         </div>
       </div>
     </div>
@@ -13102,6 +13102,7 @@ body.is-page-hidden *::after {
         </div>
       </div>
 
+      <div id="withdrawEligibilityNotice" class="withdraw-feedback is-error" style="display:none;"></div>
       <div id="withdrawModalFeedback" class="withdraw-feedback is-error" style="display:none;"></div>
     </div>
 
@@ -15229,6 +15230,10 @@ const withdrawalClientState = {
   minWithdrawal: 0.10,
   withdrawalFee: 0.00,
   wallet: "",
+  hasQualifiedDeposit: null,
+  withdrawalUnlocked: null,
+  canWithdraw: null,
+  withdrawalEligibilityReason: null,
   withdrawals: []
 };
 let isSubmittingWithdrawal = false;
@@ -15365,6 +15370,26 @@ function renderWithdrawSummaryUI() {
   }
   if (minEl) minEl.textContent = "$" + minW.toFixed(2) + " USDT";
   if (feeEl) feeEl.textContent = "$" + fee.toFixed(2) + " USDT";
+
+  const eligEl = document.getElementById("withdrawEligibilityNotice");
+  const submitBtn = document.getElementById("withdrawSubmitBtn");
+  const depositRequired = (
+    withdrawalClientState.hasQualifiedDeposit === false ||
+    withdrawalClientState.canWithdraw === false
+  );
+  if (eligEl) {
+    if (depositRequired) {
+      eligEl.textContent = "A personal deposit of at least $3.00 USDT (Locked or Completed) is required before any withdrawal is allowed. Referral deposits do not unlock withdrawals.";
+      eligEl.style.display = "block";
+    } else {
+      eligEl.textContent = "";
+      eligEl.style.display = "none";
+    }
+  }
+  if (submitBtn && !isSubmittingWithdrawal) {
+    submitBtn.disabled = depositRequired;
+    submitBtn.textContent = depositRequired ? "Deposit $3.00 to Unlock" : "Submit Withdrawal";
+  }
 
   renderWithdrawLockedSection();
   updateWithdrawNetPreview();
@@ -15674,6 +15699,16 @@ async function loadWithdrawalData(options = {}) {
       withdrawalClientState.minWithdrawal = Number(data.minWithdrawal) || 0.10;
       withdrawalClientState.withdrawalFee = Number(data.withdrawalFee) || 0.00;
       withdrawalClientState.wallet = data.wallet || "";
+      if (typeof data.hasQualifiedDeposit === "boolean") {
+        withdrawalClientState.hasQualifiedDeposit = data.hasQualifiedDeposit;
+      }
+      if (typeof data.withdrawalUnlocked === "boolean") {
+        withdrawalClientState.withdrawalUnlocked = data.withdrawalUnlocked;
+      }
+      if (typeof data.canWithdraw === "boolean") {
+        withdrawalClientState.canWithdraw = data.canWithdraw;
+      }
+      withdrawalClientState.withdrawalEligibilityReason = data.withdrawalEligibilityReason || null;
 
       const incomingWithdrawals = Array.isArray(data.withdrawals) ? data.withdrawals : [];
       const mergeResult = mergeAuthoritativeWithdrawals(withdrawalClientState.withdrawals, incomingWithdrawals);
@@ -15806,6 +15841,10 @@ async function pasteWithdrawWallet() {
 
 async function submitWithdrawalRequest() {
   if (isSubmittingWithdrawal) return;
+  if (withdrawalClientState.hasQualifiedDeposit === false || withdrawalClientState.canWithdraw === false) {
+    showWithdrawFeedback("error", "A personal deposit of at least $3.00 USDT (Locked or Completed) is required before any withdrawal is allowed.");
+    return;
+  }
 
   const amountEl = document.getElementById("withdrawAmountInput");
   const walletEl = document.getElementById("withdrawWalletInput");
@@ -15946,8 +15985,12 @@ async function submitWithdrawalRequest() {
     clearTimeout(timer);
     isSubmittingWithdrawal = false;
     if (submitBtn) {
-      submitBtn.disabled = false;
-      submitBtn.textContent = "Submit Withdrawal";
+      const locked = (
+        withdrawalClientState.hasQualifiedDeposit === false ||
+        withdrawalClientState.canWithdraw === false
+      );
+      submitBtn.disabled = locked;
+      submitBtn.textContent = locked ? "Deposit $3.00 to Unlock" : "Submit Withdrawal";
     }
   }
 }
@@ -16193,7 +16236,7 @@ var liveAppConfig = {
     { id: "gold", name: "Gold", minAmount: 50, maxAmount: 99.99, dailyRate: 4, enabled: true },
     { id: "vip", name: "VIP", minAmount: 100, maxAmount: null, dailyRate: 4.5, enabled: true }
   ],
-  referralRates: { level1: 10, level2: 3, level3: 2, level4: 1, level5: 1 },
+  referralRates: { level1: 10, level2: 5, level3: 3, level4: 2, level5: 1 },
   announcement: null,
   tasks: [],
   turnstile: { enabled: false, siteKey: "", mode: "managed", loadedFromServer: false }
@@ -16209,7 +16252,7 @@ const BUILTIN_REFERRAL_MILESTONES = [
     username: "50 Verified Direct Referrals",
     verificationType: "referral_milestone",
     requiredCount: 50,
-    reward: "0.50",
+    reward: "1.00",
     enabled: true
   },
   {
@@ -16220,7 +16263,7 @@ const BUILTIN_REFERRAL_MILESTONES = [
     username: "100 Verified Direct Referrals",
     verificationType: "referral_milestone",
     requiredCount: 100,
-    reward: "1.00",
+    reward: "2.00",
     enabled: true
   },
   {
@@ -16231,7 +16274,7 @@ const BUILTIN_REFERRAL_MILESTONES = [
     username: "Refer 200 Friends",
     verificationType: "referral_milestone",
     requiredCount: 200,
-    reward: "2.00",
+    reward: "3.00",
     enabled: true
   }
 ];
@@ -16263,9 +16306,9 @@ let TELEGRAM_TASKS = {
 const taskClientState = {
   task_channel: { verified: false, claimed: false },
   task_group: { verified: false, claimed: false },
-  task_ref_50: { verified: false, claimed: false, currentCount: 0, requiredCount: 50, eligible: false, reward: 0.50 },
-  task_ref_100: { verified: false, claimed: false, currentCount: 0, requiredCount: 100, eligible: false, reward: 1.00 },
-  task_ref_200: { verified: false, claimed: false, currentCount: 0, requiredCount: 200, eligible: false, reward: 2.00 }
+  task_ref_50: { verified: false, claimed: false, currentCount: 0, requiredCount: 50, eligible: false, reward: 1.00 },
+  task_ref_100: { verified: false, claimed: false, currentCount: 0, requiredCount: 100, eligible: false, reward: 2.00 },
+  task_ref_200: { verified: false, claimed: false, currentCount: 0, requiredCount: 200, eligible: false, reward: 3.00 }
 };
 
 function renderHomeMiningTiersFromConfig() {
@@ -21957,7 +22000,7 @@ async function loadAdminReferrals(pageOverride) {
     adminUiState.antiFraudData = fraudData;
     adminUiState.referralsPage = data.page || 1;
     adminUiState.referralsTotalPages = data.totalPages || 1;
-    const r = data.referralRates || { level1: 10, level2: 3, level3: 2, level4: 1, level5: 1 };
+    const r = data.referralRates || { level1: 10, level2: 5, level3: 3, level4: 2, level5: 1 };
     const st = data.stats || {};
     const lvlAgg = Array.isArray(st.levels) ? st.levels : [];
     const refs = data.referrers || [];

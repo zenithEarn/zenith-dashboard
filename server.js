@@ -79,6 +79,8 @@ import {
   canRiskDowngradeVerifiedReferral,
   applyReferralMembershipCheckToState,
   syncAllReferralMirrorEntries,
+  isValidNumericUserId,
+  resolveReferralHistoryStatus,
   buildReferralVerificationAuditReport
 } from './lib/referrals.js';
 import {
@@ -294,9 +296,9 @@ const INITIAL_TASKS = [
 
 const DEFAULT_REFERRAL_RATES = {
   level1: 10,
-  level2: 3,
-  level3: 2,
-  level4: 1,
+  level2: 5,
+  level3: 3,
+  level4: 2,
   level5: 1
 };
 
@@ -6785,26 +6787,26 @@ app.post('/api/withdrawals/request', async (req, res) => {
     }
 
     const eligibility = getWithdrawalEligibility(state, globalWithdrawals, MIN_DEPOSIT_AMOUNT, {
-      lookupUser: (id) => (userExistsInDisk(id) ? getUserState(id) : null)
+      hasQualifiedDirectReferralDeposit: false
     });
-    if (!eligibility.canWithdraw) {
+    if (!eligibility.hasQualifiedDeposit || !eligibility.canWithdraw) {
       return res.status(403).json({
         ok: false,
         success: false,
-        error: 'FREE_WITHDRAWAL_LIMIT_REACHED',
-        message: `Free accounts can withdraw up to ${FREE_LIFETIME_WITHDRAWAL_LIMIT} times in their lifetime (plus lifetime withdrawals of earned referral milestone rewards). Complete a successful deposit of at least $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT or have a direct Level-1 referral complete a successful deposit of at least $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT to unlock unlimited withdrawals.`,
+        error: 'PERSONAL_DEPOSIT_REQUIRED',
+        message: `A personal qualifying deposit of at least $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT (Locked (120h) or Completed) is required before any withdrawal is allowed. Free withdrawals are disabled and referral deposits do not unlock withdrawals.`,
         hasQualifiedDeposit: false,
-        hasQualifiedDirectReferralDeposit: false,
+        hasQualifiedDirectReferralDeposit: Boolean(eligibility.hasQualifiedDirectReferralDeposit),
         withdrawalUnlocked: false,
         withdrawalUnlockSource: null,
-        withdrawalLimit: FREE_LIFETIME_WITHDRAWAL_LIMIT,
+        withdrawalLimit: 0,
         usedLifetimeWithdrawals: eligibility.usedLifetimeWithdrawals,
         usedFreeWithdrawals: eligibility.usedFreeWithdrawals,
         remainingFreeWithdrawals: 0,
         milestoneRewardEarned: eligibility.milestoneRewardEarned,
         milestoneRewardUsedTotal: eligibility.milestoneRewardUsedTotal,
         milestoneRewardRemaining: eligibility.milestoneRewardRemaining,
-        milestoneRewardWithdrawable: eligibility.milestoneRewardWithdrawable,
+        milestoneRewardWithdrawable: 0,
         milestoneRewardBreakdown: eligibility.milestoneRewardBreakdown,
         canWithdraw: false
       });
@@ -6837,48 +6839,11 @@ app.post('/api/withdrawals/request', async (req, res) => {
     }
 
     const amount = validation.amount;
-    const milestoneAccounting = getMilestoneRewardWithdrawalAccounting(state, globalWithdrawals);
-    let withdrawalSource = 'free_allowance';
-    let consumesFreeWithdrawal = true;
-    let milestoneRewardUsed = 0;
-    let milestoneRewardAllocations = [];
-
-    if (eligibility.withdrawalUnlocked) {
-      withdrawalSource = eligibility.withdrawalUnlockSource || 'personal_deposit';
-      consumesFreeWithdrawal = false;
-    } else {
-      const milestoneAlloc = allocateMilestoneWithdrawal(milestoneAccounting, amount);
-      if (milestoneAlloc.ok) {
-        withdrawalSource = 'referral_milestone';
-        consumesFreeWithdrawal = false;
-        milestoneRewardUsed = milestoneAlloc.milestoneRewardUsed;
-        milestoneRewardAllocations = milestoneAlloc.allocations;
-      } else if (eligibility.remainingFreeWithdrawals > 0) {
-        withdrawalSource = 'free_allowance';
-        consumesFreeWithdrawal = true;
-      } else {
-        return res.status(403).json({
-          ok: false,
-          success: false,
-          error: 'FREE_WITHDRAWAL_LIMIT_REACHED',
-          message: `Free withdrawal limit (${FREE_LIFETIME_WITHDRAWAL_LIMIT}) reached. Your remaining withdrawable referral milestone reward balance is $${milestoneAccounting.withdrawableMilestoneBalance.toFixed(2)} USDT. Complete a qualifying $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT deposit to unlock unlimited withdrawals.`,
-          hasQualifiedDeposit: false,
-          hasQualifiedDirectReferralDeposit: false,
-          withdrawalUnlocked: false,
-          withdrawalUnlockSource: null,
-          withdrawalLimit: FREE_LIFETIME_WITHDRAWAL_LIMIT,
-          usedLifetimeWithdrawals: eligibility.usedLifetimeWithdrawals,
-          usedFreeWithdrawals: eligibility.usedFreeWithdrawals,
-          remainingFreeWithdrawals: 0,
-          milestoneRewardEarned: milestoneAccounting.earnedMilestoneTotal,
-          milestoneRewardUsedTotal: milestoneAccounting.consumedMilestoneTotal,
-          milestoneRewardRemaining: milestoneAccounting.remainingMilestoneTotal,
-          milestoneRewardWithdrawable: milestoneAccounting.withdrawableMilestoneBalance,
-          milestoneRewardBreakdown: milestoneAccounting.remainingByTask,
-          canWithdraw: milestoneAccounting.withdrawableMilestoneBalance > 0
-        });
-      }
-    }
+    // Free withdrawals and referral-deposit unlocking are disabled; only personal qualifying deposits unlock withdrawals.
+    const withdrawalSource = 'personal_deposit';
+    const consumesFreeWithdrawal = false;
+    const milestoneRewardUsed = 0;
+    const milestoneRewardAllocations = [];
 
     const now = Date.now();
     const rapidDup = state.withdrawals.find(w =>
@@ -8854,6 +8819,16 @@ app.post('/api/admin/withdrawals/status', async (req, res) => {
       }
 
       const state = getUserState(record.userId);
+      // Policy enforcement: Admin approval/payout MUST NOT bypass personal qualifying deposit requirement.
+      // Leave existing Pending withdrawals untouched so Admin can review or explicitly Reject (refund).
+      if ((nextStatus === 'Approved' || nextStatus === 'Paid') && !hasQualifyingDeposit(state, MIN_DEPOSIT_AMOUNT)) {
+        return res.status(403).json({
+          ok: false,
+          success: false,
+          error: 'PERSONAL_DEPOSIT_REQUIRED',
+          message: `Cannot mark withdrawal ${nextStatus}: user must personally have a credited qualifying deposit of at least $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT (Locked (120h) or Completed).`
+        });
+      }
       const prevBal = state.balance;
       const prevRes = state.reservedBalance;
       const now = Date.now();
@@ -9264,41 +9239,82 @@ app.get('/api/admin/referrals', (req, res) => {
     const limit = Math.min(100, Math.max(5, parseInt(req.query.limit, 10) || 50));
 
     const treeStatsByUser = new Map();
-    const aggregateLevels = {
-      1: { level: 1, total: 0, verified: 0, pending: 0, strictlyPending: 0, needsVerify: 0, reverify: 0 },
-      2: { level: 2, total: 0, verified: 0, pending: 0, strictlyPending: 0, needsVerify: 0, reverify: 0 },
-      3: { level: 3, total: 0, verified: 0, pending: 0, strictlyPending: 0, needsVerify: 0, reverify: 0 },
-      4: { level: 4, total: 0, verified: 0, pending: 0, strictlyPending: 0, needsVerify: 0, reverify: 0 },
-      5: { level: 5, total: 0, verified: 0, pending: 0, strictlyPending: 0, needsVerify: 0, reverify: 0 }
+    const networkSlotLevels = {
+      1: { level: 1, total: 0, verified: 0, pending: 0, strictlyPending: 0, needsVerify: 0, reverify: 0, onHold: 0, rejected: 0 },
+      2: { level: 2, total: 0, verified: 0, pending: 0, strictlyPending: 0, needsVerify: 0, reverify: 0, onHold: 0, rejected: 0 },
+      3: { level: 3, total: 0, verified: 0, pending: 0, strictlyPending: 0, needsVerify: 0, reverify: 0, onHold: 0, rejected: 0 },
+      4: { level: 4, total: 0, verified: 0, pending: 0, strictlyPending: 0, needsVerify: 0, reverify: 0, onHold: 0, rejected: 0 },
+      5: { level: 5, total: 0, verified: 0, pending: 0, strictlyPending: 0, needsVerify: 0, reverify: 0, onHold: 0, rejected: 0 }
     };
-    let totalVerifiedCount = 0;
-    let totalHistoryCount = 0;
-    let totalPendingCount = 0;
-    let totalStrictlyPendingCount = 0;
-    let totalNeedsVerifyCount = 0;
-    let totalReverifyCount = 0;
+    let totalSlotVerifiedCount = 0;
+    let totalSlotHistoryCount = 0;
+    let totalSlotPendingCount = 0;
+    let totalSlotStrictlyPendingCount = 0;
+    let totalSlotNeedsVerifyCount = 0;
+    let totalSlotReverifyCount = 0;
 
     for (const u of users) {
       const uid = cleanReferralUserId(u.userId);
       const t = buildReferralTreeForUser(u.userId, graph);
       treeStatsByUser.set(uid, t);
-      totalVerifiedCount += t.totalVerifiedReferrals || 0;
-      totalHistoryCount += t.totalHistoryReferrals || 0;
-      totalPendingCount += t.totalPendingReferrals || 0;
-      totalStrictlyPendingCount += t.totalStrictlyPendingReferrals || 0;
-      totalNeedsVerifyCount += t.totalNeedsVerifyReferrals || 0;
-      totalReverifyCount += t.totalReverifyReferrals || 0;
+      totalSlotVerifiedCount += t.totalVerifiedReferrals || 0;
+      totalSlotHistoryCount += t.totalHistoryReferrals || 0;
+      totalSlotPendingCount += t.totalPendingReferrals || 0;
+      totalSlotStrictlyPendingCount += t.totalStrictlyPendingReferrals || 0;
+      totalSlotNeedsVerifyCount += t.totalNeedsVerifyReferrals || 0;
+      totalSlotReverifyCount += t.totalReverifyReferrals || 0;
       for (let lvl = 1; lvl <= 5; lvl++) {
         const lc = t.levelCounts?.[lvl];
         if (!lc) continue;
-        aggregateLevels[lvl].total += lc.total || 0;
-        aggregateLevels[lvl].verified += lc.verified || 0;
-        aggregateLevels[lvl].pending += lc.pending || 0;
-        aggregateLevels[lvl].strictlyPending += lc.strictlyPending || 0;
-        aggregateLevels[lvl].needsVerify += lc.needsVerify || 0;
-        aggregateLevels[lvl].reverify += lc.reverify || 0;
+        networkSlotLevels[lvl].total += lc.total || 0;
+        networkSlotLevels[lvl].verified += lc.verified || 0;
+        networkSlotLevels[lvl].pending += lc.pending || 0;
+        networkSlotLevels[lvl].strictlyPending += lc.strictlyPending || 0;
+        networkSlotLevels[lvl].needsVerify += lc.needsVerify || 0;
+        networkSlotLevels[lvl].reverify += lc.reverify || 0;
+        networkSlotLevels[lvl].onHold += lc.onHold || 0;
+        networkSlotLevels[lvl].rejected += lc.rejected || 0;
       }
     }
+
+    // Count unique canonical parent->child referral relationships so L2-L5 descendants
+    // are never double-counted in global admin headline totals (exact parity with Worker).
+    const seenCanonicalChildren = new Set();
+    let uniqueLifetimeCount = 0;
+    let uniqueVerifiedCount = 0;
+    let uniquePendingCount = 0;
+    let uniqueStrictlyPendingCount = 0;
+    let uniqueNeedsVerifyCount = 0;
+    let uniqueReverifyCount = 0;
+    let uniqueOnHoldCount = 0;
+    let uniqueRejectedCount = 0;
+    for (const bucket of graph.childrenByParent.values()) {
+      for (const edge of bucket.values()) {
+        if (!edge || !isValidNumericUserId(edge.childId)) continue;
+        if (seenCanonicalChildren.has(edge.childId)) continue;
+        seenCanonicalChildren.add(edge.childId);
+        uniqueLifetimeCount += 1;
+        if (edge.verified) {
+          uniqueVerifiedCount += 1;
+          continue;
+        }
+        uniquePendingCount += 1;
+        const statusMeta = resolveReferralHistoryStatus(edge);
+        const st = String(statusMeta?.status || '').toLowerCase();
+        if (st === 'legacy_unconfirmed' || edge.legacyUnconfirmed) {
+          uniqueNeedsVerifyCount += 1;
+        } else if (st === 'reverification_required') {
+          uniqueReverifyCount += 1;
+        } else if (st === 'rejected_risk' || st === 'rejected') {
+          uniqueRejectedCount += 1;
+        } else if (st === 'flagged_high_risk' || st === 'on_hold' || st === 'suspicious') {
+          uniqueOnHoldCount += 1;
+        } else {
+          uniqueStrictlyPendingCount += 1;
+        }
+      }
+    }
+
     const totalReferralEarnings = roundUsd(users.reduce((s, u) => s + (Number(u.referralEarnings) || 0), 0));
 
     const allReferrers = users
@@ -9331,6 +9347,8 @@ app.get('/api/admin/referrals', (req, res) => {
           username: u.username,
           totalReferrals: t ? t.totalVerifiedReferrals : 0,
           totalVerifiedReferrals: t ? t.totalVerifiedReferrals : 0,
+          verifiedDirectReferralCount: t ? (t.verifiedDirectReferralCount ?? t.verifiedDirectReferrals ?? 0) : 0,
+          pendingDirectReferralCount: t ? (t.pendingDirectReferralCount ?? t.totalPendingDirectReferrals ?? 0) : 0,
           lifetimeTotalReferrals: t ? t.lifetimeTotalReferrals : 0,
           totalHistoryReferrals: t ? t.totalHistoryReferrals : 0,
           totalPendingReferrals: t ? t.totalPendingReferrals : 0,
@@ -9349,18 +9367,36 @@ app.get('/api/admin/referrals', (req, res) => {
       success: true,
       referralRates: cfg.referralRates,
       stats: {
+        countingGrain: 'unique_canonical_relationships',
         totalReferrers: allReferrers.length,
         filteredReferrers: filteredReferrers.length,
-        totalReferrals: totalVerifiedCount,
-        totalVerifiedReferrals: totalVerifiedCount,
-        lifetimeTotalReferrals: totalHistoryCount,
-        totalHistoryReferrals: totalHistoryCount,
-        totalPendingReferrals: totalPendingCount,
-        totalStrictlyPendingReferrals: totalStrictlyPendingCount,
-        totalNeedsVerifyReferrals: totalNeedsVerifyCount,
-        totalReverifyReferrals: totalReverifyCount,
+        totalReferrals: uniqueVerifiedCount,
+        totalVerifiedReferrals: uniqueVerifiedCount,
+        verifiedDirectReferralCount: uniqueVerifiedCount,
+        pendingDirectReferralCount: uniquePendingCount,
+        lifetimeTotalReferrals: uniqueLifetimeCount,
+        totalHistoryReferrals: uniqueLifetimeCount,
+        totalPendingReferrals: uniquePendingCount,
+        totalStrictlyPendingReferrals: uniqueStrictlyPendingCount,
+        totalNeedsVerifyReferrals: uniqueNeedsVerifyCount,
+        totalReverifyReferrals: uniqueReverifyCount,
+        totalOnHoldReferrals: uniqueOnHoldCount,
+        totalRejectedReferrals: uniqueRejectedCount,
         totalReferralEarnings,
-        levels: [1, 2, 3, 4, 5].map(l => aggregateLevels[l])
+        levels: [1, 2, 3, 4, 5].map(l => ({
+          ...networkSlotLevels[l],
+          countingGrain: l === 1 ? 'unique_canonical_relationships' : 'tree_slots'
+        })),
+        networkSlotTotals: {
+          countingGrain: 'tree_slots',
+          totalVerifiedSlots: totalSlotVerifiedCount,
+          lifetimeSlots: totalSlotHistoryCount,
+          totalPendingSlots: totalSlotPendingCount,
+          totalStrictlyPendingSlots: totalSlotStrictlyPendingCount,
+          totalNeedsVerifySlots: totalSlotNeedsVerifyCount,
+          totalReverifySlots: totalSlotReverifyCount,
+          levels: [1, 2, 3, 4, 5].map(l => ({ ...networkSlotLevels[l] }))
+        }
       },
       page: safePage,
       limit,

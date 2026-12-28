@@ -36,9 +36,9 @@ const DEFAULT_MINING_TIERS = [
 
 const DEFAULT_REFERRAL_RATES = {
   level1: 10,
-  level2: 3,
-  level3: 2,
-  level4: 1,
+  level2: 5,
+  level3: 3,
+  level4: 2,
   level5: 1
 };
 
@@ -112,7 +112,7 @@ const DEPOSIT_INDEX_KEY = 'zenivora:deposits:index';
 const DEPOSIT_LOCKED_INDEX_KEY = 'zenivora:deposits:locked';
 const ALLOWED_DEPOSIT_STATUSES = ['Pending Review', 'Locked (120h)', 'Completed', 'Rejected'];
 const QUALIFIED_DEPOSIT_STATUSES = Object.freeze(['Locked (120h)', 'Completed']);
-const FREE_LIFETIME_WITHDRAWAL_LIMIT = 3;
+const FREE_LIFETIME_WITHDRAWAL_LIMIT = 0;
 const LIFETIME_WITHDRAWAL_COUNTED_STATUSES = Object.freeze(['Pending', 'Approved', 'Paid']);
 const ELIGIBLE_MILESTONE_LEDGER_STATUSES = new Set(['completed', 'credited', 'claimed']);
 const EXCLUDED_MILESTONE_LEDGER_STATUSES = new Set([
@@ -382,64 +382,42 @@ function getWithdrawalEligibility(userState, globalWithdrawals = null, minDeposi
   const usedLifetimeWithdrawals = countActiveLifetimeWithdrawals(userState, globalWithdrawals);
   const usedFreeWithdrawals = countActiveFreeWithdrawals(userState, globalWithdrawals);
   const milestoneAccounting = getMilestoneRewardWithdrawalAccounting(userState, globalWithdrawals);
+  const directRefQualified = Boolean(options?.hasQualifiedDirectReferralDeposit);
   const milestoneFields = {
     milestoneRewardEarned: milestoneAccounting.earnedMilestoneTotal,
     milestoneRewardUsedTotal: milestoneAccounting.consumedMilestoneTotal,
     milestoneRewardRemaining: milestoneAccounting.remainingMilestoneTotal,
-    milestoneRewardWithdrawable: milestoneAccounting.withdrawableMilestoneBalance,
+    milestoneRewardWithdrawable: qualified ? milestoneAccounting.withdrawableMilestoneBalance : 0,
     milestoneRewardBreakdown: milestoneAccounting.remainingByTask
   };
 
   if (qualified) {
     return {
       hasQualifiedDeposit: true,
-      hasQualifiedDirectReferralDeposit: Boolean(options?.hasQualifiedDirectReferralDeposit),
+      hasQualifiedDirectReferralDeposit: directRefQualified,
       withdrawalUnlocked: true,
       withdrawalUnlockSource: 'personal_deposit',
       withdrawalLimit: null,
       usedLifetimeWithdrawals,
       usedFreeWithdrawals,
-      remainingFreeWithdrawals: null,
+      remainingFreeWithdrawals: 0,
       canWithdraw: true,
       reason: 'UNLIMITED_DEPOSITED_USER',
       ...milestoneFields
     };
   }
 
-  const directRefQualified = Boolean(options?.hasQualifiedDirectReferralDeposit);
-  if (directRefQualified) {
-    return {
-      hasQualifiedDeposit: false,
-      hasQualifiedDirectReferralDeposit: true,
-      withdrawalUnlocked: true,
-      withdrawalUnlockSource: 'direct_referral_deposit',
-      withdrawalLimit: null,
-      usedLifetimeWithdrawals,
-      usedFreeWithdrawals,
-      remainingFreeWithdrawals: null,
-      canWithdraw: true,
-      reason: 'UNLIMITED_DIRECT_REFERRAL_DEPOSIT',
-      ...milestoneFields
-    };
-  }
-
-  const remainingFreeWithdrawals = Math.max(0, FREE_LIFETIME_WITHDRAWAL_LIMIT - usedFreeWithdrawals);
-  const hasFreeAllowance = usedFreeWithdrawals < FREE_LIFETIME_WITHDRAWAL_LIMIT;
-  const hasMilestoneWithdrawable = milestoneAccounting.withdrawableMilestoneBalance > 0;
-  const canWithdraw = hasFreeAllowance || hasMilestoneWithdrawable;
   return {
     hasQualifiedDeposit: false,
-    hasQualifiedDirectReferralDeposit: false,
+    hasQualifiedDirectReferralDeposit: directRefQualified,
     withdrawalUnlocked: false,
     withdrawalUnlockSource: null,
-    withdrawalLimit: FREE_LIFETIME_WITHDRAWAL_LIMIT,
+    withdrawalLimit: 0,
     usedLifetimeWithdrawals,
     usedFreeWithdrawals,
-    remainingFreeWithdrawals,
-    canWithdraw,
-    reason: hasFreeAllowance
-      ? 'FREE_LIFETIME_WITHDRAWAL_AVAILABLE'
-      : (hasMilestoneWithdrawable ? 'MILESTONE_REWARD_WITHDRAWAL_AVAILABLE' : 'FREE_WITHDRAWAL_LIMIT_REACHED'),
+    remainingFreeWithdrawals: 0,
+    canWithdraw: false,
+    reason: 'PERSONAL_DEPOSIT_REQUIRED',
     ...milestoneFields
   };
 }
@@ -456,13 +434,20 @@ async function hasDirectReferralQualifyingDepositKV(userState, env, minAmount = 
   const candidates = [];
   for (const rawEntry of entries) {
     if (!rawEntry) continue;
-    const entryMeta = typeof rawEntry === 'object' ? rawEntry : null;
-    const childId = entryMeta
-      ? cleanUserIdStr(entryMeta.userId)
+    const rawChildId = typeof rawEntry === 'object'
+      ? cleanUserIdStr(rawEntry.userId)
       : cleanUserIdStr(rawEntry);
-    if (!/^\d+$/.test(childId) || seen.has(childId)) continue;
-    seen.add(childId);
-    candidates.push({ childId, entryMeta });
+    if (!/^\d+$/.test(rawChildId) || seen.has(rawChildId)) continue;
+    seen.add(rawChildId);
+
+    const bestEntry = selectBestReferralEntry(entries, rawChildId);
+    const entryMeta = bestEntry && typeof bestEntry === 'object' ? bestEntry : null;
+    if (entryMeta) {
+      const entryStatus = typeof entryMeta.status === 'string' ? entryMeta.status.trim() : '';
+      if (entryStatus && STRICT_EXCLUDED_REFERRAL_STATUS_RE.test(entryStatus)) continue;
+      if (entryMeta.commissionHold === true || entryMeta.blockedByRisk === true || entryMeta.suspended === true) continue;
+    }
+    candidates.push({ childId: rawChildId, entryMeta });
   }
 
   // Batch direct child reads in parallel with a single kv.get per child (eliminates double sequential reads)
@@ -477,6 +462,9 @@ async function hasDirectReferralQualifyingDepositKV(userState, env, minAmount = 
           const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
           if (!parsed || typeof parsed !== 'object') return false;
           const childUser = hydrateUserState(parsed, childId);
+          if (isReferralAdminOrRiskHeld(childUser, entryMeta)) return false;
+          const childStatus = typeof childUser?.referralData?.status === 'string' ? childUser.referralData.status.trim() : '';
+          if (childStatus && STRICT_EXCLUDED_REFERRAL_STATUS_RE.test(childStatus)) return false;
           if (!hasAuthoritativeMandatoryMemberships(childUser)) return false;
           if (!isReferralVerified(cleanParentId, childUser, entryMeta)) return false;
           return hasQualifyingDeposit(childUser, minAmount);
@@ -494,8 +482,9 @@ async function getWithdrawalEligibilityKV(userState, globalWithdrawals, env, min
   if (hasQualifyingDeposit(userState, minDeposit)) {
     return getWithdrawalEligibility(userState, globalWithdrawals, minDeposit);
   }
-  const hasQualifiedDirectReferralDeposit = await hasDirectReferralQualifyingDepositKV(userState, env, minDeposit);
-  return getWithdrawalEligibility(userState, globalWithdrawals, minDeposit, { hasQualifiedDirectReferralDeposit });
+  // Free withdrawals and direct-referral withdrawal unlocking are disabled:
+  // a personal qualifying deposit >= MIN_DEPOSIT_AMOUNT is strictly required.
+  return getWithdrawalEligibility(userState, globalWithdrawals, minDeposit, { hasQualifiedDirectReferralDeposit: false });
 }
 
 function isFreeCommissionSource(sourceTxId, sourceType = '') {
@@ -6438,26 +6427,26 @@ async function executeWithdrawalRequestCore(params, env, doStorage = null) {
   }
 
   const eligibility = await getWithdrawalEligibilityKV(state, globalWithdrawals, env, MIN_DEPOSIT_AMOUNT);
-  if (!eligibility.canWithdraw) {
+  if (!eligibility.hasQualifiedDeposit || !eligibility.canWithdraw) {
     return {
       status: 403,
       body: {
         ok: false,
         success: false,
-        error: 'FREE_WITHDRAWAL_LIMIT_REACHED',
-        message: `Free accounts can withdraw up to ${FREE_LIFETIME_WITHDRAWAL_LIMIT} times in their lifetime (plus lifetime withdrawals of earned referral milestone rewards). Complete a successful deposit of at least $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT or have a direct Level-1 referral complete a successful deposit of at least $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT to unlock unlimited withdrawals.`,
+        error: 'PERSONAL_DEPOSIT_REQUIRED',
+        message: `A personal qualifying deposit of at least $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT (Locked (120h) or Completed) is required before any withdrawal is allowed. Free withdrawals are disabled and referral deposits do not unlock withdrawals.`,
         hasQualifiedDeposit: false,
-        hasQualifiedDirectReferralDeposit: false,
+        hasQualifiedDirectReferralDeposit: Boolean(eligibility.hasQualifiedDirectReferralDeposit),
         withdrawalUnlocked: false,
         withdrawalUnlockSource: null,
-        withdrawalLimit: FREE_LIFETIME_WITHDRAWAL_LIMIT,
+        withdrawalLimit: 0,
         usedLifetimeWithdrawals: eligibility.usedLifetimeWithdrawals,
         usedFreeWithdrawals: eligibility.usedFreeWithdrawals,
         remainingFreeWithdrawals: 0,
         milestoneRewardEarned: eligibility.milestoneRewardEarned,
         milestoneRewardUsedTotal: eligibility.milestoneRewardUsedTotal,
         milestoneRewardRemaining: eligibility.milestoneRewardRemaining,
-        milestoneRewardWithdrawable: eligibility.milestoneRewardWithdrawable,
+        milestoneRewardWithdrawable: 0,
         milestoneRewardBreakdown: eligibility.milestoneRewardBreakdown,
         canWithdraw: false
       }
@@ -6519,51 +6508,11 @@ async function executeWithdrawalRequestCore(params, env, doStorage = null) {
   }
 
   // Strictly server-authoritative funding source selection (never trust client labels).
-  const milestoneAccounting = getMilestoneRewardWithdrawalAccounting(state, globalWithdrawals);
-  let withdrawalSource = 'free_allowance';
-  let consumesFreeWithdrawal = true;
-  let milestoneRewardUsed = 0;
-  let milestoneRewardAllocations = [];
-
-  if (eligibility.withdrawalUnlocked) {
-    withdrawalSource = eligibility.withdrawalUnlockSource || 'personal_deposit';
-    consumesFreeWithdrawal = false;
-  } else {
-    const milestoneAlloc = allocateMilestoneWithdrawal(milestoneAccounting, amount);
-    if (milestoneAlloc.ok) {
-      withdrawalSource = 'referral_milestone';
-      consumesFreeWithdrawal = false;
-      milestoneRewardUsed = milestoneAlloc.milestoneRewardUsed;
-      milestoneRewardAllocations = milestoneAlloc.allocations;
-    } else if (eligibility.remainingFreeWithdrawals > 0) {
-      withdrawalSource = 'free_allowance';
-      consumesFreeWithdrawal = true;
-    } else {
-      return {
-        status: 403,
-        body: {
-          ok: false,
-          success: false,
-          error: 'FREE_WITHDRAWAL_LIMIT_REACHED',
-          message: `Free withdrawal limit (${FREE_LIFETIME_WITHDRAWAL_LIMIT}) reached. Your remaining withdrawable referral milestone reward balance is $${milestoneAccounting.withdrawableMilestoneBalance.toFixed(2)} USDT. Complete a qualifying $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT deposit to unlock unlimited withdrawals.`,
-          hasQualifiedDeposit: false,
-          hasQualifiedDirectReferralDeposit: false,
-          withdrawalUnlocked: false,
-          withdrawalUnlockSource: null,
-          withdrawalLimit: FREE_LIFETIME_WITHDRAWAL_LIMIT,
-          usedLifetimeWithdrawals: eligibility.usedLifetimeWithdrawals,
-          usedFreeWithdrawals: eligibility.usedFreeWithdrawals,
-          remainingFreeWithdrawals: 0,
-          milestoneRewardEarned: milestoneAccounting.earnedMilestoneTotal,
-          milestoneRewardUsedTotal: milestoneAccounting.consumedMilestoneTotal,
-          milestoneRewardRemaining: milestoneAccounting.remainingMilestoneTotal,
-          milestoneRewardWithdrawable: milestoneAccounting.withdrawableMilestoneBalance,
-          milestoneRewardBreakdown: milestoneAccounting.remainingByTask,
-          canWithdraw: milestoneAccounting.withdrawableMilestoneBalance > 0
-        }
-      };
-    }
-  }
+  // Free withdrawals and referral-deposit unlocking are disabled; only personal qualifying deposits unlock withdrawals.
+  const withdrawalSource = 'personal_deposit';
+  const consumesFreeWithdrawal = false;
+  const milestoneRewardUsed = 0;
+  const milestoneRewardAllocations = [];
 
   const now = Date.now();
   const rapidDup = state.withdrawals.find(w =>
@@ -7950,9 +7899,12 @@ async function advanceReferralGraphSnapshotChunk(env, options = {}) {
   let buildId = typeof state?.buildId === 'string' && state.buildId ? state.buildId : null;
   let buildGen = typeof state?.gen === 'string' && state.gen ? state.gen : null;
   let buildStartedAt = Number(state?.startedAt) || now;
-  let ids = Array.isArray(state?.ids) && state.ids.length > 0 ? state.ids : null;
+  let ids = Array.isArray(state?.ids) ? state.ids : null;
   let offset = Number(state?.offset) || 0;
   let hadReadError = Boolean(state?.hadReadError);
+  let scanPhase = state?.scanPhase === 'listing' ? 'listing' : (state?.scanPhase === 'fetching' ? 'fetching' : null);
+  let listCursor = typeof state?.listCursor === 'string' && state.listCursor ? state.listCursor : null;
+  let listComplete = state?.listComplete === true;
   let partialUsers = [];
 
   // Discard stale partial build if generation changed or build state is invalid/complete
@@ -7961,36 +7913,27 @@ async function advanceReferralGraphSnapshotChunk(env, options = {}) {
     try { await kv.delete(state.partialKey); } catch {}
   }
 
-  if (genMismatch || !ids || !buildId || offset >= ids.length) {
-    // Start a fresh build cycle from the populated user index, always merging a cursor-bounded kv.list page
-    // so users missing from USER_INDEX_KEY cannot be silently omitted even when index size >= 50.
+  const isFreshStart = (
+    genMismatch ||
+    !buildId ||
+    !ids ||
+    (scanPhase !== 'listing' && (ids.length === 0 || offset >= ids.length))
+  );
+
+  if (isFreshStart) {
     const indexIds = await getUserIdsFromIndexOnly(env);
-    const mergedIds = new Set(indexIds);
-    const shouldListUsers = indexIds.length < 50 || options.scanRawKeys !== false;
-    if (shouldListUsers) {
-      try {
-        const listCursor = typeof options.listCursor === 'string' && options.listCursor ? options.listCursor : undefined;
-        const res = await kv.list(listCursor ? { prefix: 'zenivora:user:', limit: 1000, cursor: listCursor } : { prefix: 'zenivora:user:', limit: 1000 });
-        const keys = Array.isArray(res?.keys) ? res.keys : [];
-        for (const k of keys) {
-          if (k && k.name && k.name.startsWith('zenivora:user:')) {
-            const uid = cleanUserIdStr(k.name.slice('zenivora:user:'.length));
-            if (/^\d+$/.test(uid)) mergedIds.add(uid);
-          }
-        }
-      } catch (e) {}
-    }
-    ids = Array.from(mergedIds);
+    ids = Array.from(new Set(indexIds));
     buildId = generateSnapshotBuildToken('rg-b');
     buildGen = currentGen;
     buildStartedAt = now;
     offset = 0;
     hadReadError = false;
     partialUsers = [];
-    if (ids.length === 0) {
-      return { ok: true, complete: true, count: 0, buildId, gen: buildGen };
-    }
-  } else if (offset > 0) {
+    const shouldListUsers = indexIds.length < 50 || options.scanRawKeys !== false;
+    listCursor = typeof options.listCursor === 'string' && options.listCursor ? options.listCursor : null;
+    listComplete = !shouldListUsers;
+    scanPhase = shouldListUsers ? 'listing' : 'fetching';
+  } else if (scanPhase !== 'listing' && offset > 0) {
     const existingPartialKey = typeof state?.partialKey === 'string' && state.partialKey ? state.partialKey : `${REFERRAL_GRAPH_PARTIAL_KEY}:${buildId}`;
     let restoredPartial = false;
     try {
@@ -8011,10 +7954,133 @@ async function advanceReferralGraphSnapshotChunk(env, options = {}) {
       offset = 0;
       hadReadError = false;
       partialUsers = [];
+      scanPhase = listComplete ? 'fetching' : 'listing';
     }
   }
 
   const partialKey = `${REFERRAL_GRAPH_PARTIAL_KEY}:${buildId}`;
+
+  // Resumable cursor-based KV key discovery phase (handles >1,000 keys across chunks/cycles)
+  if (scanPhase === 'listing' && !listComplete) {
+    try {
+      await kv.put(REFERRAL_GRAPH_BUILD_STATE_KEY, JSON.stringify({
+        buildId,
+        gen: buildGen,
+        partialKey,
+        ids,
+        offset: 0,
+        scanPhase: 'listing',
+        listCursor,
+        listComplete: false,
+        hadReadError,
+        startedAt: buildStartedAt,
+        updatedAt: now,
+        leaseOwner,
+        leaseUntil: now + REFERRAL_GRAPH_BUILD_LEASE_MS
+      }));
+    } catch {}
+
+    let listRes;
+    try {
+      listRes = await kv.list(
+        listCursor
+          ? { prefix: 'zenivora:user:', limit: 1000, cursor: listCursor }
+          : { prefix: 'zenivora:user:', limit: 1000 }
+      );
+    } catch (e) {
+      try {
+        const rawLatest = await kv.get(REFERRAL_GRAPH_BUILD_STATE_KEY);
+        const latest = rawLatest ? (typeof rawLatest === 'string' ? JSON.parse(rawLatest) : rawLatest) : null;
+        if (!latest || latest.leaseOwner === leaseOwner) {
+          await kv.put(REFERRAL_GRAPH_BUILD_STATE_KEY, JSON.stringify({
+            buildId,
+            gen: buildGen,
+            partialKey,
+            ids,
+            offset: 0,
+            scanPhase: 'listing',
+            listCursor,
+            listComplete: false,
+            hadReadError: true,
+            startedAt: buildStartedAt,
+            updatedAt: now,
+            leaseOwner: '',
+            leaseUntil: 0
+          }));
+        }
+      } catch {}
+      return { ok: false, complete: false, phase: 'listing', reason: 'LIST_READ_ERROR', buildId, gen: buildGen, listCursor };
+    }
+
+    const mergedIds = new Set(ids);
+    const keys = Array.isArray(listRes?.keys) ? listRes.keys : [];
+    for (const k of keys) {
+      if (k && k.name && k.name.startsWith('zenivora:user:')) {
+        const uid = cleanUserIdStr(k.name.slice('zenivora:user:'.length));
+        if (/^\d+$/.test(uid)) mergedIds.add(uid);
+      }
+    }
+    ids = Array.from(mergedIds);
+
+    const nextListComplete = listRes?.list_complete !== false || !listRes?.cursor;
+    const nextCursor = nextListComplete ? null : String(listRes.cursor);
+
+    const [postListGenObj, rawPostListState] = await Promise.all([
+      readReferralGraphGenFromKV(env),
+      kv.get(REFERRAL_GRAPH_BUILD_STATE_KEY).catch(() => null)
+    ]);
+    const postListGen = postListGenObj.gen || 'initial';
+    let postListState = null;
+    try {
+      if (rawPostListState) postListState = typeof rawPostListState === 'string' ? JSON.parse(rawPostListState) : rawPostListState;
+    } catch {}
+    if (postListGen !== buildGen) {
+      return { ok: true, skipped: true, published: false, phase: 'listing', reason: 'INVALIDATED_DURING_BUILD', buildId, gen: buildGen, currentGen: postListGen };
+    }
+    if (postListState && postListState.buildId && postListState.buildId !== buildId && (Number(postListState.startedAt) || 0) >= buildStartedAt) {
+      return { ok: true, skipped: true, published: false, phase: 'listing', reason: 'SUPERSEDED_BY_NEWER_BUILD', buildId, gen: buildGen };
+    }
+
+    if (!nextListComplete) {
+      try {
+        await kv.put(REFERRAL_GRAPH_BUILD_STATE_KEY, JSON.stringify({
+          buildId,
+          gen: buildGen,
+          partialKey,
+          ids,
+          offset: 0,
+          scanPhase: 'listing',
+          listCursor: nextCursor,
+          listComplete: false,
+          hadReadError: false,
+          startedAt: buildStartedAt,
+          updatedAt: now,
+          leaseOwner: '',
+          leaseUntil: 0
+        }));
+      } catch {}
+      return {
+        ok: true,
+        complete: false,
+        phase: 'listing',
+        buildId,
+        gen: buildGen,
+        listCursor: nextCursor,
+        listComplete: false,
+        discoveredCount: ids.length
+      };
+    }
+
+    listCursor = null;
+    listComplete = true;
+    scanPhase = 'fetching';
+  }
+
+  if (ids.length === 0) {
+    try { await kv.delete(REFERRAL_GRAPH_BUILD_STATE_KEY); } catch {}
+    return { ok: true, complete: true, count: 0, buildId, gen: buildGen, listComplete: true };
+  }
+
   try {
     await kv.put(REFERRAL_GRAPH_BUILD_STATE_KEY, JSON.stringify({
       buildId,
@@ -8022,6 +8088,9 @@ async function advanceReferralGraphSnapshotChunk(env, options = {}) {
       partialKey,
       ids,
       offset,
+      scanPhase: 'fetching',
+      listCursor: null,
+      listComplete: true,
       hadReadError,
       startedAt: buildStartedAt,
       updatedAt: now,
@@ -8044,6 +8113,9 @@ async function advanceReferralGraphSnapshotChunk(env, options = {}) {
           partialKey,
           ids,
           offset,
+          scanPhase: 'fetching',
+          listCursor: null,
+          listComplete: true,
           hadReadError: true,
           startedAt: buildStartedAt,
           updatedAt: now,
@@ -8052,7 +8124,7 @@ async function advanceReferralGraphSnapshotChunk(env, options = {}) {
         }));
       }
     } catch {}
-    return { ok: false, complete: false, reason: 'CHUNK_READ_ERROR', buildId, gen: buildGen, readErrors: loadResult.readErrors };
+    return { ok: false, complete: false, phase: 'fetching', reason: 'CHUNK_READ_ERROR', buildId, gen: buildGen, readErrors: loadResult.readErrors };
   }
 
   const projectedChunk = loadResult.users.map(projectReferralGraphUser).filter(Boolean);
@@ -8106,7 +8178,7 @@ async function advanceReferralGraphSnapshotChunk(env, options = {}) {
       }
       await Promise.allSettled(cleanup);
     } catch (e) {}
-    return { ok: true, complete: true, published, buildId, gen: buildGen, count: merged.length, processed: sliceIds.length };
+    return { ok: true, complete: true, published, buildId, gen: buildGen, count: merged.length, processed: sliceIds.length, listComplete: true };
   }
 
   try {
@@ -8125,6 +8197,9 @@ async function advanceReferralGraphSnapshotChunk(env, options = {}) {
         partialKey,
         ids,
         offset: nextOffset,
+        scanPhase: 'fetching',
+        listCursor: null,
+        listComplete: true,
         hadReadError: false,
         startedAt: buildStartedAt,
         updatedAt: now,
@@ -8133,7 +8208,7 @@ async function advanceReferralGraphSnapshotChunk(env, options = {}) {
       }))
     ]);
   } catch (e) {}
-  return { ok: true, complete: false, buildId, gen: buildGen, offset: nextOffset, total: ids.length, processed: sliceIds.length };
+  return { ok: true, complete: false, phase: 'fetching', buildId, gen: buildGen, offset: nextOffset, total: ids.length, processed: sliceIds.length, listComplete: true };
 }
 
 async function loadReferralUsersForRead(rootUserId, env, ctx = null, options = {}) {
@@ -9879,6 +9954,13 @@ function creditReferralCommissionsForTransaction(sourceUserId, baseAmount, sourc
     }
     if (rd.status === 'flagged_high_risk' || rd.status === 'on_hold' || rd.status === 'rejected_risk') {
       return { held: true, reason: `Referral status (${rd.status}) pending admin review.` };
+    }
+    if (
+      rd.riskOverriddenByAdmin !== true &&
+      (sec.requiresAdditionalCaptcha === true || rd.requiresAdditionalCaptcha === true) &&
+      sec.captchaVerified !== true
+    ) {
+      return { held: true, reason: 'Additional security verification required before releasing commission.' };
     }
     return { held: false, reason: null };
   };
@@ -12309,7 +12391,7 @@ const REFERRAL_MILESTONE_TASKS = Object.freeze([
     id: 'task_ref_50',
     title: '50 Verified Direct Referrals',
     description: 'Invite 50 verified Level-1 direct referrals who joined both official Zenivora chats.',
-    reward: 0.50,
+    reward: 1.00,
     requiredCount: 50,
     level: 1,
     verificationType: 'referral_milestone',
@@ -12321,7 +12403,7 @@ const REFERRAL_MILESTONE_TASKS = Object.freeze([
     id: 'task_ref_100',
     title: '100 Verified Direct Referrals',
     description: 'Invite 100 verified Level-1 direct referrals who joined both official Zenivora chats.',
-    reward: 1.00,
+    reward: 2.00,
     requiredCount: 100,
     level: 1,
     verificationType: 'referral_milestone',
@@ -12333,7 +12415,7 @@ const REFERRAL_MILESTONE_TASKS = Object.freeze([
     id: 'task_ref_200',
     title: 'Refer 200 Friends',
     description: 'Invite 200 verified Level-1 direct referrals who joined both official Zenivora chats.',
-    reward: 2.00,
+    reward: 3.00,
     requiredCount: 200,
     level: 1,
     verificationType: 'referral_milestone',
@@ -14315,6 +14397,17 @@ export class ReferralGiftCoordinator {
             error: 'INVALID_STATUS_TRANSITION',
             message: `Cannot change withdrawal status from ${authoritativeRecord.status} to ${nextStatus}.`
           }, 400);
+        }
+
+        // Policy enforcement: Admin approval/payout MUST NOT bypass personal qualifying deposit requirement.
+        // Leave the existing Pending withdrawal intact so Admin can review or explicitly Reject (refund).
+        if ((nextStatus === 'Approved' || nextStatus === 'Paid') && !hasQualifyingDeposit(state, MIN_DEPOSIT_AMOUNT)) {
+          return this.jsonRes({
+            ok: false,
+            success: false,
+            error: 'PERSONAL_DEPOSIT_REQUIRED',
+            message: `Cannot mark withdrawal ${nextStatus}: user must personally have a credited qualifying deposit of at least $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT (Locked (120h) or Completed).`
+          }, 403);
         }
 
         const updatedRecord = {
@@ -18970,6 +19063,9 @@ export default {
                   bestObj.rejected === true ||
                   bestObj.fake === true ||
                   bestObj.commissionHold === true ||
+                  bestObj.blockedByRisk === true ||
+                  bestObj.suspended === true ||
+                  (bestObj.requiresAdditionalCaptcha === true && bestObj.riskOverriddenByAdmin !== true) ||
                   STRICT_EXCLUDED_REFERRAL_STATUS_RE.test(bestStatus)
                 )
               );
@@ -18980,11 +19076,12 @@ export default {
               }
             }
             const storedTotal = Math.max(0, Number(u.totalReferrals) || 0);
+            const lifetimeBound = Math.max(storedTotal, seenChildIds.size);
             refCounts = {
               verifiedDirectReferralCount: verifiedDirectMirror,
               pendingDirectReferralCount: pendingDirectMirror,
-              lifetimeTotalReferrals: Math.max(storedTotal, seenChildIds.size),
-              totalVerifiedReferrals: storedTotal
+              lifetimeTotalReferrals: lifetimeBound,
+              totalVerifiedReferrals: Math.max(verifiedDirectMirror, Math.min(storedTotal, lifetimeBound))
             };
           }
           return {
