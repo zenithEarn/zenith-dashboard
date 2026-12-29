@@ -1058,17 +1058,20 @@
       "hourlyReward": 0.003125,
       "monthlyReward": 2.25,
       "activatedAt": 1796985301762,
-      "lastAccruedAt": 1798099719820,
-      "pendingAccrued": 0.899922,
+      "lastAccruedAt": 1798531509813,
+      "pendingAccrued": 1.274739,
       "totalEarned": 0.14,
       "activatedDepositIds": [
         "DEP-STARTER-UI-1"
-      ]
+      ],
+      "pendingAccruedRem": 60675000
     },
     "wallet": null,
     "createdAt": 1796985159459,
     "nextFreeMiningClaimAt": 1797074582076,
     "lastFreeMiningClaimAt": 1796988182076,
+    "lastMiningClaim": null,
+    "miningClaimHistory": [],
     "claimedTasks": [],
     "rewardHistory": [
       {
@@ -1164,10 +1167,10 @@
       "referredBy": null,
       "referrals": []
     },
-    "giftPacksAvailable": 3,
+    "giftPacksAvailable": 4,
     "welcomePackGranted": true,
     "giftPackStats": {
-      "totalAwarded": 3,
+      "totalAwarded": 4,
       "totalOpened": 0,
       "totalWonUsd": 0,
       "awardedReferralIds": [],
@@ -1176,9 +1179,9 @@
       "welcomePackGranted": true,
       "welcomePackGrantedAt": 1797080368551,
       "welcomePackGrantId": "WELCOME_888999777",
-      "dailyDepositBonusDate": "2026-12-24",
-      "dailyDepositBonusCount": 2,
-      "dailyDepositBonusGrantedAt": 1798099779816,
+      "dailyDepositBonusDate": "2026-12-29",
+      "dailyDepositBonusCount": 3,
+      "dailyDepositBonusGrantedAt": 1798531569807,
       "dailyOpenUtcDate": null,
       "dailyOpenDate": null,
       "dailyOpenCount": 0,
@@ -2151,17 +2154,20 @@
       "hourlyReward": 0.003125,
       "monthlyReward": 2.25,
       "activatedAt": 1796985301762,
-      "lastAccruedAt": 1798099719820,
-      "pendingAccrued": 0.899922,
+      "lastAccruedAt": 1798531509813,
+      "pendingAccrued": 1.274739,
       "totalEarned": 0.14,
       "activatedDepositIds": [
         "DEP-STARTER-UI-1"
-      ]
+      ],
+      "pendingAccruedRem": 60675000
     },
     "wallet": null,
     "createdAt": 1796985159459,
     "nextFreeMiningClaimAt": 1797074582076,
     "lastFreeMiningClaimAt": 1796988182076,
+    "lastMiningClaim": null,
+    "miningClaimHistory": [],
     "claimedTasks": [],
     "rewardHistory": [
       {
@@ -2257,10 +2263,10 @@
       "referredBy": null,
       "referrals": []
     },
-    "giftPacksAvailable": 3,
+    "giftPacksAvailable": 4,
     "welcomePackGranted": true,
     "giftPackStats": {
-      "totalAwarded": 3,
+      "totalAwarded": 4,
       "totalOpened": 0,
       "totalWonUsd": 0,
       "awardedReferralIds": [],
@@ -2269,9 +2275,9 @@
       "welcomePackGranted": true,
       "welcomePackGrantedAt": 1797080368551,
       "welcomePackGrantId": "WELCOME_888999777",
-      "dailyDepositBonusDate": "2026-12-24",
-      "dailyDepositBonusCount": 2,
-      "dailyDepositBonusGrantedAt": 1798099779816,
+      "dailyDepositBonusDate": "2026-12-29",
+      "dailyDepositBonusCount": 3,
+      "dailyDepositBonusGrantedAt": 1798531569807,
       "dailyOpenUtcDate": null,
       "dailyOpenDate": null,
       "dailyOpenCount": 0,
@@ -3485,6 +3491,32 @@
     "createdAt": 1798099779816,
     "startedAt": 1798099779816,
     "updatedAt": 1798099779816,
+    "lastError": "Bad Request: chat not found",
+    "failureReason": "UNREACHABLE_PRIVATE_CHAT"
+  },
+  "zenivora:notify:mystery_pack:888999777:deposit_bonus:DAILY_DEP_BONUS_888999777_2026-12-29": {
+    "eventId": "mystery_pack:888999777:deposit_bonus:DAILY_DEP_BONUS_888999777_2026-12-29",
+    "eventType": "mystery_pack_available",
+    "source": "deposit_bonus",
+    "userId": "888999777",
+    "text": "🎁 Mystery Pack Available!\nYou have received a new Mystery Pack. Open Zenivora and enjoy your reward!",
+    "replyMarkup": {
+      "inline_keyboard": [
+        [
+          {
+            "text": "🎁 Open Zenivora",
+            "web_app": {
+              "url": "https://ais-dev-ej2vssrtmlmxuotllnbgo2-831138237031.asia-east1.run.app"
+            }
+          }
+        ]
+      ]
+    },
+    "status": "permanent_failure",
+    "attempts": 1,
+    "createdAt": 1798531569807,
+    "startedAt": 1798531569807,
+    "updatedAt": 1798531569807,
     "lastError": "Bad Request: chat not found",
     "failureReason": "UNREACHABLE_PRIVATE_CHAT"
   }

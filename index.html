@@ -1,8 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="day">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0066e6">
 <title>Zenivora Bot — Cloud USDT Mining</title>
 <meta name="description" content="Zenivora Bot premium USDT cloud mining, referral, and reward platform">
 <meta property="og:title" content="Zenivora Bot — Cloud USDT Mining">
@@ -78,26 +79,29 @@
 
   window.__zvResolveThemeUid = resolveThemeUid;
   window.__zvGetThemeStorageKey = getThemeStorageKey;
+  window.__zvSessionTheme = "day";
 
+  // Always start in Light Mode ("day") on every app open/reload, even if
+  // localStorage previously stored Dark Mode ("night") for this or any user.
+  document.documentElement.setAttribute("data-theme", "day");
   try {
     var uid = resolveThemeUid();
     var userKey = getThemeStorageKey(uid);
-    var saved = localStorage.getItem(userKey);
-    if (saved !== "night" && saved !== "day") {
-      var legacy = localStorage.getItem("zenivora_theme_v3");
-      var storedUid = String(localStorage.getItem("zenivora_uid") || "").trim().replace(/^(tg_|ref_)/, "").replace(/_tg$/, "");
-      if ((legacy === "night" || legacy === "day") && (!uid || storedUid === uid)) {
-        saved = legacy;
-        localStorage.setItem(userKey, saved);
-        localStorage.removeItem("zenivora_theme_v3");
-      } else {
-        saved = "night";
-      }
+    localStorage.removeItem("zenivora_theme_v3");
+    if (localStorage.getItem(userKey) === "night") {
+      localStorage.removeItem(userKey);
     }
-    document.documentElement.setAttribute("data-theme", saved === "day" ? "day" : "night");
-  } catch (e) {
-    document.documentElement.setAttribute("data-theme", "night");
-  }
+    if (localStorage.getItem("zenivora_theme_v3_anon") === "night") {
+      localStorage.removeItem("zenivora_theme_v3_anon");
+    }
+  } catch (e) {}
+  try {
+    var tgBoot = window.Telegram && window.Telegram.WebApp;
+    if (tgBoot) {
+      if (tgBoot.setHeaderColor) tgBoot.setHeaderColor("#0066e6");
+      if (tgBoot.setBackgroundColor) tgBoot.setBackgroundColor("#0066e6");
+    }
+  } catch (e) {}
 })();
 </script>
 
@@ -160,6 +164,10 @@
 }
 
 html {
+  background: #eef2f7;
+}
+
+html[data-theme="night"] {
   background: #05070c;
 }
 
@@ -12589,7 +12597,7 @@ body.is-page-hidden *::after {
           <p class="profile-subtitle">Account information</p>
         </div>
       </div>
-      <button type="button" id="profileThemeToggleBtn" class="profile-theme-toggle-btn" onclick="toggleZenivoraTheme()" aria-label="Night Mode active, tap for Day Mode" title="Switch Day / Night Mode">
+      <button type="button" id="profileThemeToggleBtn" class="profile-theme-toggle-btn" onclick="toggleZenivoraTheme()" aria-label="Day Mode active, tap for Night Mode" title="Day Mode (Tap for Night Mode)">
         <svg class="theme-icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="4"></circle>
           <line x1="12" y1="2" x2="12" y2="4.5"></line>
@@ -14534,24 +14542,21 @@ if (window.Telegram && window.Telegram.WebApp) {
       if (tgUser.username) localStorage.setItem("zenivora_username", tgUser.username);
       if (cleanUserId) localStorage.setItem("zenivora_uid", cleanUserId);
 
-      // Sync theme with this specific Telegram user (defaults to Dark Mode for new users)
-      let activeTheme = "night";
+      // Always start in Light Mode ("day") on open/reload; ignore any previously saved Dark Mode.
+      // Preserve an explicit manual toggle performed during the current session only.
+      const activeTheme = (window.__zvSessionTheme === "night") ? "night" : "day";
+      window.__zvSessionTheme = activeTheme;
       try {
         const themeKey = window.__zvGetThemeStorageKey ? window.__zvGetThemeStorageKey(cleanUserId) : (cleanUserId ? ("zenivora_theme_v3_uid_" + cleanUserId) : "zenivora_theme_v3_anon");
-        const storedTheme = localStorage.getItem(themeKey);
-        if (storedTheme === "day" || storedTheme === "night") {
-          activeTheme = storedTheme;
-        } else {
-          const legacyTheme = localStorage.getItem("zenivora_theme_v3");
-          if ((legacyTheme === "day" || legacyTheme === "night") && (!cleanUserId || prevUid === cleanUserId)) {
-            activeTheme = legacyTheme;
-            localStorage.setItem(themeKey, activeTheme);
-            localStorage.removeItem("zenivora_theme_v3");
-          }
+        if (localStorage.getItem(themeKey) === "night") {
+          localStorage.removeItem(themeKey);
         }
+        localStorage.removeItem("zenivora_theme_v3");
       } catch (e) {}
       document.documentElement.setAttribute("data-theme", activeTheme);
       const tgChromeColor = activeTheme === "day" ? "#0066e6" : "#040d21";
+      const themeMetaEl = document.querySelector('meta[name="theme-color"]');
+      if (themeMetaEl) themeMetaEl.setAttribute("content", tgChromeColor);
       if (Telegram.WebApp.setHeaderColor) {
         Telegram.WebApp.setHeaderColor(tgChromeColor);
       }
@@ -23693,36 +23698,19 @@ function getZenivoraThemeStorageKey(uidOverride) {
 }
 
 function getZenivoraTheme() {
-  try {
-    let uid = (typeof window.__zvResolveThemeUid === "function") ? window.__zvResolveThemeUid() : "";
-    if (!uid && typeof getActiveTelegramUserId === "function") {
-      uid = getActiveTelegramUserId();
-    }
-    uid = String(uid || "").trim().replace(/^(tg_|ref_)/, "").replace(/_tg$/, "");
-    const userKey = getZenivoraThemeStorageKey(uid);
-    const saved = localStorage.getItem(userKey);
-    if (saved === "day" || saved === "night") {
-      return saved;
-    }
-    const legacy = localStorage.getItem("zenivora_theme_v3");
-    const storedUid = String(localStorage.getItem("zenivora_uid") || "").trim().replace(/^(tg_|ref_)/, "").replace(/_tg$/, "");
-    if ((legacy === "day" || legacy === "night") && (!uid || !storedUid || storedUid === uid)) {
-      localStorage.setItem(userKey, legacy);
-      localStorage.removeItem("zenivora_theme_v3");
-      return legacy;
-    }
-    return "night";
-  } catch (e) {
-    return "night";
-  }
+  return window.__zvSessionTheme === "night" ? "night" : "day";
 }
 
 function applyZenivoraTheme(theme, persist) {
-  const normalized = theme === "day" ? "day" : "night";
+  const normalized = theme === "night" ? "night" : "day";
+  window.__zvSessionTheme = normalized;
   document.documentElement.setAttribute("data-theme", normalized);
-  if (persist !== false) {
+  if (persist === true) {
+    // Keep manual toggle strictly session-scoped so reopening or reloading always starts in Light Mode
     try {
-      localStorage.setItem(getZenivoraThemeStorageKey(), normalized);
+      const userKey = getZenivoraThemeStorageKey();
+      localStorage.removeItem(userKey);
+      localStorage.removeItem("zenivora_theme_v3");
     } catch (e) {}
   }
   const btn = document.getElementById("profileThemeToggleBtn");
@@ -23736,9 +23724,11 @@ function applyZenivoraTheme(theme, persist) {
       normalized === "day" ? "Day Mode (Tap for Night Mode)" : "Night Mode (Tap for Day Mode)"
     );
   }
+  const chromeColor = normalized === "day" ? "#0066e6" : "#040d21";
+  const themeMetaEl = document.querySelector('meta[name="theme-color"]');
+  if (themeMetaEl) themeMetaEl.setAttribute("content", chromeColor);
   if (window.Telegram && window.Telegram.WebApp) {
     try {
-      const chromeColor = normalized === "day" ? "#0066e6" : "#040d21";
       if (Telegram.WebApp.setHeaderColor) Telegram.WebApp.setHeaderColor(chromeColor);
       if (Telegram.WebApp.setBackgroundColor) Telegram.WebApp.setBackgroundColor(chromeColor);
     } catch (e) {}
