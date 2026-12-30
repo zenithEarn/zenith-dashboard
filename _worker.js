@@ -27,11 +27,11 @@ const INITIAL_TASKS = [
 ];
 
 const DEFAULT_MINING_TIERS = [
-  { id: 'starter', name: 'Starter', minAmount: 3, maxAmount: 14.99, dailyRate: 2.5, enabled: true },
-  { id: 'bronze', name: 'Bronze', minAmount: 15, maxAmount: 24.99, dailyRate: 3.0, enabled: true },
-  { id: 'silver', name: 'Silver', minAmount: 25, maxAmount: 49.99, dailyRate: 3.5, enabled: true },
-  { id: 'gold', name: 'Gold', minAmount: 50, maxAmount: 99.99, dailyRate: 4.0, enabled: true },
-  { id: 'vip', name: 'VIP', minAmount: 100, maxAmount: null, dailyRate: 4.5, enabled: true }
+  { id: 'starter', name: 'Starter', minAmount: 3, maxAmount: 14.99, dailyRate: 33.33, enabled: true },
+  { id: 'bronze', name: 'Bronze', minAmount: 15, maxAmount: 24.99, dailyRate: 33.33, enabled: true },
+  { id: 'silver', name: 'Silver', minAmount: 25, maxAmount: 49.99, dailyRate: 33.33, enabled: true },
+  { id: 'gold', name: 'Gold', minAmount: 50, maxAmount: 99.99, dailyRate: 33.33, enabled: true },
+  { id: 'vip', name: 'VIP', minAmount: 100, maxAmount: null, dailyRate: 33.33, enabled: true }
 ];
 
 const DEFAULT_REFERRAL_RATES = {
@@ -98,6 +98,826 @@ const BSC_USDT_CONTRACT = '0x55d398326f99059ff775485246999027b3197955';
 const ERC20_TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const MIN_DEPOSIT_AMOUNT = 3.00;
 const DEPOSIT_LOCK_MS = 120 * 60 * 60 * 1000;
+
+// === 2027 NEW YEAR 100% ONE-TIME DEPOSIT BONUS CAMPAIGN ===
+const NY_CAMPAIGN_DEFAULT_ID = 'ny_2027_deposit_bonus';
+const NY_CAMPAIGN_NAME = 'ZENIVORA 2027 HAPPY NEW YEAR SPECIAL BONUS';
+const NY_CAMPAIGN_DURATION_MS = 72 * 60 * 60 * 1000;
+const NY_CAMPAIGN_MIN_DEPOSIT_USDT = 15;
+const NY_CAMPAIGN_BONUS_PERCENT = 100;
+const NY_CAMPAIGN_BONUS_LOCK_MS = 120 * 60 * 60 * 1000;
+const NY_CAMPAIGN_DAILY_RATE_SOURCE = 'existing_tier_config';
+const NY_CAMPAIGN_FALLBACK_DAILY_RATE = 33.33;
+const NY_CAMPAIGN_LEDGER_KEY = 'zenivora:campaign:ny2027:ledger';
+const NY_CAMPAIGN_MS_PER_DAY = 24 * 60 * 60 * 1000;
+const NY_CAMPAIGN_MS_PER_DAY_BIGINT = BigInt(NY_CAMPAIGN_MS_PER_DAY);
+const NY_CAMPAIGN_ACCRUAL_PERSIST_INTERVAL_MS = 15 * 1000;
+
+const DEFAULT_NEW_YEAR_CAMPAIGN_CONFIG = Object.freeze({
+  enabled: false,
+  campaignId: NY_CAMPAIGN_DEFAULT_ID,
+  campaignName: NY_CAMPAIGN_NAME,
+  activatedAt: null,
+  endsAt: null,
+  durationMs: NY_CAMPAIGN_DURATION_MS,
+  minDeposit: NY_CAMPAIGN_MIN_DEPOSIT_USDT,
+  bonusPercent: NY_CAMPAIGN_BONUS_PERCENT,
+  bonusLockMs: NY_CAMPAIGN_BONUS_LOCK_MS,
+  dailyRateSource: NY_CAMPAIGN_DAILY_RATE_SOURCE,
+  updatedAt: 0,
+  updatedBy: null
+});
+
+function nySafeCampaignSlug(value) {
+  const cleaned = String(value || NY_CAMPAIGN_DEFAULT_ID)
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, 64);
+  return cleaned || NY_CAMPAIGN_DEFAULT_ID;
+}
+
+function nyCalcDailyRewardMicro(principalMicro, dailyRatePct) {
+  const pMicro = typeof principalMicro === 'bigint' ? principalMicro : toMicroUsd(principalMicro);
+  const rateNum = Number(dailyRatePct);
+  if (pMicro <= 0n || !Number.isFinite(rateNum) || rateNum <= 0) return 0n;
+  const rateMicroPct = BigInt(Math.round((rateNum + 1e-12) * 1000000));
+  return (pMicro * rateMicroPct + 50000000n) / 100000000n;
+}
+
+function nyCalcElapsedAccrualMicro(elapsedMs, dailyRewardMicro, prevRemainder = 0) {
+  const safeMs = BigInt(Math.max(0, Math.floor(Number(elapsedMs) || 0)));
+  const safeDaily = typeof dailyRewardMicro === 'bigint'
+    ? (dailyRewardMicro > 0n ? dailyRewardMicro : 0n)
+    : BigInt(Math.max(0, Math.trunc(Number(dailyRewardMicro) || 0)));
+  const safePrevRem = BigInt(Math.max(0, Math.min(NY_CAMPAIGN_MS_PER_DAY - 1, Math.trunc(Number(prevRemainder) || 0))));
+  const totalNum = safePrevRem + safeMs * safeDaily;
+  return {
+    accruedMicro: totalNum / NY_CAMPAIGN_MS_PER_DAY_BIGINT,
+    remainder: Number(totalNum % NY_CAMPAIGN_MS_PER_DAY_BIGINT)
+  };
+}
+
+function nyRoundSettlementMicro(pendingMicro) {
+  if (pendingMicro <= 0n) return 0n;
+  return (pendingMicro / 1000n) * 1000n;
+}
+
+function nyParseMicroBigInt(microStr, fallbackUsd = 0) {
+  if (typeof microStr === 'bigint') return microStr >= 0n ? microStr : 0n;
+  if (typeof microStr === 'string' && /^\d+$/.test(microStr.trim())) {
+    try { return BigInt(microStr.trim()); } catch (_) { return 0n; }
+  }
+  const f = toMicroUsd(fallbackUsd);
+  return f >= 0n ? f : 0n;
+}
+
+function normalizeNewYearCampaignConfig(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const enabled = src.enabled === true;
+  const campaignId = nySafeCampaignSlug(src.campaignId);
+  const rawActivated = Number(src.activatedAt);
+  const activatedAt = Number.isFinite(rawActivated) && rawActivated > 0 ? Math.floor(rawActivated) : null;
+  const durationMs = NY_CAMPAIGN_DURATION_MS;
+  const endsAt = activatedAt ? activatedAt + durationMs : null;
+  const updatedAt = Number.isFinite(Number(src.updatedAt)) && Number(src.updatedAt) > 0
+    ? Math.floor(Number(src.updatedAt))
+    : 0;
+  return {
+    enabled,
+    campaignId,
+    campaignName: NY_CAMPAIGN_NAME,
+    activatedAt,
+    endsAt,
+    durationMs,
+    minDeposit: NY_CAMPAIGN_MIN_DEPOSIT_USDT,
+    bonusPercent: NY_CAMPAIGN_BONUS_PERCENT,
+    bonusLockMs: NY_CAMPAIGN_BONUS_LOCK_MS,
+    dailyRateSource: NY_CAMPAIGN_DAILY_RATE_SOURCE,
+    updatedAt,
+    updatedBy: src.updatedBy ? String(src.updatedBy).slice(0, 64) : null
+  };
+}
+
+function hasCampaignStarted(rawCfg, now = Date.now()) {
+  const cfg = normalizeNewYearCampaignConfig(rawCfg);
+  return Boolean(cfg.enabled && cfg.activatedAt && now >= cfg.activatedAt);
+}
+
+function isCampaignWindowActive(rawCfg, now = Date.now()) {
+  const cfg = normalizeNewYearCampaignConfig(rawCfg);
+  if (!cfg.enabled || !cfg.activatedAt || !cfg.endsAt) return false;
+  return now >= cfg.activatedAt && now < cfg.endsAt;
+}
+
+function isCampaignExpired(rawCfg, now = Date.now()) {
+  const cfg = normalizeNewYearCampaignConfig(rawCfg);
+  if (!cfg.activatedAt || !cfg.endsAt) return false;
+  return now >= cfg.endsAt;
+}
+
+function validateAdminCampaignUpdate(currentRaw, patchRaw, now = Date.now(), adminActor = 'admin') {
+  const current = normalizeNewYearCampaignConfig(currentRaw);
+  const patch = patchRaw && typeof patchRaw === 'object' ? patchRaw : {};
+  const started = hasCampaignStarted(current, now);
+  if (started) {
+    const lockedViolation = (
+      (patch.campaignId !== undefined && nySafeCampaignSlug(patch.campaignId) !== current.campaignId) ||
+      (patch.activatedAt !== undefined && Number(patch.activatedAt) !== current.activatedAt) ||
+      (patch.endsAt !== undefined && Number(patch.endsAt) !== current.endsAt) ||
+      (patch.durationMs !== undefined && Number(patch.durationMs) !== current.durationMs) ||
+      (patch.minDeposit !== undefined && Number(patch.minDeposit) !== current.minDeposit) ||
+      (patch.bonusPercent !== undefined && Number(patch.bonusPercent) !== current.bonusPercent) ||
+      (patch.bonusLockMs !== undefined && Number(patch.bonusLockMs) !== current.bonusLockMs) ||
+      (patch.dailyRateSource !== undefined && String(patch.dailyRateSource) !== current.dailyRateSource)
+    );
+    if (lockedViolation) {
+      return {
+        ok: false,
+        statusCode: 409,
+        error: 'CAMPAIGN_LOCKED_AFTER_START',
+        message: 'Campaign timing, ID, and bonus rules cannot be modified after activation has started. You may only emergency-disable the campaign.'
+      };
+    }
+    if (patch.enabled === true && current.enabled === true) {
+      return { ok: true, config: current, action: 'noop' };
+    }
+    if (patch.enabled === false) {
+      return {
+        ok: true,
+        config: {
+          ...current,
+          enabled: false,
+          updatedAt: Math.floor(now),
+          updatedBy: String(adminActor || 'admin').slice(0, 64)
+        },
+        action: 'emergency_disable'
+      };
+    }
+    return {
+      ok: false,
+      statusCode: 409,
+      error: 'CAMPAIGN_LOCKED_AFTER_START',
+      message: 'Active campaign is locked. Only emergency disable (enabled: false) is permitted.'
+    };
+  }
+  if (current.activatedAt && current.endsAt && now >= current.endsAt && patch.enabled === true) {
+    const newAct = patch.activatedAt !== undefined ? Number(patch.activatedAt) : current.activatedAt;
+    if (newAct === current.activatedAt) {
+      return {
+        ok: false,
+        statusCode: 400,
+        error: 'CAMPAIGN_ALREADY_EXPIRED',
+        message: 'This campaign window has already ended. Set a new campaignId and future activatedAt to schedule a new campaign.'
+      };
+    }
+  }
+  if (patch.durationMs !== undefined && Number(patch.durationMs) !== NY_CAMPAIGN_DURATION_MS) {
+    return { ok: false, statusCode: 400, error: 'INVALID_DURATION', message: 'Campaign duration is fixed at exactly 72 hours (259200000 ms).' };
+  }
+  if (patch.minDeposit !== undefined && Number(patch.minDeposit) !== NY_CAMPAIGN_MIN_DEPOSIT_USDT) {
+    return { ok: false, statusCode: 400, error: 'INVALID_MIN_DEPOSIT', message: 'Campaign minimum qualifying deposit is fixed at $15 USDT.' };
+  }
+  if (patch.bonusPercent !== undefined && Number(patch.bonusPercent) !== NY_CAMPAIGN_BONUS_PERCENT) {
+    return { ok: false, statusCode: 400, error: 'INVALID_BONUS_PERCENT', message: 'Campaign bonus rate is fixed at 100% one-time deposit bonus.' };
+  }
+  if (patch.bonusLockMs !== undefined && Number(patch.bonusLockMs) !== NY_CAMPAIGN_BONUS_LOCK_MS) {
+    return { ok: false, statusCode: 400, error: 'INVALID_BONUS_LOCK', message: 'Campaign bonus lock duration is fixed at 120 hours (432000000 ms).' };
+  }
+  const nextEnabled = patch.enabled !== undefined ? patch.enabled === true : current.enabled;
+  const nextCampaignId = patch.campaignId !== undefined ? nySafeCampaignSlug(patch.campaignId) : current.campaignId;
+  let nextActivatedAt = current.activatedAt;
+  if (patch.activatedAt !== undefined) {
+    if (patch.activatedAt === null || patch.activatedAt === '') {
+      nextActivatedAt = null;
+    } else {
+      const parsed = typeof patch.activatedAt === 'number'
+        ? patch.activatedAt
+        : (typeof patch.activatedAt === 'string' && /^\d+$/.test(patch.activatedAt.trim())
+          ? Number(patch.activatedAt.trim())
+          : Date.parse(String(patch.activatedAt)));
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        return { ok: false, statusCode: 400, error: 'INVALID_ACTIVATION_TIME', message: 'activatedAt must be a valid timestamp.' };
+      }
+      nextActivatedAt = Math.floor(parsed);
+    }
+  } else if (nextEnabled && !nextActivatedAt) {
+    nextActivatedAt = Math.floor(now);
+  }
+  if (nextEnabled && !nextActivatedAt) {
+    return { ok: false, statusCode: 400, error: 'MISSING_ACTIVATION_TIME', message: 'A server-authoritative activatedAt timestamp is required to enable the campaign.' };
+  }
+  if (patch.endsAt !== undefined && nextActivatedAt !== null) {
+    const requestedEnd = typeof patch.endsAt === 'number'
+      ? patch.endsAt
+      : (typeof patch.endsAt === 'string' && /^\d+$/.test(patch.endsAt.trim())
+        ? Number(patch.endsAt.trim())
+        : Date.parse(String(patch.endsAt)));
+    if (!Number.isFinite(requestedEnd) || Math.floor(requestedEnd) !== nextActivatedAt + NY_CAMPAIGN_DURATION_MS) {
+      return { ok: false, statusCode: 400, error: 'INVALID_ENDS_AT', message: 'endsAt must equal exactly activatedAt + 72 hours.' };
+    }
+  }
+  const nextEndsAt = nextActivatedAt ? nextActivatedAt + NY_CAMPAIGN_DURATION_MS : null;
+  if (nextEnabled && nextEndsAt && nextEndsAt <= now) {
+    return { ok: false, statusCode: 400, error: 'CAMPAIGN_ALREADY_EXPIRED', message: 'Cannot enable a campaign whose 72-hour window has already ended.' };
+  }
+  return {
+    ok: true,
+    config: normalizeNewYearCampaignConfig({
+      enabled: nextEnabled,
+      campaignId: nextCampaignId,
+      activatedAt: nextActivatedAt,
+      endsAt: nextEndsAt,
+      durationMs: NY_CAMPAIGN_DURATION_MS,
+      minDeposit: NY_CAMPAIGN_MIN_DEPOSIT_USDT,
+      bonusPercent: NY_CAMPAIGN_BONUS_PERCENT,
+      bonusLockMs: NY_CAMPAIGN_BONUS_LOCK_MS,
+      dailyRateSource: NY_CAMPAIGN_DAILY_RATE_SOURCE,
+      updatedAt: Math.floor(now),
+      updatedBy: String(adminActor || 'admin').slice(0, 64)
+    }),
+    action: nextEnabled ? 'enable_or_schedule' : 'update_disabled'
+  };
+}
+
+function calculateOneTimeBonusMicro(amountUsd, bonusPercent = NY_CAMPAIGN_BONUS_PERCENT) {
+  const principalMicro = typeof amountUsd === 'bigint' ? amountUsd : toMicroUsd(amountUsd);
+  if (principalMicro <= 0n) return 0n;
+  const pct = Number(bonusPercent);
+  if (!Number.isFinite(pct) || pct <= 0) return 0n;
+  const bps = BigInt(Math.round((pct + 1e-12) * 100));
+  return (principalMicro * bps + 5000n) / 10000n;
+}
+
+function normalizeCampaignBonuses(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seenIds = new Set();
+  const out = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const id = String(item.id || '').trim();
+    if (!id || seenIds.has(id)) continue;
+    seenIds.add(id);
+    const amountMicro = nyParseMicroBigInt(item.amountMicro, item.amount);
+    const sourceDepositMicro = nyParseMicroBigInt(item.sourceDepositMicro, item.sourceDepositAmount);
+    const pendingMicro = nyParseMicroBigInt(item.pendingAccruedMicro, item.pendingAccrued);
+    const totalEarnedMicro = nyParseMicroBigInt(item.totalEarnedMicro, item.totalEarned);
+    const totalClaimedMicro = nyParseMicroBigInt(item.totalClaimedMicro, item.totalClaimed);
+    const reversed = item.reversed === true || item.status === 'Reversed';
+    const refunded = item.refunded === true || item.status === 'Refunded';
+    const unlocked = !reversed && !refunded && item.unlocked === true;
+    const status = reversed ? 'Reversed' : refunded ? 'Refunded' : unlocked ? 'Mining Active (Unlocked)' : 'Locked (120h)';
+    out.push({
+      id,
+      campaignId: nySafeCampaignSlug(item.campaignId),
+      campaignName: String(item.campaignName || NY_CAMPAIGN_NAME),
+      userId: String(item.userId || '').trim(),
+      sourceDepositId: String(item.sourceDepositId || '').trim(),
+      sourceTxid: item.sourceTxid ? String(item.sourceTxid).trim().toLowerCase() : '',
+      sourceDepositAmount: fromMicroUsd(sourceDepositMicro),
+      sourceDepositMicro: sourceDepositMicro.toString(),
+      bonusPercent: Number.isFinite(Number(item.bonusPercent)) ? Number(item.bonusPercent) : NY_CAMPAIGN_BONUS_PERCENT,
+      amount: fromMicroUsd(amountMicro),
+      amountMicro: amountMicro.toString(),
+      nonWithdrawable: true,
+      grantedAt: Number(item.grantedAt) > 0 ? Math.floor(Number(item.grantedAt)) : 0,
+      lockDurationMs: Number(item.lockDurationMs) > 0 ? Math.floor(Number(item.lockDurationMs)) : NY_CAMPAIGN_BONUS_LOCK_MS,
+      unlockAt: Number(item.unlockAt) > 0 ? Math.floor(Number(item.unlockAt)) : 0,
+      unlocked,
+      unlockedAt: Number(item.unlockedAt) > 0 ? Math.floor(Number(item.unlockedAt)) : null,
+      status,
+      miningEligible: !reversed && !refunded && unlocked && item.miningEligible !== false,
+      miningStartedAt: Number(item.miningStartedAt) > 0 ? Math.floor(Number(item.miningStartedAt)) : null,
+      lastAccruedAt: Number(item.lastAccruedAt) > 0 ? Math.floor(Number(item.lastAccruedAt)) : null,
+      accrualRemainder: Math.max(0, Math.min(NY_CAMPAIGN_MS_PER_DAY - 1, Math.trunc(Number(item.accrualRemainder) || 0))),
+      pendingAccruedMicro: pendingMicro.toString(),
+      pendingAccrued: fromMicroUsd(pendingMicro),
+      totalEarnedMicro: totalEarnedMicro.toString(),
+      totalEarned: fromMicroUsd(totalEarnedMicro),
+      totalClaimedMicro: totalClaimedMicro.toString(),
+      totalClaimed: fromMicroUsd(totalClaimedMicro),
+      dailyRate: Number.isFinite(Number(item.dailyRate)) && Number(item.dailyRate) >= 0 ? Number(item.dailyRate) : 0,
+      dailyRateSource: NY_CAMPAIGN_DAILY_RATE_SOURCE,
+      tierId: item.tierId ? String(item.tierId) : null,
+      tierName: item.tierName ? String(item.tierName) : null,
+      reversed,
+      refunded,
+      reversedAt: Number(item.reversedAt) > 0 ? Math.floor(Number(item.reversedAt)) : null,
+      reversalReason: item.reversalReason ? String(item.reversalReason).slice(0, 200) : null,
+      updatedAt: Number(item.updatedAt) > 0 ? Math.floor(Number(item.updatedAt)) : 0
+    });
+  }
+  return out;
+}
+
+function nyIsQualifyingCreditedDepositRecord(dep) {
+  if (!dep || typeof dep !== 'object') return false;
+  if (dep.credited !== true) return false;
+  if (dep.reversed === true || dep.refunded === true) return false;
+  if (dep.status !== 'Locked (120h)' && dep.status !== 'Completed') return false;
+  return toMicroUsd(dep.verifiedAmount ?? dep.amount) > 0n;
+}
+
+function nyGetDepositCreditTimestamp(dep) {
+  if (!dep || typeof dep !== 'object') return 0;
+  for (const val of [dep.approvedAt, dep.creditedAt, dep.timestamp, dep.createdAt]) {
+    const n = Number(val);
+    if (Number.isFinite(n) && n > 0) return Math.floor(n);
+  }
+  return 0;
+}
+
+function nyResolveBonusDailyRate(state, bonus, miningTiers) {
+  let activeDepMicro = 0n;
+  if (state && Array.isArray(state.deposits)) {
+    const seenIds = new Set();
+    const seenTxids = new Set();
+    for (const dep of state.deposits) {
+      if (!nyIsQualifyingCreditedDepositRecord(dep)) continue;
+      const idKey = dep.id ? String(dep.id).trim() : '';
+      const txKey = dep.txid ? String(dep.txid).trim().toLowerCase() : '';
+      if (idKey && seenIds.has(idKey)) continue;
+      if (txKey && seenTxids.has(txKey)) continue;
+      if (idKey) seenIds.add(idKey);
+      if (txKey) seenTxids.add(txKey);
+      const originalMicro = toMicroUsd(dep.verifiedAmount ?? dep.amount);
+      const withdrawnMicro = toMicroUsd(Math.max(0, Number(dep.withdrawnPrincipal) || 0));
+      activeDepMicro += originalMicro > withdrawnMicro ? originalMicro - withdrawnMicro : 0n;
+    }
+  }
+  const fallbackMicro = bonus ? nyParseMicroBigInt(bonus.sourceDepositMicro, bonus.sourceDepositAmount || bonus.amount) : 0n;
+  const basisUsd = fromMicroUsd(activeDepMicro > 0n ? activeDepMicro : fallbackMicro);
+
+  // Follow live configured miningTiers when present; fall back to the configured 33.33% rate
+  // (never 100% daily) when miningTiers is omitted or empty in the runtime config.
+  if (!Array.isArray(miningTiers) || miningTiers.length === 0) {
+    return { dailyRate: NY_CAMPAIGN_FALLBACK_DAILY_RATE, tierId: 'configured_default', tierName: 'Configured Rate', sourcePrincipal: basisUsd };
+  }
+
+  const tiers = miningTiers
+    .filter(t => t && typeof t === 'object' && t.enabled !== false)
+    .map((t, idx) => ({
+      id: String(t.id || `tier_${idx + 1}`).trim(),
+      name: String(t.name || `Tier ${idx + 1}`).trim(),
+      minAmount: roundUsd(t.minAmount),
+      maxAmount: t.maxAmount !== null && t.maxAmount !== undefined && t.maxAmount !== '' ? roundUsd(t.maxAmount) : null,
+      dailyRate: Math.round((Number(t.dailyRate) || 0) * 100) / 100
+    }))
+    .sort((a, b) => a.minAmount - b.minAmount);
+  if (tiers.length === 0) return { dailyRate: 0, tierId: null, tierName: null, sourcePrincipal: basisUsd };
+
+  let matched = tiers.find(t => basisUsd >= t.minAmount && (t.maxAmount === null || basisUsd <= t.maxAmount)) || null;
+  if (!matched && tiers[tiers.length - 1] && basisUsd >= tiers[tiers.length - 1].minAmount) {
+    matched = tiers[tiers.length - 1];
+  }
+  if (!matched) return { dailyRate: 0, tierId: null, tierName: null, sourcePrincipal: basisUsd };
+  return { dailyRate: matched.dailyRate, tierId: matched.id, tierName: matched.name, sourcePrincipal: basisUsd };
+}
+
+function evaluateNewYearCampaignEligibility(state, rawCfg, now = Date.now(), options = {}) {
+  const cfg = normalizeNewYearCampaignConfig(rawCfg);
+  const currentDepositId = options.currentDepositId ? String(options.currentDepositId).trim() : '';
+  const currentTxid = options.currentTxid ? String(options.currentTxid).trim().toLowerCase() : '';
+  const evalTime = Number.isFinite(Number(options.evalTime)) && Number(options.evalTime) > 0
+    ? Math.floor(Number(options.evalTime))
+    : Math.floor(now);
+  if (!cfg.enabled) return { eligible: false, reason: 'CAMPAIGN_DISABLED', alreadyRewarded: false, config: cfg };
+  if (!cfg.activatedAt || !cfg.endsAt) return { eligible: false, reason: 'CAMPAIGN_NOT_CONFIGURED', alreadyRewarded: false, config: cfg };
+  if (evalTime < cfg.activatedAt) return { eligible: false, reason: 'CAMPAIGN_NOT_STARTED', alreadyRewarded: false, config: cfg };
+  if (evalTime >= cfg.endsAt) return { eligible: false, reason: 'CAMPAIGN_EXPIRED', alreadyRewarded: false, config: cfg };
+  if (!state || typeof state !== 'object' || !Array.isArray(state.deposits)) {
+    return { eligible: false, reason: 'DEPOSIT_HISTORY_UNAVAILABLE', alreadyRewarded: false, config: cfg };
+  }
+  const bonuses = normalizeCampaignBonuses(state.campaignBonuses);
+  const prior = bonuses.find(b => b.campaignId === cfg.campaignId);
+  if (prior) {
+    return {
+      eligible: false,
+      reason: prior.reversed || prior.refunded ? 'BONUS_ALREADY_ISSUED_REVERSED' : 'ALREADY_REWARDED',
+      alreadyRewarded: true,
+      existingBonusId: prior.id,
+      config: cfg
+    };
+  }
+  // Campaign is open to ALL users (both existing and new depositors) — strictly ONE bonus per user per campaign.
+  return { eligible: true, reason: 'ELIGIBLE', alreadyRewarded: false, config: cfg };
+}
+
+function evaluateBonusForCreditedDeposit(state, deposit, rawCfg, now = Date.now(), options = {}) {
+  const cfg = normalizeNewYearCampaignConfig(rawCfg);
+  if (!deposit || typeof deposit !== 'object') return { eligible: false, reason: 'MISSING_DEPOSIT', config: cfg };
+  if (!nyIsQualifyingCreditedDepositRecord(deposit)) return { eligible: false, reason: 'DEPOSIT_NOT_CREDITED', config: cfg };
+  const creditTs = nyGetDepositCreditTimestamp(deposit) || Math.floor(now);
+  const elig = evaluateNewYearCampaignEligibility(state, cfg, now, {
+    currentDepositId: deposit.id,
+    currentTxid: deposit.txid,
+    evalTime: creditTs
+  });
+  if (!elig.eligible) return { ...elig, eligible: false };
+  const depositMicro = toMicroUsd(deposit.verifiedAmount ?? deposit.amount);
+  if (depositMicro < toMicroUsd(cfg.minDeposit)) {
+    return { eligible: false, reason: 'BELOW_MIN_DEPOSIT', alreadyRewarded: false, minDeposit: cfg.minDeposit, config: cfg };
+  }
+  const userId = String(options.userId || state?.userId || '').trim();
+  if (!userId) return { eligible: false, reason: 'MISSING_USER_ID', alreadyRewarded: false, config: cfg };
+  const bonusMicro = calculateOneTimeBonusMicro(depositMicro, cfg.bonusPercent);
+  if (bonusMicro <= 0n) return { eligible: false, reason: 'ZERO_BONUS_AMOUNT', alreadyRewarded: false, config: cfg };
+
+  const bonusId = `NY2027-BONUS-${cfg.campaignId}-${userId}`;
+  const unlockAt = creditTs + cfg.bonusLockMs;
+  const rateInfo = nyResolveBonusDailyRate(state, {
+    sourceDepositMicro: depositMicro.toString(),
+    sourceDepositAmount: fromMicroUsd(depositMicro),
+    amount: fromMicroUsd(bonusMicro)
+  }, options.miningTiers);
+  const bonusRecord = {
+    id: bonusId,
+    campaignId: cfg.campaignId,
+    campaignName: cfg.campaignName,
+    userId,
+    sourceDepositId: String(deposit.id || '').trim(),
+    sourceTxid: deposit.txid ? String(deposit.txid).trim().toLowerCase() : '',
+    sourceDepositAmount: fromMicroUsd(depositMicro),
+    sourceDepositMicro: depositMicro.toString(),
+    bonusPercent: cfg.bonusPercent,
+    amount: fromMicroUsd(bonusMicro),
+    amountMicro: bonusMicro.toString(),
+    nonWithdrawable: true,
+    grantedAt: creditTs,
+    lockDurationMs: cfg.bonusLockMs,
+    unlockAt,
+    unlocked: false,
+    unlockedAt: null,
+    status: 'Locked (120h)',
+    miningEligible: false,
+    miningStartedAt: null,
+    lastAccruedAt: null,
+    accrualRemainder: 0,
+    pendingAccruedMicro: '0',
+    pendingAccrued: 0,
+    totalEarnedMicro: '0',
+    totalEarned: 0,
+    totalClaimedMicro: '0',
+    totalClaimed: 0,
+    dailyRate: rateInfo.dailyRate,
+    dailyRateSource: NY_CAMPAIGN_DAILY_RATE_SOURCE,
+    tierId: rateInfo.tierId,
+    tierName: rateInfo.tierName,
+    reversed: false,
+    refunded: false,
+    reversedAt: null,
+    reversalReason: null,
+    updatedAt: Math.floor(now)
+  };
+  const historyEntry = {
+    id: bonusId,
+    type: 'campaign_deposit_bonus',
+    taskId: 'campaign_deposit_bonus',
+    campaignId: cfg.campaignId,
+    bonusId,
+    depositId: bonusRecord.sourceDepositId,
+    txid: bonusRecord.sourceTxid,
+    amount: 0,
+    bonusPrincipal: bonusRecord.amount,
+    nonWithdrawable: true,
+    status: 'Locked (120h)',
+    unlockAt,
+    description: `2027 New Year 100% One-Time Bonus ($${bonusRecord.amount.toFixed(2)} non-withdrawable mining power, separate 120h lock, ${rateInfo.dailyRate}% daily after unlock)`,
+    timestamp: creditTs
+  };
+  return { eligible: true, reason: 'ELIGIBLE', alreadyRewarded: false, bonus: bonusRecord, historyEntry, config: cfg };
+}
+
+function unlockMatureCampaignBonusesSync(state, now = Date.now()) {
+  if (!state || !Array.isArray(state.campaignBonuses) || state.campaignBonuses.length === 0) return false;
+  let changed = false;
+  const normalized = normalizeCampaignBonuses(state.campaignBonuses);
+  for (const b of normalized) {
+    if (b.reversed || b.refunded || b.unlocked || !(b.unlockAt > 0) || now < b.unlockAt) continue;
+    b.unlocked = true;
+    b.unlockedAt = Math.floor(now);
+    b.status = 'Mining Active (Unlocked)';
+    b.miningEligible = true;
+    b.miningStartedAt = b.miningStartedAt || b.unlockAt;
+    b.lastAccruedAt = b.lastAccruedAt || b.unlockAt;
+    b.updatedAt = Math.floor(now);
+    changed = true;
+  }
+  if (changed) state.campaignBonuses = normalized;
+  return changed;
+}
+
+function syncCampaignBonusMiningState(state, appConfig = {}, now = Date.now(), options = {}) {
+  const accrueOnly = options.accrueOnly === true;
+  const forceCommitAccrual = options.forceCommitAccrual === true;
+  const miningEnabled = appConfig?.miningEnabled !== false && state?.miningDisabled !== true;
+  const miningTiers = appConfig?.miningTiers;
+  if (!state || typeof state !== 'object') {
+    return { changed: false, claimedAmount: 0, claimedMicro: 0n, pendingAccrued: 0, totalEarned: 0, lockedBonusBalance: 0, activeBonusPrincipal: 0, dailyReward: 0, dailyRate: 0, historyEntries: [] };
+  }
+  let changed = unlockMatureCampaignBonusesSync(state, now);
+  const bonuses = normalizeCampaignBonuses(state.campaignBonuses);
+  if (bonuses.length === 0) {
+    return { changed, claimedAmount: 0, claimedMicro: 0n, pendingAccrued: 0, totalEarned: 0, lockedBonusBalance: 0, activeBonusPrincipal: 0, dailyReward: 0, dailyRate: 0, historyEntries: [] };
+  }
+  let lockedMicro = 0n;
+  let activePrincipalMicro = 0n;
+  let totalPendingMicro = 0n;
+  let totalEarnedMicro = 0n;
+  let totalDailyRewardMicro = 0n;
+  let totalClaimedMicro = 0n;
+  let effectiveRate = 0;
+  const historyEntries = [];
+  for (const b of bonuses) {
+    if (b.reversed || b.refunded) continue;
+    const principalMicro = nyParseMicroBigInt(b.amountMicro, b.amount);
+    if (principalMicro <= 0n) continue;
+    const rateInfo = nyResolveBonusDailyRate(state, b, miningTiers);
+    if (b.dailyRate !== rateInfo.dailyRate || b.tierId !== rateInfo.tierId || b.tierName !== rateInfo.tierName) {
+      b.dailyRate = rateInfo.dailyRate;
+      b.tierId = rateInfo.tierId;
+      b.tierName = rateInfo.tierName;
+      changed = true;
+    }
+    const dailyRewardMicro = nyCalcDailyRewardMicro(principalMicro, rateInfo.dailyRate);
+    if (!b.unlocked) {
+      lockedMicro += principalMicro;
+      totalEarnedMicro += nyParseMicroBigInt(b.totalEarnedMicro, b.totalEarned);
+      continue;
+    }
+    activePrincipalMicro += principalMicro;
+    totalDailyRewardMicro += dailyRewardMicro;
+    if (rateInfo.dailyRate > effectiveRate) effectiveRate = rateInfo.dailyRate;
+    let pendingMicro = nyParseMicroBigInt(b.pendingAccruedMicro, b.pendingAccrued);
+    let earnedMicro = nyParseMicroBigInt(b.totalEarnedMicro, b.totalEarned);
+    let claimedMicro = nyParseMicroBigInt(b.totalClaimedMicro, b.totalClaimed);
+    const anchorTs = Math.max(b.unlockAt || 0, b.lastAccruedAt || b.unlockAt || now);
+    if (miningEnabled && dailyRewardMicro > 0n && now > anchorTs) {
+      const elapsedMs = now - anchorTs;
+      const shouldCommit = !accrueOnly || forceCommitAccrual || elapsedMs >= NY_CAMPAIGN_ACCRUAL_PERSIST_INTERVAL_MS;
+      const acc = nyCalcElapsedAccrualMicro(elapsedMs, dailyRewardMicro, b.accrualRemainder || 0);
+      pendingMicro += acc.accruedMicro;
+      earnedMicro += acc.accruedMicro;
+      if (shouldCommit) {
+        b.lastAccruedAt = Math.floor(now);
+        b.accrualRemainder = acc.remainder;
+        b.pendingAccruedMicro = pendingMicro.toString();
+        b.pendingAccrued = fromMicroUsd(pendingMicro);
+        b.totalEarnedMicro = earnedMicro.toString();
+        b.totalEarned = fromMicroUsd(earnedMicro);
+        b.updatedAt = Math.floor(now);
+        changed = true;
+      }
+    } else if (!miningEnabled && b.lastAccruedAt !== Math.floor(now)) {
+      b.lastAccruedAt = Math.floor(now);
+      changed = true;
+    }
+    if (!accrueOnly && miningEnabled) {
+      const settleMicro = nyRoundSettlementMicro(pendingMicro);
+      if (settleMicro >= 1000n) {
+        pendingMicro -= settleMicro;
+        claimedMicro += settleMicro;
+        totalClaimedMicro += settleMicro;
+        b.pendingAccruedMicro = pendingMicro.toString();
+        b.pendingAccrued = fromMicroUsd(pendingMicro);
+        b.totalClaimedMicro = claimedMicro.toString();
+        b.totalClaimed = fromMicroUsd(claimedMicro);
+        b.totalEarnedMicro = earnedMicro.toString();
+        b.totalEarned = fromMicroUsd(earnedMicro);
+        b.lastAccruedAt = Math.floor(now);
+        b.updatedAt = Math.floor(now);
+        changed = true;
+        const settleAmount = fromMicroUsd(settleMicro);
+        const hId = options.historyId ? `${options.historyId}-${b.campaignId}` : `NY2027-MINING-${b.id}-${Math.floor(now)}`;
+        historyEntries.push({
+          id: hId,
+          type: 'campaign_bonus_mining',
+          taskId: 'campaign_bonus_mining',
+          campaignId: b.campaignId,
+          bonusId: b.id,
+          amount: settleAmount,
+          bonusPrincipal: b.amount,
+          dailyRate: rateInfo.dailyRate,
+          tierName: rateInfo.tierName,
+          description: `2027 Bonus Mining Claim (${rateInfo.dailyRate}% daily on $${b.amount.toFixed(2)} bonus)`,
+          timestamp: Math.floor(now)
+        });
+      }
+    }
+    totalPendingMicro += pendingMicro;
+    totalEarnedMicro += earnedMicro;
+  }
+  if (changed) state.campaignBonuses = bonuses;
+  const totalClaimedUsd = fromMicroUsd(totalClaimedMicro);
+  if (totalClaimedMicro > 0n) {
+    state.balance = addBalanceUsd(state.balance || 0, totalClaimedUsd);
+    state.totalEarned = addBalanceUsd(state.totalEarned || 0, totalClaimedUsd);
+    state.miningEarnings = addBalanceUsd(state.miningEarnings || 0, totalClaimedUsd);
+    if (!Array.isArray(state.rewardHistory)) state.rewardHistory = [];
+    for (const entry of historyEntries) {
+      if (!state.rewardHistory.some(r => r && r.id === entry.id)) {
+        state.rewardHistory.push(entry);
+      }
+    }
+    if (state.rewardHistory.length > 500) state.rewardHistory = state.rewardHistory.slice(-500);
+  }
+  return {
+    changed: changed || totalClaimedMicro > 0n,
+    claimedAmount: totalClaimedUsd,
+    claimedMicro: totalClaimedMicro,
+    pendingAccrued: fromMicroUsd(totalPendingMicro),
+    totalEarned: fromMicroUsd(totalEarnedMicro),
+    lockedBonusBalance: fromMicroUsd(lockedMicro),
+    activeBonusPrincipal: fromMicroUsd(activePrincipalMicro),
+    dailyReward: fromMicroUsd(totalDailyRewardMicro),
+    dailyRate: effectiveRate,
+    historyEntries
+  };
+}
+
+function reverseCampaignBonusForDeposit(state, depositRef, now = Date.now(), reason = 'Qualifying deposit reversed') {
+  if (!state || !Array.isArray(state.campaignBonuses) || state.campaignBonuses.length === 0) {
+    return { reversed: false, bonus: null, historyEntry: null };
+  }
+  const refId = String(depositRef?.depositId || depositRef?.id || depositRef || '').trim();
+  const refTx = String(depositRef?.txid || '').trim().toLowerCase();
+  if (!refId && !refTx) return { reversed: false, bonus: null, historyEntry: null };
+  const bonuses = normalizeCampaignBonuses(state.campaignBonuses);
+  const target = bonuses.find(b => !b.reversed && ((refId && b.sourceDepositId === refId) || (refTx && b.sourceTxid && b.sourceTxid === refTx)));
+  if (!target) return { reversed: false, bonus: null, historyEntry: null };
+  target.reversed = true;
+  target.refunded = reason.toLowerCase().includes('refund');
+  target.status = 'Reversed';
+  target.unlocked = false;
+  target.miningEligible = false;
+  target.pendingAccrued = 0;
+  target.pendingAccruedMicro = '0';
+  target.reversedAt = Math.floor(now);
+  target.reversalReason = String(reason || 'Qualifying deposit reversed').slice(0, 200);
+  target.updatedAt = Math.floor(now);
+  state.campaignBonuses = bonuses;
+  const historyEntry = {
+    id: `NY2027-REV-${target.id}`,
+    type: 'campaign_bonus_reversal',
+    taskId: 'campaign_bonus_reversal',
+    campaignId: target.campaignId,
+    bonusId: target.id,
+    depositId: target.sourceDepositId,
+    txid: target.sourceTxid,
+    amount: 0,
+    bonusPrincipalReversed: target.amount,
+    status: 'Reversed',
+    description: `2027 New Year Bonus Reversed ($${target.amount.toFixed(2)} USDT — ${target.reversalReason})`,
+    timestamp: Math.floor(now)
+  };
+  if (!Array.isArray(state.rewardHistory)) state.rewardHistory = [];
+  if (!state.rewardHistory.some(r => r && r.id === historyEntry.id)) {
+    state.rewardHistory.push(historyEntry);
+  }
+  return { reversed: true, bonus: target, historyEntry };
+}
+
+function buildPublicNewYearCampaignPayload(state, rawCfg, now = Date.now(), appConfig = {}) {
+  const cfg = normalizeNewYearCampaignConfig(rawCfg);
+  const active = isCampaignWindowActive(cfg, now);
+  const expired = isCampaignExpired(cfg, now);
+  const elig = evaluateNewYearCampaignEligibility(state, cfg, now);
+  const bonuses = state && Array.isArray(state.campaignBonuses) ? normalizeCampaignBonuses(state.campaignBonuses) : [];
+  let lockedMicro = 0n;
+  let activePrincipalMicro = 0n;
+  let pendingMicro = 0n;
+  let earnedMicro = 0n;
+  let claimedMicro = 0n;
+  let dailyRewardMicro = 0n;
+  let projectedDailyRewardMicro = 0n;
+  let effectiveRate = 0;
+  let configuredRate = 0;
+  for (const b of bonuses) {
+    if (b.reversed || b.refunded) continue;
+    const principalMicro = nyParseMicroBigInt(b.amountMicro, b.amount);
+    const rateInfo = nyResolveBonusDailyRate(state, b, appConfig?.miningTiers);
+    const projectedForBonus = nyCalcDailyRewardMicro(principalMicro, rateInfo.dailyRate);
+    projectedDailyRewardMicro += projectedForBonus;
+    if (rateInfo.dailyRate > configuredRate) configuredRate = rateInfo.dailyRate;
+    if (!b.unlocked) {
+      lockedMicro += principalMicro;
+    } else {
+      activePrincipalMicro += principalMicro;
+      dailyRewardMicro += projectedForBonus;
+      if (rateInfo.dailyRate > effectiveRate) effectiveRate = rateInfo.dailyRate;
+    }
+    pendingMicro += nyParseMicroBigInt(b.pendingAccruedMicro, b.pendingAccrued);
+    earnedMicro += nyParseMicroBigInt(b.totalEarnedMicro, b.totalEarned);
+    claimedMicro += nyParseMicroBigInt(b.totalClaimedMicro, b.totalClaimed);
+  }
+  return {
+    enabled: cfg.enabled,
+    active,
+    expired,
+    campaignId: cfg.campaignId,
+    campaignName: cfg.campaignName,
+    activatedAt: cfg.activatedAt,
+    endsAt: cfg.endsAt,
+    durationMs: cfg.durationMs,
+    minDeposit: cfg.minDeposit,
+    bonusPercent: cfg.bonusPercent,
+    bonusLockMs: cfg.bonusLockMs,
+    dailyRateSource: cfg.dailyRateSource,
+    nonWithdrawable: true,
+    eligible: elig.eligible,
+    eligibleForBanner: Boolean(active && elig.eligible && !elig.alreadyRewarded),
+    alreadyRewarded: Boolean(elig.alreadyRewarded),
+    ineligibilityReason: elig.eligible ? null : elig.reason,
+    lockedAfterStart: hasCampaignStarted(cfg, now),
+    serverTime: Math.floor(now),
+    remainingMs: active && cfg.endsAt ? Math.max(0, cfg.endsAt - Math.floor(now)) : 0,
+    bonuses,
+    bonusMiningPower: roundBalanceUsd(fromMicroUsd(lockedMicro + activePrincipalMicro)),
+    lockedBonusBalance: roundBalanceUsd(fromMicroUsd(lockedMicro)),
+    activeBonusPrincipal: roundBalanceUsd(fromMicroUsd(activePrincipalMicro)),
+    bonusPendingAccrued: fromMicroUsd(pendingMicro),
+    bonusTotalEarned: fromMicroUsd(earnedMicro),
+    bonusTotalClaimed: fromMicroUsd(claimedMicro),
+    bonusDailyReward: fromMicroUsd(dailyRewardMicro),
+    bonusProjectedDailyReward: fromMicroUsd(projectedDailyRewardMicro),
+    bonusDailyRate: effectiveRate,
+    bonusConfiguredRate: configuredRate || nyResolveBonusDailyRate(state, null, appConfig?.miningTiers).dailyRate
+  };
+}
+
+function nyMaskUserId(userId) {
+  const s = String(userId || '').trim();
+  if (!s) return 'unknown';
+  if (s.length <= 4) return `${s[0]}***`;
+  return `${s.slice(0, 3)}***${s.slice(-3)}`;
+}
+
+function getCampaignRewardHistorySlice(state, limit = 50) {
+  const list = Array.isArray(state?.rewardHistory) ? state.rewardHistory : [];
+  return list
+    .filter(r => r && (r.type === 'campaign_deposit_bonus' || r.type === 'campaign_bonus_mining' || r.type === 'campaign_bonus_reversal'))
+    .slice(-limit)
+    .reverse();
+}
+
+async function getNewYearCampaignLedgerKV(env) {
+  const kv = getKV(env);
+  if (!kv) return { issuances: [], rejectedCount: 0, rejectedReasons: {} };
+  try {
+    const raw = await kv.get(NY_CAMPAIGN_LEDGER_KEY);
+    if (!raw) return { issuances: [], rejectedCount: 0, rejectedReasons: {} };
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!parsed || typeof parsed !== 'object') return { issuances: [], rejectedCount: 0, rejectedReasons: {} };
+    return {
+      issuances: Array.isArray(parsed.issuances) ? parsed.issuances : [],
+      rejectedCount: Number(parsed.rejectedCount) || 0,
+      rejectedReasons: parsed.rejectedReasons && typeof parsed.rejectedReasons === 'object' ? parsed.rejectedReasons : {}
+    };
+  } catch (_) {
+    return { issuances: [], rejectedCount: 0, rejectedReasons: {} };
+  }
+}
+
+async function recordNewYearCampaignLedgerKV(env, event) {
+  const kv = getKV(env);
+  if (!kv || !event || typeof event !== 'object') return;
+  try {
+    const ledger = await getNewYearCampaignLedgerKV(env);
+    if (event.kind === 'issued' && event.bonus) {
+      const b = event.bonus;
+      if (!ledger.issuances.some(x => x && x.id === b.id)) {
+        ledger.issuances.unshift({
+          id: b.id,
+          campaignId: b.campaignId,
+          userIdMasked: nyMaskUserId(b.userId),
+          sourceDepositId: b.sourceDepositId,
+          sourceDepositAmount: b.sourceDepositAmount,
+          bonusAmount: b.amount,
+          grantedAt: b.grantedAt,
+          unlockAt: b.unlockAt,
+          status: b.status,
+          dailyRate: b.dailyRate,
+          tierName: b.tierName || null
+        });
+        if (ledger.issuances.length > 5000) ledger.issuances = ledger.issuances.slice(0, 5000);
+      }
+    } else if (event.kind === 'reversed' && event.bonus) {
+      const idx = ledger.issuances.findIndex(x => x && x.id === event.bonus.id);
+      if (idx >= 0) {
+        ledger.issuances[idx] = {
+          ...ledger.issuances[idx],
+          status: 'Reversed',
+          reversedAt: event.bonus.reversedAt,
+          reversalReason: event.bonus.reversalReason
+        };
+      }
+    } else if (event.kind === 'ineligible' && event.reason) {
+      ledger.rejectedCount = (Number(ledger.rejectedCount) || 0) + 1;
+      ledger.rejectedReasons[event.reason] = (Number(ledger.rejectedReasons[event.reason]) || 0) + 1;
+    }
+    await kv.put(NY_CAMPAIGN_LEDGER_KEY, JSON.stringify(ledger));
+  } catch (_) {}
+}
+// === END 2027 NEW YEAR CAMPAIGN ===
 const DEFAULT_BSC_RPC_URL = 'https://bsc-dataseed.binance.org';
 const DEFAULT_BSC_RPC_URLS = [
   'https://bsc-dataseed.binance.org',
@@ -3120,6 +3940,7 @@ function getDefaultAppConfig(env) {
     miningTiers: DEFAULT_MINING_TIERS.map(t => ({ ...t })),
     referralRates: { ...DEFAULT_REFERRAL_RATES },
     giftPackConfig: normalizeGiftPackConfig(DEFAULT_GIFT_PACK_CONFIG),
+    newYearCampaign: { ...DEFAULT_NEW_YEAR_CAMPAIGN_CONFIG },
     specialEvents: [],
     announcement: {
       title: '',
@@ -3189,6 +4010,7 @@ async function getAppConfig(env) {
         adminActions: saved.telegramNotifications?.adminActions !== false
       },
       giftPackConfig: normalizeGiftPackConfig(saved.giftPackConfig),
+      newYearCampaign: normalizeNewYearCampaignConfig(saved.newYearCampaign),
       specialEvents: normalizeSpecialEventsListKV(saved.specialEvents),
       announcement: {
         title: String(saved.announcement?.title || ''),
@@ -6927,7 +7749,7 @@ function hydrateUserState(rawState, cleanId) {
 
   const rewardHistory = Array.isArray(data.rewardHistory) ? data.rewardHistory : [];
   const computedMining = rewardHistory
-    .filter(r => r && (r.type === 'free_mining' || r.taskId === 'free_mining' || r.type === 'deposit_mining' || r.taskId === 'deposit_mining'))
+    .filter(r => r && (r.type === 'free_mining' || r.taskId === 'free_mining' || r.type === 'deposit_mining' || r.taskId === 'deposit_mining' || r.type === 'campaign_bonus_mining' || r.taskId === 'campaign_bonus_mining'))
     .reduce((acc, r) => acc + (Number(r.amount) || 0), 0);
 
   const balances = calculateUserBalances({
@@ -6969,6 +7791,7 @@ function hydrateUserState(rawState, cleanId) {
     redeemedGiftCodes: Array.isArray(data.redeemedGiftCodes) ? data.redeemedGiftCodes : [],
     withdrawals: normalizeWithdrawals(data.withdrawals),
     deposits: normalizeDeposits(data.deposits),
+    campaignBonuses: normalizeCampaignBonuses(data.campaignBonuses),
     referralData: data.referralData || { referredBy: null, referrals: [] },
     giftPacksAvailable: giftPackNormalized.giftPacksAvailable,
     welcomePackGranted: giftPackNormalized.welcomePackGranted,
@@ -12598,6 +13421,26 @@ async function buildPublicAppConfigPayload(env, activeHostname = null) {
     referralRates: cfg.referralRates,
     announcement,
     specialEvents,
+    newYearCampaign: (() => {
+      const ny = normalizeNewYearCampaignConfig(cfg.newYearCampaign);
+      const nyNow = Date.now();
+      const nyActive = isCampaignWindowActive(ny, nyNow);
+      return {
+        enabled: ny.enabled,
+        active: nyActive,
+        expired: isCampaignExpired(ny, nyNow),
+        campaignId: ny.campaignId,
+        campaignName: ny.campaignName,
+        activatedAt: ny.activatedAt,
+        endsAt: ny.endsAt,
+        durationMs: ny.durationMs,
+        minDeposit: ny.minDeposit,
+        bonusPercent: ny.bonusPercent,
+        bonusLockMs: ny.bonusLockMs,
+        dailyRateSource: ny.dailyRateSource,
+        remainingMs: nyActive && ny.endsAt ? Math.max(0, ny.endsAt - nyNow) : 0
+      };
+    })(),
     tasks,
     turnstile: {
       enabled: ts.enabled,
@@ -14906,6 +15749,8 @@ export class ReferralGiftCoordinator {
             await flushDepositUnlockGuardsKV(pendingUnlocks, this.env);
           }
           const passiveSync = await syncDepositMiningForUser(state, this.env, cfg, now, { accrueOnly: true, skipSave: true });
+          const nyBonusPassive = syncCampaignBonusMiningState(state, cfg, now, { accrueOnly: true });
+          const nyCampaignPayload = buildPublicNewYearCampaignPayload(state, cfg.newYearCampaign, now, cfg);
           const balances = calculateUserBalances(state);
           const pendingAccrued = Number(passiveSync.depositMining?.pendingAccrued || 0);
           const cdStr = formatHms(preCheck.remainingSeconds);
@@ -14921,8 +15766,12 @@ export class ReferralGiftCoordinator {
             message: cooldownMsg,
             freeClaimed: 0,
             depositClaimed: 0,
+            campaignBonusClaimed: 0,
             freeAccrued: preCheck.accrued,
             depositPendingAccrued: pendingAccrued,
+            campaignBonusPendingAccrued: nyBonusPassive.pendingAccrued,
+            lockedBonusBalance: nyBonusPassive.lockedBonusBalance,
+            newYearCampaign: nyCampaignPayload,
             balance: balances.withdrawableBalance,
             withdrawableBalance: balances.withdrawableBalance,
             lockedBalance: balances.lockedBalance,
@@ -14953,7 +15802,12 @@ export class ReferralGiftCoordinator {
           skipSave: true,
           depositHistoryId: commissionTxId
         });
+        const nyBonusSync = syncCampaignBonusMiningState(state, cfg, now, {
+          forceCommitAccrual: true,
+          historyId: `NY2027-MINING-${cleanId}-${prevClaimAnchor}`
+        });
         const depositClaimed = roundBalanceUsd(miningSync.settledAmount || 0);
+        const campaignBonusClaimed = roundBalanceUsd(nyBonusSync.claimedAmount || 0);
         const freeClaimed = roundBalanceUsd(preCheck.claimable || 0);
         if (freeClaimed > 0) {
           state.balance = addBalanceUsd(state.balance || 0, freeClaimed);
@@ -14969,11 +15823,11 @@ export class ReferralGiftCoordinator {
             nextClaimAt: now + FREE_MINING_COOLDOWN_MS
           });
           recordRewardClaimTimestampKV(state, now);
-        } else if (depositClaimed > 0) {
+        } else if (depositClaimed > 0 || campaignBonusClaimed > 0) {
           recordRewardClaimTimestampKV(state, now);
         }
 
-        const totalClaimed = addBalanceUsd(freeClaimed, depositClaimed);
+        const totalClaimed = addBalanceUsd(addBalanceUsd(freeClaimed, depositClaimed), campaignBonusClaimed);
         if (!(totalClaimed > 0)) {
           const freshUnmutated = await getUserState(cleanId, this.env, false);
           await this.reconcileMiningCommit(freshUnmutated);
@@ -15018,6 +15872,7 @@ export class ReferralGiftCoordinator {
           nextFreeMiningClaimAt: now + FREE_MINING_COOLDOWN_MS,
           freeClaimed,
           depositClaimed,
+          campaignBonusClaimed,
           reward: totalClaimed,
           balanceBefore,
           balanceAfter
@@ -15039,6 +15894,7 @@ export class ReferralGiftCoordinator {
         const timing = getFreeMiningTiming(state, now, cfg);
         const balances = calculateUserBalances(state);
         const snap = calculateDepositMiningSnapshot(state, cfg, now);
+        const nyCampaignAfterClaim = buildPublicNewYearCampaignPayload(state, cfg.newYearCampaign, now, cfg);
         const addedLedgerEntries = Array.isArray(state.rewardHistory)
           ? state.rewardHistory.slice(rewardHistoryBeforeLen).map((e) => ({ ...e }))
           : [];
@@ -15052,6 +15908,7 @@ export class ReferralGiftCoordinator {
           reward: totalClaimed,
           freeClaimed,
           depositClaimed,
+          campaignBonusClaimed,
           balanceBefore,
           balanceAfter: balances.withdrawableBalance,
           rewardBreakdown: {
@@ -15059,6 +15916,8 @@ export class ReferralGiftCoordinator {
             freeClaimed,
             depositDailyReward: preSnap.depositMining?.dailyReward || 0,
             depositClaimed,
+            campaignBonusDailyReward: nyBonusSync.dailyReward || 0,
+            campaignBonusClaimed,
             depositPendingBefore,
             depositPendingCarryover: roundMiningRate(snap.depositMining?.pendingAccrued || 0),
             depositElapsedMs,
@@ -15073,6 +15932,8 @@ export class ReferralGiftCoordinator {
           lockedBalance: balances.lockedBalance,
           totalBalance: balances.totalBalance,
           lockedDeposits: getActiveLockedDeposits(state.deposits),
+          lockedBonusBalance: nyCampaignAfterClaim.lockedBonusBalance,
+          newYearCampaign: nyCampaignAfterClaim,
           serverTime: now,
           totalEarned: roundBalanceUsd(state.totalEarned || 0),
           miningEarnings: roundBalanceUsd(state.miningEarnings || 0),
@@ -15325,6 +16186,8 @@ export class ReferralGiftCoordinator {
           }
           const balances = calculateUserBalances(state);
           const snap = calculateDepositMiningSnapshot(state, cfg, now);
+          syncCampaignBonusMiningState(state, cfg, now, { accrueOnly: true });
+          const nyReplayPayload = buildPublicNewYearCampaignPayload(state, cfg.newYearCampaign, now, cfg);
           return this.jsonRes({
             ok: true,
             success: true,
@@ -15338,7 +16201,9 @@ export class ReferralGiftCoordinator {
             totalBalance: balances.totalBalance,
             lockedDeposits: getActiveLockedDeposits(state.deposits),
             depositMining: snap.depositMining,
-            miningSummary: snap.miningSummary
+            miningSummary: snap.miningSummary,
+            campaignBonusGranted: null,
+            newYearCampaign: nyReplayPayload
           }, 200);
         }
 
@@ -15371,8 +16236,47 @@ export class ReferralGiftCoordinator {
         });
         const finalDepositRecord = state.deposits.find(d => d.id === deposit.id) || deposit;
 
-        // Persist user state + DO marker BEFORE KV guard mirror? Write DO marker + saveUserState + saveDepositRecord + KV guard atomically inside single-threaded user DO!
+        // Atomic 2027 New Year 100% One-Time Deposit Bonus evaluation inside single-threaded user DO
+        const nyCfg = normalizeNewYearCampaignConfig(cfg.newYearCampaign);
+        const nyBonusMarkerKey = `campaign_bonus:${nyCfg.campaignId}:${cleanId}`;
+        let campaignBonusGranted = null;
+        let campaignBonusIneligibilityReason = null;
+        const existingBonusMarker = await this.state.storage.get(nyBonusMarkerKey);
+        if (!existingBonusMarker) {
+          const bonusEval = evaluateBonusForCreditedDeposit(state, finalDepositRecord, nyCfg, now, {
+            userId: cleanId,
+            miningTiers: cfg.miningTiers
+          });
+          if (bonusEval.eligible && bonusEval.bonus) {
+            const existingBonuses = normalizeCampaignBonuses(state.campaignBonuses);
+            if (!existingBonuses.some(b => b.id === bonusEval.bonus.id || b.campaignId === nyCfg.campaignId)) {
+              existingBonuses.push(bonusEval.bonus);
+              state.campaignBonuses = existingBonuses;
+              if (!Array.isArray(state.rewardHistory)) state.rewardHistory = [];
+              if (!state.rewardHistory.some(r => r && r.id === bonusEval.historyEntry.id)) {
+                state.rewardHistory.push(bonusEval.historyEntry);
+              }
+              if (state.rewardHistory.length > 500) state.rewardHistory = state.rewardHistory.slice(-500);
+              campaignBonusGranted = bonusEval.bonus;
+            }
+          } else {
+            campaignBonusIneligibilityReason = bonusEval.reason || null;
+          }
+        } else {
+          campaignBonusIneligibilityReason = 'ALREADY_REWARDED';
+        }
+
+        // Persist user state + DO marker + KV guard atomically inside single-threaded user DO
         await saveUserState(cleanId, state, this.env);
+        if (campaignBonusGranted) {
+          await this.state.storage.put(nyBonusMarkerKey, {
+            bonusId: campaignBonusGranted.id,
+            campaignId: campaignBonusGranted.campaignId,
+            sourceDepositId: campaignBonusGranted.sourceDepositId,
+            amount: campaignBonusGranted.amount,
+            grantedAt: campaignBonusGranted.grantedAt
+          });
+        }
         await this.state.storage.put(markerKey, {
           depositId: finalDepositRecord.id,
           txid: txidLower,
@@ -15388,8 +16292,14 @@ export class ReferralGiftCoordinator {
         }));
         await kv.put(`zenivora:deposit:tx:${txidLower}`, finalDepositRecord.id);
         await saveDepositRecord(finalDepositRecord, this.env);
+        if (campaignBonusGranted) {
+          await recordNewYearCampaignLedgerKV(this.env, { kind: 'issued', bonus: campaignBonusGranted });
+        } else if (nyCfg.enabled && isCampaignWindowActive(nyCfg, now) && campaignBonusIneligibilityReason) {
+          await recordNewYearCampaignLedgerKV(this.env, { kind: 'ineligible', reason: campaignBonusIneligibilityReason });
+        }
 
         const balances = calculateUserBalances(state);
+        const nyPayload = buildPublicNewYearCampaignPayload(state, nyCfg, now, cfg);
         return this.jsonRes({
           ok: true,
           success: true,
@@ -15403,7 +16313,10 @@ export class ReferralGiftCoordinator {
           totalBalance: balances.totalBalance,
           lockedDeposits: getActiveLockedDeposits(state.deposits),
           depositMining: miningSync.depositMining,
-          miningSummary: miningSync.miningSummary
+          miningSummary: miningSync.miningSummary,
+          campaignBonusGranted,
+          campaignBonusIneligibilityReason,
+          newYearCampaign: nyPayload
         }, 200);
       });
     }
@@ -15492,6 +16405,32 @@ export class ReferralGiftCoordinator {
           userWithdrawableBalance: balances.withdrawableBalance,
           userLockedBalance: balances.lockedBalance,
           userTotalBalance: balances.totalBalance
+        }, 200);
+      });
+    }
+
+    if (path === '/user/deposit-reverse-bonus') {
+      return this.runExclusive(async () => {
+        const cleanId = cleanUserIdStr(body.userId);
+        const now = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+        const reason = String(body.reason || 'Qualifying deposit reversed').trim();
+        if (!cleanId || !/^\d+$/.test(cleanId)) {
+          return this.jsonRes({ ok: false, success: false, error: 'INVALID_USER_ID' }, 400);
+        }
+        const state = await getUserState(cleanId, this.env, false);
+        await this.reconcileMiningCommit(state);
+        const rev = reverseCampaignBonusForDeposit(state, { depositId: body.depositId, txid: body.txid }, now, reason);
+        if (!rev.reversed) {
+          return this.jsonRes({ ok: false, success: false, error: 'BONUS_NOT_FOUND', message: 'No active campaign bonus found for this deposit.' }, 404);
+        }
+        await saveUserState(cleanId, state, this.env);
+        await recordNewYearCampaignLedgerKV(this.env, { kind: 'reversed', bonus: rev.bonus });
+        const cfg = await getAppConfig(this.env);
+        return this.jsonRes({
+          ok: true,
+          success: true,
+          bonus: rev.bonus,
+          newYearCampaign: buildPublicNewYearCampaignPayload(state, cfg.newYearCampaign, now, cfg)
         }, 200);
       });
     }
@@ -16699,6 +17638,9 @@ export default {
           buildPublicAppConfigPayload(env)
         ]);
         const miningSync = await syncDepositMiningForUser(state, env, appConfig, now, { accrueOnly: true, skipSave: true });
+        syncCampaignBonusMiningState(state, rawCfg, now, { accrueOnly: true });
+        const newYearCampaign = buildPublicNewYearCampaignPayload(state, rawCfg.newYearCampaign, now, rawCfg);
+        const campaignRewardHistory = getCampaignRewardHistorySlice(state, 50);
         const freeMining = getFreeMiningTiming(state, now, rawCfg);
         const balances = calculateUserBalances(state);
         const [{ users: allUsersForTasks, partial: refGraphPartial, partialReason: refGraphReason }, tasksConfigList] = await Promise.all([
@@ -16730,6 +17672,10 @@ export default {
           lockedBalance: balances.lockedBalance,
           totalBalance: balances.totalBalance,
           lockedDeposits: getActiveLockedDeposits(state.deposits),
+          lockedBonusBalance: newYearCampaign.lockedBonusBalance,
+          campaignBonuses: newYearCampaign.bonuses,
+          campaignRewardHistory,
+          newYearCampaign,
           serverTime: now,
           reservedBalance: state.reservedBalance || 0.00,
           totalEarned: state.totalEarned,
@@ -18628,6 +19574,9 @@ export default {
         const now = Date.now();
         await unlockMatureDepositsForUser(state, env, now);
         const miningSync = await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true, skipSave: true });
+        syncCampaignBonusMiningState(state, cfg, now, { accrueOnly: true });
+        const newYearCampaign = buildPublicNewYearCampaignPayload(state, cfg.newYearCampaign, now, cfg);
+        const campaignRewardHistory = getCampaignRewardHistorySlice(state, 50);
         const balances = calculateUserBalances(state);
         return jsonResponse({
           ok: true,
@@ -18638,6 +19587,10 @@ export default {
           lockedBalance: balances.lockedBalance,
           totalBalance: balances.totalBalance,
           lockedDeposits: getActiveLockedDeposits(state.deposits),
+          lockedBonusBalance: newYearCampaign.lockedBonusBalance,
+          campaignBonuses: newYearCampaign.bonuses,
+          campaignRewardHistory,
+          newYearCampaign,
           reservedBalance: state.reservedBalance || 0.00,
           totalEarned: state.totalEarned,
           miningEarnings: state.miningEarnings || 0.00,
@@ -18869,13 +19822,22 @@ export default {
               );
             }
 
+            const grantedBonus = creditRes.data.campaignBonusGranted || null;
             await appendAuditLog({
               adminId: 'system:bsc_auto_verify',
               authMethod: 'bsc_rpc',
               action: 'DEPOSIT_AUTO_APPROVE',
               target: `deposit:${finalDeposit.id} (user:${cleanId})`,
               previousValue: { lockedBalance: creditRes.data.previousLockedBalance ?? 0 },
-              newValue: { status: finalDeposit.status, lockedBalance: creditRes.data.lockedBalance, amount: verifiedAmt, txid: trimmedTxid, tier: creditRes.data.depositMining?.tierName || null },
+              newValue: {
+                status: finalDeposit.status,
+                lockedBalance: creditRes.data.lockedBalance,
+                amount: verifiedAmt,
+                txid: trimmedTxid,
+                tier: creditRes.data.depositMining?.tierName || null,
+                campaignBonusId: grantedBonus ? grantedBonus.id : null,
+                campaignBonusAmount: grantedBonus ? grantedBonus.amount : 0
+              },
               reason: `Automatically verified on BNB Smart Chain (${chainCheck.confirmations} confirmations)`
             }, env);
 
@@ -18885,7 +19847,9 @@ export default {
               ok: true,
               success: true,
               autoApproved: true,
-              message: 'Deposit verified automatically on BNB Smart Chain and locked for 120 hours.',
+              message: grantedBonus
+                ? `Deposit verified! You also received a $${grantedBonus.amount.toFixed(2)} USDT 2027 New Year Bonus (locked 120h).`
+                : 'Deposit verified automatically on BNB Smart Chain and locked for 120 hours.',
               balance: creditRes.data.balance,
               withdrawableBalance: creditRes.data.withdrawableBalance,
               lockedBalance: creditRes.data.lockedBalance,
@@ -18896,6 +19860,9 @@ export default {
               miningPower: freshState.miningPower || 0.00,
               depositMining: creditRes.data.depositMining,
               miningSummary: creditRes.data.miningSummary,
+              campaignBonusGranted: grantedBonus,
+              campaignBonusIneligibilityReason: creditRes.data.campaignBonusIneligibilityReason || null,
+              newYearCampaign: creditRes.data.newYearCampaign || null,
               serverTime: now,
               deposit: finalDeposit,
               deposits: freshState.deposits,
@@ -20065,13 +21032,21 @@ export default {
             );
           }
 
+          const grantedBonus = creditRes.data.campaignBonusGranted || null;
           await appendAuditLog({
             adminId: auth.adminId,
             authMethod: auth.authMethod,
             action: 'DEPOSIT_APPROVE',
             target: `deposit:${cleanDepositId} (user:${record.userId})`,
             previousValue: { status: record.status, lockedBalance: creditRes.data.previousLockedBalance ?? 0 },
-            newValue: { status: finalDepositRecord.status, lockedBalance: creditRes.data.lockedBalance, amount: chainCheck.verifiedAmount, tier: creditRes.data.depositMining?.tierName || null },
+            newValue: {
+              status: finalDepositRecord.status,
+              lockedBalance: creditRes.data.lockedBalance,
+              amount: chainCheck.verifiedAmount,
+              tier: creditRes.data.depositMining?.tierName || null,
+              campaignBonusId: grantedBonus ? grantedBonus.id : null,
+              campaignBonusAmount: grantedBonus ? grantedBonus.amount : 0
+            },
             reason: finalDepositRecord.adminNote || 'BSC on-chain verified and approved'
           }, env);
 
@@ -20089,6 +21064,9 @@ export default {
             userMiningEarnings: state.miningEarnings || 0.00,
             depositMining: creditRes.data.depositMining,
             miningSummary: creditRes.data.miningSummary,
+            campaignBonusGranted: grantedBonus,
+            campaignBonusIneligibilityReason: creditRes.data.campaignBonusIneligibilityReason || null,
+            newYearCampaign: creditRes.data.newYearCampaign || null,
             notification: {
               sent: Boolean(notificationResult?.sent),
               duplicate: Boolean(notificationResult?.duplicate),
@@ -21512,6 +22490,114 @@ export default {
         }, env);
 
         return jsonResponse({ ok: true, success: true, config: updated }, 200);
+      }
+
+      if (pathname === '/api/admin/campaign/new-year-2027' && request.method === 'GET') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+        const cfg = await getAppConfig(env);
+        const now = Date.now();
+        const ny = normalizeNewYearCampaignConfig(cfg.newYearCampaign);
+        const ledger = await getNewYearCampaignLedgerKV(env);
+        const activeIssuances = ledger.issuances.filter(x => x && x.status !== 'Reversed');
+        const reversedIssuances = ledger.issuances.filter(x => x && x.status === 'Reversed');
+        const totalBonusIssuedMicro = activeIssuances.reduce((acc, x) => acc + toMicroUsd(x.bonusAmount || 0), 0n);
+        const totalQualifyingDepositsMicro = activeIssuances.reduce((acc, x) => acc + toMicroUsd(x.sourceDepositAmount || 0), 0n);
+        return jsonResponse({
+          ok: true,
+          success: true,
+          serverTime: now,
+          config: ny,
+          status: {
+            enabled: ny.enabled,
+            active: isCampaignWindowActive(ny, now),
+            expired: isCampaignExpired(ny, now),
+            lockedAfterStart: hasCampaignStarted(ny, now),
+            remainingMs: isCampaignWindowActive(ny, now) && ny.endsAt ? Math.max(0, ny.endsAt - now) : 0
+          },
+          stats: {
+            rewardedUsersCount: activeIssuances.length,
+            reversedCount: reversedIssuances.length,
+            rejectedCount: ledger.rejectedCount || 0,
+            rejectedReasons: ledger.rejectedReasons || {},
+            totalBonusIssued: fromMicroUsd(totalBonusIssuedMicro),
+            totalQualifyingDeposits: fromMicroUsd(totalQualifyingDepositsMicro)
+          },
+          issuances: ledger.issuances.slice(0, 100)
+        }, 200);
+      }
+
+      if (pathname === '/api/admin/campaign/new-year-2027' && request.method === 'POST') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+        const cfg = await getAppConfig(env);
+        const body = await request.json().catch(() => ({}));
+        const now = Date.now();
+        const prevNy = normalizeNewYearCampaignConfig(cfg.newYearCampaign);
+        const check = validateAdminCampaignUpdate(prevNy, body, now, auth.adminId || 'admin');
+        if (!check.ok) {
+          return jsonResponse({ ok: false, success: false, error: check.error, message: check.message }, check.statusCode || 400);
+        }
+        const updated = await saveAppConfig({ ...cfg, newYearCampaign: check.config }, env);
+        await appendAuditLog({
+          adminId: auth.adminId,
+          authMethod: auth.authMethod,
+          action: check.action === 'emergency_disable' ? 'CAMPAIGN_NY2027_EMERGENCY_DISABLE' : 'CAMPAIGN_NY2027_UPDATE',
+          target: `campaign:${check.config.campaignId}`,
+          previousValue: prevNy,
+          newValue: check.config,
+          reason: body.reason ? String(body.reason).trim().slice(0, 200) : `New Year 2027 campaign ${check.action}`
+        }, env);
+        return jsonResponse({
+          ok: true,
+          success: true,
+          action: check.action,
+          serverTime: now,
+          config: updated.newYearCampaign,
+          status: {
+            enabled: updated.newYearCampaign.enabled,
+            active: isCampaignWindowActive(updated.newYearCampaign, now),
+            expired: isCampaignExpired(updated.newYearCampaign, now),
+            lockedAfterStart: hasCampaignStarted(updated.newYearCampaign, now),
+            remainingMs: isCampaignWindowActive(updated.newYearCampaign, now) && updated.newYearCampaign.endsAt ? Math.max(0, updated.newYearCampaign.endsAt - now) : 0
+          }
+        }, 200);
+      }
+
+      if (pathname === '/api/admin/deposits/reverse-bonus' && request.method === 'POST') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+        const body = await request.json().catch(() => ({}));
+        const cleanUserId = cleanUserIdStr(body.userId);
+        const cleanDepositId = String(body.depositId || '').trim();
+        const reason = String(body.reason || 'Qualifying deposit reversed/refunded').trim();
+        if (!cleanUserId || !/^\d+$/.test(cleanUserId) || (!cleanDepositId && !body.txid)) {
+          return jsonResponse({ ok: false, success: false, error: 'INVALID_INPUT', message: 'userId and depositId (or txid) are required.' }, 400);
+        }
+        const userStub = getUserCoordinatorStub(env, cleanUserId);
+        if (!userStub) {
+          return jsonResponse({ ok: false, success: false, error: 'ATOMIC_COORDINATOR_UNAVAILABLE', message: 'Atomic coordinator (REFERRAL_GIFT_DO) is not configured.' }, 503);
+        }
+        const revRes = await callReferralGiftDO(userStub, '/user/deposit-reverse-bonus', {
+          userId: cleanUserId,
+          depositId: cleanDepositId,
+          txid: body.txid ? String(body.txid).trim().toLowerCase() : '',
+          reason,
+          now: Date.now()
+        });
+        if (!revRes.data?.ok) {
+          return jsonResponse(revRes.data || { ok: false, success: false, error: 'BONUS_REVERSAL_FAILED' }, revRes.status || 400);
+        }
+        await appendAuditLog({
+          adminId: auth.adminId,
+          authMethod: auth.authMethod,
+          action: 'CAMPAIGN_NY2027_BONUS_REVERSE',
+          target: `deposit:${cleanDepositId || body.txid} (user:${cleanUserId})`,
+          previousValue: { status: 'Active/Locked' },
+          newValue: { status: 'Reversed', bonusId: revRes.data.bonus?.id || null, amount: revRes.data.bonus?.amount || 0 },
+          reason
+        }, env);
+        return jsonResponse(revRes.data, 200);
       }
 
       if (pathname === '/api/admin/announcements' && request.method === 'GET') {

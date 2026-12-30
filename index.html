@@ -10,8 +10,8 @@
 <meta property="og:description" content="Zenivora Bot premium USDT cloud mining, referral, and reward platform">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" onload="this.onload=null;this.rel='stylesheet'">
-<noscript><link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet"></noscript>
+<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Cinzel:wght@700;800&family=JetBrains+Mono:wght@600;700;800&family=Montserrat:ital,wght@0,700;0,800;0,900;1,700;1,800;1,900&family=Outfit:wght@700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" onload="this.onload=null;this.rel='stylesheet'">
+<noscript><link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Cinzel:wght@700;800&family=JetBrains+Mono:wght@600;700;800&family=Montserrat:ital,wght@0,700;0,800;0,900;1,700;1,800;1,900&family=Outfit:wght@700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet"></noscript>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script>
 (function() {
@@ -1213,9 +1213,684 @@ html[data-theme="day"] .deposit-promo-banner {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .promo-carousel-track,
   .deposit-promo-banner {
     transition: none;
   }
+}
+
+/* === 2027 NEW YEAR 100% ONE-TIME BONUS CAROUSEL === */
+.promo-carousel {
+  position: relative;
+  width: 100%;
+  margin: 0 0 10px;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.promo-carousel-viewport {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-card);
+}
+
+.promo-carousel-track {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  width: 100%;
+  transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.promo-carousel-track.is-dragging {
+  transition: none !important;
+}
+
+.promo-carousel-slide {
+  display: flex;
+  align-items: stretch;
+  flex: 0 0 100%;
+  width: 100%;
+  min-width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+#ny2027CarouselSlide { order: 0; }
+#legacyPromoCarouselSlide { order: 1; }
+
+.promo-carousel .deposit-promo-banner,
+.promo-carousel .ny2027-promo-banner {
+  margin: 0 !important;
+  width: 100%;
+  height: 100%;
+  min-height: 100%;
+  box-sizing: border-box;
+}
+
+.promo-carousel-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.promo-carousel-arrow {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  background: rgba(5, 18, 42, 0.66);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  transition: transform 0.16s ease, background 0.2s ease, border-color 0.2s ease;
+}
+.promo-carousel.is-at-ny .promo-carousel-arrow {
+  position: absolute;
+  top: calc(50% - 9px);
+  transform: translateY(-50%);
+  width: 20px;
+  height: 20px;
+  z-index: 8;
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  background: rgba(4, 15, 36, 0.58);
+  backdrop-filter: blur(2px);
+  color: #ffffff;
+  font-size: 12px;
+}
+.promo-carousel.is-at-ny .promo-carousel-arrow.is-prev { left: 4px; }
+.promo-carousel.is-at-ny .promo-carousel-arrow.is-next { right: 4px; }
+.promo-carousel.is-at-ny .promo-carousel-arrow:active { transform: translateY(-50%) scale(0.92); }
+.promo-carousel.is-at-legacy .promo-carousel-arrow {
+  border-color: rgba(148, 163, 184, 0.42);
+  background: rgba(15, 23, 42, 0.08);
+  color: #334155;
+  box-shadow: none;
+}
+html[data-theme="night"] .promo-carousel.is-at-legacy .promo-carousel-arrow {
+  border-color: rgba(247, 202, 68, 0.45);
+  background: rgba(4, 12, 31, 0.78);
+  color: #fde047;
+}
+.promo-carousel-arrow::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
+.promo-carousel-arrow:hover {
+  border-color: rgba(247, 202, 68, 0.9);
+}
+
+.promo-carousel-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.promo-carousel-dot {
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 999px;
+  border: none;
+  padding: 0;
+  background: #a3b1c6;
+  cursor: pointer;
+  transition: width 0.25s ease, background 0.25s ease;
+}
+
+.promo-carousel-dot.is-active {
+  width: 19px;
+  background: linear-gradient(90deg, #eab308 0%, #facc15 100%);
+  box-shadow: 0 1px 4px rgba(234, 179, 8, 0.45);
+}
+
+.promo-carousel.is-single .promo-carousel-controls,
+.promo-carousel.is-single .promo-carousel-arrow,
+.promo-carousel.is-single .promo-carousel-dots {
+  display: none !important;
+}
+
+/* === 1:1 REFERENCE: ZENIVORA 2027 NEW YEAR SPECIAL BANNER === */
+.ny2027-promo-banner {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  aspect-ratio: 3.12 / 1;
+  min-height: 116px;
+  padding: 7px 9px 5px;
+  border-radius: 16px;
+  border: 1.5px solid rgba(245, 200, 66, 0.85);
+  background: linear-gradient(125deg, #020e28 0%, #051f52 55%, #020f2b 100%);
+  box-shadow: 0 8px 20px rgba(2, 10, 28, 0.34), inset 0 1px 0 rgba(255, 240, 168, 0.65), inset 0 -1px 0 rgba(245, 200, 66, 0.45);
+  color: #ffffff;
+  text-align: left;
+  overflow: hidden;
+  cursor: pointer;
+  font-family: "Montserrat", "Outfit", "Plus Jakarta Sans", -apple-system, sans-serif;
+  box-sizing: border-box;
+  transition: transform 0.16s ease;
+}
+.ny2027-promo-banner:active {
+  transform: scale(0.992);
+}
+.ny2027-promo-banner:focus-visible {
+  outline: 2px solid #f7ca44;
+  outline-offset: 2px;
+}
+
+.ny2027-promo-bg-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 32%;
+  opacity: 1;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.ny2027-promo-scrim {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(
+      90deg,
+      rgba(2, 14, 34, 0.36) 0%,
+      rgba(3, 18, 46, 0.18) 44%,
+      rgba(3, 18, 46, 0.03) 64%,
+      rgba(3, 18, 46, 0) 100%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(2, 12, 30, 0) 68%,
+      rgba(2, 12, 30, 0.42) 100%
+    );
+  pointer-events: none;
+  z-index: 1;
+}
+
+.ny2027-fx-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+  display: block;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.ny2027-brand-wm {
+  position: absolute;
+  left: 34%;
+  top: 44%;
+  width: 96px;
+  height: 96px;
+  transform: translate(-50%, -50%) rotate(-6deg);
+  color: #f7d560;
+  opacity: 0.055;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  z-index: 1;
+}
+
+.ny2027-side-wm {
+  position: absolute;
+  top: 29px;
+  right: 11px;
+  z-index: 2;
+  font-family: "Montserrat", "Plus Jakarta Sans", sans-serif;
+  font-size: 6.2px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: rgba(255, 255, 255, 0.56);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+  user-select: none;
+  line-height: 1;
+}
+
+.ny2027-promo-inner {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+}
+
+.ny2027-top-block {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  padding-left: 16px;
+}
+
+.ny2027-title-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  line-height: 1;
+  padding-top: 1px;
+}
+
+.ny2027-brand {
+  font-family: "Montserrat", "Outfit", sans-serif;
+  font-size: 11.4px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  background: linear-gradient(180deg, #fff4b8 0%, #f8cb3c 55%, #d99b16 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  text-transform: uppercase;
+  line-height: 1;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.72));
+}
+
+.ny2027-greeting {
+  font-family: "Montserrat", "Outfit", sans-serif;
+  font-size: 9px;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.015em;
+  color: #ffffff;
+  text-transform: uppercase;
+  line-height: 1.08;
+  margin-top: 1px;
+  white-space: nowrap;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.78);
+}
+
+.ny2027-greeting-yr {
+  color: #ffffff;
+}
+
+.ny2027-greeting-mid {
+  color: #ffd84d;
+}
+
+.ny2027-countdown {
+  display: inline-flex;
+  align-items: center;
+  gap: 3.5px;
+  font-family: "Montserrat", "JetBrains Mono", monospace;
+  font-size: 9.2px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  color: #ffe66d;
+  background: rgba(2, 13, 34, 0.9);
+  border: 1.3px solid #f7ca44;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 240, 168, 0.28);
+  padding: 2.5px 6.5px;
+  border-radius: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  line-height: 1.05;
+}
+
+.ny2027-timer-ico {
+  width: 10.5px;
+  height: 10.5px;
+  color: #ffd84d;
+  flex-shrink: 0;
+}
+
+.ny2027-hero-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding-left: 19px;
+  margin-top: -1px;
+}
+
+.ny2027-hero-pct {
+  font-family: "Montserrat", "Outfit", sans-serif;
+  font-size: 32px;
+  font-weight: 900;
+  letter-spacing: -0.04em;
+  line-height: 0.86;
+  background: linear-gradient(180deg, #fff5be 0%, #ffd545 48%, #d79612 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  white-space: nowrap;
+  flex-shrink: 0;
+  filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.72));
+}
+
+.ny2027-gold-plaque {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 4px 16px 4px 9px;
+  min-width: 96px;
+  flex-shrink: 0;
+  line-height: 1.04;
+}
+
+.ny2027-plaque-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 0;
+  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.55));
+}
+
+.ny2027-plaque-line1,
+.ny2027-plaque-line2 {
+  position: relative;
+  z-index: 1;
+  font-family: "Montserrat", "Outfit", sans-serif;
+  font-weight: 900;
+  font-style: italic;
+  color: #061428;
+  text-transform: uppercase;
+  white-space: nowrap;
+  letter-spacing: -0.015em;
+}
+
+.ny2027-plaque-line1 {
+  font-size: 8.6px;
+}
+
+.ny2027-plaque-line2 {
+  font-size: 7.9px;
+}
+
+.ny2027-tiers {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 3px;
+  width: 64.5%;
+  margin-left: 16px;
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ny2027-tier-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 2px 3px;
+  border-radius: 5.5px;
+  border: 1px solid rgba(242, 198, 72, 0.78);
+  background: linear-gradient(180deg, rgba(4, 18, 44, 0.88) 0%, rgba(2, 11, 28, 0.92) 100%);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 240, 168, 0.16);
+  line-height: 1.16;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.ny2027-tier-top {
+  font-family: "Barlow Condensed", "Outfit", sans-serif;
+  font-size: 7.7px;
+  font-weight: 700;
+  color: #ffffff;
+  letter-spacing: 0.02em;
+  word-spacing: 0.08em;
+}
+
+.ny2027-tier-top b {
+  font-weight: 800;
+}
+
+.ny2027-tier-bot {
+  font-family: "Barlow Condensed", "Outfit", sans-serif;
+  font-size: 7.6px;
+  font-weight: 800;
+  color: #ffd84d;
+  letter-spacing: 0.02em;
+  word-spacing: 0.08em;
+}
+
+.ny2027-tier-arrow {
+  color: #f7c942;
+  font-size: 6.8px;
+  margin-right: 0.5px;
+}
+
+.ny2027-bottom-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 2px 8px 0;
+  margin-top: 1px;
+  white-space: nowrap;
+}
+
+.ny2027-feat {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: "Barlow Condensed", "Outfit", sans-serif;
+  font-size: 7.8px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  word-spacing: 0.16em;
+  color: #ffffff;
+  text-transform: uppercase;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.92), 0 0 6px rgba(0, 0, 0, 0.55);
+}
+
+.ny2027-feat-ico {
+  width: 10.5px;
+  height: 10.5px;
+  color: #ffd545;
+  flex-shrink: 0;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.72));
+}
+
+.ny2027-feat-sep {
+  width: 1px;
+  height: 8.5px;
+  background: rgba(255, 255, 255, 0.5);
+  flex-shrink: 0;
+}
+
+.ny2027-deposit-notice {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(234, 179, 8, 0.55);
+  background: linear-gradient(135deg, rgba(10, 27, 68, 0.96), rgba(4, 11, 29, 0.96));
+  color: #f8fafc;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.ny2027-deposit-notice-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 900;
+  font-size: 12px;
+  color: #fde047;
+  margin-bottom: 4px;
+}
+.ny2027-deposit-notice ul {
+  margin: 4px 0 0 16px;
+  padding: 0;
+  color: #e2e8f0;
+  font-size: 11px;
+}
+.ny2027-deposit-notice li { margin-bottom: 2px; }
+
+.ny2027-hist-section {
+  margin: 0 0 10px;
+  padding: 9px 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(234, 179, 8, 0.45);
+  background: linear-gradient(135deg, rgba(10, 27, 68, 0.1), rgba(234, 179, 8, 0.08));
+}
+html[data-theme="night"] .ny2027-hist-section {
+  background: linear-gradient(135deg, rgba(10, 27, 68, 0.72), rgba(234, 179, 8, 0.1));
+}
+.ny2027-hist-title {
+  font-size: 11.5px;
+  font-weight: 900;
+  color: #b45309;
+  margin-bottom: 6px;
+}
+html[data-theme="night"] .ny2027-hist-title {
+  color: #fde047;
+}
+.ny2027-hist-card {
+  border-radius: 10px;
+  padding: 8px 10px;
+  border: 1px solid rgba(234, 179, 8, 0.32);
+  background: rgba(255, 255, 255, 0.72);
+  margin-bottom: 6px;
+  font-size: 11.2px;
+}
+html[data-theme="night"] .ny2027-hist-card {
+  background: rgba(4, 11, 29, 0.65);
+  color: #f8fafc;
+}
+.ny2027-hist-card:last-child { margin-bottom: 0; }
+.ny2027-badge {
+  display: inline-block;
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(234, 179, 8, 0.2);
+  color: #92400e;
+}
+html[data-theme="night"] .ny2027-badge { color: #fde047; }
+.ny2027-badge.is-active { background: rgba(16, 185, 129, 0.18); color: #047857; }
+html[data-theme="night"] .ny2027-badge.is-active { color: #6ee7b7; }
+.ny2027-badge.is-reversed { background: rgba(239, 68, 68, 0.18); color: #b91c1c; }
+html[data-theme="night"] .ny2027-badge.is-reversed { color: #fca5a5; }
+
+.ny2027-home-bonus-card {
+  margin: 0 0 12px;
+  padding: 12px 13px;
+  border-radius: 16px;
+  border: 1px solid rgba(234, 179, 8, 0.52);
+  background: linear-gradient(135deg, #071433 0%, #0a1b44 65%, #050f29 100%);
+  box-shadow: 0 6px 18px rgba(4, 11, 29, 0.18), inset 0 1px 0 rgba(253, 224, 71, 0.24);
+  color: #f8fafc;
+}
+html[data-theme="day"] .ny2027-home-bonus-card {
+  background: linear-gradient(135deg, #0b1e4d 0%, #102a63 65%, #08163a 100%);
+  box-shadow: 0 6px 16px rgba(11, 30, 77, 0.16), inset 0 1px 0 rgba(253, 224, 71, 0.28);
+}
+.ny2027-home-bonus-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.ny2027-home-bonus-kicker {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #bfdbfe;
+  margin-bottom: 2px;
+}
+.ny2027-home-bonus-title {
+  font-size: 13.5px;
+  font-weight: 900;
+  color: #fde047;
+  line-height: 1.2;
+}
+.ny2027-home-bonus-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  margin-bottom: 8px;
+}
+.ny2027-home-bonus-stat {
+  border-radius: 10px;
+  padding: 7px 9px;
+  background: rgba(4, 11, 29, 0.56);
+  border: 1px solid rgba(250, 204, 21, 0.24);
+}
+.ny2027-home-bonus-stat small {
+  display: block;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #93c5fd;
+  margin-bottom: 2px;
+}
+.ny2027-home-bonus-stat strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 900;
+  color: #fef9c3;
+  font-variant-numeric: tabular-nums;
+}
+.ny2027-home-bonus-stat .ny2027-stat-sub {
+  display: block;
+  font-size: 9.5px;
+  color: #cbd5e1;
+  margin-top: 1px;
+  font-variant-numeric: tabular-nums;
+}
+.ny2027-home-bonus-note {
+  font-size: 10px;
+  line-height: 1.35;
+  color: #dbeafe;
+  padding-top: 6px;
+  border-top: 1px solid rgba(250, 204, 21, 0.2);
+}
+
+.ny2027-promo-banner {
+  position: relative;
+}
+
+@media (max-width: 358px) {
+  .ny2027-promo-banner { padding: 6.5px 7.5px 4.5px; min-height: 108px; }
+  .ny2027-brand { font-size: 10.2px; }
+  .ny2027-greeting { font-size: 8px; }
+  .ny2027-countdown { font-size: 8.2px; padding: 2px 5px; }
+  .ny2027-hero-pct { font-size: 28px; }
+  .ny2027-plaque-line1 { font-size: 7.6px; }
+  .ny2027-plaque-line2 { font-size: 7px; }
+  .ny2027-gold-plaque { min-width: 86px; padding: 3.5px 13px 3.5px 7px; }
+  .ny2027-tiers { gap: 2px; width: 65%; margin-left: 14px; }
+  .ny2027-tier-top, .ny2027-tier-bot { font-size: 6.4px; }
+  .ny2027-feat { font-size: 6.5px; }
+  .ny2027-side-wm { font-size: 5.4px; top: 26px; }
+  .ny2027-home-bonus-stat strong { font-size: 12px; }
 }
 
 .free-card {
@@ -11015,10 +11690,27 @@ body.is-page-hidden *::after {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* === FULL-APP WINTER SNOWFALL & OCCASIONAL FIREWORKS CANVAS === */
+.zv-winter-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 0;
+  display: block;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.bg-waves {
+  z-index: -1 !important;
+}
 </style>
 </head>
 
 <body>
+<canvas id="zvWinterCanvas" class="zv-winter-canvas" aria-hidden="true"></canvas>
 
 <!-- BACKGROUND CURVES, LIGHT STREAKS, ZENIVORA Z MOTIFS & FLOATING USDT COINS -->
 <div class="bg-waves" aria-hidden="true">
@@ -11487,6 +12179,11 @@ body.is-page-hidden *::after {
     </div>
   </div>
 
+  <!-- PROMOTIONAL BANNER CAROUSEL (SLIDE 1: 2027 NEW YEAR WHEN ACTIVE; SLIDE 2: EXISTING 33.33% BANNER UNCHANGED) -->
+  <div id="promoBannerCarousel" class="promo-carousel is-single" role="region" aria-roledescription="carousel" aria-label="Zenivora Promotions">
+    <div id="promoCarouselViewport" class="promo-carousel-viewport">
+      <div id="promoCarouselTrack" class="promo-carousel-track">
+        <div id="legacyPromoCarouselSlide" class="promo-carousel-slide">
   <!-- PREMIUM DAILY DEPOSIT PROMOTIONAL BANNER (CLICKABLE -> EXISTING DEPOSIT MODAL) -->
   <button type="button"
     id="depositPromoBanner"
@@ -11529,6 +12226,111 @@ body.is-page-hidden *::after {
       </span>
     </span>
   </button>
+        </div>
+        <div id="ny2027CarouselSlide" class="promo-carousel-slide" style="display:none;" aria-hidden="true">
+          <button type="button"
+            id="ny2027PromoBanner"
+            class="ny2027-promo-banner"
+            onclick="openDepositFromNewYearBanner(event)"
+            aria-label="ZENIVORA. 2027 NEW YEAR SPECIAL. 100% ONE-TIME DEPOSIT BONUSES. Non-withdrawable bonus mining power only. $15 DEPOSIT to $15 BONUS. $25 DEPOSIT to $25 BONUS. $50 DEPOSIT to $50 BONUS. $100 DEPOSIT to $100 BONUS. BONUS MINING POWER. NEW & EXISTING USERS. LIMITED 72-HOUR CAMPAIGN.">
+            <img class="ny2027-promo-bg-img"
+              src="./assets/new-year-2027-banner.jpg"
+              alt=""
+              aria-hidden="true"
+              loading="eager"
+              referrerpolicy="no-referrer"
+              onerror="this.style.display='none'">
+            <span class="ny2027-promo-scrim" aria-hidden="true"></span>
+            <canvas id="ny2027GiftFxCanvas" class="ny2027-fx-canvas" aria-hidden="true"></canvas>
+            <svg class="ny2027-brand-wm" viewBox="0 0 60 60" fill="none" aria-hidden="true">
+              <path d="M10 4H54L22 44H56L48 56H4L36 16H2L10 4Z" fill="currentColor"></path>
+            </svg>
+            <span class="ny2027-side-wm" aria-hidden="true">ZENIVORA</span>
+            <span class="ny2027-promo-inner">
+              <span class="ny2027-top-block">
+                <span class="ny2027-title-stack">
+                  <span class="ny2027-brand">ZENIVORA</span>
+                  <span class="ny2027-greeting"><span class="ny2027-greeting-yr">2027</span> <span class="ny2027-greeting-mid">NEW YEAR</span> SPECIAL</span>
+                </span>
+                <span class="ny2027-countdown">
+                  <svg class="ny2027-timer-ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M12 2a10 10 0 1 0 10 10A10.011 10.011 0 0 0 12 2Zm1 10.414 3.293 3.293-1.414 1.414L11 13.243V6h2Z"/>
+                  </svg>
+                  <span id="ny2027BannerCountdown">71:59:42</span>
+                </span>
+              </span>
+              <span class="ny2027-hero-row">
+                <span class="ny2027-hero-pct">100%</span>
+                <span class="ny2027-gold-plaque">
+                  <svg class="ny2027-plaque-svg" viewBox="0 0 160 56" preserveAspectRatio="none" aria-hidden="true">
+                    <defs>
+                      <linearGradient id="nyPlaqueFill" x1="0%" y1="0%" x2="0%" y2="100%">
+                        <stop offset="0%" stop-color="#fff4b5"/>
+                        <stop offset="48%" stop-color="#f8cb3a"/>
+                        <stop offset="100%" stop-color="#d89b14"/>
+                      </linearGradient>
+                    </defs>
+                    <path d="M10,2 L123,2 Q132,2 137,10 L157,44 Q160,54 148,54 L10,54 Q2,54 2,46 L2,10 Q2,2 10,2 Z" fill="url(#nyPlaqueFill)" stroke="#ffe885" stroke-width="2"/>
+                    <path d="M11,5 L122,5 Q129,5 133,12 L152,44 Q154,50 146,50 L11,50 Q5,50 5,45 L5,11 Q5,5 11,5 Z" fill="none" stroke="rgba(255,255,255,0.45)" stroke-width="1"/>
+                  </svg>
+                  <span class="ny2027-plaque-line1">ONE-TIME</span>
+                  <span class="ny2027-plaque-line2">DEPOSIT BONUS</span>
+                </span>
+              </span>
+              <span class="ny2027-tiers">
+                <span class="ny2027-tier-item">
+                  <span class="ny2027-tier-top"><b>$15</b> DEPOSIT</span>
+                  <span class="ny2027-tier-bot"><span class="ny2027-tier-arrow">&rarr;</span>$15 BONUS</span>
+                </span>
+                <span class="ny2027-tier-item">
+                  <span class="ny2027-tier-top"><b>$25</b> DEPOSIT</span>
+                  <span class="ny2027-tier-bot"><span class="ny2027-tier-arrow">&rarr;</span>$25 BONUS</span>
+                </span>
+                <span class="ny2027-tier-item">
+                  <span class="ny2027-tier-top"><b>$50</b> DEPOSIT</span>
+                  <span class="ny2027-tier-bot"><span class="ny2027-tier-arrow">&rarr;</span>$50 BONUS</span>
+                </span>
+                <span class="ny2027-tier-item">
+                  <span class="ny2027-tier-top"><b>$100</b> DEPOSIT</span>
+                  <span class="ny2027-tier-bot"><span class="ny2027-tier-arrow">&rarr;</span>$100 BONUS</span>
+                </span>
+              </span>
+              <span class="ny2027-bottom-row">
+                <span class="ny2027-feat">
+                  <svg class="ny2027-feat-ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M5.2 21.1a1.2 1.2 0 0 1-1.7-1.7l9.7-9.7 1.7 1.7-9.7 9.7ZM10.4 3.4c3.9-.6 7.7 1 10.2 4.1a.9.9 0 0 1-.1 1.2l-1.5 1.5a.9.9 0 0 1-1.3-.1c-1.1-1.4-2.5-2.4-4.1-3l-2.1 2.1-2-2 1.9-1.9c-.4-.3-.9-.5-1.4-.7a.7.7 0 0 1 .4-1.2Z"/>
+                  </svg>
+                  <span>BONUS MINING POWER</span>
+                </span>
+                <span class="ny2027-feat-sep" aria-hidden="true"></span>
+                <span class="ny2027-feat">
+                  <svg class="ny2027-feat-ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5s-3 1.34-3 3 1.34 3 3 3Zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3Zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5Zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5Z"/>
+                  </svg>
+                  <span>NEW &amp; EXISTING USERS</span>
+                </span>
+                <span class="ny2027-feat-sep" aria-hidden="true"></span>
+                <span class="ny2027-feat">
+                  <svg class="ny2027-feat-ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M13 2 4.5 13.5H11l-1 8.5 8.5-11.5H12L13 2Z"/>
+                  </svg>
+                  <span>LIMITED 72-HOUR CAMPAIGN</span>
+                </span>
+              </span>
+            </span>
+          </button>
+        </div>
+      </div>
+    </div>
+    <div class="promo-carousel-controls">
+      <button type="button" id="promoCarouselPrevBtn" class="promo-carousel-arrow is-prev" onclick="movePromoCarousel(-1, event)" aria-label="Previous banner">&#8592;</button>
+      <div id="promoCarouselDots" class="promo-carousel-dots" aria-label="Promotion slides">
+        <button type="button" class="promo-carousel-dot is-active" data-slide-idx="0" onclick="goToPromoCarouselSlide(0, event)" aria-label="Slide 1: 2027 New Year Bonus"></button>
+        <button type="button" class="promo-carousel-dot" data-slide-idx="1" onclick="goToPromoCarouselSlide(1, event)" aria-label="Slide 2: 33.33% Daily Return"></button>
+      </div>
+      <button type="button" id="promoCarouselNextBtn" class="promo-carousel-arrow is-next" onclick="movePromoCarousel(1, event)" aria-label="Next banner">&#8594;</button>
+    </div>
+  </div>
 
   <!-- DAILY MINING CARD (UNIFIED FREE + DEPOSIT MINING CLAIM) -->
   <div class="free-card">
@@ -11594,6 +12396,9 @@ body.is-page-hidden *::after {
     <div class="task-msg-box" id="freeMiningMsg" style="margin-top:8px;"></div>
   </div>
 
+  <!-- 2027 NEW YEAR BONUS MINING POWER CARD (SEPARATE FROM CASH BALANCE & DEPOSIT MINING) -->
+  <div id="ny2027HomeBonusCard" class="ny2027-home-bonus-card" style="display:none;" aria-label="2027 New Year Bonus Mining Power"></div>
+
   <!-- DEPOSIT MINING SECTION -->
   <div class="deposit-card">
     <div class="deposit-header">
@@ -11611,8 +12416,8 @@ body.is-page-hidden *::after {
       </div>
 
       <div class="deposit-rate-box" id="depositMiningRateBox" style="display:none;">
-        <small id="depositMiningRateTier">STARTER · 2.5%</small>
-        <div class="deposit-rate-val" id="depositMiningRateVal">$0.075<span>/day</span></div>
+        <small id="depositMiningRateTier">STARTER · 33.33%</small>
+        <div class="deposit-rate-val" id="depositMiningRateVal">$0.9999<span>/day</span></div>
       </div>
     </div>
 
@@ -11625,7 +12430,7 @@ body.is-page-hidden *::after {
         </div>
         <div class="tier-name">Starter</div>
         <div class="tier-amount">$3+</div>
-        <div class="rate">2.5%</div>
+        <div class="rate">33.33%</div>
         <div class="daily">Daily</div>
       </div>
 
@@ -11637,7 +12442,7 @@ body.is-page-hidden *::after {
         </div>
         <div class="tier-name">Bronze</div>
         <div class="tier-amount">$15+</div>
-        <div class="rate">3%</div>
+        <div class="rate">33.33%</div>
         <div class="daily">Daily</div>
       </div>
 
@@ -11649,7 +12454,7 @@ body.is-page-hidden *::after {
         </div>
         <div class="tier-name">Silver</div>
         <div class="tier-amount">$25+</div>
-        <div class="rate">3.5%</div>
+        <div class="rate">33.33%</div>
         <div class="daily">Daily</div>
       </div>
 
@@ -11661,7 +12466,7 @@ body.is-page-hidden *::after {
         </div>
         <div class="tier-name">Gold</div>
         <div class="tier-amount">$50+</div>
-        <div class="rate">4%</div>
+        <div class="rate">33.33%</div>
         <div class="daily">Daily</div>
       </div>
 
@@ -11674,7 +12479,7 @@ body.is-page-hidden *::after {
         </div>
         <div class="tier-name">VIP</div>
         <div class="tier-amount">$100+</div>
-        <div class="rate">4.5%</div>
+        <div class="rate">33.33%</div>
         <div class="daily">Daily</div>
       </div>
     </div>
@@ -13203,6 +14008,20 @@ body.is-page-hidden *::after {
       </div>
     </div>
 
+    <div id="ny2027DepositNotice" class="ny2027-deposit-notice" style="display:none;">
+      <div class="ny2027-deposit-notice-title">
+        <span>2027 New Year 100% One-Time Bonus</span>
+        <span id="ny2027DepositCountdown" style="font-variant-numeric:tabular-nums;font-size:10.5px;"></span>
+      </div>
+      <div>Available to all eligible new and existing users — one-time bonus per user (72 hours from server activation).</div>
+      <ul>
+        <li><strong>$15 USDT minimum</strong> on a credited deposit during the campaign (one bonus per user)</li>
+        <li><strong>100% one-time bonus</strong> ($15&rarr;$15, $25&rarr;$25, $50&rarr;$50, $100&rarr;$100)</li>
+        <li><strong>Non-withdrawable bonus mining power only</strong> (separate <strong>120-hour lock</strong>, never added to cash balance)</li>
+        <li>After unlock, earns at your <strong>existing configured 33.33% daily mining rate</strong> (never 100% daily)</li>
+      </ul>
+    </div>
+
     <div class="deposit-qr-card">
       <div class="deposit-qr-stage">
         <div id="depositQrContainer" class="deposit-qr-box" aria-label="BEP20 Deposit QR Code"></div>
@@ -13301,6 +14120,8 @@ body.is-page-hidden *::after {
         <strong id="depositHistLockedBal">$0.00 USDT</strong>
       </div>
     </div>
+
+    <div id="depositHistBonusSection" class="ny2027-hist-section" style="display:none;"></div>
 
     <div id="depositHistoryList" style="display:flex;flex-direction:column;gap:8px;max-height:52vh;overflow-y:auto;padding-right:2px;">
       <div class="deposit-empty-state">Loading deposit history...</div>
@@ -14409,7 +15230,7 @@ function zenivoraReferralHistory() {
       <h3>1. Free Daily Mining</h3>
       <p>Log in every 24 hours to claim your base $0.01 USDT without depositing any funds.</p>
       <h3>2. Tiered Deposit Mining</h3>
-      <p>Deposit funds to activate higher mining rigs, earning up to 4.5% daily compounding returns.</p>
+      <p>Deposit funds to activate higher mining rigs, earning 33.33% daily returns.</p>
       <h3>3. Task Verification</h3>
       <p>Join our official channels, groups, and partner channels to earn instant one-time bonuses.</p>
       <h3>4. Referral Rewards</h3>
@@ -15107,6 +15928,9 @@ async function claimFreeMining(options = {}) {
       }
       if ((typeof data.lockedBalance === "number" || Array.isArray(data.lockedDeposits)) && typeof updateDisplayedLockedBalance === "function") {
         updateDisplayedLockedBalance(data.lockedBalance, data.lockedDeposits, data.serverTime);
+      }
+      if (data.newYearCampaign && typeof applyNewYearCampaignPayload === "function") {
+        applyNewYearCampaignPayload(data.newYearCampaign, data.campaignRewardHistory);
       }
 
       if (typeof data.totalEarned === "number") {
@@ -16084,11 +16908,11 @@ function getMiningCalculatorTier(rawAmount) {
   const sourceTiers = (typeof liveAppConfig !== "undefined" && Array.isArray(liveAppConfig.miningTiers) && liveAppConfig.miningTiers.length > 0)
     ? liveAppConfig.miningTiers.filter(t => t && t.enabled !== false && Number(t.minAmount) > 0 && Number(t.dailyRate) > 0)
     : [
-        { name: "Starter", minAmount: 3, maxAmount: 14.99, dailyRate: 2.5 },
-        { name: "Bronze", minAmount: 15, maxAmount: 24.99, dailyRate: 3 },
-        { name: "Silver", minAmount: 25, maxAmount: 49.99, dailyRate: 3.5 },
-        { name: "Gold", minAmount: 50, maxAmount: 99.99, dailyRate: 4 },
-        { name: "VIP", minAmount: 100, maxAmount: null, dailyRate: 4.5 }
+        { name: "Starter", minAmount: 3, maxAmount: 14.99, dailyRate: 33.33 },
+        { name: "Bronze", minAmount: 15, maxAmount: 24.99, dailyRate: 33.33 },
+        { name: "Silver", minAmount: 25, maxAmount: 49.99, dailyRate: 33.33 },
+        { name: "Gold", minAmount: 50, maxAmount: 99.99, dailyRate: 33.33 },
+        { name: "VIP", minAmount: 100, maxAmount: null, dailyRate: 33.33 }
       ];
   if (sourceTiers.length === 0 || !Number.isFinite(rawAmount)) return null;
   const amount = Math.round((Number(rawAmount) + Number.EPSILON) * 100) / 100;
@@ -16235,11 +17059,11 @@ var liveAppConfig = {
   miningEnabled: true,
   freeMiningReward: 0.01,
   miningTiers: [
-    { id: "starter", name: "Starter", minAmount: 3, maxAmount: 14.99, dailyRate: 2.5, enabled: true },
-    { id: "bronze", name: "Bronze", minAmount: 15, maxAmount: 24.99, dailyRate: 3, enabled: true },
-    { id: "silver", name: "Silver", minAmount: 25, maxAmount: 49.99, dailyRate: 3.5, enabled: true },
-    { id: "gold", name: "Gold", minAmount: 50, maxAmount: 99.99, dailyRate: 4, enabled: true },
-    { id: "vip", name: "VIP", minAmount: 100, maxAmount: null, dailyRate: 4.5, enabled: true }
+    { id: "starter", name: "Starter", minAmount: 3, maxAmount: 14.99, dailyRate: 33.33, enabled: true },
+    { id: "bronze", name: "Bronze", minAmount: 15, maxAmount: 24.99, dailyRate: 33.33, enabled: true },
+    { id: "silver", name: "Silver", minAmount: 25, maxAmount: 49.99, dailyRate: 33.33, enabled: true },
+    { id: "gold", name: "Gold", minAmount: 50, maxAmount: 99.99, dailyRate: 33.33, enabled: true },
+    { id: "vip", name: "VIP", minAmount: 100, maxAmount: null, dailyRate: 33.33, enabled: true }
   ],
   referralRates: { level1: 10, level2: 5, level3: 3, level4: 2, level5: 1 },
   announcement: null,
@@ -17344,6 +18168,9 @@ async function fetchTaskStatuses(options = {}) {
             loadDepositData().catch(() => {});
           }
         }
+        if (!miningResponseIsStale && data.newYearCampaign && typeof applyNewYearCampaignPayload === "function") {
+          applyNewYearCampaignPayload(data.newYearCampaign, data.campaignRewardHistory);
+        }
         if (!miningResponseIsStale && typeof data.totalEarned === "number") {
           try {
             const formattedEarned = formatClientUsdValue(data.totalEarned);
@@ -18413,6 +19240,9 @@ function switchTab(tab, pushToHistory = true) {
   }
   if (typeof window.syncZenivoraBalanceVisual === "function") {
     window.syncZenivoraBalanceVisual();
+  }
+  if (typeof window.syncPromoCarouselAutoState === "function") {
+    window.syncPromoCarouselAutoState();
   }
 
   // 4. Scroll to top instantly
@@ -19935,6 +20765,10 @@ function openDepositFromPromoBanner(event) {
     if (typeof event.preventDefault === "function") event.preventDefault();
     if (typeof event.stopPropagation === "function") event.stopPropagation();
   }
+  if (typeof ny2027ClientState !== "undefined" && ny2027ClientState.suppressNextClick) {
+    ny2027ClientState.suppressNextClick = false;
+    return;
+  }
   try {
     const tg = window.Telegram && window.Telegram.WebApp;
     if (tg && tg.HapticFeedback && typeof tg.HapticFeedback.impactOccurred === "function") {
@@ -19943,6 +20777,765 @@ function openDepositFromPromoBanner(event) {
   } catch (e) {}
   if (typeof openDepositModal === "function") {
     openDepositModal();
+  }
+}
+
+// === 2027 NEW YEAR 100% ONE-TIME BONUS CAROUSEL & STATE ===
+const ny2027ClientState = {
+  payload: null,
+  history: [],
+  serverOffsetMs: 0,
+  slideIndex: 0,
+  autoTimer: null,
+  countdownTimer: null,
+  paused: false,
+  swipeBound: false,
+  suppressNextClick: false
+};
+
+function formatNy2027Countdown(ms) {
+  const totalSec = Math.max(0, Math.floor(Number(ms) / 1000));
+  const days = Math.floor(totalSec / 86400);
+  const hrs = Math.floor((totalSec % 86400) / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  const p = (n) => String(n).padStart(2, "0");
+  return days > 0 ? `${days}d ${p(hrs)}:${p(mins)}:${p(secs)}` : `${p(hrs)}:${p(mins)}:${p(secs)}`;
+}
+
+function getNy2027RemainingMs() {
+  const p = ny2027ClientState.payload;
+  if (!p || !p.endsAt || !p.enabled || !p.active) return 0;
+  const serverNow = Date.now() + (ny2027ClientState.serverOffsetMs || 0);
+  return Math.max(0, Number(p.endsAt) - serverNow);
+}
+
+function isNy2027BannerEligibleNow() {
+  const p = ny2027ClientState.payload;
+  return Boolean(p && p.eligibleForBanner === true && !p.alreadyRewarded && getNy2027RemainingMs() > 0);
+}
+
+function getPromoCarouselTrackOffsetPct(slideIdx, showNy) {
+  // Visual track layout (order CSS):
+  //   left slot  (0%)    -> #ny2027CarouselSlide (2027 New Year banner, Slide 0)
+  //   right slot (-100%) -> #legacyPromoCarouselSlide (33.33% Daily Return banner, Slide 1)
+  // When campaign is disabled/expired: #ny2027CarouselSlide is display:none so legacy sits at 0%.
+  // When campaign is active:
+  //   slideIndex 0 (default Slide 1) = New Year banner (0%)
+  //   slideIndex 1 (Slide 2)         = Original 33.33% banner (-100%), revealed by swiping LEFT
+  if (!showNy) return 0;
+  return slideIdx === 0 ? 0 : -100;
+}
+
+function syncPromoCarouselUI() {
+  const carousel = document.getElementById("promoBannerCarousel");
+  const track = document.getElementById("promoCarouselTrack");
+  const legacySlide = document.getElementById("legacyPromoCarouselSlide");
+  const legacyBtn = document.getElementById("depositPromoBanner");
+  const nySlide = document.getElementById("ny2027CarouselSlide");
+  const nyBtn = document.getElementById("ny2027PromoBanner");
+  const dots = document.querySelectorAll("#promoCarouselDots .promo-carousel-dot");
+  if (!carousel || !track || !nySlide) return;
+
+  const showNy = isNy2027BannerEligibleNow();
+  carousel.classList.toggle("is-single", !showNy);
+  stopPromoCarouselAuto();
+
+  if (!showNy) {
+    ny2027ClientState.slideIndex = 1;
+    carousel.classList.remove("is-at-ny");
+    carousel.classList.add("is-at-legacy");
+    nySlide.style.display = "none";
+    nySlide.setAttribute("aria-hidden", "true");
+    if (nyBtn) nyBtn.setAttribute("tabindex", "-1");
+    if (legacySlide) {
+      legacySlide.style.display = "";
+      legacySlide.setAttribute("aria-hidden", "false");
+    }
+    if (legacyBtn) legacyBtn.setAttribute("tabindex", "0");
+    track.style.transform = "translateX(0%)";
+    dots.forEach((dot, i) => dot.classList.toggle("is-active", i === 1));
+    syncNy2027DepositNotice();
+    return;
+  }
+
+  // Campaign active & eligible: Slide 0 (default) = New Year banner, Slide 1 = Original 33.33% banner
+  nySlide.style.display = "";
+  if (legacySlide) legacySlide.style.display = "";
+  const idx = ny2027ClientState.slideIndex === 1 ? 1 : 0;
+  ny2027ClientState.slideIndex = idx;
+
+  const nyActive = idx === 0;
+  carousel.classList.toggle("is-at-ny", nyActive);
+  carousel.classList.toggle("is-at-legacy", !nyActive);
+  nySlide.setAttribute("aria-hidden", nyActive ? "false" : "true");
+  if (nyBtn) nyBtn.setAttribute("tabindex", nyActive ? "0" : "-1");
+  if (legacySlide) legacySlide.setAttribute("aria-hidden", nyActive ? "true" : "false");
+  if (legacyBtn) legacyBtn.setAttribute("tabindex", nyActive ? "-1" : "0");
+
+  track.style.transform = `translateX(${getPromoCarouselTrackOffsetPct(idx, true)}%)`;
+  dots.forEach((dot, i) => dot.classList.toggle("is-active", i === idx));
+  bindPromoCarouselGestures();
+  bindPromoCarouselLifecycle();
+  syncNy2027DepositNotice();
+  startPromoCarouselAuto();
+}
+
+function goToPromoCarouselSlide(index, event, opts) {
+  if (event) {
+    if (typeof event.preventDefault === "function") event.preventDefault();
+    if (typeof event.stopPropagation === "function") event.stopPropagation();
+  }
+  if (!isNy2027BannerEligibleNow()) {
+    ny2027ClientState.slideIndex = 1;
+    syncPromoCarouselUI();
+    return;
+  }
+  ny2027ClientState.slideIndex = ((index % 2) + 2) % 2;
+  syncPromoCarouselUI();
+  if (!opts || !opts.isAuto) {
+    restartPromoCarouselAuto();
+  }
+}
+
+function movePromoCarousel(delta, event) {
+  if (event) {
+    if (typeof event.preventDefault === "function") event.preventDefault();
+    if (typeof event.stopPropagation === "function") event.stopPropagation();
+  }
+  if (!isNy2027BannerEligibleNow()) {
+    ny2027ClientState.slideIndex = 1;
+    syncPromoCarouselUI();
+    return;
+  }
+  // Two-way wrapping between Slide 0 (New Year) and Slide 1 (Original 33.33%)
+  const step = delta >= 0 ? 1 : -1;
+  goToPromoCarouselSlide((ny2027ClientState.slideIndex + step + 2) % 2);
+}
+
+const PROMO_CAROUSEL_AUTO_MS = 5000;
+
+function isPromoCarouselReducedMotion() {
+  try {
+    if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+      return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    }
+  } catch (e) {}
+  return false;
+}
+
+function isPromoCarouselAutoAllowed() {
+  if (!isNy2027BannerEligibleNow()) return false;
+  if (ny2027ClientState.paused) return false;
+  if (isPromoCarouselReducedMotion()) return false;
+  if (typeof document !== "undefined") {
+    if (document.hidden) return false;
+    const farmPage = typeof document.getElementById === "function" ? document.getElementById("mainApp") : null;
+    if (farmPage && farmPage.style && farmPage.style.display === "none") return false;
+    if (typeof document.getElementById === "function") {
+      for (const modalId of ["depositModal", "withdrawModal", "adminReviewModal", "walletModal", "earnModal"]) {
+        const m = document.getElementById(modalId);
+        if (m && m.style && m.style.display && m.style.display !== "none") return false;
+      }
+    }
+  }
+  if (typeof currentNavTab !== "undefined" && currentNavTab !== "farm") return false;
+  return true;
+}
+
+function startPromoCarouselAuto() {
+  stopPromoCarouselAuto();
+  if (!isPromoCarouselAutoAllowed()) return;
+  ny2027ClientState.autoTimer = setInterval(() => {
+    if (!isNy2027BannerEligibleNow()) {
+      stopPromoCarouselAuto();
+      return;
+    }
+    if (!isPromoCarouselAutoAllowed()) return;
+    const nextIdx = ny2027ClientState.slideIndex === 0 ? 1 : 0;
+    goToPromoCarouselSlide(nextIdx, null, { isAuto: true });
+  }, PROMO_CAROUSEL_AUTO_MS);
+}
+
+function stopPromoCarouselAuto() {
+  if (ny2027ClientState.autoTimer) {
+    clearInterval(ny2027ClientState.autoTimer);
+    ny2027ClientState.autoTimer = null;
+  }
+}
+
+function restartPromoCarouselAuto() {
+  stopPromoCarouselAuto();
+  if (isPromoCarouselAutoAllowed()) {
+    startPromoCarouselAuto();
+  }
+}
+
+function bindPromoCarouselLifecycle() {
+  if (ny2027ClientState.lifecycleBound) return;
+  ny2027ClientState.lifecycleBound = true;
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) stopPromoCarouselAuto();
+      else restartPromoCarouselAuto();
+    });
+  }
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("pagehide", stopPromoCarouselAuto);
+    window.addEventListener("pageshow", () => { restartPromoCarouselAuto(); });
+  }
+  try {
+    if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+      const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+      if (mq && typeof mq.addEventListener === "function") {
+        mq.addEventListener("change", () => { restartPromoCarouselAuto(); });
+      }
+    }
+  } catch (e) {}
+  if (typeof window !== "undefined") {
+    window.syncPromoCarouselAutoState = restartPromoCarouselAuto;
+  }
+}
+
+function bindPromoCarouselGestures() {
+  if (ny2027ClientState.swipeBound) return;
+  const vp = document.getElementById("promoCarouselViewport");
+  if (!vp) return;
+  ny2027ClientState.swipeBound = true;
+  let startX = 0, startY = 0, dragging = false, decided = false, isHoriz = false;
+  let wrapResetTimer = null;
+  let activeWrapMode = null; // null | "ny-right" | "legacy-left"
+
+  function resetSlideOrder() {
+    const nySlide = document.getElementById("ny2027CarouselSlide");
+    const legacySlide = document.getElementById("legacyPromoCarouselSlide");
+    if (nySlide && nySlide.style) nySlide.style.order = "";
+    if (legacySlide && legacySlide.style) legacySlide.style.order = "";
+    activeWrapMode = null;
+  }
+
+  function clearWrapTimer() {
+    if (wrapResetTimer) {
+      clearTimeout(wrapResetTimer);
+      wrapResetTimer = null;
+    }
+  }
+
+  function cancelPendingWrapSnap() {
+    if (!wrapResetTimer && !activeWrapMode) return;
+    clearWrapTimer();
+    const track = document.getElementById("promoCarouselTrack");
+    if (track && track.classList && typeof track.classList.add === "function") track.classList.add("is-dragging");
+    resetSlideOrder();
+    syncPromoCarouselUI();
+    if (track) void track.offsetWidth;
+    if (track && track.classList && typeof track.classList.remove === "function") track.classList.remove("is-dragging");
+  }
+
+  function applyLiveDrag(dx) {
+    const track = document.getElementById("promoCarouselTrack");
+    const nySlide = document.getElementById("ny2027CarouselSlide");
+    const legacySlide = document.getElementById("legacyPromoCarouselSlide");
+    if (!track || !isNy2027BannerEligibleNow()) return;
+    const width = (vp && vp.clientWidth) ? vp.clientWidth : 360;
+    const rawPct = (dx / width) * 100;
+    const deltaPct = Math.max(-100, Math.min(100, rawPct));
+    const idx = ny2027ClientState.slideIndex === 1 ? 1 : 0;
+
+    if (track.classList && typeof track.classList.add === "function") track.classList.add("is-dragging");
+
+    if (idx === 0 && deltaPct > 0) {
+      // Dragging RIGHT from New Year -> wrap Original banner in seamlessly from the LEFT
+      if (activeWrapMode !== "ny-right") {
+        if (legacySlide && legacySlide.style) legacySlide.style.order = "-1";
+        if (nySlide && nySlide.style) nySlide.style.order = "0";
+        activeWrapMode = "ny-right";
+      }
+      track.style.transform = `translateX(${Math.max(-100, Math.min(0, -100 + deltaPct))}%)`;
+      return;
+    }
+
+    if (idx === 1 && deltaPct < 0) {
+      // Dragging LEFT from Original -> wrap New Year banner in seamlessly from the RIGHT
+      if (activeWrapMode !== "legacy-left") {
+        if (legacySlide && legacySlide.style) legacySlide.style.order = "1";
+        if (nySlide && nySlide.style) nySlide.style.order = "2";
+        activeWrapMode = "legacy-left";
+      }
+      track.style.transform = `translateX(${Math.max(-100, Math.min(0, deltaPct))}%)`;
+      return;
+    }
+
+    if (activeWrapMode) resetSlideOrder();
+    const basePct = getPromoCarouselTrackOffsetPct(idx, true);
+    const clampedPct = Math.max(-100, Math.min(0, basePct + deltaPct));
+    track.style.transform = `translateX(${clampedPct}%)`;
+  }
+
+  function finishSwipe(dx) {
+    const track = document.getElementById("promoCarouselTrack");
+    if (track && track.classList && typeof track.classList.remove === "function") {
+      track.classList.remove("is-dragging");
+    }
+    if (!isNy2027BannerEligibleNow()) {
+      resetSlideOrder();
+      return;
+    }
+    // Bidirectional wrap-around swipe navigation:
+    //   From New Year (Slide 0): Swipe LEFT OR Swipe RIGHT -> Original 33.33% banner (Slide 1)
+    //   From Original (Slide 1): Swipe LEFT OR Swipe RIGHT -> New Year banner (Slide 0)
+    if (Math.abs(dx) > 36) {
+      const idx = ny2027ClientState.slideIndex === 1 ? 1 : 0;
+      const nextIdx = idx === 0 ? 1 : 0;
+      const wrappedMode = activeWrapMode;
+      ny2027ClientState.slideIndex = nextIdx;
+
+      if (wrappedMode === "ny-right" && track) {
+        // Animate smoothly right to 0% (Original at order:-1), then silently normalize
+        track.style.transform = "translateX(0%)";
+        syncSlideMetaOnly(nextIdx);
+        clearWrapTimer();
+        wrapResetTimer = setTimeout(() => {
+          wrapResetTimer = null;
+          if (track.classList && typeof track.classList.add === "function") track.classList.add("is-dragging");
+          resetSlideOrder();
+          syncPromoCarouselUI();
+          void track.offsetWidth;
+          if (track.classList && typeof track.classList.remove === "function") track.classList.remove("is-dragging");
+        }, 560);
+        restartPromoCarouselAuto();
+        return;
+      }
+
+      if (wrappedMode === "legacy-left" && track) {
+        // Animate smoothly left to -100% (New Year at order:2), then silently normalize
+        track.style.transform = "translateX(-100%)";
+        syncSlideMetaOnly(nextIdx);
+        clearWrapTimer();
+        wrapResetTimer = setTimeout(() => {
+          wrapResetTimer = null;
+          if (track.classList && typeof track.classList.add === "function") track.classList.add("is-dragging");
+          resetSlideOrder();
+          syncPromoCarouselUI();
+          void track.offsetWidth;
+          if (track.classList && typeof track.classList.remove === "function") track.classList.remove("is-dragging");
+        }, 560);
+        restartPromoCarouselAuto();
+        return;
+      }
+
+      resetSlideOrder();
+      goToPromoCarouselSlide(nextIdx);
+    } else {
+      resetSlideOrder();
+      syncPromoCarouselUI();
+    }
+  }
+
+  function syncSlideMetaOnly(idx) {
+    const carousel = document.getElementById("promoBannerCarousel");
+    const legacySlide = document.getElementById("legacyPromoCarouselSlide");
+    const legacyBtn = document.getElementById("depositPromoBanner");
+    const nySlide = document.getElementById("ny2027CarouselSlide");
+    const nyBtn = document.getElementById("ny2027PromoBanner");
+    const dots = document.querySelectorAll("#promoCarouselDots .promo-carousel-dot");
+    const nyActive = idx === 0;
+    if (carousel && carousel.classList) {
+      carousel.classList.toggle("is-at-ny", nyActive);
+      carousel.classList.toggle("is-at-legacy", !nyActive);
+    }
+    if (nySlide) nySlide.setAttribute("aria-hidden", nyActive ? "false" : "true");
+    if (nyBtn) nyBtn.setAttribute("tabindex", nyActive ? "0" : "-1");
+    if (legacySlide) legacySlide.setAttribute("aria-hidden", nyActive ? "true" : "false");
+    if (legacyBtn) legacyBtn.setAttribute("tabindex", nyActive ? "-1" : "0");
+    dots.forEach((dot, i) => dot.classList.toggle("is-active", i === idx));
+  }
+
+  vp.addEventListener("touchstart", (e) => {
+    if (!isNy2027BannerEligibleNow() || !e.touches || e.touches.length !== 1) return;
+    cancelPendingWrapSnap();
+    startX = e.touches[0].clientX;
+    startY = e.touches[0].clientY;
+    dragging = true;
+    decided = false;
+    isHoriz = false;
+    ny2027ClientState.paused = true;
+    stopPromoCarouselAuto();
+  }, { passive: true });
+
+  vp.addEventListener("touchmove", (e) => {
+    if (!dragging || !e.touches || e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - startX;
+    const dy = e.touches[0].clientY - startY;
+    if (!decided && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
+      decided = true;
+      isHoriz = Math.abs(dx) > Math.abs(dy);
+    }
+    if (isHoriz && Math.abs(dx) > 10) {
+      if (e.cancelable) e.preventDefault();
+      applyLiveDrag(dx);
+    }
+  }, { passive: false });
+
+  vp.addEventListener("touchend", (e) => {
+    if (!dragging) return;
+    dragging = false;
+    ny2027ClientState.paused = false;
+    if (!isHoriz || !e.changedTouches || !e.changedTouches.length) {
+      resetSlideOrder();
+      syncPromoCarouselUI();
+      return;
+    }
+    const dx = e.changedTouches[0].clientX - startX;
+    if (Math.abs(dx) > 36) {
+      ny2027ClientState.suppressNextClick = true;
+      setTimeout(() => { ny2027ClientState.suppressNextClick = false; }, 350);
+    }
+    finishSwipe(dx);
+  }, { passive: true });
+
+  vp.addEventListener("touchcancel", () => {
+    dragging = false;
+    ny2027ClientState.paused = false;
+    resetSlideOrder();
+    const track = document.getElementById("promoCarouselTrack");
+    if (track && track.classList && typeof track.classList.remove === "function") {
+      track.classList.remove("is-dragging");
+    }
+    syncPromoCarouselUI();
+  }, { passive: true });
+
+  // Pointer drag support (desktop mouse & WebView pointer events)
+  let pStartX = 0, pStartY = 0, pDragging = false, pMoved = false, pPointerId = null;
+  vp.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "touch" || e.button !== 0 || !isNy2027BannerEligibleNow()) return;
+    cancelPendingWrapSnap();
+    pStartX = e.clientX;
+    pStartY = e.clientY;
+    pDragging = true;
+    pMoved = false;
+    pPointerId = e.pointerId;
+    ny2027ClientState.paused = true;
+    stopPromoCarouselAuto();
+  });
+  vp.addEventListener("pointermove", (e) => {
+    if (!pDragging || e.pointerId !== pPointerId) return;
+    const dx = e.clientX - pStartX;
+    const dy = e.clientY - pStartY;
+    if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) {
+      pMoved = true;
+      applyLiveDrag(dx);
+    }
+  });
+  const finishPointerDrag = (e) => {
+    if (!pDragging || (e.pointerId !== undefined && e.pointerId !== pPointerId)) return;
+    pDragging = false;
+    ny2027ClientState.paused = false;
+    if (!pMoved) {
+      resetSlideOrder();
+      syncPromoCarouselUI();
+      return;
+    }
+    const dx = e.clientX - pStartX;
+    if (Math.abs(dx) > 36) {
+      ny2027ClientState.suppressNextClick = true;
+      setTimeout(() => { ny2027ClientState.suppressNextClick = false; }, 350);
+    }
+    finishSwipe(dx);
+  };
+  vp.addEventListener("pointerup", finishPointerDrag);
+  vp.addEventListener("pointercancel", () => {
+    pDragging = false;
+    pMoved = false;
+    ny2027ClientState.paused = false;
+    resetSlideOrder();
+    const track = document.getElementById("promoCarouselTrack");
+    if (track && track.classList && typeof track.classList.remove === "function") {
+      track.classList.remove("is-dragging");
+    }
+    syncPromoCarouselUI();
+  });
+}
+
+function tickNy2027Countdowns() {
+  const rem = getNy2027RemainingMs();
+  const str = formatNy2027Countdown(rem);
+  const bEl = document.getElementById("ny2027BannerCountdown");
+  if (bEl) bEl.textContent = str;
+  const dEl = document.getElementById("ny2027DepositCountdown");
+  if (dEl) dEl.textContent = rem > 0 ? str + " left" : "Ended";
+
+  if (ny2027ClientState.payload && ny2027ClientState.payload.eligibleForBanner && rem <= 0) {
+    ny2027ClientState.payload.active = false;
+    ny2027ClientState.payload.expired = true;
+    ny2027ClientState.payload.eligibleForBanner = false;
+    syncPromoCarouselUI();
+  }
+
+  const serverNow = Date.now() + (ny2027ClientState.serverOffsetMs || 0);
+  document.querySelectorAll("[data-bonus-unlock-at]").forEach(el => {
+    const uAt = Number(el.getAttribute("data-bonus-unlock-at"));
+    if (!(uAt > 0)) return;
+    const left = Math.max(0, uAt - serverNow);
+    el.textContent = left > 0 ? formatNy2027Countdown(left) : "Unlocked — Mining Active";
+  });
+}
+
+function startNy2027CountdownTicker() {
+  tickNy2027Countdowns();
+  if (ny2027ClientState.countdownTimer) return;
+  ny2027ClientState.countdownTimer = setInterval(tickNy2027Countdowns, 1000);
+}
+
+function isNy2027LocalPreviewOverrideActive() {
+  try {
+    if (typeof window === "undefined" || !window.location) return false;
+    if (window.__DISABLE_NY2027_PREVIEW_OVERRIDE === true) return false;
+    const host = String(window.location.hostname || "").toLowerCase();
+    const isPreviewHost = typeof isPreviewBrowserHost === "function"
+      ? isPreviewBrowserHost(host)
+      : (host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host.endsWith(".run.app"));
+    if (!isPreviewHost) return false;
+    const params = new URLSearchParams(window.location.search || "");
+    if (params.get("ny2027Preview") === "0") return false;
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function buildNy2027LocalPreviewPayload() {
+  const now = Date.now();
+  return {
+    __previewOverride: true,
+    enabled: true,
+    active: true,
+    expired: false,
+    eligible: false,
+    eligibleForBanner: true,
+    alreadyRewarded: false,
+    serverTime: now,
+    endsAt: now + (72 * 60 * 60 * 1000 - 1000),
+    bonusConfiguredRate: 33.33,
+    bonuses: []
+  };
+}
+
+function syncNy2027DepositNotice() {
+  const notice = document.getElementById("ny2027DepositNotice");
+  if (!notice) return;
+  const p = ny2027ClientState.payload;
+  // Never claim real bonus eligibility from the local visual-only preview override
+  const show = Boolean(p && !p.__previewOverride && isNy2027BannerEligibleNow());
+  notice.style.display = show ? "block" : "none";
+}
+
+function applyNewYearCampaignPayload(payload, historySlice) {
+  if (!payload || typeof payload !== "object") return;
+  const wasEligible = isNy2027BannerEligibleNow();
+  const prevWasReal = Boolean(ny2027ClientState.payload && !ny2027ClientState.payload.__previewOverride);
+  const prevBonusIds = new Set(
+    prevWasReal && Array.isArray(ny2027ClientState.payload.bonuses)
+      ? ny2027ClientState.payload.bonuses.filter(b => b && b.id).map(b => String(b.id))
+      : []
+  );
+  const realEligible = Boolean(
+    payload.enabled === true &&
+    payload.active === true &&
+    payload.eligibleForBanner === true &&
+    !payload.alreadyRewarded
+  );
+  if (!realEligible && !payload.__previewOverride && isNy2027LocalPreviewOverrideActive()) {
+    // TEMPORARY LOCAL PREVIEW OVERRIDE ONLY: keep the New Year banner visible on
+    // localhost / 127.0.0.1 / *.run.app while production backend stays disabled.
+    const existingEnds = ny2027ClientState.payload && ny2027ClientState.payload.__previewOverride && ny2027ClientState.payload.endsAt > Date.now()
+      ? ny2027ClientState.payload.endsAt
+      : (Date.now() + 72 * 60 * 60 * 1000 - 1000);
+    ny2027ClientState.payload = {
+      ...buildNy2027LocalPreviewPayload(),
+      endsAt: existingEnds,
+      bonuses: Array.isArray(payload.bonuses) ? payload.bonuses : []
+    };
+  } else {
+    ny2027ClientState.payload = payload;
+  }
+  if (!payload.__previewOverride && prevWasReal && Array.isArray(payload.bonuses)) {
+    const newBonus = payload.bonuses.find(b => b && b.id && !b.reversed && !b.refunded && !prevBonusIds.has(String(b.id)));
+    if (newBonus && typeof showZenivoraToast === "function") {
+      const bAmt = (Number(newBonus.amount) || 0).toFixed(2);
+      const bRate = (Number(newBonus.dailyRate || payload.bonusConfiguredRate || 33.33)).toFixed(2);
+      showZenivoraToast(`🎉 2027 Bonus Credited: +$${bAmt} Bonus Mining Power (120h lock, ${bRate}%/day after unlock)`, "gold");
+    }
+  }
+  if (typeof ny2027ClientState.payload.serverTime === "number" && ny2027ClientState.payload.serverTime > 0) {
+    ny2027ClientState.serverOffsetMs = ny2027ClientState.payload.serverTime - Date.now();
+  }
+  if (Array.isArray(historySlice)) {
+    ny2027ClientState.history = historySlice;
+  }
+  const nowEligible = isNy2027BannerEligibleNow();
+  if (!wasEligible && nowEligible) {
+    ny2027ClientState.slideIndex = 0;
+  }
+  syncPromoCarouselUI();
+  startNy2027CountdownTicker();
+  renderNy2027HomeBonusCard();
+  renderNy2027HistorySection();
+}
+
+function initNy2027LocalPreviewBanner() {
+  if (!isNy2027LocalPreviewOverrideActive()) return;
+  if (ny2027ClientState.payload && !ny2027ClientState.payload.__previewOverride && isNy2027BannerEligibleNow()) return;
+  ny2027ClientState.slideIndex = 0;
+  applyNewYearCampaignPayload(buildNy2027LocalPreviewPayload(), []);
+}
+
+if (typeof document !== "undefined") {
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initNy2027LocalPreviewBanner, { once: true });
+  } else {
+    initNy2027LocalPreviewBanner();
+  }
+}
+
+function renderNy2027HomeBonusCard() {
+  const card = document.getElementById("ny2027HomeBonusCard");
+  if (!card) return;
+  const p = ny2027ClientState.payload;
+  const bonuses = (p && Array.isArray(p.bonuses)) ? p.bonuses.filter(b => b && typeof b === "object") : [];
+  if (bonuses.length === 0) {
+    card.style.display = "none";
+    card.innerHTML = "";
+    return;
+  }
+  const activeBonuses = bonuses.filter(b => !b.reversed && !b.refunded);
+  if (activeBonuses.length === 0) {
+    const rev = bonuses[0];
+    card.style.display = "block";
+    card.innerHTML = `
+      <div class="ny2027-home-bonus-head">
+        <div>
+          <div class="ny2027-home-bonus-kicker">2027 New Year Bonus</div>
+          <div class="ny2027-home-bonus-title">Bonus Mining Power Reversed</div>
+        </div>
+        <span class="ny2027-badge is-reversed">Reversed</span>
+      </div>
+      <div class="ny2027-home-bonus-note">${escapeHtml(rev.reversalReason || "Qualifying deposit was reversed.")}</div>
+    `;
+    return;
+  }
+  const serverNow = Date.now() + (ny2027ClientState.serverOffsetMs || 0);
+  const totalBonusPower = activeBonuses.reduce((s, b) => s + (Number(b.amount) || 0), 0);
+  const totalPending = activeBonuses.reduce((s, b) => s + (Number(b.pendingAccrued) || 0), 0);
+  const totalEarned = activeBonuses.reduce((s, b) => s + (Number(b.totalEarned) || 0), 0);
+  const totalClaimed = activeBonuses.reduce((s, b) => s + (Number(b.totalClaimed) || 0), 0);
+  const primary = activeBonuses[0];
+  const anyUnlocked = activeBonuses.some(b => b.unlocked === true);
+  const ratePct = Number(primary.dailyRate || p.bonusDailyRate || p.bonusConfiguredRate || 33.33);
+  const estDaily = totalBonusPower * (ratePct / 100);
+  const unlockAt = Number(primary.unlockAt) || 0;
+  const lockLeftMs = unlockAt > 0 ? Math.max(0, unlockAt - serverNow) : 0;
+  const badgeText = anyUnlocked ? "Mining Active" : "Locked (120h)";
+  const badgeCls = anyUnlocked ? "ny2027-badge is-active" : "ny2027-badge";
+  const statusBlock = anyUnlocked
+    ? `<strong>Mining Active</strong><span class="ny2027-stat-sub">${ratePct.toFixed(2)}%/day &asymp; $${estDaily.toFixed(4)}/day</span>`
+    : `<strong data-bonus-unlock-at="${unlockAt}">${escapeHtml(formatNy2027Countdown(lockLeftMs))}</strong><span class="ny2027-stat-sub">Then ${ratePct.toFixed(2)}%/day (&asymp;$${estDaily.toFixed(4)})</span>`;
+
+  card.style.display = "block";
+  card.innerHTML = `
+    <div class="ny2027-home-bonus-head">
+      <div>
+        <div class="ny2027-home-bonus-kicker">2027 New Year Bonus &bull; Non-Withdrawable</div>
+        <div class="ny2027-home-bonus-title">Bonus Mining Power</div>
+      </div>
+      <span class="${badgeCls}">${escapeHtml(badgeText)}</span>
+    </div>
+    <div class="ny2027-home-bonus-grid">
+      <div class="ny2027-home-bonus-stat">
+        <small>Bonus Principal</small>
+        <strong>$${totalBonusPower.toFixed(2)}</strong>
+        <span class="ny2027-stat-sub">Mining Power Only</span>
+      </div>
+      <div class="ny2027-home-bonus-stat">
+        <small>${anyUnlocked ? "Status & Rate" : "120h Lock Remaining"}</small>
+        ${statusBlock}
+      </div>
+      <div class="ny2027-home-bonus-stat">
+        <small>Bonus Earnings (Pending)</small>
+        <strong>$${totalPending.toFixed(4)}</strong>
+        <span class="ny2027-stat-sub">Claimed: $${totalClaimed.toFixed(4)}</span>
+      </div>
+      <div class="ny2027-home-bonus-stat">
+        <small>Total Bonus Earned</small>
+        <strong>$${totalEarned.toFixed(4)}</strong>
+        <span class="ny2027-stat-sub">Separate from Deposit</span>
+      </div>
+    </div>
+    <div class="ny2027-home-bonus-note">Bonus principal ($${totalBonusPower.toFixed(2)}) is locked mining power only and is <strong>not withdrawable</strong> or added to your cash balance. Only mining earnings generated after the 120h lock at the configured ${ratePct.toFixed(2)}% daily rate can be claimed.</div>
+  `;
+}
+
+function renderNy2027HistorySection() {
+  const box = document.getElementById("depositHistBonusSection");
+  if (!box) return;
+  const bonuses = (ny2027ClientState.payload && Array.isArray(ny2027ClientState.payload.bonuses))
+    ? ny2027ClientState.payload.bonuses
+    : [];
+  const hist = Array.isArray(ny2027ClientState.history) ? ny2027ClientState.history : [];
+  if (bonuses.length === 0 && hist.length === 0) {
+    box.style.display = "none";
+    box.innerHTML = "";
+    return;
+  }
+  box.style.display = "block";
+  const bonusCards = bonuses.map(b => {
+    const status = String(b.status || "Locked (120h)");
+    const badgeCls = b.reversed ? "ny2027-badge is-reversed" : (b.unlocked ? "ny2027-badge is-active" : "ny2027-badge");
+    const rateVal = Number(b.dailyRate || (ny2027ClientState.payload && ny2027ClientState.payload.bonusConfiguredRate) || 33.33);
+    const unlockLine = !b.reversed && !b.unlocked && b.unlockAt
+      ? `<div class="deposit-history-meta">Bonus Lock Remaining: <strong data-bonus-unlock-at="${Number(b.unlockAt)}">${escapeHtml(formatNy2027Countdown(Math.max(0, Number(b.unlockAt) - (Date.now() + (ny2027ClientState.serverOffsetMs || 0)))))}</strong> · Rate after unlock: ${rateVal.toFixed(2)}%/day</div>`
+      : (!b.reversed && b.unlocked
+        ? `<div class="deposit-history-meta">Mining Rate: <strong>${rateVal.toFixed(2)}% daily</strong> (${escapeHtml(b.tierName || "Configured Rate")}) · Pending: $${(Number(b.pendingAccrued) || 0).toFixed(4)} · Earned: $${(Number(b.totalEarned) || 0).toFixed(4)}</div>`
+        : (b.reversed ? `<div class="deposit-history-meta">Reversed: ${escapeHtml(b.reversalReason || "Qualifying deposit reversed")}</div>` : ""));
+    return `
+      <div class="ny2027-hist-card">
+        <div class="deposit-history-top">
+          <span style="font-weight:900;">+$${(Number(b.amount) || 0).toFixed(2)} Bonus Mining Power</span>
+          <span class="${badgeCls}">${escapeHtml(status)}</span>
+        </div>
+        <div class="deposit-history-meta">Non-withdrawable · From $${(Number(b.sourceDepositAmount) || 0).toFixed(2)} USDT deposit (${escapeHtml(b.sourceDepositId || "")}) · Separate 120h lock</div>
+        ${unlockLine}
+      </div>
+    `;
+  }).join("");
+  const recentRows = hist.slice(0, 6).map(r => {
+    const label = r.type === "campaign_bonus_mining"
+      ? `Bonus Mining Claim: +$${(Number(r.amount) || 0).toFixed(4)} USDT`
+      : r.type === "campaign_bonus_reversal"
+        ? `Bonus Reversed: $${(Number(r.bonusPrincipalReversed) || 0).toFixed(2)}`
+        : `Bonus Issued (Locked 120h, Non-Withdrawable): $${(Number(r.bonusPrincipal) || 0).toFixed(2)}`;
+    return `<div class="deposit-history-meta" style="padding:3px 0;border-top:1px solid rgba(148,163,184,0.2);">${escapeHtml(label)}${r.timestamp ? " · " + escapeHtml(formatDepositDate(r.timestamp)) : ""}</div>`;
+  }).join("");
+  box.innerHTML = `<div class="ny2027-hist-title">2027 New Year One-Time Bonus (Separate Non-Withdrawable Mining Power)</div>${bonusCards}${recentRows}`;
+}
+
+function openDepositFromNewYearBanner(event) {
+  if (event) {
+    if (typeof event.preventDefault === "function") event.preventDefault();
+    if (typeof event.stopPropagation === "function") event.stopPropagation();
+  }
+  if (ny2027ClientState.suppressNextClick) {
+    ny2027ClientState.suppressNextClick = false;
+    return;
+  }
+  try {
+    const tg = window.Telegram && window.Telegram.WebApp;
+    if (tg && tg.HapticFeedback && typeof tg.HapticFeedback.impactOccurred === "function") {
+      tg.HapticFeedback.impactOccurred("medium");
+    }
+  } catch (e) {}
+  if (typeof openDepositModal === "function") {
+    openDepositModal(isNy2027BannerEligibleNow() ? 15 : undefined, "2027 Bonus");
   }
 }
 
@@ -19964,6 +21557,7 @@ function openDepositModal(suggestedAmount, tierName) {
   }
   if (txidEl) txidEl.value = "";
   showDepositFeedback(null, "");
+  syncNy2027DepositNotice();
 
   modal.style.display = "flex";
   loadDepositData().catch(() => {});
@@ -20077,6 +21671,7 @@ function renderDepositHistoryList() {
   if (lockedEl) lockedEl.textContent = "$" + activeLockedTotal.toFixed(2) + " USDT";
   if (lockedChipEl) lockedChipEl.style.display = activeLocked.length > 0 ? "" : "none";
   if (metaGridEl) metaGridEl.style.gridTemplateColumns = activeLocked.length > 0 ? "repeat(2, 1fr)" : "1fr";
+  if (typeof renderNy2027HistorySection === "function") renderNy2027HistorySection();
 
   if (!listEl) return;
   const list = Array.isArray(depositClientState.deposits) ? depositClientState.deposits : [];
@@ -20220,6 +21815,9 @@ async function loadDepositData() {
       if (typeof applyDepositMiningUI === "function") {
         applyDepositMiningUI(data, userId);
       }
+      if (data.newYearCampaign && typeof applyNewYearCampaignPayload === "function") {
+        applyNewYearCampaignPayload(data.newYearCampaign, data.campaignRewardHistory);
+      }
       renderDepositHistoryList();
       return data;
     } finally {
@@ -20299,6 +21897,9 @@ async function submitDepositRequest() {
     if (typeof applyDepositMiningUI === "function") {
       applyDepositMiningUI(data, userId);
     }
+    if (data.newYearCampaign && typeof applyNewYearCampaignPayload === "function") {
+      applyNewYearCampaignPayload(data.newYearCampaign, data.campaignRewardHistory);
+    }
     renderDepositHistoryList();
 
     if (amountEl) amountEl.value = "";
@@ -20309,10 +21910,14 @@ async function submitDepositRequest() {
     const depStatus = (data.deposit && data.deposit.status) || "Pending Review";
     const isAutoApproved = Boolean(data.autoApproved || depStatus === "Locked (120h)");
     const shortTx = depTx.length > 18 ? (depTx.slice(0, 10) + "..." + depTx.slice(-8)) : depTx;
+    const grantedBonus = data.campaignBonusGranted || null;
+    const bonusMsg = grantedBonus
+      ? ` + 2027 New Year Bonus: $${(Number(grantedBonus.amount) || 0).toFixed(2)} non-withdrawable bonus mining power (separate 120h lock; earns at existing ${Number(grantedBonus.dailyRate || 33.33).toFixed(2)}% daily rate after unlock).`
+      : "";
     showDepositFeedback(
       "success",
       isAutoApproved
-        ? `✓ Deposit verified & credited: $${depAmount.toFixed(2)} USDT · TXID ${shortTx} · Locked for 120h.`
+        ? `✓ Deposit verified & credited: $${depAmount.toFixed(2)} USDT · TXID ${shortTx} · Locked for 120h.${bonusMsg}`
         : `✓ Deposit submitted: $${depAmount.toFixed(2)} USDT · TXID ${shortTx} · Status: ${depStatus}.`
     );
   } catch (err) {
@@ -22803,9 +24408,108 @@ async function loadAdminSettings() {
           <button type="button" class="admin-btn-sm admin-btn-gray" id="adminVerifyTgBtn" onclick="verifyAdminTelegramChannel()">Verify Bot &amp; Channel</button>
         </div>
       </div>
+
+      <div id="ny2027AdminCard" class="admin-panel-card" style="margin-top:14px;">
+        <div class="admin-panel-card-title">2027 New Year 100% One-Time Deposit Bonus Campaign</div>
+        <div id="ny2027AdminBody" style="font-size:12px;color:#94a3b8;">Loading campaign status...</div>
+      </div>
     `;
+    loadAdminNewYearCampaign().catch(() => {});
   } catch (err) {
     body.innerHTML = `<div class="withdraw-empty-state">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+async function loadAdminNewYearCampaign() {
+  const box = document.getElementById("ny2027AdminBody");
+  if (!box) return;
+  try {
+    const data = await adminApiFetch("/api/admin/campaign/new-year-2027");
+    const c = data.config || {};
+    const st = data.status || {};
+    const stats = data.stats || {};
+    const locked = Boolean(st.lockedAfterStart);
+    const statusLabel = st.active ? "ACTIVE (72h Window)" : (st.expired ? "EXPIRED" : (c.enabled ? "SCHEDULED" : "DISABLED"));
+    const actIso = c.activatedAt ? new Date(c.activatedAt).toISOString().slice(0, 16) : "";
+    const endIso = c.endsAt ? new Date(c.endsAt).toISOString().replace("T", " ").slice(0, 19) + " UTC" : "Auto (+72h from activation)";
+    const rows = (data.issuances || []).slice(0, 15).map(x => `
+      <tr>
+        <td style="padding:4px 6px;font-family:monospace;">${escapeHtml(x.userIdMasked || "")}</td>
+        <td style="padding:4px 6px;">$${(Number(x.sourceDepositAmount) || 0).toFixed(2)}</td>
+        <td style="padding:4px 6px;font-weight:700;">$${(Number(x.bonusAmount) || 0).toFixed(2)}</td>
+        <td style="padding:4px 6px;">${escapeHtml(x.status || "")}</td>
+        <td style="padding:4px 6px;">${Number(x.dailyRate || 0).toFixed(2)}%</td>
+      </tr>
+    `).join("");
+
+    box.innerHTML = `
+      <div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+        <div><strong>Status:</strong> ${escapeHtml(statusLabel)}${locked ? " · LOCKED" : ""}</div>
+        <div><strong>Rewarded:</strong> ${Number(stats.rewardedUsersCount || 0)}</div>
+        <div><strong>Reversed:</strong> ${Number(stats.reversedCount || 0)}</div>
+        <div><strong>Ineligible:</strong> ${Number(stats.rejectedCount || 0)}</div>
+        <div><strong>Deposits:</strong> $${(Number(stats.totalQualifyingDeposits) || 0).toFixed(2)}</div>
+        <div><strong>Bonuses Issued:</strong> $${(Number(stats.totalBonusIssued) || 0).toFixed(2)}</div>
+      </div>
+      <div class="admin-form-grid">
+        <div class="admin-field">
+          <label>Campaign ID</label>
+          <input id="ny2027CfgId" type="text" class="admin-input" value="${escapeHtml(c.campaignId || "ny_2027_deposit_bonus")}" ${locked ? "disabled" : ""}>
+        </div>
+        <div class="admin-field">
+          <label>Enabled</label>
+          <select id="ny2027CfgEnabled" class="admin-select" ${locked ? "disabled" : ""}>
+            <option value="false" ${!c.enabled ? "selected" : ""}>Disabled</option>
+            <option value="true" ${c.enabled ? "selected" : ""}>Enabled (Strict 72h)</option>
+          </select>
+        </div>
+        <div class="admin-field">
+          <label>Activation Time (UTC)</label>
+          <input id="ny2027CfgActivatedAt" type="datetime-local" class="admin-input" value="${escapeHtml(actIso)}" ${locked ? "disabled" : ""}>
+        </div>
+        <div class="admin-field">
+          <label>Ends At (Fixed +72h)</label>
+          <input type="text" class="admin-input" value="${escapeHtml(endIso)}" disabled>
+        </div>
+      </div>
+      <div class="admin-action-row" style="margin-top:10px;">
+        ${locked
+          ? `<button type="button" class="admin-btn-sm" style="background:#dc2626;color:#fff;" onclick="emergencyDisableNy2027Campaign()">Emergency Disable Campaign</button>`
+          : `<button type="button" class="admin-btn-sm admin-btn-blue" onclick="saveAdminNewYearCampaign()">Save Campaign</button>`}
+        <button type="button" class="admin-btn-sm admin-btn-gray" onclick="loadAdminNewYearCampaign()">Refresh Stats</button>
+      </div>
+      ${rows ? `<div style="overflow-x:auto;margin-top:10px;"><table style="width:100%;border-collapse:collapse;font-size:11px;"><thead><tr style="text-align:left;border-bottom:1px solid rgba(148,163,184,0.3);"><th style="padding:4px 6px;">User</th><th style="padding:4px 6px;">Deposit</th><th style="padding:4px 6px;">Bonus</th><th style="padding:4px 6px;">Status</th><th style="padding:4px 6px;">Tier Rate</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div style="margin-top:8px;opacity:0.8;">No bonus issuances recorded yet.</div>`}
+    `;
+  } catch (err) {
+    box.textContent = "Failed to load campaign: " + (err && err.message ? err.message : "Error");
+  }
+}
+
+async function saveAdminNewYearCampaign() {
+  const campaignId = (document.getElementById("ny2027CfgId")?.value || "ny_2027_deposit_bonus").trim();
+  const enabled = document.getElementById("ny2027CfgEnabled")?.value === "true";
+  const actStr = (document.getElementById("ny2027CfgActivatedAt")?.value || "").trim();
+  const payload = { campaignId, enabled };
+  if (actStr) payload.activatedAt = actStr + ":00Z";
+  try {
+    await adminApiFetch("/api/admin/campaign/new-year-2027", { method: "POST", body: payload });
+    showAdminFeedback("success", "✓ 2027 New Year campaign saved.");
+    await loadAdminNewYearCampaign();
+  } catch (err) {
+    showAdminFeedback("error", err.message);
+  }
+}
+
+async function emergencyDisableNy2027Campaign() {
+  try {
+    await adminApiFetch("/api/admin/campaign/new-year-2027", {
+      method: "POST",
+      body: { enabled: false, reason: "Admin emergency disable" }
+    });
+    showAdminFeedback("success", "✓ Campaign emergency-disabled.");
+    await loadAdminNewYearCampaign();
+  } catch (err) {
+    showAdminFeedback("error", err.message);
   }
 }
 
@@ -23331,7 +25035,7 @@ const translations = {
             "1. Free Daily Mining": "1. Бесплатный ежедневный майнинг",
             "Log in every 24 hours to claim your base $0.01 USDT without depositing any funds.": "Заходите каждые 24 часа и забирайте базовые $0.01 USDT без вложений.",
             "2. Tiered Deposit Mining": "2. Уровневый депозитный майнинг",
-            "Deposit funds to activate higher mining rigs, earning up to 4.5% daily compounding returns.": "Пополняйте баланс, чтобы активировать более доходные тарифы до 4.5% в день.",
+            "Deposit funds to activate higher mining rigs, earning 33.33% daily returns.": "Пополняйте баланс, чтобы активировать депозитный майнинг с доходностью 33.33% в день.",
             "3. Task Verification": "3. Проверка заданий",
             "Join our official channels, groups, and partner channels to earn instant one-time bonuses.": "Подписывайтесь на официальные каналы и чаты, чтобы получать мгновенные бонусы.",
             "4. Referral Rewards": "4. Реферальные награды",
@@ -25932,6 +27636,828 @@ document.addEventListener("DOMContentLoaded", function () {
   } else {
     applyAllZenivoraWatermarks();
   }
+})();
+
+(function initZenivoraWinterAtmosphere() {
+  const canvas = document.getElementById("zvWinterCanvas");
+  if (!canvas || !canvas.getContext) return;
+  const ctx = canvas.getContext("2d", { alpha: true });
+  if (!ctx) return;
+
+  const reducedMotionQuery = typeof window.matchMedia === "function"
+    ? window.matchMedia("(prefers-reduced-motion: reduce)")
+    : null;
+
+  let vw = 0, vh = 0, dpr = 1;
+  let rafId = null;
+  let fwTimerId = null;
+  let lastTs = 0;
+  let destroyed = false;
+  let flakes = [];
+  let bursts = [];
+
+  function isDayTheme() {
+    return document.documentElement.getAttribute("data-theme") !== "night";
+  }
+
+  function isMotionReduced() {
+    return Boolean(reducedMotionQuery && reducedMotionQuery.matches);
+  }
+
+  // Pre-render delicate offscreen snowflake sprites (avoids costly shadowBlur per frame)
+  function createCrystalSprite(size, isDay, detailed) {
+    const c = document.createElement("canvas");
+    const pad = 4;
+    const dim = Math.ceil(size * 2 + pad * 2);
+    c.width = dim;
+    c.height = dim;
+    const g = c.getContext("2d");
+    const cx = dim / 2;
+    const cy = dim / 2;
+
+    if (detailed) {
+      g.save();
+      g.translate(cx, cy);
+      g.lineCap = "round";
+      g.strokeStyle = isDay ? "rgba(56, 132, 212, 0.56)" : "rgba(218, 240, 255, 0.78)";
+      g.lineWidth = isDay ? 1.15 : 1.05;
+      for (let i = 0; i < 6; i++) {
+        g.rotate(Math.PI / 3);
+        g.beginPath();
+        g.moveTo(0, 0);
+        g.lineTo(0, -size);
+        g.stroke();
+        const b = size * 0.56;
+        g.beginPath();
+        g.moveTo(-size * 0.24, -b - size * 0.16);
+        g.lineTo(0, -b);
+        g.lineTo(size * 0.24, -b - size * 0.16);
+        g.stroke();
+      }
+      g.fillStyle = isDay ? "rgba(255, 255, 255, 0.92)" : "rgba(255, 255, 255, 0.95)";
+      g.beginPath();
+      g.arc(0, 0, Math.max(1.1, size * 0.18), 0, Math.PI * 2);
+      g.fill();
+      g.restore();
+    } else {
+      const grad = g.createRadialGradient(cx, cy, 0, cx, cy, size + 1.5);
+      if (isDay) {
+        grad.addColorStop(0, "rgba(255, 255, 255, 0.95)");
+        grad.addColorStop(0.55, "rgba(186, 224, 255, 0.78)");
+        grad.addColorStop(0.85, "rgba(56, 132, 212, 0.34)");
+        grad.addColorStop(1, "rgba(56, 132, 212, 0)");
+      } else {
+        grad.addColorStop(0, "rgba(255, 255, 255, 0.92)");
+        grad.addColorStop(0.5, "rgba(205, 236, 255, 0.52)");
+        grad.addColorStop(1, "rgba(148, 210, 255, 0)");
+      }
+      g.fillStyle = grad;
+      g.beginPath();
+      g.arc(cx, cy, size + 1.5, 0, Math.PI * 2);
+      g.fill();
+    }
+    return c;
+  }
+
+  const sprites = {
+    day: [
+      createCrystalSprite(2.2, true, false),
+      createCrystalSprite(3.6, true, false),
+      createCrystalSprite(6.0, true, true)
+    ],
+    night: [
+      createCrystalSprite(2.1, false, false),
+      createCrystalSprite(3.4, false, false),
+      createCrystalSprite(5.8, false, true)
+    ]
+  };
+
+  function seedFlakes() {
+    const count = Math.min(52, Math.max(36, Math.round(vw / 9.5)));
+    flakes = [];
+    for (let i = 0; i < count; i++) {
+      const r = Math.random();
+      const layer = r < 0.44 ? 0 : (r < 0.78 ? 1 : 2);
+      flakes.push(createFlake(layer, true));
+    }
+  }
+
+  function createFlake(layer, scatterY) {
+    const scale = layer === 0 ? (0.68 + Math.random() * 0.28)
+      : (layer === 1 ? (0.76 + Math.random() * 0.32) : (0.82 + Math.random() * 0.38));
+    const speedY = layer === 0 ? (15 + Math.random() * 11)
+      : (layer === 1 ? (24 + Math.random() * 14) : (34 + Math.random() * 18));
+    const alpha = layer === 0 ? (0.42 + Math.random() * 0.22)
+      : (layer === 1 ? (0.54 + Math.random() * 0.24) : (0.62 + Math.random() * 0.26));
+    return {
+      x: Math.random() * (vw || 390),
+      y: scatterY ? Math.random() * (vh || 844) : (-12 - Math.random() * 24),
+      layer,
+      scale,
+      speedY,
+      swayAmp: 6 + Math.random() * (layer === 2 ? 18 : 11),
+      swayFreq: 0.45 + Math.random() * 0.75,
+      phase: Math.random() * Math.PI * 2,
+      spin: Math.random() * Math.PI * 2,
+      spinSpeed: (Math.random() - 0.5) * (layer === 2 ? 0.55 : 0.12),
+      alpha
+    };
+  }
+
+  function resize() {
+    vw = Math.max(1, window.innerWidth || document.documentElement.clientWidth || 390);
+    vh = Math.max(1, window.innerHeight || document.documentElement.clientHeight || 844);
+    dpr = Math.min(1.5, window.devicePixelRatio || 1);
+    canvas.width = Math.round(vw * dpr);
+    canvas.height = Math.round(vh * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (!flakes.length) {
+      seedFlakes();
+    } else {
+      for (let i = 0; i < flakes.length; i++) {
+        if (flakes[i].x > vw + 16) flakes[i].x = Math.random() * vw;
+        if (flakes[i].y > vh + 16) flakes[i].y = Math.random() * vh;
+      }
+    }
+    if (isMotionReduced()) drawStaticFrame();
+  }
+
+  // Refined celebratory firework palettes (rich jewel tones for Day sky, luminous tones for Night sky)
+  const FW_PALETTES = {
+    day: [
+      { core: "#b45309", spark: "#d97706", tip: "#f59e0b", glow: "rgba(245, 158, 11, 0.34)" },
+      { core: "#0369a1", spark: "#0284c7", tip: "#38bdf8", glow: "rgba(14, 165, 233, 0.30)" },
+      { core: "#047857", spark: "#059669", tip: "#10b981", glow: "rgba(16, 185, 129, 0.28)" }
+    ],
+    night: [
+      { core: "#fde68a", spark: "#f5c451", tip: "#fffbeb", glow: "rgba(245, 196, 81, 0.42)" },
+      { core: "#bae6fd", spark: "#38bdf8", tip: "#f0f9ff", glow: "rgba(56, 189, 248, 0.38)" },
+      { core: "#a7f3d0", spark: "#10b981", tip: "#ecfdf5", glow: "rgba(16, 185, 129, 0.36)" }
+    ]
+  };
+
+  let lastBandIdx = -1;
+  let initialBurstStage = 0;
+  function pickFireworkSpot() {
+    // Open sky & card-framing positions so crisp starburst rays visibly frame the header, banner, Daily Mining & Deposit Mining cards
+    const bands = [
+      { xMin: 0.72, xMax: 0.85, yMin: 0.032, yMax: 0.068 },  // open top-right sky above Balance card
+      { xMin: 0.04, xMax: 0.12, yMin: 0.26, yMax: 0.34 },    // left flank framing New Year banner
+      { xMin: 0.88, xMax: 0.96, yMin: 0.26, yMax: 0.36 },    // right flank framing New Year banner
+      { xMin: 0.04, xMax: 0.11, yMin: 0.44, yMax: 0.52 },    // left gap between banner & Daily Mining
+      { xMin: 0.89, xMax: 0.96, yMin: 0.44, yMax: 0.52 },    // right gap between banner & Daily Mining
+      { xMin: 0.05, xMax: 0.14, yMin: 0.67, yMax: 0.74 },    // left edge between Daily & Deposit Mining
+      { xMin: 0.86, xMax: 0.95, yMin: 0.67, yMax: 0.74 },    // right edge between Daily & Deposit Mining
+      { xMin: 0.14, xMax: 0.28, yMin: 0.84, yMax: 0.89 },    // lower-left above bottom nav
+      { xMin: 0.72, xMax: 0.86, yMin: 0.84, yMax: 0.89 }     // lower-right above bottom nav
+    ];
+    let idx = Math.floor(Math.random() * bands.length);
+    if (idx === lastBandIdx) idx = (idx + 1 + Math.floor(Math.random() * (bands.length - 1))) % bands.length;
+    lastBandIdx = idx;
+    const b = bands[idx];
+    return {
+      x: (b.xMin + Math.random() * (b.xMax - b.xMin)) * vw,
+      y: (b.yMin + Math.random() * (b.yMax - b.yMin)) * vh
+    };
+  }
+
+  function spawnFireworkBurst(customSpot, customPaletteIndex) {
+    if (destroyed || document.hidden || isMotionReduced()) return;
+    if (bursts.length >= 2) return;
+    const isDay = isDayTheme();
+    const list = isDay ? FW_PALETTES.day : FW_PALETTES.night;
+    const pal = typeof customPaletteIndex === "number"
+      ? list[customPaletteIndex % list.length]
+      : list[Math.floor(Math.random() * list.length)];
+    const spot = customSpot || pickFireworkSpot();
+    const count = 24 + Math.floor(Math.random() * 6);
+    const maxSpeed = 72 + Math.random() * 24;
+    const sparks = [];
+    for (let i = 0; i < count; i++) {
+      const ang = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.10;
+      const spd = maxSpeed * (0.72 + Math.random() * 0.34);
+      sparks.push({
+        x: spot.x,
+        y: spot.y,
+        ox: spot.x,
+        oy: spot.y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd,
+        radius: 1.55 + Math.random() * 0.85,
+        ring: 1
+      });
+    }
+    // Delicate inner crown ring for crisp premium starburst silhouette
+    const innerCount = 12;
+    for (let i = 0; i < innerCount; i++) {
+      const ang = (Math.PI * 2 * i) / innerCount + 0.13 + (Math.random() - 0.5) * 0.10;
+      const spd = maxSpeed * (0.38 + Math.random() * 0.14);
+      sparks.push({
+        x: spot.x,
+        y: spot.y,
+        ox: spot.x,
+        oy: spot.y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd,
+        radius: 1.15 + Math.random() * 0.45,
+        ring: 0
+      });
+    }
+    bursts.push({
+      x: spot.x,
+      y: spot.y,
+      age: 0,
+      life: 2.0 + Math.random() * 0.45,
+      pal,
+      sparks
+    });
+  }
+
+  function clearFireworkTimer() {
+    if (fwTimerId) {
+      clearTimeout(fwTimerId);
+      fwTimerId = null;
+    }
+  }
+
+  function scheduleNextFirework(initialDelay) {
+    clearFireworkTimer();
+    if (destroyed || document.hidden || isMotionReduced()) return;
+    const delay = typeof initialDelay === "number"
+      ? initialDelay
+      : (initialBurstStage === 1 ? 650 : (2800 + Math.random() * 2200));
+    fwTimerId = setTimeout(() => {
+      fwTimerId = null;
+      if (initialBurstStage === 0) {
+        initialBurstStage = 1;
+        spawnFireworkBurst({ x: vw * 0.80, y: vh * 0.05 }, 0); // Gold burst in open top-right sky
+      } else if (initialBurstStage === 1) {
+        initialBurstStage = 2;
+        spawnFireworkBurst({ x: vw * 0.06, y: vh * 0.445 }, 1); // Icy-blue burst framing banner & Daily Mining
+      } else {
+        spawnFireworkBurst();
+      }
+      scheduleNextFirework();
+    }, delay);
+  }
+
+  function renderFlakes(dtSec, nowSec, move) {
+    const set = isDayTheme() ? sprites.day : sprites.night;
+    for (let i = 0; i < flakes.length; i++) {
+      const f = flakes[i];
+      if (move) {
+        f.y += f.speedY * dtSec;
+        f.x += Math.sin(nowSec * f.swayFreq + f.phase) * f.swayAmp * dtSec * 0.55;
+        f.spin += f.spinSpeed * dtSec;
+        if (f.y > vh + 14) {
+          flakes[i] = createFlake(f.layer, false);
+          continue;
+        }
+        if (f.x < -16) f.x = vw + 12;
+        else if (f.x > vw + 16) f.x = -12;
+      }
+      const sp = set[f.layer];
+      const w = sp.width * f.scale;
+      const h = sp.height * f.scale;
+      ctx.globalAlpha = f.alpha;
+      if (f.layer === 2) {
+        ctx.save();
+        ctx.translate(f.x, f.y);
+        ctx.rotate(f.spin);
+        ctx.drawImage(sp, -w / 2, -h / 2, w, h);
+        ctx.restore();
+      } else {
+        ctx.drawImage(sp, f.x - w / 2, f.y - h / 2, w, h);
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function renderBursts(dtSec) {
+    const isDay = isDayTheme();
+    for (let i = bursts.length - 1; i >= 0; i--) {
+      const b = bursts[i];
+      b.age += dtSec;
+      const t = b.age / b.life;
+      if (t >= 1) {
+        bursts.splice(i, 1);
+        continue;
+      }
+      const fade = Math.pow(1 - t, 1.15) * (isDay ? 0.94 : 0.98);
+
+      // Soft airy ambient bloom around burst center (never harsh or opaque)
+      if (t < 0.36) {
+        const bloomAlpha = (1 - t / 0.36) * (isDay ? 0.52 : 0.65);
+        const rad = 18 + t * 68;
+        const grad = ctx.createRadialGradient(b.x, b.y, 1, b.x, b.y, rad);
+        grad.addColorStop(0, b.pal.glow);
+        grad.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.globalAlpha = bloomAlpha;
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, rad, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.lineCap = "round";
+      for (let j = 0; j < b.sparks.length; j++) {
+        const s = b.sparks[j];
+        s.x += s.vx * dtSec;
+        s.y += s.vy * dtSec;
+        s.vx *= Math.pow(0.28, dtSec);
+        s.vy = s.vy * Math.pow(0.28, dtSec) + (s.ring ? 18 : 10) * dtSec;
+
+        // Crisp long ray trail from inner radius toward glowing spark tip
+        const tailMix = Math.min(0.48, 0.10 + t * 0.40);
+        const tx = s.ox + (s.x - s.ox) * tailMix;
+        const ty = s.oy + (s.y - s.oy) * tailMix;
+
+        ctx.globalAlpha = fade * (s.ring ? 0.92 : 0.78);
+        ctx.strokeStyle = b.pal.spark;
+        ctx.lineWidth = s.radius * (s.ring ? 1.25 : 1.0);
+        ctx.beginPath();
+        ctx.moveTo(tx, ty);
+        ctx.lineTo(s.x, s.y);
+        ctx.stroke();
+
+        ctx.globalAlpha = fade;
+        ctx.fillStyle = t < 0.55 ? b.pal.tip : b.pal.core;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.radius * 1.12, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawStaticFrame() {
+    ctx.clearRect(0, 0, vw, vh);
+    renderFlakes(0, 0, false);
+  }
+
+  function tick(ts) {
+    rafId = null;
+    if (destroyed || document.hidden || isMotionReduced()) return;
+    if (!lastTs) {
+      lastTs = ts;
+      rafId = requestAnimationFrame(tick);
+      return;
+    }
+    const elapsed = ts - lastTs;
+    if (elapsed < 30) {
+      rafId = requestAnimationFrame(tick);
+      return;
+    }
+    lastTs = ts;
+    const dtSec = Math.min(elapsed, 64) / 1000;
+
+    ctx.clearRect(0, 0, vw, vh);
+    renderBursts(dtSec);
+    renderFlakes(dtSec, ts / 1000, true);
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function start() {
+    if (destroyed || document.hidden) return;
+    if (isMotionReduced()) {
+      stop();
+      bursts = [];
+      drawStaticFrame();
+      return;
+    }
+    if (!rafId) {
+      lastTs = 0;
+      rafId = requestAnimationFrame(tick);
+    }
+    if (!fwTimerId) {
+      scheduleNextFirework(350);
+    }
+  }
+
+  function stop() {
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    clearFireworkTimer();
+  }
+
+  function onVisibility() {
+    if (document.hidden) stop();
+    else start();
+  }
+
+  function destroy() {
+    destroyed = true;
+    stop();
+    window.removeEventListener("resize", resize);
+    document.removeEventListener("visibilitychange", onVisibility);
+    window.removeEventListener("pagehide", stop);
+    window.removeEventListener("pageshow", start);
+    window.removeEventListener("beforeunload", destroy);
+    if (reducedMotionQuery && typeof reducedMotionQuery.removeEventListener === "function") {
+      reducedMotionQuery.removeEventListener("change", start);
+    }
+  }
+
+  window.addEventListener("resize", resize, { passive: true });
+  document.addEventListener("visibilitychange", onVisibility);
+  window.addEventListener("pagehide", stop);
+  window.addEventListener("pageshow", start);
+  window.addEventListener("beforeunload", destroy);
+  if (reducedMotionQuery && typeof reducedMotionQuery.addEventListener === "function") {
+    reducedMotionQuery.addEventListener("change", start);
+  }
+
+  resize();
+  start();
+})();
+
+// === NEW YEAR 2027 BANNER: CLEAR FIREWORKS ABOVE GIFT BOX + GENTLE GOLDEN FIREFALL ===
+(function initNy2027GiftBoxAtmosphere() {
+  const canvas = document.getElementById("ny2027GiftFxCanvas");
+  const banner = document.getElementById("ny2027PromoBanner");
+  const slide = document.getElementById("ny2027CarouselSlide");
+  if (!canvas || !banner || typeof canvas.getContext !== "function") return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+
+  // Offscreen layer for firework starbursts so they can be cleanly masked behind the foreground USDT coin & gift box
+  const fwLayer = document.createElement("canvas");
+  const fwCtx = fwLayer.getContext("2d");
+  if (!fwCtx) return;
+
+  const reducedMotionQuery = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+  let bw = 0;
+  let bh = 0;
+  let dpr = 1;
+  let rafId = null;
+  let lastTs = 0;
+  let fwTimerId = null;
+  let destroyed = false;
+  let burstStage = 0;
+
+  // Celebratory palettes (gold, icy blue, emerald) tuned to pop over the dark-sapphire banner sky
+  const PALETTES = [
+    { core: "#fffbeb", spark: "#fde047", trail: "#eab308", glow: "rgba(250, 204, 21, 0.68)" }, // luminous gold
+    { core: "#f0f9ff", spark: "#7dd3fc", trail: "#0ea5e9", glow: "rgba(56, 189, 248, 0.62)" }, // crisp icy blue
+    { core: "#ecfdf5", spark: "#6ee7b7", trail: "#10b981", glow: "rgba(16, 185, 129, 0.60)" }  // bright emerald
+  ];
+
+  let bursts = [];
+  let firefall = [];
+
+  function isMotionReduced() {
+    return Boolean(reducedMotionQuery && reducedMotionQuery.matches);
+  }
+
+  function isBannerVisible() {
+    if (document.hidden) return false;
+    if (slide && slide.style.display === "none") return false;
+    const farm = document.getElementById("farmPage");
+    if (farm && farm.style.display === "none") return false;
+    return bw > 20 && bh > 20;
+  }
+
+  function createSpark(randomY) {
+    // Concentrate fine falling golden sparks directly above & draping gently over the gift box (x: 0.72..0.97)
+    const spread = Math.random();
+    const xNorm = spread < 0.76
+      ? 0.765 + Math.random() * 0.165
+      : 0.72 + Math.random() * 0.255;
+    const yNorm = randomY ? (0.04 + Math.random() * 0.90) : (0.01 + Math.random() * 0.12);
+    const isBright = Math.random() < 0.48;
+    return {
+      x: xNorm,
+      y: yNorm,
+      size: isBright ? (1.3 + Math.random() * 0.75) : (0.7 + Math.random() * 0.55),
+      speedY: 0.095 + Math.random() * 0.125, // smooth, continuous natural golden descent
+      driftAmp: 0.008 + Math.random() * 0.014,
+      driftFreq: 0.9 + Math.random() * 1.4,
+      phase: Math.random() * Math.PI * 2,
+      twinkleFreq: 2.2 + Math.random() * 3.0,
+      baseAlpha: isBright ? (0.84 + Math.random() * 0.16) : (0.50 + Math.random() * 0.28),
+      tailLen: isBright ? (8.0 + Math.random() * 6.0) : (3.8 + Math.random() * 3.0),
+      tint: Math.random() < 0.48 ? "#fff3b0" : (Math.random() < 0.78 ? "#facc15" : "#f59e0b")
+    };
+  }
+
+  function seedFirefall() {
+    firefall = [];
+    const total = 48;
+    for (let i = 0; i < total; i++) {
+      firefall.push(createSpark(true));
+    }
+  }
+
+  function resize() {
+    const rect = banner.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) return;
+    bw = Math.round(rect.width);
+    bh = Math.round(rect.height);
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.round(bw * dpr);
+    canvas.height = Math.round(bh * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    fwLayer.width = canvas.width;
+    fwLayer.height = canvas.height;
+    fwCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (!firefall.length) seedFirefall();
+    if (isMotionReduced()) drawStaticFrame();
+  }
+
+  function spawnBurst(xNorm, yNorm, paletteIdx, scale) {
+    if (destroyed || document.hidden || isMotionReduced()) return;
+    if (bursts.length >= 3) bursts.shift();
+    const pal = PALETTES[paletteIdx % PALETTES.length];
+    const cx = xNorm * bw;
+    const cy = yNorm * bh;
+    const s = scale || 1;
+    const maxSpd = (44 + Math.random() * 8) * s;
+    const sparks = [];
+    const outerCount = 26;
+    for (let i = 0; i < outerCount; i++) {
+      const ang = (Math.PI * 2 * i) / outerCount + (Math.random() - 0.5) * 0.06;
+      const spd = maxSpd * (0.80 + Math.random() * 0.24);
+      sparks.push({
+        ox: cx,
+        oy: cy,
+        x: cx,
+        y: cy,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd,
+        r: (1.15 + Math.random() * 0.45) * Math.max(0.88, s),
+        ring: 1
+      });
+    }
+    const innerCount = 14;
+    for (let i = 0; i < innerCount; i++) {
+      const ang = (Math.PI * 2 * i) / innerCount + 0.12;
+      const spd = maxSpd * (0.42 + Math.random() * 0.14);
+      sparks.push({
+        ox: cx,
+        oy: cy,
+        x: cx,
+        y: cy,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd,
+        r: (0.90 + Math.random() * 0.30) * Math.max(0.88, s),
+        ring: 0
+      });
+    }
+    bursts.push({
+      x: cx,
+      y: cy,
+      age: 0,
+      life: 2.05 + Math.random() * 0.35,
+      pal,
+      sparks
+    });
+  }
+
+  function scheduleNextBurst(customDelay) {
+    if (fwTimerId) {
+      clearTimeout(fwTimerId);
+      fwTimerId = null;
+    }
+    if (destroyed || document.hidden || isMotionReduced()) return;
+    const delay = typeof customDelay === "number"
+      ? customDelay
+      : (burstStage === 1 ? 260 : (1750 + Math.random() * 900));
+    fwTimerId = setTimeout(() => {
+      fwTimerId = null;
+      if (isBannerVisible()) {
+        if (burstStage === 0) {
+          burstStage = 1;
+          // Gold starburst directly above the gift box bow
+          spawnBurst(0.878, 0.34, 0, 1.04);
+        } else if (burstStage === 1) {
+          burstStage = 2;
+          // Emerald starburst tucked above/behind the right flank of the gift box
+          spawnBurst(0.946, 0.40, 2, 0.88);
+        } else {
+          burstStage = (burstStage + 1) % 6;
+          if (burstStage % 3 === 0) spawnBurst(0.878, 0.34, 0, 1.04);        // gold above bow
+          else if (burstStage % 3 === 1) spawnBurst(0.825, 0.29, 1, 0.90);   // icy blue between coin & bow
+          else spawnBurst(0.946, 0.40, 2, 0.88);                             // emerald right flank
+        }
+      }
+      scheduleNextBurst();
+    }, delay);
+  }
+
+  function maskBehindForegroundArtwork() {
+    // Erase firework pixels strictly behind the foreground USDT coin & gift box body so fireworks sit cleanly behind the artwork
+    fwCtx.save();
+    fwCtx.globalCompositeOperation = "destination-out";
+    fwCtx.fillStyle = "#000000";
+
+    // Foreground USDT coin silhouette
+    fwCtx.beginPath();
+    fwCtx.ellipse(bw * 0.692, bh * 0.40, bw * 0.104, bh * 0.35, 0, 0, Math.PI * 2);
+    fwCtx.fill();
+
+    // Foreground gift box body + compact bow silhouette (bottom-right) so lower burst rays kiss behind the bow cleanly
+    fwCtx.beginPath();
+    fwCtx.roundRect(bw * 0.768, bh * 0.54, bw * 0.152, bh * 0.46, 7);
+    fwCtx.fill();
+    fwCtx.beginPath();
+    fwCtx.ellipse(bw * 0.846, bh * 0.515, bw * 0.044, bh * 0.055, 0, 0, Math.PI * 2);
+    fwCtx.fill();
+
+    fwCtx.restore();
+  }
+
+  function renderFireworks(dtSec) {
+    fwCtx.clearRect(0, 0, bw, bh);
+    if (!bursts.length) return;
+    for (let i = bursts.length - 1; i >= 0; i--) {
+      const b = bursts[i];
+      b.age += dtSec;
+      const t = b.age / b.life;
+      if (t >= 1) {
+        bursts.splice(i, 1);
+        continue;
+      }
+      const fade = Math.pow(1 - t, 0.96);
+
+      // Subtle, crisp starburst ignition flash (keeps rays distinct instead of a bright blob)
+      if (t < 0.24) {
+        const rad = 7 + t * 18;
+        const grad = fwCtx.createRadialGradient(b.x, b.y, 0.5, b.x, b.y, rad);
+        grad.addColorStop(0, b.pal.glow);
+        grad.addColorStop(1, "rgba(0,0,0,0)");
+        fwCtx.globalAlpha = (1 - t / 0.24) * 0.44;
+        fwCtx.fillStyle = grad;
+        fwCtx.beginPath();
+        fwCtx.arc(b.x, b.y, rad, 0, Math.PI * 2);
+        fwCtx.fill();
+      }
+
+      fwCtx.lineCap = "round";
+      for (let j = 0; j < b.sparks.length; j++) {
+        const sp = b.sparks[j];
+        sp.x += sp.vx * dtSec;
+        sp.y += sp.vy * dtSec;
+        sp.vx *= Math.pow(0.24, dtSec);
+        sp.vy = sp.vy * Math.pow(0.24, dtSec) + (sp.ring ? 11 : 6) * dtSec;
+
+        const tailMix = Math.min(0.44, 0.14 + t * 0.30);
+        const tx = sp.ox + (sp.x - sp.ox) * tailMix;
+        const ty = sp.oy + (sp.y - sp.oy) * tailMix;
+
+        fwCtx.globalAlpha = fade * (sp.ring ? 0.98 : 0.88);
+        fwCtx.strokeStyle = sp.ring ? b.pal.spark : b.pal.trail;
+        fwCtx.lineWidth = sp.r * (sp.ring ? 1.04 : 0.84);
+        fwCtx.beginPath();
+        fwCtx.moveTo(tx, ty);
+        fwCtx.lineTo(sp.x, sp.y);
+        fwCtx.stroke();
+
+        // Crisp glowing spark tip
+        fwCtx.globalAlpha = fade;
+        fwCtx.fillStyle = t < 0.62 ? b.pal.core : b.pal.spark;
+        fwCtx.beginPath();
+        fwCtx.arc(sp.x, sp.y, sp.r * 0.86, 0, Math.PI * 2);
+        fwCtx.fill();
+      }
+    }
+    fwCtx.globalAlpha = 1;
+    maskBehindForegroundArtwork();
+    ctx.drawImage(fwLayer, 0, 0, bw, bh);
+  }
+
+  function renderFirefall(dtSec, nowSec, move) {
+    ctx.lineCap = "round";
+    for (let i = 0; i < firefall.length; i++) {
+      const f = firefall[i];
+      if (move) {
+        f.y += f.speedY * dtSec;
+        f.x += Math.sin(nowSec * f.driftFreq + f.phase) * f.driftAmp * dtSec * 0.8;
+        if (f.y > 0.98) {
+          firefall[i] = createSpark(false);
+          continue;
+        }
+      }
+      const px = f.x * bw;
+      const py = f.y * bh;
+      // Keep the gift box body/bow crisp: gently soften sparks directly over the central gift box face
+      const overBoxCenter = px > bw * 0.77 && px < bw * 0.90 && py > bh * 0.54 && py < bh * 0.90;
+      const twinkle = 0.68 + 0.32 * Math.sin(nowSec * f.twinkleFreq + f.phase);
+      const fadeEdges = f.y < 0.12 ? (f.y / 0.12) : (f.y > 0.85 ? Math.max(0, (0.98 - f.y) / 0.13) : 1);
+      const alpha = f.baseAlpha * twinkle * fadeEdges * (overBoxCenter ? 0.62 : 0.98);
+      if (alpha <= 0.03) continue;
+
+      // Delicate falling golden micro-streak
+      ctx.globalAlpha = alpha * 0.72;
+      const tg = ctx.createLinearGradient(px, py - f.tailLen, px, py);
+      tg.addColorStop(0, "rgba(250, 204, 21, 0)");
+      tg.addColorStop(1, f.tint);
+      ctx.strokeStyle = tg;
+      ctx.lineWidth = Math.max(0.65, f.size * 0.56);
+      ctx.beginPath();
+      ctx.moveTo(px, py - f.tailLen);
+      ctx.lineTo(px, py);
+      ctx.stroke();
+
+      // Whisper-soft golden ember halo (crisp jewel-like glow, no haze)
+      ctx.globalAlpha = alpha * 0.26;
+      ctx.fillStyle = "#facc15";
+      ctx.beginPath();
+      ctx.arc(px, py, f.size * 1.75, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Crisp pinpoint golden spark core
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = "#fff8d6";
+      ctx.beginPath();
+      ctx.arc(px, py, f.size * 0.78, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawStaticFrame() {
+    if (!bw || !bh) return;
+    ctx.clearRect(0, 0, bw, bh);
+    // Subtle static golden firefall specks for prefers-reduced-motion users
+    renderFirefall(0, 0, false);
+  }
+
+  function tick(ts) {
+    rafId = null;
+    if (destroyed || document.hidden || isMotionReduced()) return;
+    if (!lastTs) {
+      lastTs = ts;
+      rafId = requestAnimationFrame(tick);
+      return;
+    }
+    const elapsed = ts - lastTs;
+    if (elapsed < 30) {
+      rafId = requestAnimationFrame(tick);
+      return;
+    }
+    lastTs = ts;
+    if (!bw || !bh) resize();
+    if (isBannerVisible()) {
+      const dtSec = Math.min(elapsed, 64) / 1000;
+      ctx.clearRect(0, 0, bw, bh);
+      renderFireworks(dtSec);
+      renderFirefall(dtSec, ts / 1000, true);
+    }
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function start() {
+    if (destroyed || document.hidden) return;
+    if (isMotionReduced()) {
+      stop();
+      bursts = [];
+      drawStaticFrame();
+      return;
+    }
+    if (!rafId) {
+      lastTs = 0;
+      rafId = requestAnimationFrame(tick);
+    }
+    if (!fwTimerId) {
+      scheduleNextBurst(120);
+    }
+  }
+
+  function stop() {
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    if (fwTimerId) {
+      clearTimeout(fwTimerId);
+      fwTimerId = null;
+    }
+  }
+
+  function onVisibility() {
+    if (document.hidden) stop();
+    else start();
+  }
+
+  function destroy() {
+    destroyed = true;
+    stop();
+    window.removeEventListener("resize", resize);
+    document.removeEventListener("visibilitychange", onVisibility);
+    window.removeEventListener("beforeunload", destroy);
+  }
+
+  window.addEventListener("resize", resize, { passive: true });
+  document.addEventListener("visibilitychange", onVisibility);
+  window.addEventListener("beforeunload", destroy);
+  if (typeof ResizeObserver !== "undefined") {
+    try { new ResizeObserver(resize).observe(banner); } catch (_) {}
+  }
+
+  resize();
+  start();
 })();
   </script>
 </body>

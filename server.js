@@ -7,11 +7,28 @@ import { fileURLToPath } from 'url';
 import {
   roundUsd,
   roundBalanceUsd,
+  toMicroUsd,
+  fromMicroUsd,
+  addBalanceUsd,
   getActiveLockedDepositsList,
   unlockMatureDepositsSync,
   validateWithdrawalRequestAmount,
   calculateUserBalances
 } from './lib/balances.js';
+import {
+  DEFAULT_NEW_YEAR_CAMPAIGN_CONFIG,
+  normalizeNewYearCampaignConfig,
+  hasCampaignStarted,
+  isCampaignWindowActive,
+  isCampaignExpired,
+  validateAdminCampaignUpdate,
+  normalizeCampaignBonuses,
+  evaluateBonusForCreditedDeposit,
+  syncCampaignBonusMiningState,
+  reverseCampaignBonusForDeposit,
+  buildPublicNewYearCampaignPayload,
+  maskUserIdForCampaignAdmin
+} from './lib/new-year-campaign.js';
 import {
   DEFAULT_MINING_TIERS,
   calculateFreeMiningAccrual,
@@ -265,6 +282,69 @@ app.get('/assets/deposit-promo-banner.jpg', (req, res) => {
   res.setHeader('Cache-Control', 'public, max-age=86400');
   res.sendFile(publicBannerPath);
 });
+
+app.get('/assets/new-year-2027-banner.jpg', (req, res) => {
+  const publicBannerPath = path.join(__dirname, 'public', 'assets', 'new-year-2027-banner.jpg');
+  if (!fs.existsSync(publicBannerPath)) {
+    return res.status(404).json({ ok: false, error: 'ASSET_NOT_FOUND' });
+  }
+  res.setHeader('Content-Type', 'image/jpeg');
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.sendFile(publicBannerPath);
+});
+
+const NY_CAMPAIGN_LEDGER_KEY = 'zenivora:campaign:ny2027:ledger';
+function getNewYearCampaignLedgerDisk() {
+  const disk = loadDiskStore();
+  const parsed = disk[NY_CAMPAIGN_LEDGER_KEY];
+  if (!parsed || typeof parsed !== 'object') return { issuances: [], rejectedCount: 0, rejectedReasons: {} };
+  return {
+    issuances: Array.isArray(parsed.issuances) ? parsed.issuances : [],
+    rejectedCount: Number(parsed.rejectedCount) || 0,
+    rejectedReasons: parsed.rejectedReasons && typeof parsed.rejectedReasons === 'object' ? parsed.rejectedReasons : {}
+  };
+}
+function recordNewYearCampaignLedgerDisk(event) {
+  if (!event || typeof event !== 'object') return;
+  const disk = loadDiskStore();
+  const ledger = getNewYearCampaignLedgerDisk();
+  if (event.kind === 'issued' && event.bonus) {
+    const b = event.bonus;
+    if (!ledger.issuances.some(x => x && x.id === b.id)) {
+      ledger.issuances.unshift({
+        id: b.id,
+        campaignId: b.campaignId,
+        userIdMasked: maskUserIdForCampaignAdmin(b.userId),
+        sourceDepositId: b.sourceDepositId,
+        sourceDepositAmount: b.sourceDepositAmount,
+        bonusAmount: b.amount,
+        grantedAt: b.grantedAt,
+        unlockAt: b.unlockAt,
+        status: b.status,
+        dailyRate: b.dailyRate,
+        tierName: b.tierName || null
+      });
+      if (ledger.issuances.length > 5000) ledger.issuances = ledger.issuances.slice(0, 5000);
+    }
+  } else if (event.kind === 'reversed' && event.bonus) {
+    const idx = ledger.issuances.findIndex(x => x && x.id === event.bonus.id);
+    if (idx >= 0) {
+      ledger.issuances[idx] = { ...ledger.issuances[idx], status: 'Reversed', reversedAt: event.bonus.reversedAt, reversalReason: event.bonus.reversalReason };
+    }
+  } else if (event.kind === 'ineligible' && event.reason) {
+    ledger.rejectedCount = (Number(ledger.rejectedCount) || 0) + 1;
+    ledger.rejectedReasons[event.reason] = (Number(ledger.rejectedReasons[event.reason]) || 0) + 1;
+  }
+  disk[NY_CAMPAIGN_LEDGER_KEY] = ledger;
+  writeDiskStore(disk);
+}
+function getCampaignRewardHistorySliceDisk(state, limit = 50) {
+  const list = Array.isArray(state?.rewardHistory) ? state.rewardHistory : [];
+  return list
+    .filter(r => r && (r.type === 'campaign_deposit_bonus' || r.type === 'campaign_bonus_mining' || r.type === 'campaign_bonus_reversal'))
+    .slice(-limit)
+    .reverse();
+}
 
 // Default official Telegram tasks (used only for initial seed; never recreates removed tasks)
 const INITIAL_TASKS = [
@@ -1121,6 +1201,7 @@ function getDefaultAppConfig() {
     miningTiers: DEFAULT_MINING_TIERS.map(t => ({ ...t })),
     referralRates: { ...DEFAULT_REFERRAL_RATES },
     giftPackConfig: normalizeGiftPackConfig(DEFAULT_GIFT_PACK_CONFIG),
+    newYearCampaign: { ...DEFAULT_NEW_YEAR_CAMPAIGN_CONFIG },
     specialEvents: [],
     announcement: {
       title: '',
@@ -1178,6 +1259,7 @@ function getAppConfig() {
       adminActions: saved.telegramNotifications?.adminActions !== false
     },
     giftPackConfig: normalizeGiftPackConfig(saved.giftPackConfig),
+    newYearCampaign: normalizeNewYearCampaignConfig(saved.newYearCampaign),
     specialEvents: normalizeSpecialEventsList(saved.specialEvents),
     announcement: {
       title: String(saved.announcement?.title || ''),
@@ -3469,7 +3551,7 @@ function hydrateUserState(rawState, cleanId) {
 
   const rewardHistory = Array.isArray(state.rewardHistory) ? state.rewardHistory : [];
   const computedMining = rewardHistory
-    .filter(r => r && (r.type === 'free_mining' || r.taskId === 'free_mining' || r.type === 'deposit_mining' || r.taskId === 'deposit_mining'))
+    .filter(r => r && (r.type === 'free_mining' || r.taskId === 'free_mining' || r.type === 'deposit_mining' || r.taskId === 'deposit_mining' || r.type === 'campaign_bonus_mining' || r.taskId === 'campaign_bonus_mining'))
     .reduce((acc, r) => acc + (Number(r.amount) || 0), 0);
 
   const balances = calculateUserBalances({
@@ -3511,6 +3593,7 @@ function hydrateUserState(rawState, cleanId) {
     redeemedGiftCodes: Array.isArray(state.redeemedGiftCodes) ? state.redeemedGiftCodes : [],
     withdrawals: normalizeWithdrawals(state.withdrawals),
     deposits: normalizeDeposits(state.deposits),
+    campaignBonuses: normalizeCampaignBonuses(state.campaignBonuses),
     referralData: state.referralData || { referredBy: null, referrals: [] },
     giftPacksAvailable: giftPackNormalized.giftPacksAvailable,
     welcomePackGranted: giftPackNormalized.welcomePackGranted,
@@ -4410,6 +4493,26 @@ function buildPublicAppConfigPayload(reqHost = '') {
     referralRates: cfg.referralRates,
     announcement,
     specialEvents,
+    newYearCampaign: (() => {
+      const ny = normalizeNewYearCampaignConfig(cfg.newYearCampaign);
+      const nyNow = Date.now();
+      const nyActive = isCampaignWindowActive(ny, nyNow);
+      return {
+        enabled: ny.enabled,
+        active: nyActive,
+        expired: isCampaignExpired(ny, nyNow),
+        campaignId: ny.campaignId,
+        campaignName: ny.campaignName,
+        activatedAt: ny.activatedAt,
+        endsAt: ny.endsAt,
+        durationMs: ny.durationMs,
+        minDeposit: ny.minDeposit,
+        bonusPercent: ny.bonusPercent,
+        bonusLockMs: ny.bonusLockMs,
+        dailyRateSource: ny.dailyRateSource,
+        remainingMs: nyActive && ny.endsAt ? Math.max(0, ny.endsAt - nyNow) : 0
+      };
+    })(),
     tasks,
     turnstile: {
       enabled: ts.enabled,
@@ -4598,6 +4701,9 @@ app.get('/api/tasks/status', (req, res) => {
     const rawCfg = getAppConfig();
     const appPayload = buildPublicAppConfigPayload(getRequestHostname(req));
     const miningSync = syncDepositMiningForUser(state, appPayload, now, { accrueOnly: true, skipSave: true });
+    syncCampaignBonusMiningState(state, rawCfg, now, { accrueOnly: true });
+    const newYearCampaign = buildPublicNewYearCampaignPayload(state, rawCfg.newYearCampaign, now, rawCfg);
+    const campaignRewardHistory = getCampaignRewardHistorySliceDisk(state, 50);
     const freeMining = getFreeMiningTiming(state, now);
     const balances = calculateUserBalances(state);
     const allUsersForTasks = listAllUsersFromDisk();
@@ -4625,6 +4731,10 @@ app.get('/api/tasks/status', (req, res) => {
       lockedBalance: balances.lockedBalance,
       totalBalance: balances.totalBalance,
       lockedDeposits: getActiveLockedDeposits(state.deposits),
+      lockedBonusBalance: newYearCampaign.lockedBonusBalance,
+      campaignBonuses: newYearCampaign.bonuses,
+      campaignRewardHistory,
+      newYearCampaign,
       serverTime: now,
       reservedBalance: state.reservedBalance || 0.00,
       totalEarned: state.totalEarned,
@@ -4788,17 +4898,31 @@ function handleUnifiedMiningClaimRequest(req, res) {
       if (claimResult.shouldPersistAccrual) {
         saveUserState(cleanId, state);
       }
+      const nyPassive = syncCampaignBonusMiningState(state, cfg, now, { accrueOnly: true });
+      const nyPayload = buildPublicNewYearCampaignPayload(state, cfg.newYearCampaign, now, cfg);
       return res.status(claimResult.statusCode || 429).json({
         ...claimResult,
         success: false,
         authoritativeDO: true,
+        campaignBonusClaimed: 0,
+        campaignBonusPendingAccrued: nyPassive.pendingAccrued,
+        lockedBonusBalance: nyPassive.lockedBonusBalance,
+        newYearCampaign: nyPayload,
         lockedDeposits: getActiveLockedDeposits(state.deposits)
       });
     }
 
     const depositClaimed = Number(claimResult.depositClaimed) || 0;
+    let campaignBonusClaimed = 0;
+    let nyBonusDailyReward = 0;
     if (!claimResult.idempotentReplay) {
-      if ((Number(claimResult.freeClaimed) || 0) > 0 || depositClaimed > 0) {
+      const nyBonusSync = syncCampaignBonusMiningState(state, cfg, now, {
+        forceCommitAccrual: true,
+        historyId: `NY2027-MINING-${cleanId}-${claimResult.lastFreeMiningClaimAt || now}`
+      });
+      campaignBonusClaimed = roundBalanceUsd(nyBonusSync.claimedAmount || 0);
+      nyBonusDailyReward = nyBonusSync.dailyReward || 0;
+      if ((Number(claimResult.freeClaimed) || 0) > 0 || depositClaimed > 0 || campaignBonusClaimed > 0) {
         recordRewardClaimTimestamp(state, now);
         saveUserState(cleanId, state);
       }
@@ -4815,8 +4939,25 @@ function handleUnifiedMiningClaimRequest(req, res) {
       }
     }
 
+    const updatedBalances = calculateUserBalances(state);
+    const nyAfterClaim = buildPublicNewYearCampaignPayload(state, cfg.newYearCampaign, now, cfg);
     return res.status(200).json({
       ...claimResult,
+      reward: addBalanceUsd(Number(claimResult.reward) || 0, campaignBonusClaimed),
+      campaignBonusClaimed,
+      balance: updatedBalances.withdrawableBalance,
+      withdrawableBalance: updatedBalances.withdrawableBalance,
+      newBalance: updatedBalances.withdrawableBalance,
+      totalBalance: updatedBalances.totalBalance,
+      totalEarned: roundBalanceUsd(state.totalEarned || 0),
+      miningEarnings: roundBalanceUsd(state.miningEarnings || 0),
+      lockedBonusBalance: nyAfterClaim.lockedBonusBalance,
+      newYearCampaign: nyAfterClaim,
+      rewardBreakdown: {
+        ...(claimResult.rewardBreakdown || {}),
+        campaignBonusDailyReward: nyBonusDailyReward,
+        campaignBonusClaimed
+      },
       success: true,
       authoritativeDO: true,
       lockedDeposits: getActiveLockedDeposits(state.deposits)
@@ -7024,6 +7165,9 @@ app.get('/api/deposits', (req, res) => {
     const now = Date.now();
     unlockMatureDepositsForUser(state, now);
     const miningSync = syncDepositMiningForUser(state, cfg, now, { accrueOnly: true });
+    syncCampaignBonusMiningState(state, cfg, now, { accrueOnly: true });
+    const newYearCampaign = buildPublicNewYearCampaignPayload(state, cfg.newYearCampaign, now, cfg);
+    const campaignRewardHistory = getCampaignRewardHistorySliceDisk(state, 50);
     const balances = calculateUserBalances(state);
 
     res.json({
@@ -7035,6 +7179,10 @@ app.get('/api/deposits', (req, res) => {
       lockedBalance: balances.lockedBalance,
       totalBalance: balances.totalBalance,
       lockedDeposits: getActiveLockedDeposits(state.deposits),
+      lockedBonusBalance: newYearCampaign.lockedBonusBalance,
+      campaignBonuses: newYearCampaign.bonuses,
+      campaignRewardHistory,
+      newYearCampaign,
       reservedBalance: state.reservedBalance || 0.00,
       totalEarned: state.totalEarned,
       miningEarnings: state.miningEarnings || 0.00,
@@ -7254,8 +7402,32 @@ app.post('/api/deposits/request', async (req, res) => {
         initialAccrualAnchor: now,
         skipSave: true
       });
+      const nyCfg = normalizeNewYearCampaignConfig(cfg.newYearCampaign);
+      let campaignBonusGranted = null;
+      let campaignBonusIneligibilityReason = null;
+      const bonusEval = evaluateBonusForCreditedDeposit(freshState, deposit, nyCfg, now, { userId: cleanId, miningTiers: cfg.miningTiers });
+      if (bonusEval.eligible && bonusEval.bonus) {
+        const existingBonuses = normalizeCampaignBonuses(freshState.campaignBonuses);
+        if (!existingBonuses.some(b => b.id === bonusEval.bonus.id || b.campaignId === nyCfg.campaignId)) {
+          existingBonuses.push(bonusEval.bonus);
+          freshState.campaignBonuses = existingBonuses;
+          if (!Array.isArray(freshState.rewardHistory)) freshState.rewardHistory = [];
+          if (!freshState.rewardHistory.some(r => r && r.id === bonusEval.historyEntry.id)) {
+            freshState.rewardHistory.push(bonusEval.historyEntry);
+          }
+          campaignBonusGranted = bonusEval.bonus;
+        }
+      } else {
+        campaignBonusIneligibilityReason = bonusEval.reason || null;
+      }
+
       saveUserState(cleanId, freshState);
       upsertGlobalDeposit(deposit);
+      if (campaignBonusGranted) {
+        recordNewYearCampaignLedgerDisk({ kind: 'issued', bonus: campaignBonusGranted });
+      } else if (nyCfg.enabled && isCampaignWindowActive(nyCfg, now) && campaignBonusIneligibilityReason) {
+        recordNewYearCampaignLedgerDisk({ kind: 'ineligible', reason: campaignBonusIneligibilityReason });
+      }
       if (roundUsd(verifiedAmt) >= MIN_DEPOSIT_AMOUNT) {
         distributeReferralCommissionsForUserEvent(
           cleanId,
@@ -7273,18 +7445,29 @@ app.post('/api/deposits/request', async (req, res) => {
         action: 'DEPOSIT_AUTO_APPROVE',
         target: `deposit:${depositId} (user:${freshState.userId})`,
         previousValue: { lockedBalance: prevLocked },
-        newValue: { status: deposit.status, lockedBalance: freshState.lockedBalance, amount: verifiedAmt, txid: trimmedTxid, tier: miningSync.depositMining?.tierName || null },
+        newValue: {
+          status: deposit.status,
+          lockedBalance: freshState.lockedBalance,
+          amount: verifiedAmt,
+          txid: trimmedTxid,
+          tier: miningSync.depositMining?.tierName || null,
+          campaignBonusId: campaignBonusGranted ? campaignBonusGranted.id : null,
+          campaignBonusAmount: campaignBonusGranted ? campaignBonusGranted.amount : 0
+        },
         reason: `Automatically verified on BNB Smart Chain (${chainCheck.confirmations} confirmations)`
       });
 
       const notificationResult = await sendDepositSuccessNotification(deposit, freshState);
       const balances = calculateUserBalances(freshState);
+      const nyPayload = buildPublicNewYearCampaignPayload(freshState, nyCfg, now, cfg);
 
       return res.status(201).json({
         ok: true,
         success: true,
         autoApproved: true,
-        message: 'Deposit verified automatically on BNB Smart Chain and locked for 120 hours.',
+        message: campaignBonusGranted
+          ? `Deposit verified! You also received a $${campaignBonusGranted.amount.toFixed(2)} USDT 2027 New Year Bonus (locked 120h).`
+          : 'Deposit verified automatically on BNB Smart Chain and locked for 120 hours.',
         balance: balances.withdrawableBalance,
         withdrawableBalance: balances.withdrawableBalance,
         lockedBalance: balances.lockedBalance,
@@ -7295,6 +7478,9 @@ app.post('/api/deposits/request', async (req, res) => {
         miningPower: freshState.miningPower || 0.00,
         depositMining: miningSync.depositMining,
         miningSummary: miningSync.miningSummary,
+        campaignBonusGranted,
+        campaignBonusIneligibilityReason,
+        newYearCampaign: nyPayload,
         serverTime: now,
         deposit,
         deposits: freshState.deposits,
@@ -8643,8 +8829,32 @@ app.post('/api/admin/deposits/approve', async (req, res) => {
     };
     writeDiskStore(freshDisk);
 
+    const nyCfg = normalizeNewYearCampaignConfig(cfg.newYearCampaign);
+    let campaignBonusGranted = null;
+    let campaignBonusIneligibilityReason = null;
+    const bonusEval = evaluateBonusForCreditedDeposit(state, finalDepositRecord, nyCfg, now, { userId: record.userId, miningTiers: cfg.miningTiers });
+    if (bonusEval.eligible && bonusEval.bonus) {
+      const existingBonuses = normalizeCampaignBonuses(state.campaignBonuses);
+      if (!existingBonuses.some(b => b.id === bonusEval.bonus.id || b.campaignId === nyCfg.campaignId)) {
+        existingBonuses.push(bonusEval.bonus);
+        state.campaignBonuses = existingBonuses;
+        if (!Array.isArray(state.rewardHistory)) state.rewardHistory = [];
+        if (!state.rewardHistory.some(r => r && r.id === bonusEval.historyEntry.id)) {
+          state.rewardHistory.push(bonusEval.historyEntry);
+        }
+        campaignBonusGranted = bonusEval.bonus;
+      }
+    } else {
+      campaignBonusIneligibilityReason = bonusEval.reason || null;
+    }
+
     saveUserState(record.userId, state);
     upsertGlobalDeposit(finalDepositRecord);
+    if (campaignBonusGranted) {
+      recordNewYearCampaignLedgerDisk({ kind: 'issued', bonus: campaignBonusGranted });
+    } else if (nyCfg.enabled && isCampaignWindowActive(nyCfg, now) && campaignBonusIneligibilityReason) {
+      recordNewYearCampaignLedgerDisk({ kind: 'ineligible', reason: campaignBonusIneligibilityReason });
+    }
     if (roundUsd(chainCheck.verifiedAmount) >= MIN_DEPOSIT_AMOUNT) {
       distributeReferralCommissionsForUserEvent(
         record.userId,
@@ -8662,12 +8872,20 @@ app.post('/api/admin/deposits/approve', async (req, res) => {
       action: 'DEPOSIT_APPROVE',
       target: `deposit:${cleanDepositId} (user:${record.userId})`,
       previousValue: { status: record.status, lockedBalance: prevLocked },
-      newValue: { status: finalDepositRecord.status, lockedBalance: state.lockedBalance, amount: chainCheck.verifiedAmount, tier: miningSync.depositMining?.tierName || null },
+      newValue: {
+        status: finalDepositRecord.status,
+        lockedBalance: state.lockedBalance,
+        amount: chainCheck.verifiedAmount,
+        tier: miningSync.depositMining?.tierName || null,
+        campaignBonusId: campaignBonusGranted ? campaignBonusGranted.id : null,
+        campaignBonusAmount: campaignBonusGranted ? campaignBonusGranted.amount : 0
+      },
       reason: finalDepositRecord.adminNote || 'BSC on-chain verified and approved'
     });
 
     const notificationResult = await sendDepositSuccessNotification(finalDepositRecord, state);
     const balances = calculateUserBalances(state);
+    const nyPayload = buildPublicNewYearCampaignPayload(state, nyCfg, now, cfg);
 
     res.json({
       ok: true,
@@ -8681,6 +8899,9 @@ app.post('/api/admin/deposits/approve', async (req, res) => {
       userMiningEarnings: state.miningEarnings || 0.00,
       depositMining: miningSync.depositMining,
       miningSummary: miningSync.miningSummary,
+      campaignBonusGranted,
+      campaignBonusIneligibilityReason,
+      newYearCampaign: nyPayload,
       notification: {
         sent: Boolean(notificationResult?.sent),
         duplicate: Boolean(notificationResult?.duplicate),
@@ -10227,6 +10448,125 @@ app.post('/api/admin/settings', (req, res) => {
     res.json({ ok: true, success: true, config: updated });
   } catch (err) {
     res.status(500).json({ ok: false, success: false, error: 'SERVER_ERROR', message: 'Failed to update settings.' });
+  }
+});
+
+app.get('/api/admin/campaign/new-year-2027', (req, res) => {
+  const auth = verifyAdminRequest(req);
+  if (!auth.ok) return sendAuthFail(res, auth);
+  try {
+    const cfg = getAppConfig();
+    const now = Date.now();
+    const ny = normalizeNewYearCampaignConfig(cfg.newYearCampaign);
+    const ledger = getNewYearCampaignLedgerDisk();
+    const activeIssuances = ledger.issuances.filter(x => x && x.status !== 'Reversed');
+    const reversedIssuances = ledger.issuances.filter(x => x && x.status === 'Reversed');
+    const totalBonusIssuedMicro = activeIssuances.reduce((acc, x) => acc + toMicroUsd(x.bonusAmount || 0), 0n);
+    const totalQualifyingDepositsMicro = activeIssuances.reduce((acc, x) => acc + toMicroUsd(x.sourceDepositAmount || 0), 0n);
+    res.json({
+      ok: true,
+      success: true,
+      serverTime: now,
+      config: ny,
+      status: {
+        enabled: ny.enabled,
+        active: isCampaignWindowActive(ny, now),
+        expired: isCampaignExpired(ny, now),
+        lockedAfterStart: hasCampaignStarted(ny, now),
+        remainingMs: isCampaignWindowActive(ny, now) && ny.endsAt ? Math.max(0, ny.endsAt - now) : 0
+      },
+      stats: {
+        rewardedUsersCount: activeIssuances.length,
+        reversedCount: reversedIssuances.length,
+        rejectedCount: ledger.rejectedCount || 0,
+        rejectedReasons: ledger.rejectedReasons || {},
+        totalBonusIssued: fromMicroUsd(totalBonusIssuedMicro),
+        totalQualifyingDeposits: fromMicroUsd(totalQualifyingDepositsMicro)
+      },
+      issuances: ledger.issuances.slice(0, 100)
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, success: false, error: 'SERVER_ERROR', message: 'Failed to load campaign status.' });
+  }
+});
+
+app.post('/api/admin/campaign/new-year-2027', (req, res) => {
+  const auth = verifyAdminRequest(req);
+  if (!auth.ok) return sendAuthFail(res, auth);
+  try {
+    const cfg = getAppConfig();
+    const now = Date.now();
+    const prevNy = normalizeNewYearCampaignConfig(cfg.newYearCampaign);
+    const check = validateAdminCampaignUpdate(prevNy, req.body || {}, now, auth.adminId || 'admin');
+    if (!check.ok) {
+      return res.status(check.statusCode || 400).json({ ok: false, success: false, error: check.error, message: check.message });
+    }
+    const updated = saveAppConfig({ ...cfg, newYearCampaign: check.config });
+    appendAuditLog({
+      adminId: auth.adminId,
+      authMethod: auth.authMethod,
+      action: check.action === 'emergency_disable' ? 'CAMPAIGN_NY2027_EMERGENCY_DISABLE' : 'CAMPAIGN_NY2027_UPDATE',
+      target: `campaign:${check.config.campaignId}`,
+      previousValue: prevNy,
+      newValue: check.config,
+      reason: req.body?.reason ? String(req.body.reason).trim().slice(0, 200) : `New Year 2027 campaign ${check.action}`
+    });
+    res.json({
+      ok: true,
+      success: true,
+      action: check.action,
+      serverTime: now,
+      config: updated.newYearCampaign,
+      status: {
+        enabled: updated.newYearCampaign.enabled,
+        active: isCampaignWindowActive(updated.newYearCampaign, now),
+        expired: isCampaignExpired(updated.newYearCampaign, now),
+        lockedAfterStart: hasCampaignStarted(updated.newYearCampaign, now),
+        remainingMs: isCampaignWindowActive(updated.newYearCampaign, now) && updated.newYearCampaign.endsAt ? Math.max(0, updated.newYearCampaign.endsAt - now) : 0
+      }
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, success: false, error: 'SERVER_ERROR', message: 'Failed to update campaign.' });
+  }
+});
+
+app.post('/api/admin/deposits/reverse-bonus', (req, res) => {
+  const auth = verifyAdminRequest(req);
+  if (!auth.ok) return sendAuthFail(res, auth);
+  try {
+    const cleanUserId = cleanUserIdStr(req.body?.userId);
+    const cleanDepositId = String(req.body?.depositId || '').trim();
+    const txid = req.body?.txid ? String(req.body.txid).trim().toLowerCase() : '';
+    const reason = String(req.body?.reason || 'Qualifying deposit reversed/refunded').trim();
+    if (!cleanUserId || !/^\d+$/.test(cleanUserId) || (!cleanDepositId && !txid)) {
+      return res.status(400).json({ ok: false, success: false, error: 'INVALID_INPUT', message: 'userId and depositId (or txid) are required.' });
+    }
+    const state = getUserState(cleanUserId);
+    const now = Date.now();
+    const rev = reverseCampaignBonusForDeposit(state, { depositId: cleanDepositId, txid }, now, reason);
+    if (!rev.reversed) {
+      return res.status(404).json({ ok: false, success: false, error: 'BONUS_NOT_FOUND', message: 'No active campaign bonus found for this deposit.' });
+    }
+    saveUserState(cleanUserId, state);
+    recordNewYearCampaignLedgerDisk({ kind: 'reversed', bonus: rev.bonus });
+    appendAuditLog({
+      adminId: auth.adminId,
+      authMethod: auth.authMethod,
+      action: 'CAMPAIGN_NY2027_BONUS_REVERSE',
+      target: `deposit:${cleanDepositId || txid} (user:${cleanUserId})`,
+      previousValue: { status: 'Active/Locked' },
+      newValue: { status: 'Reversed', bonusId: rev.bonus?.id || null, amount: rev.bonus?.amount || 0 },
+      reason
+    });
+    const cfg = getAppConfig();
+    res.json({
+      ok: true,
+      success: true,
+      bonus: rev.bonus,
+      newYearCampaign: buildPublicNewYearCampaignPayload(state, cfg.newYearCampaign, now, cfg)
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, success: false, error: 'SERVER_ERROR', message: 'Failed to reverse bonus.' });
   }
 });
 
