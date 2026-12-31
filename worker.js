@@ -3658,13 +3658,33 @@ function getUniqueCreditedDeposits(deposits) {
   };
 }
 
+const NON_MINING_ADJUSTMENT_SOURCES = new Set([
+  'referral_reward',
+  'referral_commission',
+  'referral_deposit',
+  'campaign_bonus',
+  'gift_pack',
+  'mining_earnings'
+]);
+
 function isLegitimateAdminPrincipalCredit(adj) {
   if (!adj || typeof adj !== 'object') return false;
   if (adj.operation !== 'credit') return false;
   if (adj.balanceType !== 'main' && adj.balanceType !== 'locked') return false;
-  if (adj.excludeFromMining === true || adj.isCampaignBonus === true || adj.isEarnings === true) return false;
+  if (
+    adj.excludeFromMining === true ||
+    adj.isCampaignBonus === true ||
+    adj.isBonus === true ||
+    adj.isEarnings === true ||
+    adj.isReferralReward === true ||
+    adj.isGift === true
+  ) {
+    return false;
+  }
+  const sourceLower = String(adj.source || '').trim().toLowerCase();
+  if (sourceLower && NON_MINING_ADJUSTMENT_SOURCES.has(sourceLower)) return false;
   const reasonLower = String(adj.reason || '').toLowerCase();
-  if (reasonLower.includes('campaign bonus') || reasonLower.includes('new year bonus')) return false;
+  if (reasonLower.includes('campaign bonus') || reasonLower.includes('new year bonus') || reasonLower.includes('bonus principal')) return false;
   return toMicroUsd(adj.amount || 0) > 0n;
 }
 
@@ -3698,7 +3718,8 @@ function getEligibleBalanceMiningBreakdown(state) {
 
   for (const adj of orderedAdj) {
     const adjId = String(adj.id).trim();
-    if (!adjId || processedSet.has(adjId)) continue;
+    const idemKey = adj.idempotencyKey ? `idem:${String(adj.idempotencyKey).trim()}` : '';
+    if (!adjId || processedSet.has(adjId) || (idemKey && processedSet.has(idemKey))) continue;
     const adjMicro = toMicroUsd(Math.max(0, Number(adj.amount) || 0));
     if (isLegitimateAdminPrincipalCredit(adj)) {
       if (adj.balanceType === 'main') {
@@ -3708,6 +3729,7 @@ function getEligibleBalanceMiningBreakdown(state) {
       }
     }
     processedSet.add(adjId);
+    if (idemKey) processedSet.add(idemKey);
     idsAdded = true;
   }
 
@@ -3746,7 +3768,7 @@ function getEligibleBalanceMiningBreakdown(state) {
     lockedPrincipal: roundBalanceUsd(fromMicroUsd(lockedDepositMicro + nextReservedLockedMicro)),
     unlockedPrincipal: roundBalanceUsd(fromMicroUsd(unlockedDepositMicro + nextReservedMainMicro)),
     changed,
-    nextProcessedIds: [...processedSet].slice(-200)
+    nextProcessedIds: [...processedSet].slice(-1000)
   };
 }
 
@@ -8427,7 +8449,7 @@ function hydrateUserState(rawState, cleanId) {
   const miningReservedMain = roundBalanceUsd(Math.max(0, Math.min(Math.max(0, rawMain), Number(data.miningReservedMain) || 0)));
   const miningReservedLocked = roundBalanceUsd(Math.max(0, Math.min(rawLocked, Number(data.miningReservedLocked) || 0)));
   const miningAllocatedAdjustmentIds = Array.isArray(data.miningAllocatedAdjustmentIds)
-    ? [...new Set(data.miningAllocatedAdjustmentIds.map(String).filter(Boolean))].slice(-200)
+    ? [...new Set(data.miningAllocatedAdjustmentIds.map(String).filter(Boolean))].slice(-1000)
     : [];
 
   const balances = calculateUserBalances({
@@ -14638,6 +14660,452 @@ async function runScheduledPolicyRefundMigration(env, options = {}) {
   return res.data || { ok: false, error: 'MIGRATION_STEP_FAILED' };
 }
 
+// ---------------------------------------------------------------------------
+// ONE-TIME NEW YEAR 2027 TELEGRAM BROADCAST ENGINE (DO + CHUNKED QUEUE)
+// ---------------------------------------------------------------------------
+const NY2027_BROADCAST_ID = 'ZENIVORA_NY2027_BROADCAST_V1';
+const NY2027_BROADCAST_STATUS_KEY = `zenivora:broadcast:${NY2027_BROADCAST_ID}:state`;
+const NY2027_BROADCAST_BANNER_PATH = 'public/assets/ny2027-broadcast-banner.png';
+const NY2027_BROADCAST_BANNER_AISTUDIO_PATH = 'public/assets/aistudio/file_00000000ad709212ab728d1ab2b414b3_8055f8cb.png';
+const NY2027_BROADCAST_QUEUE_CHUNK_SIZE = 500;
+const NY2027_BROADCAST_CRON_BATCH_SIZE = 20;
+const NY2027_BROADCAST_ADMIN_BATCH_SIZE = 10;
+const NY2027_BROADCAST_MAX_BATCH_SIZE = 25;
+const NY2027_BROADCAST_LEASE_MS = 3 * 60 * 1000;
+const NY2027_BROADCAST_MAX_TRANSIENT_RETRIES = 3;
+const NY2027_BROADCAST_MIN_DELAY_MS = 100;
+
+const NY2027_BROADCAST_CAPTION = [
+  '🎉 ZENIVORA NEW YEAR 2027 BONUS!',
+  '🔥 Get 100% ONE-TIME DEPOSIT BONUS!',
+  '💎 Deposit → Bonus → Est. Daily Earnings',
+  '$15 → $15 → ≈ $10/day',
+  '$25 → $25 → ≈ $16.67/day',
+  '$50 → $50 → ≈ $33.33/day',
+  '$100 → $100 → ≈ $66.66/day',
+  '✅ 33.33% Daily Mining Rate',
+  '🎁 One Bonus Per User',
+  '⚡ Bonus = Extra Mining Power',
+  '⏳ Limited 72-Hour Campaign!',
+  '🚀 Open Zenivora & Join Now!',
+  'Estimated earnings only. Bonus principal is non-withdrawable.'
+].join('\n');
+
+function normalizeBroadcastChatId(raw) {
+  if (raw === null || raw === undefined) return '';
+  const cleaned = String(raw).trim().replace(/^tg_/, '').replace(/_tg$/, '');
+  if (!/^\d{5,20}$/.test(cleaned)) return '';
+  if (/^0+$/.test(cleaned)) return '';
+  return cleaned;
+}
+
+function sanitizeTelegramBroadcastError(raw, botToken = '') {
+  let msg = String(raw || 'Unknown Telegram error');
+  if (botToken) msg = msg.split(String(botToken)).join('[REDACTED]');
+  msg = msg.replace(/bot\d+:[a-zA-Z0-9_-]+/gi, 'bot[REDACTED]');
+  return msg.slice(0, 240);
+}
+
+function resolveBroadcastBannerUrls(miniAppUrl = 'https://zenithearn.github.io/zenith-dashboard/') {
+  const base = String(miniAppUrl || 'https://zenithearn.github.io/zenith-dashboard/').trim().replace(/\/+$/, '');
+  return [
+    `${base}/${NY2027_BROADCAST_BANNER_PATH}`,
+    `${base}/${NY2027_BROADCAST_BANNER_AISTUDIO_PATH}`
+  ];
+}
+
+function buildBroadcastReplyMarkup(miniAppUrl = 'https://zenithearn.github.io/zenith-dashboard/') {
+  const url = String(miniAppUrl || '').trim();
+  if (!/^https:\/\//i.test(url)) return null;
+  return {
+    inline_keyboard: [[{
+      text: '🚀 Open Zenivora & Join Now',
+      web_app: { url }
+    }]]
+  };
+}
+
+function collectEligibleBroadcastRecipients(userRecords = []) {
+  const seen = new Set();
+  const recipients = [];
+  let excludedInvalid = 0;
+  let excludedDuplicate = 0;
+  let excludedBlocked = 0;
+  let excludedBot = 0;
+  for (const item of (Array.isArray(userRecords) ? userRecords : [])) {
+    if (typeof item === 'string' || typeof item === 'number') {
+      const id = normalizeBroadcastChatId(item);
+      if (!id) { excludedInvalid += 1; continue; }
+      if (seen.has(id)) { excludedDuplicate += 1; continue; }
+      seen.add(id);
+      recipients.push(id);
+      continue;
+    }
+    if (!item || typeof item !== 'object') { excludedInvalid += 1; continue; }
+    if (item.isBot === true || item.is_bot === true) { excludedBot += 1; continue; }
+    if (item.botBlocked === true || item.telegramBlocked === true || item.chatUnavailable === true) {
+      excludedBlocked += 1;
+      continue;
+    }
+    const candidate = item.botChatId ?? item.telegramChatId ?? item.chatId ?? item.userId ?? item.telegramId;
+    const id = normalizeBroadcastChatId(candidate);
+    if (!id) { excludedInvalid += 1; continue; }
+    if (seen.has(id)) { excludedDuplicate += 1; continue; }
+    seen.add(id);
+    recipients.push(id);
+  }
+  return {
+    recipients,
+    stats: {
+      totalEligible: recipients.length,
+      excludedInvalid,
+      excludedDuplicate,
+      excludedBlocked,
+      excludedBot
+    }
+  };
+}
+
+function classifyTelegramBroadcastError(httpStatus, tgJson = null, botToken = '') {
+  const status = Number(httpStatus) || 0;
+  const errorCode = Number(tgJson?.error_code) || status;
+  const safeDesc = sanitizeTelegramBroadcastError(tgJson?.description || `HTTP ${status || 'ERR'}`, botToken);
+  const lower = safeDesc.toLowerCase();
+  if (status === 429 || errorCode === 429) {
+    const rawRetry = Number(tgJson?.parameters?.retry_after);
+    const retryAfterSec = Number.isFinite(rawRetry) && rawRetry > 0 ? Math.min(3600, Math.ceil(rawRetry)) : 5;
+    return { kind: 'rate_limited', retryable: true, retryAfterMs: retryAfterSec * 1000, errorCode: 429, description: safeDesc };
+  }
+  if (errorCode === 403 && (lower.includes('blocked') || lower.includes('deactivated') || lower.includes('forbidden') || lower.includes('can\'t initiate'))) {
+    return { kind: 'blocked', retryable: false, retryAfterMs: 0, errorCode, description: safeDesc };
+  }
+  if (errorCode === 400 && (lower.includes('chat not found') || lower.includes('user not found') || lower.includes('peer_id_invalid') || lower.includes('bot was kicked'))) {
+    return { kind: 'chat_unavailable', retryable: false, retryAfterMs: 0, errorCode, description: safeDesc };
+  }
+  if (status >= 500 || errorCode >= 500 || status === 0) {
+    return { kind: 'transient', retryable: true, retryAfterMs: 3000, errorCode, description: safeDesc };
+  }
+  return { kind: 'failed', retryable: false, retryAfterMs: 0, errorCode, description: safeDesc };
+}
+
+function createInitialBroadcastState() {
+  return {
+    broadcastId: NY2027_BROADCAST_ID,
+    version: 1,
+    status: 'idle',
+    authorized: false,
+    authorization: null,
+    lock: null,
+    photoFileId: null,
+    bannerUrl: null,
+    totalRecipients: 0,
+    queueChunks: 0,
+    recipientStats: null,
+    cursor: 0,
+    sentCount: 0,
+    failedCount: 0,
+    blockedCount: 0,
+    unavailableCount: 0,
+    timeoutUnconfirmedCount: 0,
+    skippedDuplicateCount: 0,
+    rateLimitHits: 0,
+    rateLimitUntil: 0,
+    preparedAt: null,
+    startedAt: null,
+    pausedAt: null,
+    completedAt: null,
+    updatedAt: null,
+    lastRunAt: null,
+    lastError: null,
+    sampleFailures: []
+  };
+}
+
+function computeBroadcastProgress(raw) {
+  const s = raw && typeof raw === 'object' ? raw : createInitialBroadcastState();
+  const total = Math.max(0, Number(s.totalRecipients) || 0);
+  const sent = Math.max(0, Number(s.sentCount) || 0);
+  const failed = Math.max(0, Number(s.failedCount) || 0);
+  const blocked = Math.max(0, Number(s.blockedCount) || 0);
+  const unavailable = Math.max(0, Number(s.unavailableCount) || 0);
+  const timeoutUnconfirmed = Math.max(0, Number(s.timeoutUnconfirmedCount) || 0);
+  const terminalFailed = failed + blocked + unavailable + timeoutUnconfirmed;
+  const processed = Math.min(total, sent + terminalFailed);
+  const pending = Math.max(0, total - processed);
+  const progressPercent = total > 0 ? Math.min(100, Math.round((processed / total) * 1000) / 10) : (s.status === 'completed' ? 100 : 0);
+  return {
+    totalRecipients: total,
+    sentCount: sent,
+    pendingCount: pending,
+    failedCount: terminalFailed,
+    errorFailedCount: failed,
+    blockedCount: blocked,
+    unavailableCount: unavailable,
+    timeoutUnconfirmedCount: timeoutUnconfirmed,
+    processedCount: processed,
+    progressPercent
+  };
+}
+
+function sanitizeBroadcastState(raw, options = {}) {
+  const s = raw && typeof raw === 'object' ? raw : createInitialBroadcastState();
+  const progress = computeBroadcastProgress(s);
+  const now = Date.now();
+  return {
+    broadcastId: s.broadcastId || NY2027_BROADCAST_ID,
+    version: s.version || 1,
+    status: s.status || 'idle',
+    authorized: Boolean(s.authorized),
+    authorization: s.authorization ? {
+      authorizedBy: String(s.authorization.authorizedBy || ''),
+      authMethod: String(s.authorization.authMethod || ''),
+      confirmedAt: Number(s.authorization.confirmedAt) || null
+    } : null,
+    locked: Boolean(s.lock && Number(s.lock.expiresAt) > now),
+    hasCachedPhotoFileId: Boolean(s.photoFileId),
+    bannerUrl: s.bannerUrl || null,
+    bannerPreviewPaths: [
+      `./${NY2027_BROADCAST_BANNER_AISTUDIO_PATH}`,
+      `./${NY2027_BROADCAST_BANNER_PATH}`
+    ],
+    caption: NY2027_BROADCAST_CAPTION,
+    captionLength: NY2027_BROADCAST_CAPTION.length,
+    ...progress,
+    recipientStats: s.recipientStats || null,
+    cursor: Number(s.cursor) || 0,
+    skippedDuplicateCount: Number(s.skippedDuplicateCount) || 0,
+    rateLimitHits: Number(s.rateLimitHits) || 0,
+    rateLimitUntil: Number(s.rateLimitUntil) > now ? Number(s.rateLimitUntil) : 0,
+    preparedAt: s.preparedAt || null,
+    startedAt: s.startedAt || null,
+    pausedAt: s.pausedAt || null,
+    completedAt: s.completedAt || null,
+    updatedAt: s.updatedAt || null,
+    lastRunAt: s.lastRunAt || null,
+    lastError: s.lastError ? sanitizeTelegramBroadcastError(s.lastError) : null,
+    sampleFailures: Array.isArray(s.sampleFailures) ? s.sampleFailures.slice(0, 25) : [],
+    botTokenConfigured: options.botTokenConfigured !== undefined ? Boolean(options.botTokenConfigured) : undefined
+  };
+}
+
+function getBroadcastCoordinatorStub(env) {
+  const ns = env?.REFERRAL_GIFT_DO;
+  if (!ns || typeof ns.idFromName !== 'function' || typeof ns.get !== 'function') {
+    return null;
+  }
+  const id = ns.idFromName(`broadcast:${NY2027_BROADCAST_ID}`);
+  return ns.get(id);
+}
+
+async function persistBroadcastMirrorKV(env, state) {
+  const kv = getKV(env);
+  if (!kv) return;
+  try {
+    const progress = computeBroadcastProgress(state);
+    await kv.put(NY2027_BROADCAST_STATUS_KEY, JSON.stringify({
+      broadcastId: state.broadcastId,
+      status: state.status,
+      authorized: Boolean(state.authorized),
+      ...progress,
+      rateLimitUntil: Number(state.rateLimitUntil) || 0,
+      completedAt: state.completedAt || null,
+      updatedAt: state.updatedAt || Date.now()
+    }));
+  } catch (_) {}
+}
+
+async function collectStoredBotUserRecordsKV(env) {
+  const kv = getKV(env);
+  if (!kv) return [];
+  let userIds = [];
+  try {
+    const rawIdx = await kv.get(USER_INDEX_KEY);
+    const parsedIdx = rawIdx ? (typeof rawIdx === 'string' ? JSON.parse(rawIdx) : rawIdx) : [];
+    if (Array.isArray(parsedIdx) && parsedIdx.length > 0) {
+      userIds = parsedIdx.map(x => String(x || '').trim()).filter(Boolean);
+    }
+  } catch (_) {}
+
+  // Fallback: paginated kv.list when index is empty
+  if (userIds.length === 0 && typeof kv.list === 'function') {
+    let cursor = undefined;
+    let guard = 0;
+    while (guard < 50) {
+      guard += 1;
+      const page = await kv.list({ prefix: 'zenivora:user:', ...(cursor ? { cursor } : {}) });
+      const keys = Array.isArray(page?.keys) ? page.keys : [];
+      for (const k of keys) {
+        const name = String(k?.name || '');
+        if (!name.startsWith('zenivora:user:')) continue;
+        const uid = name.slice('zenivora:user:'.length);
+        if (uid) userIds.push(uid);
+      }
+      if (page?.list_complete !== false || !page?.cursor) break;
+      cursor = page.cursor;
+    }
+  }
+
+  const records = [];
+  const seen = new Set();
+  for (const rawId of userIds) {
+    const cleanId = normalizeBroadcastChatId(rawId);
+    if (!cleanId) {
+      records.push(rawId);
+      continue;
+    }
+    if (seen.has(cleanId)) {
+      records.push({ userId: cleanId });
+      continue;
+    }
+    seen.add(cleanId);
+    try {
+      const rawUser = await kv.get(getCanonicalUserKey(cleanId));
+      if (!rawUser) {
+        records.push({ userId: cleanId });
+        continue;
+      }
+      const u = typeof rawUser === 'string' ? JSON.parse(rawUser) : rawUser;
+      if (u && typeof u === 'object') {
+        records.push({
+          userId: cleanId,
+          botChatId: u.botChatId || u.telegramChatId || cleanId,
+          isBot: u.isBot === true || u.is_bot === true,
+          botBlocked: u.botBlocked === true,
+          telegramBlocked: u.telegramBlocked === true,
+          chatUnavailable: u.chatUnavailable === true
+        });
+      } else {
+        records.push({ userId: cleanId });
+      }
+    } catch (_) {
+      records.push({ userId: cleanId });
+    }
+  }
+  return records;
+}
+
+async function fetchBroadcastBannerBlob(miniAppUrl) {
+  const urls = resolveBroadcastBannerUrls(miniAppUrl);
+  for (const bannerUrl of urls) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 12000);
+      let res;
+      try {
+        res = await fetch(bannerUrl, { method: 'GET', signal: ctrl.signal });
+      } finally {
+        clearTimeout(timer);
+      }
+      if (!res.ok) continue;
+      const bytes = await res.arrayBuffer();
+      if (bytes && bytes.byteLength > 1000) {
+        const ct = res.headers.get('content-type') || 'image/png';
+        return { bytes, contentType: ct.startsWith('image/') ? ct : 'image/png', url: bannerUrl };
+      }
+    } catch (_) {}
+  }
+  return null;
+}
+
+async function sendNy2027BroadcastPhoto({ botToken, chatId, miniAppUrl, photoFileId = null, bannerBlob = null }) {
+  const replyMarkup = buildBroadcastReplyMarkup(miniAppUrl);
+  const url = `https://api.telegram.org/bot${botToken}/sendPhoto`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  let res;
+  let fetchStarted = false;
+  try {
+    if (photoFileId) {
+      fetchStarted = true;
+      res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: String(chatId),
+          photo: photoFileId,
+          caption: NY2027_BROADCAST_CAPTION,
+          ...(replyMarkup ? { reply_markup: replyMarkup } : {})
+        }),
+        signal: controller.signal
+      });
+    } else if (bannerBlob && bannerBlob.bytes) {
+      const form = new FormData();
+      form.append('chat_id', String(chatId));
+      form.append('photo', new Blob([bannerBlob.bytes], { type: bannerBlob.contentType || 'image/png' }), 'ny2027-broadcast-banner.png');
+      form.append('caption', NY2027_BROADCAST_CAPTION);
+      if (replyMarkup) form.append('reply_markup', JSON.stringify(replyMarkup));
+      fetchStarted = true;
+      res = await fetch(url, { method: 'POST', body: form, signal: controller.signal });
+    } else {
+      const [primaryUrl] = resolveBroadcastBannerUrls(miniAppUrl);
+      fetchStarted = true;
+      res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: String(chatId),
+          photo: primaryUrl,
+          caption: NY2027_BROADCAST_CAPTION,
+          ...(replyMarkup ? { reply_markup: replyMarkup } : {})
+        }),
+        signal: controller.signal
+      });
+    }
+  } catch (err) {
+    const isAbort = err?.name === 'AbortError';
+    return {
+      ok: false,
+      ambiguousTimeout: Boolean(fetchStarted && isAbort),
+      kind: isAbort ? 'timeout' : 'transient',
+      retryable: !isAbort,
+      retryAfterMs: 3000,
+      errorCode: 0,
+      description: sanitizeTelegramBroadcastError(err?.message || (isAbort ? 'Request timed out' : 'Network error'), botToken)
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const tgJson = await res.json().catch(() => null);
+  if (res.ok && tgJson && tgJson.ok === true) {
+    const photos = Array.isArray(tgJson.result?.photo) ? tgJson.result.photo : [];
+    const largest = photos.length > 0 ? photos[photos.length - 1] : null;
+    return {
+      ok: true,
+      messageId: tgJson.result?.message_id || null,
+      photoFileId: largest?.file_id || null
+    };
+  }
+
+  const classified = classifyTelegramBroadcastError(res.status, tgJson, botToken);
+  return { ok: false, ...classified };
+}
+
+async function runScheduledNy2027Broadcast(env, options = {}) {
+  const kv = getKV(env);
+  if (!kv) return { ok: false, skipped: true, reason: 'KV_NOT_BOUND' };
+  let mirror = null;
+  try {
+    const rawMirror = await kv.get(NY2027_BROADCAST_STATUS_KEY);
+    if (rawMirror) mirror = typeof rawMirror === 'string' ? JSON.parse(rawMirror) : rawMirror;
+  } catch (_) {}
+  if (!mirror || mirror.authorized !== true || mirror.status !== 'running') {
+    return { ok: true, skipped: true, reason: mirror?.status === 'completed' ? 'ALREADY_COMPLETED' : 'NOT_RUNNING' };
+  }
+  const now = Number.isFinite(Number(options.now)) ? Number(options.now) : Date.now();
+  if (Number(mirror.rateLimitUntil) > now) {
+    return { ok: true, skipped: true, reason: 'RATE_LIMITED' };
+  }
+  const stub = getBroadcastCoordinatorStub(env);
+  if (!stub) return { ok: false, skipped: true, reason: 'BROADCAST_DO_UNAVAILABLE' };
+  const res = await callReferralGiftDO(stub, '/broadcast/ny2027/run-batch', {
+    now,
+    batchSize: Math.min(NY2027_BROADCAST_MAX_BATCH_SIZE, Math.max(1, parseInt(options.batchSize, 10) || NY2027_BROADCAST_CRON_BATCH_SIZE)),
+    trigger: 'scheduled_cron'
+  });
+  return res.data || { ok: false, error: 'BROADCAST_BATCH_FAILED' };
+}
+
 const DEPOSIT_TX_LEASE_MS = 60 * 1000;
 const GIFT_CODE_LEASE_MS = 60 * 1000;
 
@@ -14808,6 +15276,18 @@ function applyScopedUserPatchToState(state, body = {}) {
         state.lastName = nextL;
         changed = true;
       }
+    }
+    if (body.botStarted === true && state.botStarted !== true) {
+      state.botStarted = true;
+      changed = true;
+    }
+    if (body.botChatId && normalizeBroadcastChatId(body.botChatId) && !state.botChatId) {
+      state.botChatId = normalizeBroadcastChatId(body.botChatId);
+      changed = true;
+    }
+    if (Number.isFinite(Number(body.botStartedAt)) && Number(body.botStartedAt) > 0 && !state.botStartedAt) {
+      state.botStartedAt = Math.floor(Number(body.botStartedAt));
+      changed = true;
     }
     if (body.photoUrl && (overwrite || !state.photoUrl) && /^https:\/\/[^\s"'<>]+$/.test(String(body.photoUrl).trim())) {
       const nextP = String(body.photoUrl).trim().slice(0, 512);
@@ -17429,6 +17909,8 @@ export class ReferralGiftCoordinator {
           newBalance,
           reason: cleanReason,
           adminId: body.adminId || 'admin',
+          ...(body.excludeFromMining === true ? { excludeFromMining: true } : {}),
+          ...(body.source ? { source: String(body.source).trim().slice(0, 48) } : {}),
           createdAt: nowAdj
         };
         if (!Array.isArray(state.balanceAdjustments)) state.balanceAdjustments = [];
@@ -18057,6 +18539,408 @@ export class ReferralGiftCoordinator {
             success: false,
             error: stored.haltedReason,
             migration: sanitizePolicyRefundMigrationState(stored)
+          }, 500);
+        }
+      });
+    }
+
+    // --- ONE-TIME NY 2027 TELEGRAM BROADCAST DO HANDLERS ---
+    if (path === '/broadcast/ny2027/status') {
+      return this.runExclusive(async () => {
+        const stored = (await this.state.storage.get('ny2027_broadcast_meta')) || createInitialBroadcastState();
+        const botTokenConfigured = Boolean(resolveTelegramBotToken(this.env));
+        return this.jsonRes({ ok: true, success: true, broadcast: sanitizeBroadcastState(stored, { botTokenConfigured }) }, 200);
+      });
+    }
+
+    if (path === '/broadcast/ny2027/prepare') {
+      return this.runExclusive(async () => {
+        const nowRef = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+        const stored = (await this.state.storage.get('ny2027_broadcast_meta')) || createInitialBroadcastState();
+        if (stored.status === 'completed') {
+          return this.jsonRes({
+            ok: false,
+            success: false,
+            error: 'ALREADY_COMPLETED',
+            message: 'This one-time New Year 2027 broadcast has already completed and cannot be resent.',
+            broadcast: sanitizeBroadcastState(stored, { botTokenConfigured: Boolean(resolveTelegramBotToken(this.env)) })
+          }, 409);
+        }
+        if (stored.status === 'running') {
+          return this.jsonRes({
+            ok: false,
+            success: false,
+            error: 'ALREADY_RUNNING',
+            message: 'Broadcast is currently running. Pause it before refreshing recipients.',
+            broadcast: sanitizeBroadcastState(stored, { botTokenConfigured: Boolean(resolveTelegramBotToken(this.env)) })
+          }, 409);
+        }
+
+        const rawRecords = await collectStoredBotUserRecordsKV(this.env);
+        const { recipients, stats } = collectEligibleBroadcastRecipients(rawRecords);
+        const prevChunks = Number(stored.queueChunks) || 0;
+        for (let i = 0; i < prevChunks; i++) {
+          await this.state.storage.delete(`ny2027_broadcast_queue:${i}`);
+        }
+        const chunkCount = Math.ceil(recipients.length / NY2027_BROADCAST_QUEUE_CHUNK_SIZE);
+        for (let i = 0; i < chunkCount; i++) {
+          const slice = recipients.slice(i * NY2027_BROADCAST_QUEUE_CHUNK_SIZE, (i + 1) * NY2027_BROADCAST_QUEUE_CHUNK_SIZE);
+          await this.state.storage.put(`ny2027_broadcast_queue:${i}`, slice);
+        }
+
+        const miniAppUrl = String(this.env?.WEBAPP_URL || this.env?.APP_URL || 'https://zenithearn.github.io/zenith-dashboard/').trim();
+        const [primaryBannerUrl] = resolveBroadcastBannerUrls(miniAppUrl);
+        const nextState = {
+          ...stored,
+          status: 'prepared',
+          authorized: false,
+          authorization: null,
+          bannerUrl: primaryBannerUrl,
+          totalRecipients: recipients.length,
+          queueChunks: chunkCount,
+          recipientStats: stats,
+          cursor: 0,
+          preparedAt: nowRef,
+          updatedAt: nowRef,
+          lastError: null
+        };
+        await this.state.storage.put('ny2027_broadcast_meta', nextState);
+        await persistBroadcastMirrorKV(this.env, nextState);
+        return this.jsonRes({
+          ok: true,
+          success: true,
+          broadcast: sanitizeBroadcastState(nextState, { botTokenConfigured: Boolean(resolveTelegramBotToken(this.env)) })
+        }, 200);
+      });
+    }
+
+    if (path === '/broadcast/ny2027/start') {
+      return this.runExclusive(async () => {
+        const nowRef = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+        const stored = (await this.state.storage.get('ny2027_broadcast_meta')) || createInitialBroadcastState();
+        if (stored.status === 'completed') {
+          return this.jsonRes({
+            ok: false,
+            success: false,
+            error: 'ALREADY_COMPLETED',
+            message: 'One-time broadcast has already completed.',
+            broadcast: sanitizeBroadcastState(stored, { botTokenConfigured: Boolean(resolveTelegramBotToken(this.env)) })
+          }, 409);
+        }
+        if (body.confirmSend !== true || String(body.campaignId || '') !== NY2027_BROADCAST_ID) {
+          return this.jsonRes({
+            ok: false,
+            success: false,
+            error: 'CONFIRMATION_REQUIRED',
+            message: `Explicit confirmation (confirmSend: true and campaignId: "${NY2027_BROADCAST_ID}") is required.`,
+            broadcast: sanitizeBroadcastState(stored, { botTokenConfigured: Boolean(resolveTelegramBotToken(this.env)) })
+          }, 400);
+        }
+        if (!resolveTelegramBotToken(this.env)) {
+          return this.jsonRes({
+            ok: false,
+            success: false,
+            error: 'MISSING_BOT_TOKEN',
+            message: 'Telegram Bot token is not configured on the Worker.'
+          }, 503);
+        }
+        if (stored.status === 'idle' || Number(stored.totalRecipients) <= 0) {
+          return this.jsonRes({
+            ok: false,
+            success: false,
+            error: 'NOT_PREPARED',
+            message: 'Prepare eligible recipients before starting the broadcast.',
+            broadcast: sanitizeBroadcastState(stored, { botTokenConfigured: true })
+          }, 400);
+        }
+
+        stored.authorized = true;
+        stored.status = 'running';
+        stored.authorization = {
+          authorizedBy: String(body.authorizedBy || 'admin').slice(0, 64),
+          authMethod: String(body.authMethod || 'admin_api').slice(0, 40),
+          confirmedAt: nowRef
+        };
+        if (!stored.startedAt) stored.startedAt = nowRef;
+        stored.pausedAt = null;
+        stored.updatedAt = nowRef;
+        stored.lastError = null;
+        await this.state.storage.put('ny2027_broadcast_meta', stored);
+        await persistBroadcastMirrorKV(this.env, stored);
+        await appendAuditLog({
+          adminId: stored.authorization.authorizedBy,
+          authMethod: stored.authorization.authMethod,
+          action: 'NY2027_BROADCAST_STARTED',
+          target: `broadcast:${NY2027_BROADCAST_ID}`,
+          newValue: { totalRecipients: stored.totalRecipients, bannerUrl: stored.bannerUrl },
+          reason: 'Admin confirmed one-time New Year 2027 Telegram broadcast'
+        }, this.env);
+        return this.jsonRes({
+          ok: true,
+          success: true,
+          broadcast: sanitizeBroadcastState(stored, { botTokenConfigured: true })
+        }, 200);
+      });
+    }
+
+    if (path === '/broadcast/ny2027/pause') {
+      return this.runExclusive(async () => {
+        const nowRef = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+        const stored = (await this.state.storage.get('ny2027_broadcast_meta')) || createInitialBroadcastState();
+        if (stored.status !== 'running') {
+          return this.jsonRes({ ok: true, success: true, broadcast: sanitizeBroadcastState(stored, { botTokenConfigured: Boolean(resolveTelegramBotToken(this.env)) }) }, 200);
+        }
+        stored.status = 'paused';
+        stored.pausedAt = nowRef;
+        stored.lock = null;
+        stored.updatedAt = nowRef;
+        await this.state.storage.put('ny2027_broadcast_meta', stored);
+        await persistBroadcastMirrorKV(this.env, stored);
+        return this.jsonRes({ ok: true, success: true, broadcast: sanitizeBroadcastState(stored, { botTokenConfigured: Boolean(resolveTelegramBotToken(this.env)) }) }, 200);
+      });
+    }
+
+    if (path === '/broadcast/ny2027/resume') {
+      return this.runExclusive(async () => {
+        const nowRef = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+        const stored = (await this.state.storage.get('ny2027_broadcast_meta')) || createInitialBroadcastState();
+        if (stored.status === 'completed') {
+          return this.jsonRes({ ok: false, success: false, error: 'ALREADY_COMPLETED', broadcast: sanitizeBroadcastState(stored) }, 409);
+        }
+        if (!stored.authorized || stored.status !== 'paused') {
+          return this.jsonRes({ ok: false, success: false, error: 'NOT_PAUSED', message: 'Broadcast must be authorized and paused to resume.', broadcast: sanitizeBroadcastState(stored) }, 400);
+        }
+        stored.status = 'running';
+        stored.pausedAt = null;
+        stored.updatedAt = nowRef;
+        await this.state.storage.put('ny2027_broadcast_meta', stored);
+        await persistBroadcastMirrorKV(this.env, stored);
+        return this.jsonRes({ ok: true, success: true, broadcast: sanitizeBroadcastState(stored, { botTokenConfigured: Boolean(resolveTelegramBotToken(this.env)) }) }, 200);
+      });
+    }
+
+    if (path === '/broadcast/ny2027/run-batch') {
+      return this.runExclusive(async () => {
+        const nowRef = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+        const botToken = resolveTelegramBotToken(this.env);
+        const batchSize = Math.min(NY2027_BROADCAST_MAX_BATCH_SIZE, Math.max(1, parseInt(body.batchSize, 10) || NY2027_BROADCAST_ADMIN_BATCH_SIZE));
+        const stored = (await this.state.storage.get('ny2027_broadcast_meta')) || createInitialBroadcastState();
+
+        if (stored.status === 'completed') {
+          return this.jsonRes({ ok: true, success: true, skipped: true, reason: 'ALREADY_COMPLETED', broadcast: sanitizeBroadcastState(stored, { botTokenConfigured: Boolean(botToken) }) }, 200);
+        }
+        if (!stored.authorized || stored.status !== 'running') {
+          return this.jsonRes({ ok: true, success: true, skipped: true, reason: 'NOT_RUNNING', broadcast: sanitizeBroadcastState(stored, { botTokenConfigured: Boolean(botToken) }) }, 200);
+        }
+        if (!botToken) {
+          return this.jsonRes({ ok: false, success: false, error: 'MISSING_BOT_TOKEN', message: 'Telegram Bot token is not configured.' }, 503);
+        }
+        if (Number(stored.rateLimitUntil) > nowRef) {
+          return this.jsonRes({ ok: true, success: true, skipped: true, reason: 'RATE_LIMITED', retryAfterMs: Number(stored.rateLimitUntil) - nowRef, broadcast: sanitizeBroadcastState(stored, { botTokenConfigured: true }) }, 200);
+        }
+
+        const runId = `bc_${nowRef}_${Math.random().toString(36).slice(2, 10)}`;
+        if (stored.lock && Number(stored.lock.expiresAt) > nowRef && stored.lock.ownerId !== runId) {
+          return this.jsonRes({ ok: true, success: true, skipped: true, reason: 'LOCKED_BY_ANOTHER_RUN', broadcast: sanitizeBroadcastState(stored, { botTokenConfigured: true }) }, 200);
+        }
+
+        stored.lock = { ownerId: runId, acquiredAt: nowRef, expiresAt: nowRef + NY2027_BROADCAST_LEASE_MS };
+        stored.lastRunAt = nowRef;
+        stored.updatedAt = nowRef;
+        await this.state.storage.put('ny2027_broadcast_meta', stored);
+
+        const miniAppUrl = String(this.env?.WEBAPP_URL || this.env?.APP_URL || 'https://zenithearn.github.io/zenith-dashboard/').trim();
+        let bannerBlob = null;
+        let cachedChunkIndex = -1;
+        let cachedChunk = [];
+        let batchSent = 0;
+        let batchFailed = 0;
+        let batchSkipped = 0;
+        let rateLimited = false;
+
+        try {
+          if (!stored.photoFileId) {
+            bannerBlob = await fetchBroadcastBannerBlob(miniAppUrl);
+          }
+
+          let processedInBatch = 0;
+          while (processedInBatch < batchSize && stored.cursor < stored.totalRecipients) {
+            const cur = Number(stored.cursor) || 0;
+            const chunkIndex = Math.floor(cur / NY2027_BROADCAST_QUEUE_CHUNK_SIZE);
+            const offsetInChunk = cur % NY2027_BROADCAST_QUEUE_CHUNK_SIZE;
+            if (chunkIndex !== cachedChunkIndex) {
+              cachedChunk = (await this.state.storage.get(`ny2027_broadcast_queue:${chunkIndex}`)) || [];
+              cachedChunkIndex = chunkIndex;
+            }
+            const chatId = normalizeBroadcastChatId(cachedChunk[offsetInChunk]);
+            if (!chatId) {
+              stored.cursor = cur + 1;
+              stored.unavailableCount = (Number(stored.unavailableCount) || 0) + 1;
+              await this.state.storage.put('ny2027_broadcast_meta', stored);
+              continue;
+            }
+
+            const rcptKey = `ny2027_broadcast_rcpt:${chatId}`;
+            const existingRcpt = await this.state.storage.get(rcptKey);
+            if (existingRcpt && ['sent', 'blocked', 'unavailable', 'failed', 'ambiguous_timeout'].includes(existingRcpt.status)) {
+              stored.skippedDuplicateCount = (Number(stored.skippedDuplicateCount) || 0) + 1;
+              batchSkipped += 1;
+              stored.cursor = cur + 1;
+              await this.state.storage.put('ny2027_broadcast_meta', stored);
+              continue;
+            }
+
+            // Crash-safe in-flight guard: if a previous Worker died mid-request after sending to Telegram,
+            // do NOT blindly resend and risk a duplicate campaign message.
+            if (existingRcpt && existingRcpt.status === 'sending') {
+              await this.state.storage.put(rcptKey, {
+                status: 'ambiguous_timeout',
+                attempts: existingRcpt.attempts || 1,
+                at: Date.now(),
+                reason: 'DELIVERY_TIMEOUT_UNCONFIRMED_NO_RESEND'
+              });
+              stored.timeoutUnconfirmedCount = (Number(stored.timeoutUnconfirmedCount) || 0) + 1;
+              if (stored.sampleFailures.length < 25) {
+                stored.sampleFailures.push({ chatId, kind: 'ambiguous_timeout', error: 'Previous request interrupted mid-flight; skipped resend to prevent duplicates.' });
+              }
+              stored.cursor = cur + 1;
+              batchFailed += 1;
+              await this.state.storage.put('ny2027_broadcast_meta', stored);
+              continue;
+            }
+
+            const attempts = Number(existingRcpt?.attempts || 0) + 1;
+            await this.state.storage.put(rcptKey, { status: 'sending', attempts, startedAt: Date.now() });
+
+            const sendRes = await sendNy2027BroadcastPhoto({
+              botToken,
+              chatId,
+              miniAppUrl,
+              photoFileId: stored.photoFileId,
+              bannerBlob
+            });
+
+            if (sendRes.ok) {
+              if (!stored.photoFileId && sendRes.photoFileId) {
+                stored.photoFileId = sendRes.photoFileId;
+              }
+              await this.state.storage.put(rcptKey, {
+                status: 'sent',
+                messageId: sendRes.messageId || null,
+                attempts,
+                at: Date.now()
+              });
+              stored.sentCount = (Number(stored.sentCount) || 0) + 1;
+              stored.cursor = cur + 1;
+              batchSent += 1;
+              processedInBatch += 1;
+            } else if (sendRes.kind === 'rate_limited') {
+              await this.state.storage.put(rcptKey, {
+                status: 'retry_pending',
+                attempts: Math.max(0, attempts - 1),
+                lastError: sendRes.description,
+                at: Date.now()
+              });
+              stored.rateLimitHits = (Number(stored.rateLimitHits) || 0) + 1;
+              stored.rateLimitUntil = Date.now() + (sendRes.retryAfterMs || 5000);
+              stored.lastError = `Rate limited by Telegram (retry after ${Math.ceil((sendRes.retryAfterMs || 5000) / 1000)}s)`;
+              rateLimited = true;
+              await this.state.storage.put('ny2027_broadcast_meta', stored);
+              break;
+            } else if (sendRes.ambiguousTimeout) {
+              await this.state.storage.put(rcptKey, {
+                status: 'ambiguous_timeout',
+                attempts,
+                at: Date.now(),
+                reason: sendRes.description
+              });
+              stored.timeoutUnconfirmedCount = (Number(stored.timeoutUnconfirmedCount) || 0) + 1;
+              if (stored.sampleFailures.length < 25) {
+                stored.sampleFailures.push({ chatId, kind: 'ambiguous_timeout', error: sendRes.description });
+              }
+              stored.cursor = cur + 1;
+              batchFailed += 1;
+              processedInBatch += 1;
+            } else if (sendRes.kind === 'blocked') {
+              await this.state.storage.put(rcptKey, { status: 'blocked', attempts, at: Date.now(), error: sendRes.description });
+              stored.blockedCount = (Number(stored.blockedCount) || 0) + 1;
+              stored.cursor = cur + 1;
+              batchFailed += 1;
+              processedInBatch += 1;
+            } else if (sendRes.kind === 'chat_unavailable') {
+              await this.state.storage.put(rcptKey, { status: 'unavailable', attempts, at: Date.now(), error: sendRes.description });
+              stored.unavailableCount = (Number(stored.unavailableCount) || 0) + 1;
+              stored.cursor = cur + 1;
+              batchFailed += 1;
+              processedInBatch += 1;
+            } else if (sendRes.retryable && attempts < NY2027_BROADCAST_MAX_TRANSIENT_RETRIES) {
+              await this.state.storage.put(rcptKey, {
+                status: 'retry_pending',
+                attempts,
+                lastError: sendRes.description,
+                at: Date.now()
+              });
+              stored.lastError = sendRes.description;
+              stored.rateLimitUntil = Date.now() + 2000;
+              await this.state.storage.put('ny2027_broadcast_meta', stored);
+              break;
+            } else {
+              await this.state.storage.put(rcptKey, { status: 'failed', attempts, at: Date.now(), error: sendRes.description });
+              stored.failedCount = (Number(stored.failedCount) || 0) + 1;
+              if (stored.sampleFailures.length < 25) {
+                stored.sampleFailures.push({ chatId, kind: 'failed', error: sendRes.description });
+              }
+              stored.cursor = cur + 1;
+              batchFailed += 1;
+              processedInBatch += 1;
+            }
+
+            stored.updatedAt = Date.now();
+            await this.state.storage.put('ny2027_broadcast_meta', stored);
+
+            if (processedInBatch < batchSize && stored.cursor < stored.totalRecipients && NY2027_BROADCAST_MIN_DELAY_MS > 0 && !body.skipDelayForTest) {
+              await new Promise(r => setTimeout(r, NY2027_BROADCAST_MIN_DELAY_MS));
+            }
+          }
+
+          if (stored.cursor >= stored.totalRecipients && !rateLimited) {
+            stored.status = 'completed';
+            stored.completedAt = Date.now();
+            stored.rateLimitUntil = 0;
+            stored.lastError = null;
+            await appendAuditLog({
+              adminId: stored.authorization?.authorizedBy || 'admin',
+              authMethod: stored.authorization?.authMethod || 'admin_api',
+              action: 'NY2027_BROADCAST_COMPLETED',
+              target: `broadcast:${NY2027_BROADCAST_ID}`,
+              newValue: computeBroadcastProgress(stored),
+              reason: 'One-time New Year 2027 Telegram broadcast completed'
+            }, this.env);
+          }
+
+          stored.lock = null;
+          stored.updatedAt = Date.now();
+          await this.state.storage.put('ny2027_broadcast_meta', stored);
+          await persistBroadcastMirrorKV(this.env, stored);
+
+          return this.jsonRes({
+            ok: true,
+            success: true,
+            rateLimited,
+            batch: { sent: batchSent, failed: batchFailed, skipped: batchSkipped },
+            broadcast: sanitizeBroadcastState(stored, { botTokenConfigured: true })
+          }, 200);
+        } catch (err) {
+          stored.lock = null;
+          stored.lastError = sanitizeTelegramBroadcastError(err?.message || 'Broadcast batch error', botToken);
+          stored.updatedAt = Date.now();
+          await this.state.storage.put('ny2027_broadcast_meta', stored);
+          await persistBroadcastMirrorKV(this.env, stored);
+          return this.jsonRes({
+            ok: false,
+            success: false,
+            error: stored.lastError,
+            broadcast: sanitizeBroadcastState(stored, { botTokenConfigured: true })
           }, 500);
         }
       });
@@ -20819,11 +21703,21 @@ export default {
                 referredState.firstName = String(from.first_name);
                 updatedProfile = true;
               }
+              const rawStartChatId = msg?.chat?.id ? normalizeBroadcastChatId(msg.chat.id) : referredId;
+              if (rawStartChatId && (!referredState.botStarted || !referredState.botChatId)) {
+                referredState.botStarted = true;
+                referredState.botStartedAt = referredState.botStartedAt || Date.now();
+                referredState.botChatId = rawStartChatId;
+                updatedProfile = true;
+              }
               if (updatedProfile) {
                 await mutateUserStateSerializedKV(referredId, env, {
                   op: 'profile_sync',
                   username: from.username ? String(from.username).replace(/^@/, '') : null,
                   firstName: from.first_name ? String(from.first_name) : null,
+                  ...(referredState.botStarted ? { botStarted: true } : {}),
+                  ...(referredState.botStartedAt ? { botStartedAt: referredState.botStartedAt } : {}),
+                  ...(referredState.botChatId ? { botChatId: referredState.botChatId } : {}),
                   now: Date.now()
                 });
               }
@@ -22251,6 +23145,8 @@ export default {
           reason: cleanReason,
           idempotencyKey: cleanIdem,
           adminId: auth.adminId,
+          ...(body.excludeFromMining === true ? { excludeFromMining: true } : {}),
+          ...(body.source ? { source: String(body.source).trim().slice(0, 48) } : {}),
           now: Date.now()
         });
         if (!adjRes.data?.ok) {
@@ -24302,6 +25198,73 @@ export default {
         return jsonResponse(resStep.data || { ok: false, success: false, error: 'MIGRATION_STEP_FAILED' }, resStep.status || 200);
       }
 
+      // --- ADMIN-ONLY ONE-TIME NY 2027 TELEGRAM BROADCAST ROUTES ---
+      if (pathname === '/api/admin/broadcast/ny2027/status' && request.method === 'GET') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+        const stub = getBroadcastCoordinatorStub(env);
+        if (!stub) return jsonResponse({ ok: false, success: false, error: 'BROADCAST_DO_UNAVAILABLE' }, 503);
+        const resBc = await callReferralGiftDO(stub, '/broadcast/ny2027/status', {});
+        return jsonResponse(resBc.data || { ok: false, success: false, error: 'STATUS_FAILED' }, resBc.status || 200);
+      }
+
+      if (pathname === '/api/admin/broadcast/ny2027/prepare' && request.method === 'POST') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+        const stub = getBroadcastCoordinatorStub(env);
+        if (!stub) return jsonResponse({ ok: false, success: false, error: 'BROADCAST_DO_UNAVAILABLE' }, 503);
+        const resBc = await callReferralGiftDO(stub, '/broadcast/ny2027/prepare', { now: Date.now() });
+        return jsonResponse(resBc.data || { ok: false, success: false, error: 'PREPARE_FAILED' }, resBc.status || 200);
+      }
+
+      if (pathname === '/api/admin/broadcast/ny2027/start' && request.method === 'POST') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+        const body = await request.json().catch(() => ({}));
+        const stub = getBroadcastCoordinatorStub(env);
+        if (!stub) return jsonResponse({ ok: false, success: false, error: 'BROADCAST_DO_UNAVAILABLE' }, 503);
+        const resStart = await callReferralGiftDO(stub, '/broadcast/ny2027/start', {
+          confirmSend: body.confirmSend === true,
+          campaignId: body.campaignId,
+          authorizedBy: auth.adminId || 'admin',
+          authMethod: auth.authMethod || 'admin_api',
+          now: Date.now()
+        });
+        return jsonResponse(resStart.data || { ok: false, success: false, error: 'START_FAILED' }, resStart.status || 400);
+      }
+
+      if (pathname === '/api/admin/broadcast/ny2027/pause' && request.method === 'POST') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+        const stub = getBroadcastCoordinatorStub(env);
+        if (!stub) return jsonResponse({ ok: false, success: false, error: 'BROADCAST_DO_UNAVAILABLE' }, 503);
+        const resPause = await callReferralGiftDO(stub, '/broadcast/ny2027/pause', { now: Date.now() });
+        return jsonResponse(resPause.data || { ok: false, success: false, error: 'PAUSE_FAILED' }, resPause.status || 200);
+      }
+
+      if (pathname === '/api/admin/broadcast/ny2027/resume' && request.method === 'POST') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+        const stub = getBroadcastCoordinatorStub(env);
+        if (!stub) return jsonResponse({ ok: false, success: false, error: 'BROADCAST_DO_UNAVAILABLE' }, 503);
+        const resResume = await callReferralGiftDO(stub, '/broadcast/ny2027/resume', { now: Date.now() });
+        return jsonResponse(resResume.data || { ok: false, success: false, error: 'RESUME_FAILED' }, resResume.status || 400);
+      }
+
+      if (pathname === '/api/admin/broadcast/ny2027/run-batch' && request.method === 'POST') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+        const body = await request.json().catch(() => ({}));
+        const stub = getBroadcastCoordinatorStub(env);
+        if (!stub) return jsonResponse({ ok: false, success: false, error: 'BROADCAST_DO_UNAVAILABLE' }, 503);
+        const resBatch = await callReferralGiftDO(stub, '/broadcast/ny2027/run-batch', {
+          now: Date.now(),
+          batchSize: Math.min(NY2027_BROADCAST_MAX_BATCH_SIZE, Math.max(1, parseInt(body.batchSize, 10) || NY2027_BROADCAST_ADMIN_BATCH_SIZE)),
+          trigger: 'admin_live_progress'
+        });
+        return jsonResponse(resBatch.data || { ok: false, success: false, error: 'BATCH_FAILED' }, resBatch.status || 200);
+      }
+
       if (pathname === '/api/admin/deposits/reverse-bonus' && request.method === 'POST') {
         const auth = await verifyAdminRequest(request, env);
         if (!auth.ok) return authFailResponse(auth);
@@ -24474,6 +25437,13 @@ export default {
         batchSize: POLICY_REFUND_MIGRATION_BATCH_SIZE
       }).catch(err => {
         console.error('[Scheduled Policy Refund Migration Error]:', err);
+      });
+
+      await runScheduledNy2027Broadcast(env, {
+        now,
+        batchSize: NY2027_BROADCAST_CRON_BATCH_SIZE
+      }).catch(err => {
+        console.error('[Scheduled NY2027 Broadcast Error]:', err);
       });
     };
     const combined = runWork();

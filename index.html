@@ -22370,6 +22370,7 @@ const ADMIN_NAV_ITEMS = [
   { id: "events", label: "Special Events" },
   { id: "settings", label: "App Settings" },
   { id: "announcements", label: "Announcements" },
+  { id: "ny2027_broadcast", label: "NY 2027 Broadcast" },
   { id: "audit", label: "Audit Log" }
 ];
 
@@ -22841,6 +22842,9 @@ async function submitAdminConfirm() {
 
 function switchAdminTab(tab) {
   if (!ADMIN_NAV_ITEMS.some(t => t.id === tab)) tab = "dashboard";
+  if (tab !== "ny2027_broadcast" && typeof _stopNy2027BroadcastLoop === "function") {
+    _stopNy2027BroadcastLoop();
+  }
   activeAdminTab = tab;
   if (tab !== "users") adminUiState.selectedUser = null;
   showAdminFeedback(null, "");
@@ -22862,6 +22866,7 @@ async function refreshActiveAdminTab() {
   if (activeAdminTab === "events") return loadAdminEvents();
   if (activeAdminTab === "settings") return loadAdminSettings();
   if (activeAdminTab === "announcements") return loadAdminAnnouncements();
+  if (activeAdminTab === "ny2027_broadcast") return loadAdminNy2027Broadcast();
   if (activeAdminTab === "audit") return loadAdminAuditLogs();
 }
 
@@ -23123,10 +23128,10 @@ async function loadAdminUserDetail(userId) {
 
       <div class="admin-kpi-grid">
         <div class="admin-kpi-card"><div class="admin-kpi-label">Total Balance</div><div class="admin-kpi-val">${fmtUsd(u.totalBalance !== undefined ? u.totalBalance : ((Number(u.balance) || 0) + (Number(u.lockedBalance) || 0)))}</div></div>
-        <div class="admin-kpi-card"><div class="admin-kpi-label">Withdrawable Balance</div><div class="admin-kpi-val">${fmtUsd(u.balance)}</div></div>
+        <div class="admin-kpi-card"><div class="admin-kpi-label">Withdrawable Balance</div><div class="admin-kpi-val">${fmtUsd(u.withdrawableBalance !== undefined ? u.withdrawableBalance : u.balance)}</div>${Number(u.miningReservedMain) > 0 ? `<div class="admin-kpi-sub">Mining Reserved: ${fmtUsd(u.miningReservedMain)}</div>` : ""}</div>
         <div class="admin-kpi-card"><div class="admin-kpi-label">Locked Balance</div><div class="admin-kpi-val">${fmtUsd(u.lockedBalance)}</div></div>
         <div class="admin-kpi-card"><div class="admin-kpi-label">Reserved Payouts</div><div class="admin-kpi-val">${fmtUsd(u.reservedBalance)}</div></div>
-        <div class="admin-kpi-card"><div class="admin-kpi-label">Deposit Mining</div><div class="admin-kpi-val">${u.depositMining && u.depositMining.active ? `${escapeHtml(u.depositMining.tierName)} (${u.depositMining.dailyRate}%)` : "Inactive"}</div><div class="admin-kpi-sub">${u.depositMining && u.depositMining.active ? `+$${Number(u.depositMining.dailyReward || 0).toFixed(3)}/day · Earned ${fmtUsd(u.depositMining.totalEarned || 0)}` : "Free $0.01/day"}</div></div>
+        <div class="admin-kpi-card"><div class="admin-kpi-label">Active Mining Package</div><div class="admin-kpi-val">${u.depositMining && u.depositMining.active ? `${escapeHtml(u.depositMining.tierName)} (${u.depositMining.dailyRate}%)` : "Inactive"}</div><div class="admin-kpi-sub">${u.depositMining && u.depositMining.active ? `Principal ${fmtUsd(u.depositMining.activePrincipal || 0)} · +$${Number(u.depositMining.dailyReward || 0).toFixed(2)}/day · Earned ${fmtUsd(u.depositMining.totalEarned || 0)}` : "Free $0.01/day"}</div></div>
         <div class="admin-kpi-card"><div class="admin-kpi-label">Referrals / Earnings</div><div class="admin-kpi-val">${u.totalVerifiedReferrals ?? u.totalReferrals ?? 0}${(typeof u.lifetimeTotalReferrals === "number" && u.lifetimeTotalReferrals > (u.totalVerifiedReferrals ?? u.totalReferrals ?? 0)) ? ` / ${u.lifetimeTotalReferrals}` : ""}</div><div class="admin-kpi-sub">${fmtUsd(u.referralEarnings)}${typeof u.verifiedDirectReferralCount === "number" ? ` · L1: ${u.verifiedDirectReferralCount}${Number(u.pendingDirectReferralCount) > 0 ? ` (${u.pendingDirectReferralCount} pending)` : ""}` : ""}</div></div>
       </div>
 
@@ -25059,6 +25064,384 @@ async function saveAdminAnnouncement(forcePublish) {
     await loadAdminAnnouncements();
   } catch (err) {
     showAdminFeedback("error", err.message);
+  }
+}
+
+// 10B. ONE-TIME NEW YEAR 2027 TELEGRAM BROADCAST
+const NY2027_BC_CAMPAIGN_ID = "ZENIVORA_NY2027_BROADCAST_V1";
+const NY2027_BC_DEFAULT_CAPTION = [
+  "🎉 ZENIVORA NEW YEAR 2027 BONUS!",
+  "🔥 Get 100% ONE-TIME DEPOSIT BONUS!",
+  "💎 Deposit → Bonus → Est. Daily Earnings",
+  "$15 → $15 → ≈ $10/day",
+  "$25 → $25 → ≈ $16.67/day",
+  "$50 → $50 → ≈ $33.33/day",
+  "$100 → $100 → ≈ $66.66/day",
+  "✅ 33.33% Daily Mining Rate",
+  "🎁 One Bonus Per User",
+  "⚡ Bonus = Extra Mining Power",
+  "⏳ Limited 72-Hour Campaign!",
+  "🚀 Open Zenivora & Join Now!",
+  "Estimated earnings only. Bonus principal is non-withdrawable."
+].join("\n");
+
+let _ny2027BcLoopActive = false;
+let _ny2027BcState = null;
+let _ny2027BcConfirmOpen = false;
+let _ny2027BcBusy = false;
+
+function _stopNy2027BroadcastLoop() {
+  _ny2027BcLoopActive = false;
+}
+
+function _ny2027BcFmtTime(ts) {
+  if (!ts || !Number.isFinite(Number(ts))) return "—";
+  try {
+    return new Date(Number(ts)).toISOString().replace("T", " ").slice(0, 19) + " UTC";
+  } catch {
+    return "—";
+  }
+}
+
+function _ny2027BcStatusBadge(status) {
+  const s = String(status || "idle").toLowerCase();
+  if (s === "completed") return `<span class="admin-badge is-green">COMPLETED</span>`;
+  if (s === "running") return `<span class="admin-badge is-blue">RUNNING</span>`;
+  if (s === "paused") return `<span class="admin-badge is-amber">PAUSED</span>`;
+  if (s === "prepared") return `<span class="admin-badge is-amber">READY TO SEND</span>`;
+  return `<span class="admin-badge is-gray">NOT PREPARED</span>`;
+}
+
+async function loadAdminNy2027Broadcast() {
+  const body = document.getElementById("adminWorkspaceBody");
+  if (!body) return;
+  const reqSeq = ++_adminTabReqSeq;
+  if (!_ny2027BcState) {
+    body.innerHTML = `<div class="withdraw-empty-state">Loading New Year 2027 broadcast status...</div>`;
+  }
+  try {
+    const data = await adminApiFetch("/api/admin/broadcast/ny2027/status");
+    if (reqSeq !== _adminTabReqSeq || activeAdminTab !== "ny2027_broadcast") return;
+    _ny2027BcState = data.broadcast || null;
+    renderAdminNy2027Broadcast(_ny2027BcState);
+    if (_ny2027BcState && _ny2027BcState.status === "running" && _ny2027BcState.authorized && !_ny2027BcLoopActive) {
+      _driveNy2027BroadcastLiveLoop();
+    }
+  } catch (err) {
+    if (reqSeq !== _adminTabReqSeq || activeAdminTab !== "ny2027_broadcast") return;
+    body.innerHTML = `<div class="withdraw-empty-state">${escapeHtml(err.message || "Failed to load broadcast status.")}</div>`;
+  }
+}
+
+function renderAdminNy2027Broadcast(raw) {
+  const body = document.getElementById("adminWorkspaceBody");
+  if (!body) return;
+  const b = raw || {
+    broadcastId: NY2027_BC_CAMPAIGN_ID,
+    status: "idle",
+    authorized: false,
+    caption: NY2027_BC_DEFAULT_CAPTION,
+    totalRecipients: 0,
+    sentCount: 0,
+    pendingCount: 0,
+    failedCount: 0,
+    errorFailedCount: 0,
+    blockedCount: 0,
+    unavailableCount: 0,
+    timeoutUnconfirmedCount: 0,
+    skippedDuplicateCount: 0,
+    rateLimitHits: 0,
+    progressPercent: 0,
+    sampleFailures: []
+  };
+
+  const status = String(b.status || "idle").toLowerCase();
+  const isCompleted = status === "completed";
+  const isRunning = status === "running";
+  const isPaused = status === "paused";
+  const isPrepared = status === "prepared";
+  const total = Number(b.totalRecipients) || 0;
+  const sent = Number(b.sentCount) || 0;
+  const pending = Number(b.pendingCount) || 0;
+  const failed = Number(b.failedCount) || 0;
+  const pct = Math.max(0, Math.min(100, Number(b.progressPercent) || 0));
+  const captionText = String(b.caption || NY2027_BC_DEFAULT_CAPTION);
+  const botReady = b.botTokenConfigured === true;
+  const rateWaitSec = b.rateLimitUntil && Number(b.rateLimitUntil) > Date.now()
+    ? Math.ceil((Number(b.rateLimitUntil) - Date.now()) / 1000)
+    : 0;
+  const canStart = isPrepared && total > 0 && botReady && !_ny2027BcBusy;
+  const canPrepare = !isCompleted && !isRunning && !_ny2027BcBusy;
+  const recStats = b.recipientStats || null;
+  const sampleFailures = Array.isArray(b.sampleFailures) ? b.sampleFailures : [];
+
+  const confirmBoxHtml = (_ny2027BcConfirmOpen && isPrepared && total > 0) ? `
+    <div id="ny2027BcConfirmBox" class="admin-panel-card" style="border-color:rgba(245,196,81,0.55);background:rgba(245,196,81,0.08);margin-top:12px;">
+      <div class="admin-panel-card-title" style="color:#fde68a;">Confirm One-Time Telegram Broadcast</div>
+      <p style="font-size:12.5px;line-height:1.5;color:#e2e8f0;margin:0 0 10px 0;">
+        This will permanently authorize and send the approved New Year 2027 banner and exact caption once via @ZenivoraBot to
+        <strong>${total.toLocaleString()}</strong> eligible saved users. Campaign ID: <code>${escapeHtml(b.broadcastId || NY2027_BC_CAMPAIGN_ID)}</code>.
+      </p>
+      <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;color:#cbd5e1;margin-bottom:10px;cursor:pointer;">
+        <input id="ny2027BcConfirmChk" type="checkbox" style="margin-top:2px;">
+        <span>I have previewed the banner, caption, and recipient count and authorize this one-time broadcast.</span>
+      </label>
+      <div class="admin-action-row">
+        <button type="button" class="admin-btn-sm admin-btn-amber" onclick="confirmStartNy2027Broadcast()">Confirm &amp; Send Now</button>
+        <button type="button" class="admin-btn-sm admin-btn-soft" onclick="cancelNy2027BroadcastConfirm()">Cancel</button>
+      </div>
+    </div>
+  ` : "";
+
+  const failureRowsHtml = sampleFailures.length ? sampleFailures.slice(0, 15).map(f => `
+    <tr>
+      <td style="padding:6px 8px;border-bottom:1px solid rgba(148,163,184,0.14);font-size:11.5px;white-space:nowrap;">${escapeHtml(String(f.chatId || ""))}</td>
+      <td style="padding:6px 8px;border-bottom:1px solid rgba(148,163,184,0.14);font-size:11.5px;white-space:nowrap;">${escapeHtml(String(f.kind || "failed"))}</td>
+      <td style="padding:6px 8px;border-bottom:1px solid rgba(148,163,184,0.14);font-size:11.5px;color:#cbd5e1;">${escapeHtml(String(f.description || f.error || f.reason || ""))}</td>
+    </tr>
+  `).join("") : `<tr><td colspan="3" style="padding:8px;font-size:12px;color:#94a3b8;">No delivery errors recorded.</td></tr>`;
+
+  body.innerHTML = `
+    <div class="admin-section-header">
+      <div>
+        <h2 class="admin-section-title">New Year 2027 One-Time Broadcast</h2>
+        <p class="admin-section-sub">Campaign ID: <code>${escapeHtml(b.broadcastId || NY2027_BC_CAMPAIGN_ID)}</code> &middot; ${_ny2027BcStatusBadge(status)}</p>
+      </div>
+      <div class="admin-action-row" style="margin:0;">
+        <button type="button" class="admin-btn-sm admin-btn-soft" onclick="loadAdminNy2027Broadcast()">Refresh Status</button>
+      </div>
+    </div>
+
+    ${botReady ? "" : `
+      <div class="admin-panel-card" style="border-color:rgba(248,113,113,0.45);background:rgba(239,68,68,0.1);margin-bottom:12px;">
+        <div style="font-size:12.5px;color:#fecaca;font-weight:700;">Bot connection not configured on this server.</div>
+        <div style="font-size:12px;color:#fee2e2;margin-top:4px;">You can still preview the banner, caption, and prepare the eligible recipient count. Sending requires the server bot token to be configured.</div>
+      </div>
+    `}
+
+    ${rateWaitSec > 0 ? `
+      <div class="admin-panel-card" style="border-color:rgba(245,196,81,0.45);background:rgba(245,196,81,0.1);margin-bottom:12px;">
+        <div style="font-size:12.5px;color:#fde68a;font-weight:700;">Telegram rate limit active — waiting ${rateWaitSec}s before resuming automatically.</div>
+      </div>
+    ` : ""}
+
+    ${b.lastError ? `
+      <div class="admin-panel-card" style="border-color:rgba(248,113,113,0.4);margin-bottom:12px;">
+        <div style="font-size:12px;color:#fca5a5;"><strong>Last notice:</strong> ${escapeHtml(b.lastError)}</div>
+      </div>
+    ` : ""}
+
+    <div class="admin-kpi-grid" style="margin-bottom:12px;">
+      <div class="admin-kpi-card">
+        <div class="admin-kpi-label">Total Eligible</div>
+        <div class="admin-kpi-val">${total.toLocaleString()}</div>
+        <div class="admin-kpi-sub">Deduplicated valid chats</div>
+      </div>
+      <div class="admin-kpi-card">
+        <div class="admin-kpi-label">Already Sent</div>
+        <div class="admin-kpi-val" style="color:#6ee7b7;">${sent.toLocaleString()}</div>
+        <div class="admin-kpi-sub">${b.hasCachedPhotoFileId ? "Photo ID cached" : "Uploads once on first send"}</div>
+      </div>
+      <div class="admin-kpi-card">
+        <div class="admin-kpi-label">Pending</div>
+        <div class="admin-kpi-val" style="color:#fde68a;">${pending.toLocaleString()}</div>
+        <div class="admin-kpi-sub">Remaining recipients</div>
+      </div>
+      <div class="admin-kpi-card">
+        <div class="admin-kpi-label">Failed / Blocked</div>
+        <div class="admin-kpi-val" style="color:#fca5a5;">${failed.toLocaleString()}</div>
+        <div class="admin-kpi-sub">Skipped safely</div>
+      </div>
+      <div class="admin-kpi-card">
+        <div class="admin-kpi-label">Progress</div>
+        <div class="admin-kpi-val">${pct.toFixed(1)}%</div>
+        <div class="admin-kpi-sub">${_ny2027BcLoopActive ? "Live batch active" : (isCompleted ? "One-time lock active" : "Idle")}</div>
+      </div>
+    </div>
+
+    <div class="admin-panel-card" style="margin-bottom:12px;">
+      <div style="height:10px;width:100%;background:rgba(148,163,184,0.18);border-radius:999px;overflow:hidden;margin-bottom:12px;">
+        <div style="height:100%;width:${pct}%;background:linear-gradient(90deg,#f5c451,#22c55e);transition:width 0.3s ease;"></div>
+      </div>
+      <div class="admin-action-row" style="flex-wrap:wrap;gap:8px;">
+        <button type="button" class="admin-btn-sm admin-btn-blue" onclick="prepareNy2027Broadcast()" ${canPrepare ? "" : "disabled"}>Prepare Recipient Count</button>
+        <button type="button" class="admin-btn-sm admin-btn-amber" onclick="openNy2027BroadcastConfirm()" ${canStart ? "" : "disabled"}>Start One-Time Broadcast</button>
+        <button type="button" class="admin-btn-sm admin-btn-soft" onclick="pauseNy2027Broadcast()" ${isRunning && !_ny2027BcBusy ? "" : "disabled"}>Pause</button>
+        <button type="button" class="admin-btn-sm admin-btn-green" onclick="resumeNy2027Broadcast()" ${isPaused && botReady && !_ny2027BcBusy ? "" : "disabled"}>Resume</button>
+      </div>
+      ${recStats ? `
+        <div style="margin-top:10px;font-size:11.5px;color:#94a3b8;">
+          Excluded during prepare: invalid ${Number(recStats.excludedInvalid) || 0}, duplicate ${Number(recStats.excludedDuplicate) || 0}, blocked ${Number(recStats.excludedBlocked) || 0}, bots ${Number(recStats.excludedBot) || 0}.
+        </div>
+      ` : ""}
+      ${confirmBoxHtml}
+    </div>
+
+    <div class="admin-panel-card" style="margin-bottom:12px;">
+      <div class="admin-panel-card-title">Preview Banner &amp; Exact Caption</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;align-items:start;">
+        <div>
+          <img
+            src="./public/assets/aistudio/file_00000000ad709212ab728d1ab2b414b3_8055f8cb.png"
+            onerror="this.onerror=null;this.src='./public/assets/ny2027-broadcast-banner.png';"
+            alt="Zenivora New Year 2027 Promotional Banner"
+            style="width:100%;max-width:340px;height:auto;border-radius:12px;border:1px solid rgba(245,196,81,0.35);display:block;"
+          >
+          <div style="font-size:11px;color:#94a3b8;margin-top:6px;">Approved exact promotional banner (no edits or regeneration).</div>
+        </div>
+        <div>
+          <pre style="margin:0;padding:12px;border-radius:10px;background:rgba(15,23,42,0.72);border:1px solid rgba(148,163,184,0.22);color:#f1f5f9;font-family:inherit;font-size:12.5px;line-height:1.5;white-space:pre-wrap;word-break:break-word;">${escapeHtml(captionText)}</pre>
+          <div style="font-size:11px;color:#94a3b8;margin-top:6px;">Caption length: ${captionText.length} / 1024 chars &middot; Includes inline button: 🚀 Open Zenivora &amp; Join Now</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="admin-panel-card">
+      <div class="admin-panel-card-title">Delivery Report</div>
+      <div style="overflow-x:auto;">
+        <table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:12px;">
+          <tbody>
+            <tr><td style="padding:5px 8px;color:#94a3b8;">Sent</td><td style="padding:5px 8px;font-weight:700;color:#6ee7b7;">${sent.toLocaleString()}</td><td style="padding:5px 8px;color:#94a3b8;">Blocked by user</td><td style="padding:5px 8px;font-weight:700;">${(Number(b.blockedCount) || 0).toLocaleString()}</td></tr>
+            <tr><td style="padding:5px 8px;color:#94a3b8;">Chat unavailable</td><td style="padding:5px 8px;font-weight:700;">${(Number(b.unavailableCount) || 0).toLocaleString()}</td><td style="padding:5px 8px;color:#94a3b8;">Delivery errors</td><td style="padding:5px 8px;font-weight:700;">${(Number(b.errorFailedCount) || 0).toLocaleString()}</td></tr>
+            <tr><td style="padding:5px 8px;color:#94a3b8;">Timeout (unconfirmed)</td><td style="padding:5px 8px;font-weight:700;">${(Number(b.timeoutUnconfirmedCount) || 0).toLocaleString()}</td><td style="padding:5px 8px;color:#94a3b8;">Duplicates skipped</td><td style="padding:5px 8px;font-weight:700;">${(Number(b.skippedDuplicateCount) || 0).toLocaleString()}</td></tr>
+            <tr><td style="padding:5px 8px;color:#94a3b8;">Rate-limit pauses</td><td style="padding:5px 8px;font-weight:700;">${(Number(b.rateLimitHits) || 0).toLocaleString()}</td><td style="padding:5px 8px;color:#94a3b8;">Authorized by</td><td style="padding:5px 8px;font-weight:700;">${escapeHtml(b.authorization?.authorizedBy || "Not yet authorized")}</td></tr>
+            <tr><td style="padding:5px 8px;color:#94a3b8;">Prepared at</td><td style="padding:5px 8px;">${escapeHtml(_ny2027BcFmtTime(b.preparedAt))}</td><td style="padding:5px 8px;color:#94a3b8;">Started at</td><td style="padding:5px 8px;">${escapeHtml(_ny2027BcFmtTime(b.startedAt))}</td></tr>
+            <tr><td style="padding:5px 8px;color:#94a3b8;">Completed at</td><td style="padding:5px 8px;">${escapeHtml(_ny2027BcFmtTime(b.completedAt))}</td><td style="padding:5px 8px;color:#94a3b8;">Last update</td><td style="padding:5px 8px;">${escapeHtml(_ny2027BcFmtTime(b.updatedAt))}</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div style="font-size:12px;font-weight:700;color:#cbd5e1;margin-bottom:6px;">Sample Failed / Skipped Entries</div>
+      <div style="overflow-x:auto;">
+        <table style="width:100%;border-collapse:collapse;">
+          <thead>
+            <tr style="text-align:left;color:#94a3b8;font-size:11px;">
+              <th style="padding:6px 8px;border-bottom:1px solid rgba(148,163,184,0.22);">Chat ID</th>
+              <th style="padding:6px 8px;border-bottom:1px solid rgba(148,163,184,0.22);">Type</th>
+              <th style="padding:6px 8px;border-bottom:1px solid rgba(148,163,184,0.22);">Details</th>
+            </tr>
+          </thead>
+          <tbody>${failureRowsHtml}</tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+async function prepareNy2027Broadcast() {
+  if (_ny2027BcBusy) return;
+  _ny2027BcBusy = true;
+  _ny2027BcConfirmOpen = false;
+  try {
+    const data = await adminApiFetch("/api/admin/broadcast/ny2027/prepare", { method: "POST", body: {} });
+    _ny2027BcState = data.broadcast || _ny2027BcState;
+    showAdminFeedback("success", `Recipient list prepared: ${(Number(_ny2027BcState?.totalRecipients) || 0).toLocaleString()} eligible users.`);
+  } catch (err) {
+    showAdminFeedback("error", err.message || "Failed to prepare recipient list.");
+  } finally {
+    _ny2027BcBusy = false;
+    if (activeAdminTab === "ny2027_broadcast") renderAdminNy2027Broadcast(_ny2027BcState);
+  }
+}
+
+function openNy2027BroadcastConfirm() {
+  if (!_ny2027BcState || _ny2027BcState.status !== "prepared" || !(Number(_ny2027BcState.totalRecipients) > 0)) {
+    showAdminFeedback("error", "Prepare the recipient count first.");
+    return;
+  }
+  _ny2027BcConfirmOpen = true;
+  renderAdminNy2027Broadcast(_ny2027BcState);
+}
+
+function cancelNy2027BroadcastConfirm() {
+  _ny2027BcConfirmOpen = false;
+  renderAdminNy2027Broadcast(_ny2027BcState);
+}
+
+async function confirmStartNy2027Broadcast() {
+  const chk = document.getElementById("ny2027BcConfirmChk");
+  if (!chk || !chk.checked) {
+    showAdminFeedback("error", "Check the confirmation box before starting the one-time broadcast.");
+    return;
+  }
+  if (_ny2027BcBusy) return;
+  _ny2027BcBusy = true;
+  try {
+    const data = await adminApiFetch("/api/admin/broadcast/ny2027/start", {
+      method: "POST",
+      body: { confirmSend: true, campaignId: NY2027_BC_CAMPAIGN_ID }
+    });
+    _ny2027BcConfirmOpen = false;
+    _ny2027BcState = data.broadcast || _ny2027BcState;
+    showAdminFeedback("success", "Broadcast authorized and started.");
+    if (activeAdminTab === "ny2027_broadcast") renderAdminNy2027Broadcast(_ny2027BcState);
+    _driveNy2027BroadcastLiveLoop();
+  } catch (err) {
+    showAdminFeedback("error", err.message || "Unable to start broadcast.");
+  } finally {
+    _ny2027BcBusy = false;
+    if (activeAdminTab === "ny2027_broadcast") renderAdminNy2027Broadcast(_ny2027BcState);
+  }
+}
+
+async function pauseNy2027Broadcast() {
+  _stopNy2027BroadcastLoop();
+  if (_ny2027BcBusy) return;
+  _ny2027BcBusy = true;
+  try {
+    const data = await adminApiFetch("/api/admin/broadcast/ny2027/pause", { method: "POST", body: {} });
+    _ny2027BcState = data.broadcast || _ny2027BcState;
+    showAdminFeedback("success", "Broadcast paused. Resume anytime without duplicates.");
+  } catch (err) {
+    showAdminFeedback("error", err.message || "Failed to pause broadcast.");
+  } finally {
+    _ny2027BcBusy = false;
+    if (activeAdminTab === "ny2027_broadcast") renderAdminNy2027Broadcast(_ny2027BcState);
+  }
+}
+
+async function resumeNy2027Broadcast() {
+  if (_ny2027BcBusy) return;
+  _ny2027BcBusy = true;
+  try {
+    const data = await adminApiFetch("/api/admin/broadcast/ny2027/resume", { method: "POST", body: {} });
+    _ny2027BcState = data.broadcast || _ny2027BcState;
+    showAdminFeedback("success", "Broadcast resumed.");
+    if (activeAdminTab === "ny2027_broadcast") renderAdminNy2027Broadcast(_ny2027BcState);
+    _driveNy2027BroadcastLiveLoop();
+  } catch (err) {
+    showAdminFeedback("error", err.message || "Failed to resume broadcast.");
+  } finally {
+    _ny2027BcBusy = false;
+    if (activeAdminTab === "ny2027_broadcast") renderAdminNy2027Broadcast(_ny2027BcState);
+  }
+}
+
+async function _driveNy2027BroadcastLiveLoop() {
+  if (_ny2027BcLoopActive) return;
+  _ny2027BcLoopActive = true;
+  try {
+    while (_ny2027BcLoopActive && activeAdminTab === "ny2027_broadcast" && adminUnlocked) {
+      const data = await adminApiFetch("/api/admin/broadcast/ny2027/run-batch", {
+        method: "POST",
+        body: { batchSize: 10 }
+      });
+      _ny2027BcState = data.broadcast || _ny2027BcState;
+      if (activeAdminTab === "ny2027_broadcast") {
+        renderAdminNy2027Broadcast(_ny2027BcState);
+      }
+      const st = String(_ny2027BcState?.status || "");
+      if (st !== "running") break;
+      const waitMs = _ny2027BcState?.rateLimitUntil && Number(_ny2027BcState.rateLimitUntil) > Date.now()
+        ? Math.min(15000, Number(_ny2027BcState.rateLimitUntil) - Date.now() + 250)
+        : 600;
+      await new Promise(r => setTimeout(r, waitMs));
+    }
+  } catch (err) {
+    if (activeAdminTab === "ny2027_broadcast") {
+      showAdminFeedback("error", err.message || "Live batch paused on error.");
+    }
+  } finally {
+    _ny2027BcLoopActive = false;
   }
 }
 
