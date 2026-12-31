@@ -80,6 +80,13 @@ import {
   authorizeReferralCaller,
   hasCircularReferralAncestor,
   hasQualifyingDeposit,
+  hasQualifyingCampaignDeposit,
+  NY_WITHDRAWAL_MIN_DEPOSIT_USDT,
+  POLICY_REFUND_REASON,
+  NY_WITHDRAWAL_LOCK_MESSAGE,
+  NY_WITHDRAWAL_LOCK_CTA,
+  buildPendingWithdrawalRefundPlan,
+  applyAtomicPolicyRefundToUserState,
   FREE_LIFETIME_WITHDRAWAL_LIMIT,
   getMilestoneRewardWithdrawalAccounting,
   allocateMilestoneWithdrawal,
@@ -1120,12 +1127,15 @@ const referralRegisterLocks = new Set();
 const DEFAULT_MIN_WITHDRAWAL = 0.10;
 const DEFAULT_WITHDRAWAL_FEE = 0.00;
 const WITHDRAWAL_INDEX_KEY = 'zenivora:withdrawals:index';
-const ALLOWED_WITHDRAWAL_STATUSES = ['Pending', 'Approved', 'Rejected', 'Paid'];
+const ALLOWED_WITHDRAWAL_STATUSES = ['Pending', 'Processing', 'Approved', 'Rejected', 'Paid', 'Failed', 'Refunded'];
 const WITHDRAWAL_TRANSITIONS = {
-  Pending: ['Approved', 'Rejected', 'Paid'],
+  Pending: ['Processing', 'Approved', 'Rejected', 'Paid', 'Refunded'],
+  Processing: ['Approved', 'Rejected', 'Paid', 'Refunded'],
   Approved: ['Rejected', 'Paid'],
   Rejected: [],
-  Paid: []
+  Paid: [],
+  Failed: [],
+  Refunded: []
 };
 const withdrawalRequestLocks = new Set();
 const telegramNotifyInFlight = new Set();
@@ -1475,6 +1485,10 @@ function normalizeWithdrawals(list) {
       updatedAt: Number(item.updatedAt) || Number(item.createdAt) || Date.now(),
       paidAt: item.paidAt ? Number(item.paidAt) : null,
       refunded: Boolean(item.refunded),
+      refundedAt: item.refundedAt ? Number(item.refundedAt) : null,
+      refundAmount: item.refundAmount !== undefined && item.refundAmount !== null ? roundUsd(item.refundAmount) : null,
+      refundReason: item.refundReason ? String(item.refundReason) : null,
+      cancelledByPolicy: Boolean(item.cancelledByPolicy),
       withdrawnPrincipalDelta: item.withdrawnPrincipalDelta !== undefined && item.withdrawnPrincipalDelta !== null ? roundUsd(Math.max(0, Number(item.withdrawnPrincipalDelta) || 0)) : 0,
       principalReductions: Array.isArray(item.principalReductions)
         ? item.principalReductions
@@ -6837,7 +6851,8 @@ app.get('/api/withdrawals', (req, res) => {
     const { minWithdrawal, withdrawalFee } = getWithdrawalConfig(cfg);
     const balances = calculateUserBalances(state);
     const globalWithdrawals = getGlobalWithdrawals();
-    const eligibility = getWithdrawalEligibility(state, globalWithdrawals, MIN_DEPOSIT_AMOUNT, {
+    const eligibility = getWithdrawalEligibility(state, globalWithdrawals, NY_WITHDRAWAL_MIN_DEPOSIT_USDT, {
+      newYearCampaign: cfg.newYearCampaign,
       lookupUser: (id) => (userExistsInDisk(id) ? getUserState(id) : null)
     });
     res.json({
@@ -6860,6 +6875,12 @@ app.get('/api/withdrawals', (req, res) => {
       minWithdrawal,
       withdrawalFee,
       hasQualifiedDeposit: eligibility.hasQualifiedDeposit,
+      hasLegacyDeposit3: Boolean(eligibility.hasLegacyDeposit3),
+      hasQualifiedCampaignDeposit: Boolean(eligibility.hasQualifiedCampaignDeposit),
+      requiredDepositAmount: eligibility.requiredDepositAmount,
+      suggestedDepositAmount: eligibility.suggestedDepositAmount,
+      withdrawalLockMessage: eligibility.message,
+      withdrawalLockCta: eligibility.ctaLabel,
       hasQualifiedDirectReferralDeposit: eligibility.hasQualifiedDirectReferralDeposit,
       withdrawalUnlocked: eligibility.withdrawalUnlocked,
       withdrawalUnlockSource: eligibility.withdrawalUnlockSource,
@@ -6965,16 +6986,22 @@ app.post('/api/withdrawals/request', async (req, res) => {
       }
     }
 
-    const eligibility = getWithdrawalEligibility(state, globalWithdrawals, MIN_DEPOSIT_AMOUNT, {
-      hasQualifiedDirectReferralDeposit: false
+    const eligibility = getWithdrawalEligibility(state, globalWithdrawals, NY_WITHDRAWAL_MIN_DEPOSIT_USDT, {
+      hasQualifiedDirectReferralDeposit: false,
+      newYearCampaign: cfg.newYearCampaign
     });
     if (!eligibility.hasQualifiedDeposit || !eligibility.canWithdraw) {
       return res.status(403).json({
         ok: false,
         success: false,
-        error: 'PERSONAL_DEPOSIT_REQUIRED',
-        message: `A personal qualifying deposit of at least $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT (Locked (120h) or Completed) is required before any withdrawal is allowed. Free withdrawals are disabled and referral deposits do not unlock withdrawals.`,
+        error: 'CAMPAIGN_DEPOSIT_REQUIRED',
+        message: NY_WITHDRAWAL_LOCK_MESSAGE,
+        ctaLabel: NY_WITHDRAWAL_LOCK_CTA,
+        suggestedDepositAmount: NY_WITHDRAWAL_MIN_DEPOSIT_USDT,
+        requiredDepositAmount: NY_WITHDRAWAL_MIN_DEPOSIT_USDT,
         hasQualifiedDeposit: false,
+        hasLegacyDeposit3: Boolean(eligibility.hasLegacyDeposit3),
+        hasQualifiedCampaignDeposit: false,
         hasQualifiedDirectReferralDeposit: Boolean(eligibility.hasQualifiedDirectReferralDeposit),
         withdrawalUnlocked: false,
         withdrawalUnlockSource: null,
@@ -7092,8 +7119,9 @@ app.post('/api/withdrawals/request', async (req, res) => {
     saveUserState(cleanId, state);
     upsertGlobalWithdrawal(withdrawal);
     const balances = calculateUserBalances(state);
-    const postEligibility = getWithdrawalEligibility(state, [...globalWithdrawals, withdrawal], MIN_DEPOSIT_AMOUNT, {
-      hasQualifiedDirectReferralDeposit: eligibility.hasQualifiedDirectReferralDeposit
+    const postEligibility = getWithdrawalEligibility(state, [...globalWithdrawals, withdrawal], NY_WITHDRAWAL_MIN_DEPOSIT_USDT, {
+      hasQualifiedDirectReferralDeposit: eligibility.hasQualifiedDirectReferralDeposit,
+      newYearCampaign: cfg.newYearCampaign
     });
 
     res.status(201).json({
@@ -9175,14 +9203,16 @@ app.post('/api/admin/withdrawals/status', async (req, res) => {
       }
 
       const state = getUserState(record.userId);
-      // Policy enforcement: Admin approval/payout MUST NOT bypass personal qualifying deposit requirement.
-      // Leave existing Pending withdrawals untouched so Admin can review or explicitly Reject (refund).
-      if ((nextStatus === 'Approved' || nextStatus === 'Paid') && !hasQualifyingDeposit(state, MIN_DEPOSIT_AMOUNT)) {
+      const cfgWdPolicy = getAppConfig();
+      // Policy enforcement: Admin approval/payout MUST NOT bypass New Year 2027 $15 campaign deposit requirement.
+      // Leave existing Pending/Processing withdrawals untouched so Admin can review or explicitly Reject/Refund.
+      if ((nextStatus === 'Approved' || nextStatus === 'Paid') && !hasQualifyingCampaignDeposit(state, cfgWdPolicy.newYearCampaign, { minAmount: NY_WITHDRAWAL_MIN_DEPOSIT_USDT })) {
         return res.status(403).json({
           ok: false,
           success: false,
-          error: 'PERSONAL_DEPOSIT_REQUIRED',
-          message: `Cannot mark withdrawal ${nextStatus}: user must personally have a credited qualifying deposit of at least $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT (Locked (120h) or Completed).`
+          error: 'CAMPAIGN_DEPOSIT_REQUIRED',
+          message: NY_WITHDRAWAL_LOCK_MESSAGE,
+          requiredDepositAmount: NY_WITHDRAWAL_MIN_DEPOSIT_USDT
         });
       }
       const prevBal = state.balance;
@@ -10642,6 +10672,92 @@ app.post('/api/admin/mining/reconcile-balances', (req, res) => {
     });
   } catch (err) {
     res.status(500).json({ ok: false, success: false, error: 'SERVER_ERROR', message: 'Failed to reconcile balance-based mining.' });
+  }
+});
+
+app.all('/api/admin/withdrawals/policy-refund/dry-run', (req, res) => {
+  if (req.method !== 'GET' && req.method !== 'POST') return res.status(405).json({ ok: false, error: 'METHOD_NOT_ALLOWED' });
+  const auth = verifyAdminRequest(req);
+  if (!auth.ok) return sendAuthFail(res, auth);
+  try {
+    const allUsers = listAllUsersFromDisk();
+    const globalWds = getGlobalWithdrawals();
+    const plan = buildPendingWithdrawalRefundPlan(allUsers, globalWds);
+    res.json({ ok: true, success: true, dryRun: true, totalUsersScanned: allUsers.length, ...plan });
+  } catch (err) {
+    res.status(500).json({ ok: false, success: false, error: 'SERVER_ERROR', message: 'Failed to run withdrawal refund dry run.' });
+  }
+});
+
+app.post('/api/admin/withdrawals/policy-refund/execute', (req, res) => {
+  const auth = verifyAdminRequest(req);
+  if (!auth.ok) return sendAuthFail(res, auth);
+  try {
+    const dryRun = req.body?.dryRun !== false || req.body?.confirmExecute !== true;
+    const targetUserId = req.body?.userId ? cleanUserIdStr(req.body.userId) : '';
+    const allUsers = listAllUsersFromDisk();
+    const globalWds = getGlobalWithdrawals();
+    const targetUsers = targetUserId
+      ? allUsers.filter(u => cleanUserIdStr(u && u.userId) === targetUserId)
+      : allUsers;
+    if (dryRun) {
+      const plan = buildPendingWithdrawalRefundPlan(targetUsers, globalWds);
+      return res.json({ ok: true, success: true, dryRun: true, confirmRequired: req.body?.confirmExecute !== true, totalUsersScanned: targetUsers.length, ...plan });
+    }
+    const now = Date.now();
+    const targetIds = Array.isArray(req.body?.withdrawalIds) && req.body.withdrawalIds.length > 0
+      ? new Set(req.body.withdrawalIds.map(x => String(x || '').trim()).filter(Boolean))
+      : null;
+    const cfgRef = getAppConfig();
+    let refundedWithdrawals = 0;
+    let skippedWithdrawals = 0;
+    let totalRefundedAmount = 0;
+    const userResults = [];
+    for (const rawU of targetUsers) {
+      const uid = cleanUserIdStr(rawU && rawU.userId);
+      if (!/^\d+$/.test(uid)) continue;
+      const state = getUserState(uid);
+      if (!hasQualifyingDeposit(state, MIN_DEPOSIT_AMOUNT)) continue;
+      let userRefunded = 0;
+      let userSkipped = 0;
+      let userRefundedAmt = 0;
+      const updatedRecords = [];
+      const wds = Array.isArray(state.withdrawals) ? [...state.withdrawals] : [];
+      for (const wd of wds) {
+        const wid = String(wd.id || wd.referenceId || '').trim();
+        if (targetIds && !targetIds.has(wid)) continue;
+        syncDepositMiningForUser(state, cfgRef, now, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
+        const out = applyAtomicPolicyRefundToUserState(state, wd, now, { adminId: auth.adminId, reason: POLICY_REFUND_REASON });
+        if (!out.ok) {
+          userSkipped += 1;
+          continue;
+        }
+        restoreWithdrawalPrincipalReductions(state, out.withdrawal);
+        syncDepositMiningForUser(state, cfgRef, now, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
+        updatedRecords.push(out.withdrawal);
+        userRefunded += 1;
+        userRefundedAmt = roundUsd(userRefundedAmt + out.amount);
+      }
+      if (userRefunded > 0) {
+        saveUserState(uid, state);
+        for (const rec of updatedRecords) upsertGlobalWithdrawal(rec);
+        refundedWithdrawals += userRefunded;
+        totalRefundedAmount = roundUsd(totalRefundedAmount + userRefundedAmt);
+        userResults.push({ userId: uid, refundedCount: userRefunded, skippedCount: userSkipped, refundedAmount: userRefundedAmt });
+      }
+      skippedWithdrawals += userSkipped;
+    }
+    appendAuditLog({
+      adminId: auth.adminId,
+      authMethod: auth.authMethod,
+      action: 'WITHDRAWAL_POLICY_BULK_REFUND',
+      target: targetUserId ? `user:${targetUserId}` : 'all_eligible_users',
+      newValue: { refundedWithdrawals, skippedWithdrawals, totalRefundedAmount },
+      reason: POLICY_REFUND_REASON
+    });
+    res.json({ ok: true, success: true, dryRun: false, reason: POLICY_REFUND_REASON, refundedWithdrawals, skippedWithdrawals, totalRefundedAmount, userResults });
+  } catch (err) {
+    res.status(500).json({ ok: false, success: false, error: 'SERVER_ERROR', message: 'Failed to execute policy refunds.' });
   }
 });
 

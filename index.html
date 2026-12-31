@@ -5070,6 +5070,60 @@ html[data-theme="day"] .ny2027-home-bonus-card {
   border: 1px solid rgba(248, 113, 113, 0.45);
 }
 
+.withdraw-status-badge.status-refunded,
+.withdraw-status-badge.status-processing {
+  background: rgba(245, 196, 81, 0.16);
+  color: #fde68a;
+  border: 1px solid rgba(245, 196, 81, 0.42);
+}
+
+.withdraw-elig-cta-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  margin-top: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(245, 196, 81, 0.55);
+  background: linear-gradient(135deg, #f5c451 0%, #d49b27 100%);
+  color: #0b1220;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.ny2027-earning-breakdown {
+  margin-top: 8px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: rgba(8, 15, 29, 0.72);
+  border: 1px solid rgba(245, 196, 81, 0.28);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #e2e8f0;
+}
+
+.ny2027-earning-breakdown-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ny2027-earning-breakdown-row.is-total {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px dashed rgba(245, 196, 81, 0.28);
+  color: #fde68a;
+  font-weight: 800;
+}
+
+.ny2027-earning-estimate-note {
+  margin-top: 5px;
+  font-size: 10px;
+  color: #94a3b8;
+}
+
 .withdraw-empty-state {
   text-align: center;
   padding: 20px 12px;
@@ -14022,6 +14076,14 @@ body.is-page-hidden *::after {
         <li><strong>Non-withdrawable bonus mining power only</strong> (separate <strong>120-hour lock</strong>, never added to cash balance)</li>
         <li>After unlock, earns at your <strong>existing configured 33.33% daily mining rate</strong> (never 100% daily)</li>
       </ul>
+      <div class="ny2027-earning-breakdown" aria-label="Campaign Example Daily Mining Estimate">
+        <div class="ny2027-earning-breakdown-row"><span>$15 Personal Deposit</span><span>+ $15.00</span></div>
+        <div class="ny2027-earning-breakdown-row"><span>+ $15 New Year Bonus (120h lock)</span><span>+ $15.00</span></div>
+        <div class="ny2027-earning-breakdown-row is-total"><span>= $30 Total Mining Power</span><span>$30.00</span></div>
+        <div class="ny2027-earning-breakdown-row"><span>33.33% Daily Mining Rate</span><span>33.33%/day</span></div>
+        <div class="ny2027-earning-breakdown-row is-total"><span>&asymp; $10 USDT Estimated Daily Mining Earnings</span><span>&asymp; $10.00/day</span></div>
+        <div class="ny2027-earning-estimate-note">Estimate only — not guaranteed income or an already credited balance. Bonus principal is non-withdrawable and non-transferable.</div>
+      </div>
     </div>
 
     <div class="deposit-qr-card">
@@ -16208,9 +16270,20 @@ function renderWithdrawSummaryUI() {
     withdrawalClientState.hasQualifiedDeposit === false ||
     withdrawalClientState.canWithdraw === false
   );
+  const lockMessage = "To unlock withdrawals, deposit at least $15 USDT and join the New Year 2027 Campaign. Receive a 100% one-time deposit bonus and increase your mining power!";
   if (eligEl) {
     if (depositRequired) {
-      eligEl.textContent = "A personal deposit of at least $3.00 USDT (Locked or Completed) is required before any withdrawal is allowed. Referral deposits do not unlock withdrawals.";
+      eligEl.innerHTML = "";
+      const msgDiv = document.createElement("div");
+      msgDiv.textContent = lockMessage;
+      const ctaBtn = document.createElement("button");
+      ctaBtn.type = "button";
+      ctaBtn.id = "withdrawDeposit15CtaBtn";
+      ctaBtn.className = "withdraw-elig-cta-btn";
+      ctaBtn.textContent = "Deposit $15 & Join Campaign";
+      ctaBtn.onclick = openDepositFromWithdrawalLock;
+      eligEl.appendChild(msgDiv);
+      eligEl.appendChild(ctaBtn);
       eligEl.style.display = "block";
     } else {
       eligEl.textContent = "";
@@ -16219,7 +16292,7 @@ function renderWithdrawSummaryUI() {
   }
   if (submitBtn && !isSubmittingWithdrawal) {
     submitBtn.disabled = depositRequired;
-    submitBtn.textContent = depositRequired ? "Deposit $3.00 to Unlock" : "Submit Withdrawal";
+    submitBtn.textContent = depositRequired ? "Deposit $15 & Join Campaign" : "Submit Withdrawal";
   }
 
   renderWithdrawLockedSection();
@@ -16282,7 +16355,7 @@ function copyWithdrawalAddressById(refOrId, btnEl) {
 function buildWithdrawalCardHtml(item) {
   const status = String(item.status || "Pending");
   const statusSlug = status.toLowerCase();
-  const badgeClass = ["pending", "approved", "paid", "rejected"].includes(statusSlug)
+  const badgeClass = ["pending", "processing", "approved", "paid", "rejected", "refunded"].includes(statusSlug)
     ? "status-" + statusSlug
     : "status-pending";
   const amount = (Number(item.amount) || 0).toFixed(2);
@@ -16300,8 +16373,9 @@ function buildWithdrawalCardHtml(item) {
   const txHtml = bscUrl
     ? `<div class="withdraw-history-meta"><a class="tx-bscscan-link" href="${escapeWithdrawHtml(bscUrl)}" target="_blank" rel="noopener noreferrer">🔗 Open on BscScan ↗</a></div>`
     : "";
-  const noteHtml = item.adminNote
-    ? `<div class="withdraw-history-meta">Note: ${escapeWithdrawHtml(item.adminNote)}</div>`
+  const noteText = item.refundReason || item.adminNote || "";
+  const noteHtml = noteText
+    ? `<div class="withdraw-history-meta">Note: ${escapeWithdrawHtml(noteText)}</div>`
     : "";
 
   return `
@@ -16670,10 +16744,19 @@ async function pasteWithdrawWallet() {
   }
 }
 
+function openDepositFromWithdrawalLock() {
+  if (typeof closeWithdrawModal === "function") {
+    closeWithdrawModal();
+  }
+  if (typeof openDepositModal === "function") {
+    openDepositModal(15, "New Year 2027 Campaign");
+  }
+}
+
 async function submitWithdrawalRequest() {
   if (isSubmittingWithdrawal) return;
   if (withdrawalClientState.hasQualifiedDeposit === false || withdrawalClientState.canWithdraw === false) {
-    showWithdrawFeedback("error", "A personal deposit of at least $3.00 USDT (Locked or Completed) is required before any withdrawal is allowed.");
+    showWithdrawFeedback("error", "To unlock withdrawals, deposit at least $15 USDT and join the New Year 2027 Campaign. Receive a 100% one-time deposit bonus and increase your mining power!");
     return;
   }
 
@@ -16821,7 +16904,7 @@ async function submitWithdrawalRequest() {
         withdrawalClientState.canWithdraw === false
       );
       submitBtn.disabled = locked;
-      submitBtn.textContent = locked ? "Deposit $3.00 to Unlock" : "Submit Withdrawal";
+      submitBtn.textContent = locked ? "Deposit $15 & Join Campaign" : "Submit Withdrawal";
     }
   }
 }
@@ -21543,7 +21626,16 @@ function renderNy2027HomeBonusCard() {
         <span class="ny2027-stat-sub">Separate from Deposit</span>
       </div>
     </div>
-    <div class="ny2027-home-bonus-note">Bonus principal ($${totalBonusPower.toFixed(2)}) is locked mining power only and is <strong>not withdrawable</strong> or added to your cash balance. Only mining earnings generated after the 120h lock at the configured ${ratePct.toFixed(2)}% daily rate can be claimed.</div>
+    ${anyUnlocked ? `
+    <div class="ny2027-earning-breakdown" aria-label="Active Campaign Daily Mining Estimate">
+      <div class="ny2027-earning-breakdown-row"><span>Personal Deposit Principal</span><span>$${(Number(primary.sourceDepositAmount) || 0).toFixed(2)}</span></div>
+      <div class="ny2027-earning-breakdown-row"><span>+ New Year Bonus (Unlocked)</span><span>+ $${totalBonusPower.toFixed(2)}</span></div>
+      <div class="ny2027-earning-breakdown-row is-total"><span>= Total Mining Power</span><span>$${((Number(primary.sourceDepositAmount) || 0) + totalBonusPower).toFixed(2)}</span></div>
+      <div class="ny2027-earning-breakdown-row"><span>${ratePct.toFixed(2)}% Daily Mining Rate</span><span>${ratePct.toFixed(2)}%/day</span></div>
+      <div class="ny2027-earning-breakdown-row is-total"><span>&asymp; Estimated Daily Mining Earnings</span><span>&asymp; $${(((Number(primary.sourceDepositAmount) || 0) + totalBonusPower) * (ratePct / 100)).toFixed(2)}/day</span></div>
+      <div class="ny2027-earning-estimate-note">Estimate only — not guaranteed income or an already credited balance. Earnings are separate from non-withdrawable bonus principal.</div>
+    </div>` : ""}
+    <div class="ny2027-home-bonus-note">Bonus principal ($${totalBonusPower.toFixed(2)}) is locked mining power only and is <strong>not withdrawable</strong> or transferable, and is never added to your cash balance. Only mining earnings generated after the 120h lock at the configured ${ratePct.toFixed(2)}% daily rate can be claimed.</div>
   `;
 }
 

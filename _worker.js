@@ -82,12 +82,15 @@ const referralRegisterLocks = new Set();
 const DEFAULT_MIN_WITHDRAWAL = 0.10;
 const DEFAULT_WITHDRAWAL_FEE = 0.00;
 const WITHDRAWAL_INDEX_KEY = 'zenivora:withdrawals:index';
-const ALLOWED_WITHDRAWAL_STATUSES = ['Pending', 'Approved', 'Rejected', 'Paid'];
+const ALLOWED_WITHDRAWAL_STATUSES = ['Pending', 'Processing', 'Approved', 'Rejected', 'Paid', 'Failed', 'Refunded'];
 const WITHDRAWAL_TRANSITIONS = {
-  Pending: ['Approved', 'Rejected', 'Paid'],
+  Pending: ['Processing', 'Approved', 'Rejected', 'Paid', 'Refunded'],
+  Processing: ['Approved', 'Rejected', 'Paid', 'Refunded'],
   Approved: ['Rejected', 'Paid'],
   Rejected: [],
-  Paid: []
+  Paid: [],
+  Failed: [],
+  Refunded: []
 };
 const activeWithdrawalRequests = new Set();
 const activeTelegramNotifyInFlight = new Set();
@@ -979,7 +982,13 @@ const DEPOSIT_LOCKED_INDEX_KEY = 'zenivora:deposits:locked';
 const ALLOWED_DEPOSIT_STATUSES = ['Pending Review', 'Locked (120h)', 'Completed', 'Rejected'];
 const QUALIFIED_DEPOSIT_STATUSES = Object.freeze(['Locked (120h)', 'Completed']);
 const FREE_LIFETIME_WITHDRAWAL_LIMIT = 0;
-const LIFETIME_WITHDRAWAL_COUNTED_STATUSES = Object.freeze(['Pending', 'Approved', 'Paid']);
+const NY_WITHDRAWAL_MIN_DEPOSIT_USDT = 15.00;
+const POLICY_REFUND_REASON = 'Withdrawal policy update — New Year campaign deposit requirement.';
+const NY_WITHDRAWAL_LOCK_MESSAGE = 'To unlock withdrawals, deposit at least $15 USDT and join the New Year 2027 Campaign. Receive a 100% one-time deposit bonus and increase your mining power!';
+const NY_WITHDRAWAL_LOCK_CTA = 'Deposit $15 & Join Campaign';
+const POLICY_PENDING_WD_STATUSES = Object.freeze(['Pending', 'Processing']);
+const POLICY_UNTOUCHABLE_WD_STATUSES = Object.freeze(['Paid', 'Rejected', 'Failed', 'Refunded']);
+const LIFETIME_WITHDRAWAL_COUNTED_STATUSES = Object.freeze(['Pending', 'Processing', 'Approved', 'Paid']);
 const ELIGIBLE_MILESTONE_LEDGER_STATUSES = new Set(['completed', 'credited', 'claimed']);
 const EXCLUDED_MILESTONE_LEDGER_STATUSES = new Set([
   'pending',
@@ -1023,6 +1032,330 @@ function hasQualifyingDeposit(userState, minAmount = MIN_DEPOSIT_AMOUNT) {
     const verifiedAmt = roundUsd(dep.verifiedAmount ?? dep.amount);
     return verifiedAmt >= threshold;
   });
+}
+
+function hasQualifyingCampaignDeposit(userState, campaignConfig = null, options = {}) {
+  const minAmount = Number.isFinite(Number(options.minAmount)) && Number(options.minAmount) > 0
+    ? roundUsd(Number(options.minAmount))
+    : NY_WITHDRAWAL_MIN_DEPOSIT_USDT;
+  const cfg = campaignConfig && typeof campaignConfig === 'object' ? campaignConfig : null;
+  const activatedAt = cfg && Number.isFinite(Number(cfg.activatedAt)) && Number(cfg.activatedAt) > 0
+    ? Math.floor(Number(cfg.activatedAt))
+    : 0;
+  const endsAt = cfg && Number.isFinite(Number(cfg.endsAt)) && Number(cfg.endsAt) > 0
+    ? Math.floor(Number(cfg.endsAt))
+    : 0;
+  if (!cfg || cfg.enabled !== true || !activatedAt || !endsAt || endsAt <= activatedAt) {
+    return false;
+  }
+
+  const ownerId = cleanUserIdStr(userState?.userId);
+  const deposits = Array.isArray(userState?.deposits) ? userState.deposits : [];
+  return deposits.some((dep) => {
+    if (!dep || typeof dep !== 'object') return false;
+    if (ownerId) {
+      const depUid = cleanUserIdStr(dep.userId);
+      if (depUid && depUid !== ownerId) return false;
+    }
+    if (dep.credited !== true) return false;
+    if (dep.reversed === true || dep.refunded === true) return false;
+    const status = typeof dep.status === 'string' ? dep.status.trim() : '';
+    if (!QUALIFIED_DEPOSIT_STATUSES.includes(status)) return false;
+
+    const src = String(dep.source || dep.type || dep.origin || '').trim().toLowerCase();
+    const depId = String(dep.id || '').trim().toUpperCase();
+    if (
+      src === 'admin' ||
+      src === 'admin_credit' ||
+      src === 'admin_adjustment' ||
+      src === 'referral' ||
+      src === 'referral_reward' ||
+      src === 'referral_deposit' ||
+      src === 'campaign_bonus' ||
+      src === 'bonus' ||
+      dep.isBonus === true ||
+      dep.isAdminCredit === true ||
+      dep.isReferralReward === true ||
+      depId.startsWith('NY2027-BONUS') ||
+      depId.startsWith('ADJ-') ||
+      depId.startsWith('REF-')
+    ) {
+      return false;
+    }
+
+    const verifiedAmt = roundUsd(dep.verifiedAmount ?? dep.amount);
+    if (!(verifiedAmt >= minAmount)) return false;
+
+    const creditTsCandidates = [dep.approvedAt, dep.creditedAt, dep.timestamp, dep.createdAt];
+    let creditTs = 0;
+    for (const val of creditTsCandidates) {
+      const n = Number(val);
+      if (Number.isFinite(n) && n > 0) {
+        creditTs = Math.floor(n);
+        break;
+      }
+    }
+    if (!creditTs) return false;
+    return creditTs >= activatedAt && creditTs < endsAt;
+  });
+}
+
+function buildPendingWithdrawalRefundPlan(usersList = [], globalWithdrawals = []) {
+  const safeUsers = Array.isArray(usersList) ? usersList : [];
+  const safeGlobal = Array.isArray(globalWithdrawals) ? globalWithdrawals : [];
+
+  const globalById = new Map();
+  for (const gw of safeGlobal) {
+    if (!gw || typeof gw !== 'object') continue;
+    const key = String(gw.id || gw.referenceId || '').trim();
+    if (!key) continue;
+    globalById.set(key, gw);
+  }
+
+  const usersSummary = [];
+  const items = [];
+  let affectedUserCount = 0;
+  let totalPendingCount = 0;
+  let totalRefundAmount = 0;
+  let totalCurrentHeldAmount = 0;
+  let duplicateRequestCount = 0;
+  let inconsistencyCount = 0;
+  let paidUntouchedCount = 0;
+  let alreadyRefundedCount = 0;
+  let otherUntouchedCount = 0;
+
+  for (const u of safeUsers) {
+    if (!u || typeof u !== 'object') continue;
+    const uid = cleanUserIdStr(u.userId);
+    if (!uid) continue;
+    const hasLegacy3 = hasQualifyingDeposit(u, MIN_DEPOSIT_AMOUNT);
+    const mergedWds = mergeUserWithdrawals(u, safeGlobal);
+
+    for (const w of mergedWds) {
+      const st = String(w.status || '').trim();
+      if (st === 'Paid') paidUntouchedCount += 1;
+      else if (st === 'Refunded' || w.refunded === true) alreadyRefundedCount += 1;
+      else if (st === 'Rejected' || st === 'Failed') otherUntouchedCount += 1;
+    }
+
+    if (!hasLegacy3) continue;
+
+    const pendingWds = mergedWds.filter((w) => {
+      const st = String(w.status || '').trim();
+      return POLICY_PENDING_WD_STATUSES.includes(st) && w.refunded !== true;
+    });
+
+    if (pendingWds.length === 0) continue;
+
+    affectedUserCount += 1;
+    const currentMainBalance = roundBalanceUsd(Math.max(0, Number(u.balance) || 0));
+    const currentReserved = roundBalanceUsd(Math.max(0, Number(u.reservedBalance) || 0));
+    const seenReqIds = new Set();
+    const seenFingerprints = new Map();
+    let userRefundTotal = 0;
+    let userRunningBalance = currentMainBalance;
+    let userRunningReserved = currentReserved;
+    const userItemIds = [];
+
+    for (const w of pendingWds) {
+      const wid = String(w.id || w.referenceId || '').trim();
+      const amt = roundUsd(Math.max(0, Number(w.amount) || 0));
+      const reqId = w.requestId ? String(w.requestId).trim() : '';
+      const walletLower = String(w.wallet || '').trim().toLowerCase();
+      const createdAt = Number(w.createdAt) || 0;
+      const flags = [];
+
+      if (reqId) {
+        if (seenReqIds.has(reqId)) {
+          flags.push('DUPLICATE_REQUEST_ID');
+          duplicateRequestCount += 1;
+        }
+        seenReqIds.add(reqId);
+      }
+      const fp = `${amt.toFixed(2)}|${walletLower}`;
+      if (seenFingerprints.has(fp)) {
+        const prevTs = seenFingerprints.get(fp);
+        if (Math.abs(createdAt - prevTs) <= 60000) {
+          flags.push('POSSIBLE_DUPLICATE_SUBMISSION');
+          duplicateRequestCount += 1;
+        }
+      }
+      seenFingerprints.set(fp, createdAt);
+
+      if (!(amt > 0)) {
+        flags.push('INVALID_NON_POSITIVE_AMOUNT');
+        inconsistencyCount += 1;
+      }
+
+      const gw = globalById.get(wid);
+      if (gw && String(gw.status || '').trim() !== String(w.status || '').trim()) {
+        flags.push(`STATUS_MISMATCH_GLOBAL:${gw.status}`);
+        inconsistencyCount += 1;
+      }
+      if (!gw) {
+        flags.push('MISSING_FROM_GLOBAL_INDEX');
+      }
+
+      const expectedBalanceBefore = userRunningBalance;
+      const expectedBalanceAfter = roundBalanceUsd(userRunningBalance + amt);
+      userRunningBalance = expectedBalanceAfter;
+      userRunningReserved = roundBalanceUsd(Math.max(0, userRunningReserved - amt));
+      userRefundTotal = roundBalanceUsd(userRefundTotal + amt);
+      totalPendingCount += 1;
+      totalRefundAmount = roundBalanceUsd(totalRefundAmount + amt);
+      userItemIds.push(wid);
+
+      items.push({
+        withdrawalId: wid,
+        referenceId: String(w.referenceId || wid),
+        requestId: reqId || null,
+        userId: uid,
+        status: String(w.status || '').trim(),
+        amount: amt,
+        heldAmount: amt,
+        wallet: String(w.wallet || ''),
+        createdAt,
+        balanceBefore: expectedBalanceBefore,
+        expectedAvailableBalanceAfter: expectedBalanceAfter,
+        flags
+      });
+    }
+
+    if (currentReserved < userRefundTotal - 0.0001) {
+      inconsistencyCount += 1;
+    }
+    totalCurrentHeldAmount = roundBalanceUsd(totalCurrentHeldAmount + currentReserved);
+
+    usersSummary.push({
+      userId: uid,
+      pendingCount: pendingWds.length,
+      withdrawalIds: userItemIds,
+      currentAvailableBalance: currentMainBalance,
+      currentReservedBalance: currentReserved,
+      totalRefundAmount: userRefundTotal,
+      expectedAvailableBalanceAfter: userRunningBalance,
+      expectedReservedBalanceAfter: userRunningReserved,
+      reservedMatchesPending: Math.abs(currentReserved - userRefundTotal) <= 0.0001
+    });
+  }
+
+  return {
+    affectedUserCount,
+    totalPendingCount,
+    totalRefundAmount,
+    totalCurrentHeldAmount,
+    duplicateRequestCount,
+    inconsistencyCount,
+    paidUntouchedCount,
+    alreadyRefundedCount,
+    otherUntouchedCount,
+    reason: POLICY_REFUND_REASON,
+    items,
+    usersSummary
+  };
+}
+
+function applyAtomicPolicyRefundToUserState(state, withdrawal, now = Date.now(), options = {}) {
+  if (!state || typeof state !== 'object' || !withdrawal || typeof withdrawal !== 'object') {
+    return { ok: false, skipped: true, reason: 'INVALID_INPUT' };
+  }
+  const wid = String(withdrawal.id || withdrawal.referenceId || '').trim();
+  if (!wid) {
+    return { ok: false, skipped: true, reason: 'MISSING_WITHDRAWAL_ID' };
+  }
+  const status = String(withdrawal.status || '').trim();
+  if (POLICY_UNTOUCHABLE_WD_STATUSES.includes(status) || withdrawal.refunded === true) {
+    return { ok: false, skipped: true, reason: `UNTOUCHABLE_STATUS_${status || 'REFUNDED'}`, status };
+  }
+  if (!POLICY_PENDING_WD_STATUSES.includes(status)) {
+    return { ok: false, skipped: true, reason: `NOT_ELIGIBLE_STATUS_${status}`, status };
+  }
+
+  const refundLedgerId = `WD_POLICY_REFUND:${wid}`;
+  const existingRefunds = Array.isArray(state.withdrawalRefunds) ? state.withdrawalRefunds : [];
+  const existingHistory = Array.isArray(state.rewardHistory) ? state.rewardHistory : [];
+  if (
+    existingRefunds.some(r => r && (r.id === refundLedgerId || r.originalWithdrawalId === wid)) ||
+    existingHistory.some(h => h && h.id === refundLedgerId)
+  ) {
+    return { ok: false, skipped: true, alreadyRefunded: true, reason: 'ALREADY_REFUNDED_LEDGER', withdrawalId: wid };
+  }
+
+  const refundAmount = roundUsd(Math.max(0, Number(withdrawal.amount) || 0));
+  if (!(refundAmount > 0)) {
+    return { ok: false, skipped: true, reason: 'INVALID_REFUND_AMOUNT', withdrawalId: wid };
+  }
+
+  const reason = String(options.reason || POLICY_REFUND_REASON);
+  const safeNow = Math.floor(Number.isFinite(Number(now)) && Number(now) > 0 ? Number(now) : Date.now());
+  const prevBalance = roundBalanceUsd(Number(state.balance) || 0);
+  const prevReserved = roundBalanceUsd(Number(state.reservedBalance) || 0);
+
+  state.balance = roundBalanceUsd(prevBalance + refundAmount);
+  state.reservedBalance = roundBalanceUsd(Math.max(0, prevReserved - refundAmount));
+
+  const updatedWithdrawal = {
+    ...withdrawal,
+    status: 'Refunded',
+    refunded: true,
+    refundedAt: safeNow,
+    refundAmount,
+    refundReason: reason,
+    cancelledByPolicy: true,
+    adminNote: reason,
+    updatedAt: safeNow
+  };
+
+  if (!Array.isArray(state.withdrawals)) state.withdrawals = [];
+  const idx = state.withdrawals.findIndex(w =>
+    w && (String(w.id || '') === wid || (withdrawal.referenceId && String(w.referenceId || '') === String(withdrawal.referenceId)))
+  );
+  if (idx >= 0) state.withdrawals[idx] = updatedWithdrawal;
+  else state.withdrawals.unshift(updatedWithdrawal);
+
+  const ledgerEntry = {
+    id: refundLedgerId,
+    type: 'withdrawal_refund',
+    taskId: 'withdrawal_refund',
+    originalWithdrawalId: wid,
+    userId: String(state.userId || withdrawal.userId || ''),
+    amount: refundAmount,
+    previousStatus: status,
+    balanceBefore: prevBalance,
+    balanceAfter: state.balance,
+    reservedBefore: prevReserved,
+    reservedAfter: state.reservedBalance,
+    reason,
+    description: `${reason} (Refunded $${refundAmount.toFixed(2)} USDT for ${wid})`,
+    adminActor: String(options.adminId || 'system_policy').slice(0, 64),
+    timestamp: safeNow
+  };
+
+  if (!Array.isArray(state.withdrawalRefunds)) state.withdrawalRefunds = [];
+  state.withdrawalRefunds.unshift(ledgerEntry);
+  if (state.withdrawalRefunds.length > 500) {
+    state.withdrawalRefunds = state.withdrawalRefunds.slice(0, 500);
+  }
+
+  if (!Array.isArray(state.rewardHistory)) state.rewardHistory = [];
+  state.rewardHistory.push(ledgerEntry);
+  if (state.rewardHistory.length > 500) {
+    state.rewardHistory = state.rewardHistory.slice(-500);
+  }
+
+  return {
+    ok: true,
+    skipped: false,
+    refunded: true,
+    withdrawalId: wid,
+    amount: refundAmount,
+    balanceBefore: prevBalance,
+    balanceAfter: state.balance,
+    reservedBefore: prevReserved,
+    reservedAfter: state.reservedBalance,
+    withdrawal: updatedWithdrawal,
+    ledgerEntry
+  };
 }
 
 function mergeUserWithdrawals(userState, globalWithdrawals = null) {
@@ -1244,7 +1577,12 @@ function allocateMilestoneWithdrawal(accounting, amount) {
 }
 
 function getWithdrawalEligibility(userState, globalWithdrawals = null, minDeposit = MIN_DEPOSIT_AMOUNT, options = {}) {
-  const qualified = hasQualifyingDeposit(userState, minDeposit);
+  const hasCampaignRule = Boolean(options && Object.prototype.hasOwnProperty.call(options, 'newYearCampaign'));
+  const hasLegacyDeposit3 = hasQualifyingDeposit(userState, MIN_DEPOSIT_AMOUNT);
+  const qualified = hasCampaignRule
+    ? hasQualifyingCampaignDeposit(userState, options.newYearCampaign, { minAmount: NY_WITHDRAWAL_MIN_DEPOSIT_USDT })
+    : hasQualifyingDeposit(userState, minDeposit);
+  const requiredDepositAmount = hasCampaignRule ? NY_WITHDRAWAL_MIN_DEPOSIT_USDT : minDeposit;
   const usedLifetimeWithdrawals = countActiveLifetimeWithdrawals(userState, globalWithdrawals);
   const usedFreeWithdrawals = countActiveFreeWithdrawals(userState, globalWithdrawals);
   const milestoneAccounting = getMilestoneRewardWithdrawalAccounting(userState, globalWithdrawals);
@@ -1260,21 +1598,30 @@ function getWithdrawalEligibility(userState, globalWithdrawals = null, minDeposi
   if (qualified) {
     return {
       hasQualifiedDeposit: true,
+      hasLegacyDeposit3,
+      hasQualifiedCampaignDeposit: hasCampaignRule ? true : false,
+      requiredDepositAmount,
       hasQualifiedDirectReferralDeposit: directRefQualified,
       withdrawalUnlocked: true,
-      withdrawalUnlockSource: 'personal_deposit',
+      withdrawalUnlockSource: hasCampaignRule ? 'ny2027_campaign_deposit' : 'personal_deposit',
       withdrawalLimit: null,
       usedLifetimeWithdrawals,
       usedFreeWithdrawals,
       remainingFreeWithdrawals: 0,
       canWithdraw: true,
-      reason: 'UNLIMITED_DEPOSITED_USER',
+      reason: hasCampaignRule ? 'NY2027_CAMPAIGN_DEPOSITED_USER' : 'UNLIMITED_DEPOSITED_USER',
+      message: null,
+      ctaLabel: null,
+      suggestedDepositAmount: null,
       ...milestoneFields
     };
   }
 
   return {
     hasQualifiedDeposit: false,
+    hasLegacyDeposit3,
+    hasQualifiedCampaignDeposit: false,
+    requiredDepositAmount,
     hasQualifiedDirectReferralDeposit: directRefQualified,
     withdrawalUnlocked: false,
     withdrawalUnlockSource: null,
@@ -1283,7 +1630,10 @@ function getWithdrawalEligibility(userState, globalWithdrawals = null, minDeposi
     usedFreeWithdrawals,
     remainingFreeWithdrawals: 0,
     canWithdraw: false,
-    reason: 'PERSONAL_DEPOSIT_REQUIRED',
+    reason: hasCampaignRule ? 'CAMPAIGN_DEPOSIT_REQUIRED' : 'PERSONAL_DEPOSIT_REQUIRED',
+    message: hasCampaignRule ? NY_WITHDRAWAL_LOCK_MESSAGE : null,
+    ctaLabel: hasCampaignRule ? NY_WITHDRAWAL_LOCK_CTA : null,
+    suggestedDepositAmount: hasCampaignRule ? NY_WITHDRAWAL_MIN_DEPOSIT_USDT : minDeposit,
     ...milestoneFields
   };
 }
@@ -1344,13 +1694,12 @@ async function hasDirectReferralQualifyingDepositKV(userState, env, minAmount = 
   return false;
 }
 
-async function getWithdrawalEligibilityKV(userState, globalWithdrawals, env, minDeposit = MIN_DEPOSIT_AMOUNT) {
-  if (hasQualifyingDeposit(userState, minDeposit)) {
-    return getWithdrawalEligibility(userState, globalWithdrawals, minDeposit);
+async function getWithdrawalEligibilityKV(userState, globalWithdrawals, env, minDeposit = MIN_DEPOSIT_AMOUNT, options = {}) {
+  const opts = { hasQualifiedDirectReferralDeposit: false };
+  if (options && Object.prototype.hasOwnProperty.call(options, 'newYearCampaign')) {
+    opts.newYearCampaign = options.newYearCampaign;
   }
-  // Free withdrawals and direct-referral withdrawal unlocking are disabled:
-  // a personal qualifying deposit >= MIN_DEPOSIT_AMOUNT is strictly required.
-  return getWithdrawalEligibility(userState, globalWithdrawals, minDeposit, { hasQualifiedDirectReferralDeposit: false });
+  return getWithdrawalEligibility(userState, globalWithdrawals, minDeposit, opts);
 }
 
 function isFreeCommissionSource(sourceTxId, sourceType = '') {
@@ -4522,6 +4871,10 @@ function normalizeWithdrawals(list) {
       updatedAt: Number(item.updatedAt) || Number(item.createdAt) || Date.now(),
       paidAt: item.paidAt ? Number(item.paidAt) : null,
       refunded: Boolean(item.refunded),
+      refundedAt: item.refundedAt ? Number(item.refundedAt) : null,
+      refundAmount: item.refundAmount !== undefined && item.refundAmount !== null ? roundUsd(item.refundAmount) : null,
+      refundReason: item.refundReason ? String(item.refundReason) : null,
+      cancelledByPolicy: Boolean(item.cancelledByPolicy),
       withdrawnPrincipalDelta: roundUsd(Math.max(0, Number(item.withdrawnPrincipalDelta) || 0)),
       principalReductions: Array.isArray(item.principalReductions)
         ? item.principalReductions
@@ -7531,16 +7884,23 @@ async function executeWithdrawalRequestCore(params, env, doStorage = null) {
     };
   }
 
-  const eligibility = await getWithdrawalEligibilityKV(state, globalWithdrawals, env, MIN_DEPOSIT_AMOUNT);
+  const eligibility = await getWithdrawalEligibilityKV(state, globalWithdrawals, env, NY_WITHDRAWAL_MIN_DEPOSIT_USDT, {
+    newYearCampaign: cfg.newYearCampaign
+  });
   if (!eligibility.hasQualifiedDeposit || !eligibility.canWithdraw) {
     return {
       status: 403,
       body: {
         ok: false,
         success: false,
-        error: 'PERSONAL_DEPOSIT_REQUIRED',
-        message: `A personal qualifying deposit of at least $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT (Locked (120h) or Completed) is required before any withdrawal is allowed. Free withdrawals are disabled and referral deposits do not unlock withdrawals.`,
+        error: 'CAMPAIGN_DEPOSIT_REQUIRED',
+        message: NY_WITHDRAWAL_LOCK_MESSAGE,
+        ctaLabel: NY_WITHDRAWAL_LOCK_CTA,
+        suggestedDepositAmount: NY_WITHDRAWAL_MIN_DEPOSIT_USDT,
+        requiredDepositAmount: NY_WITHDRAWAL_MIN_DEPOSIT_USDT,
         hasQualifiedDeposit: false,
+        hasLegacyDeposit3: Boolean(eligibility.hasLegacyDeposit3),
+        hasQualifiedCampaignDeposit: false,
         hasQualifiedDirectReferralDeposit: Boolean(eligibility.hasQualifiedDirectReferralDeposit),
         withdrawalUnlocked: false,
         withdrawalUnlockSource: null,
@@ -7683,8 +8043,9 @@ async function executeWithdrawalRequestCore(params, env, doStorage = null) {
   }
 
   const balances = calculateUserBalances(state);
-  const postEligibility = getWithdrawalEligibility(state, [...globalWithdrawals, withdrawal], MIN_DEPOSIT_AMOUNT, {
-    hasQualifiedDirectReferralDeposit: eligibility.hasQualifiedDirectReferralDeposit
+  const postEligibility = getWithdrawalEligibility(state, [...globalWithdrawals, withdrawal], NY_WITHDRAWAL_MIN_DEPOSIT_USDT, {
+    hasQualifiedDirectReferralDeposit: eligibility.hasQualifiedDirectReferralDeposit,
+    newYearCampaign: cfg.newYearCampaign
   });
 
   return {
@@ -8054,6 +8415,7 @@ function hydrateUserState(rawState, cleanId) {
     balanceAdjustments: Array.isArray(data.balanceAdjustments) ? data.balanceAdjustments : [],
     redeemedGiftCodes: Array.isArray(data.redeemedGiftCodes) ? data.redeemedGiftCodes : [],
     withdrawals: normalizeWithdrawals(data.withdrawals),
+    withdrawalRefunds: Array.isArray(data.withdrawalRefunds) ? data.withdrawalRefunds : [],
     deposits: normalizeDeposits(data.deposits),
     campaignBonuses: normalizeCampaignBonuses(data.campaignBonuses),
     referralData: data.referralData || { referredBy: null, referrals: [] },
@@ -15777,14 +16139,16 @@ export class ReferralGiftCoordinator {
           }, 400);
         }
 
-        // Policy enforcement: Admin approval/payout MUST NOT bypass personal qualifying deposit requirement.
-        // Leave the existing Pending withdrawal intact so Admin can review or explicitly Reject (refund).
-        if ((nextStatus === 'Approved' || nextStatus === 'Paid') && !hasQualifyingDeposit(state, MIN_DEPOSIT_AMOUNT)) {
+        // Policy enforcement: Admin approval/payout MUST NOT bypass New Year 2027 $15 campaign deposit requirement.
+        // Leave the existing Pending/Processing withdrawal intact so Admin can review or explicitly Reject/Refund.
+        const cfgWdPolicy = await getAppConfig(this.env);
+        if ((nextStatus === 'Approved' || nextStatus === 'Paid') && !hasQualifyingCampaignDeposit(state, cfgWdPolicy.newYearCampaign, { minAmount: NY_WITHDRAWAL_MIN_DEPOSIT_USDT })) {
           return this.jsonRes({
             ok: false,
             success: false,
-            error: 'PERSONAL_DEPOSIT_REQUIRED',
-            message: `Cannot mark withdrawal ${nextStatus}: user must personally have a credited qualifying deposit of at least $${MIN_DEPOSIT_AMOUNT.toFixed(2)} USDT (Locked (120h) or Completed).`
+            error: 'CAMPAIGN_DEPOSIT_REQUIRED',
+            message: NY_WITHDRAWAL_LOCK_MESSAGE,
+            requiredDepositAmount: NY_WITHDRAWAL_MIN_DEPOSIT_USDT
           }, 403);
         }
 
@@ -16962,6 +17326,121 @@ export class ReferralGiftCoordinator {
             lockedAfterStart: hasCampaignStarted(check.config, nowAct),
             remainingMs: isCampaignWindowActive(check.config, nowAct) && check.config.endsAt ? Math.max(0, check.config.endsAt - nowAct) : 0
           }
+        }, 200);
+      });
+    }
+
+    if (path === '/user/withdrawal-policy-refund') {
+      return this.runExclusive(async () => {
+        const kv = getKV(this.env);
+        if (!kv) return this.jsonRes({ ok: false, success: false, error: 'KV_NOT_BOUND' }, 503);
+        const cleanId = cleanUserIdStr(body.userId);
+        if (!/^\d+$/.test(cleanId)) {
+          return this.jsonRes({ ok: false, success: false, error: 'INVALID_USER_ID' }, 400);
+        }
+        const rawUser = await kv.get(getCanonicalUserKey(cleanId));
+        if (!rawUser) {
+          return this.jsonRes({ ok: false, success: false, error: 'USER_NOT_FOUND' }, 404);
+        }
+        const state = await getUserState(cleanId, this.env, false);
+        await this.reconcileMiningCommit(state);
+        if (!hasQualifyingDeposit(state, MIN_DEPOSIT_AMOUNT)) {
+          return this.jsonRes({ ok: true, success: true, userId: cleanId, refundedCount: 0, skippedCount: 0, refundedAmount: 0, reason: 'NO_LEGACY_DEPOSIT' }, 200);
+        }
+        const globalWds = await getGlobalWithdrawals(this.env);
+        const merged = mergeUserWithdrawals(state, globalWds);
+        const targetIds = Array.isArray(body.withdrawalIds) && body.withdrawalIds.length > 0
+          ? new Set(body.withdrawalIds.map(x => String(x || '').trim()).filter(Boolean))
+          : null;
+        const nowRef = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+        const adminActor = String(body.adminId || 'system_policy').slice(0, 64);
+        const cfgRef = await getAppConfig(this.env);
+        let refundedCount = 0;
+        let skippedCount = 0;
+        let refundedAmount = 0;
+        const refundedItems = [];
+        const skippedItems = [];
+        const updatedRecords = [];
+
+        for (const wd of merged) {
+          const wid = String(wd.id || wd.referenceId || '').trim();
+          if (!wid) continue;
+          if (targetIds && !targetIds.has(wid)) continue;
+          const status = String(wd.status || '').trim();
+          if (POLICY_UNTOUCHABLE_WD_STATUSES.includes(status) || wd.refunded === true) {
+            skippedCount += 1;
+            skippedItems.push({ withdrawalId: wid, status, reason: 'UNTOUCHABLE_OR_ALREADY_REFUNDED' });
+            continue;
+          }
+          if (!POLICY_PENDING_WD_STATUSES.includes(status)) {
+            skippedCount += 1;
+            skippedItems.push({ withdrawalId: wid, status, reason: 'NOT_PENDING_OR_PROCESSING' });
+            continue;
+          }
+
+          const policyMarkerKey = `wd_policy_refund:${wid}`;
+          const existingMarker = await this.state.storage.get(policyMarkerKey);
+          const existingRejectMarker = await this.state.storage.get(`refunded:${wid}`);
+          if (existingMarker || existingRejectMarker) {
+            skippedCount += 1;
+            skippedItems.push({ withdrawalId: wid, status, reason: 'ALREADY_REFUNDED_MARKER' });
+            continue;
+          }
+
+          await syncDepositMiningForUser(state, this.env, cfgRef, nowRef, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
+          const resRef = applyAtomicPolicyRefundToUserState(state, wd, nowRef, { adminId: adminActor, reason: POLICY_REFUND_REASON });
+          if (!resRef.ok) {
+            skippedCount += 1;
+            skippedItems.push({ withdrawalId: wid, status, reason: resRef.reason });
+            continue;
+          }
+          restoreWithdrawalPrincipalReductions(state, resRef.withdrawal);
+          await syncDepositMiningForUser(state, this.env, cfgRef, nowRef, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
+
+          await this.runTxn(async (txn) => {
+            const ledger = (await txn.get('active_wd_ledger')) || {};
+            delete ledger[wid];
+            await txn.put('active_wd_ledger', ledger);
+            await txn.put(policyMarkerKey, { at: nowRef, amount: resRef.amount, reason: POLICY_REFUND_REASON });
+            await txn.put(`refunded:${wid}`, { at: nowRef, amount: resRef.amount, policyRefund: true });
+          });
+
+          updatedRecords.push(resRef.withdrawal);
+          refundedCount += 1;
+          refundedAmount = roundUsd(refundedAmount + resRef.amount);
+          refundedItems.push({
+            withdrawalId: wid,
+            amount: resRef.amount,
+            balanceBefore: resRef.balanceBefore,
+            balanceAfter: resRef.balanceAfter,
+            reservedBefore: resRef.reservedBefore,
+            reservedAfter: resRef.reservedAfter,
+            ledgerEntryId: resRef.ledgerEntry.id
+          });
+        }
+
+        if (refundedCount > 0) {
+          const bAfter = calculateUserBalances(state);
+          state.withdrawableBalance = bAfter.withdrawableBalance;
+          state.lockedBalance = bAfter.lockedBalance;
+          state.totalBalance = bAfter.totalBalance;
+          await saveUserState(cleanId, state, this.env);
+          for (const rec of updatedRecords) {
+            await saveWithdrawalRecord(rec, this.env);
+          }
+        }
+
+        return this.jsonRes({
+          ok: true,
+          success: true,
+          userId: cleanId,
+          refundedCount,
+          skippedCount,
+          refundedAmount,
+          balance: calculateUserBalances(state).withdrawableBalance,
+          reservedBalance: state.reservedBalance || 0,
+          refundedItems,
+          skippedItems
         }, 200);
       });
     }
@@ -19833,7 +20312,9 @@ export default {
         await unlockMatureDepositsForUser(state, env, now);
         const [miningSync, eligibility] = await Promise.all([
           syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true, skipSave: true }),
-          getWithdrawalEligibilityKV(state, globalWithdrawals, env, MIN_DEPOSIT_AMOUNT)
+          getWithdrawalEligibilityKV(state, globalWithdrawals, env, NY_WITHDRAWAL_MIN_DEPOSIT_USDT, {
+            newYearCampaign: cfg.newYearCampaign
+          })
         ]);
         const balances = calculateUserBalances(state);
         return jsonNoStoreResponse({
@@ -19856,6 +20337,12 @@ export default {
           minWithdrawal: cfg.minWithdrawal,
           withdrawalFee: cfg.withdrawalFee,
           hasQualifiedDeposit: eligibility.hasQualifiedDeposit,
+          hasLegacyDeposit3: Boolean(eligibility.hasLegacyDeposit3),
+          hasQualifiedCampaignDeposit: Boolean(eligibility.hasQualifiedCampaignDeposit),
+          requiredDepositAmount: eligibility.requiredDepositAmount,
+          suggestedDepositAmount: eligibility.suggestedDepositAmount,
+          withdrawalLockMessage: eligibility.message,
+          withdrawalLockCta: eligibility.ctaLabel,
           hasQualifiedDirectReferralDeposit: eligibility.hasQualifiedDirectReferralDeposit,
           withdrawalUnlocked: eligibility.withdrawalUnlocked,
           withdrawalUnlockSource: eligibility.withdrawalUnlockSource,
@@ -23020,6 +23507,121 @@ export default {
           skippedCount,
           failedCount,
           details
+        }, 200);
+      }
+
+      if (pathname === '/api/admin/withdrawals/policy-refund/dry-run' && (request.method === 'POST' || request.method === 'GET')) {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+        const kv = getKV(env);
+        if (!kv) return jsonResponse({ ok: false, success: false, error: 'KV_NOT_BOUND' }, 503);
+        const rawIdx = await kv.get(USER_INDEX_KEY);
+        const parsedIdx = rawIdx ? (typeof rawIdx === 'string' ? JSON.parse(rawIdx) : rawIdx) : [];
+        const userIds = Array.isArray(parsedIdx) ? [...new Set(parsedIdx.map(cleanUserIdStr).filter(id => /^\d+$/.test(id)))] : [];
+        const globalWds = await getGlobalWithdrawals(env);
+        const usersList = [];
+        for (const uid of userIds) {
+          const u = await getUserState(uid, env, false).catch(() => null);
+          if (u) usersList.push(u);
+        }
+        const plan = buildPendingWithdrawalRefundPlan(usersList, globalWds);
+        return jsonResponse({ ok: true, success: true, dryRun: true, totalUsersScanned: usersList.length, ...plan }, 200);
+      }
+
+      if (pathname === '/api/admin/withdrawals/policy-refund/execute' && request.method === 'POST') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+        const body = await request.json().catch(() => ({}));
+        const dryRun = body.dryRun !== false || body.confirmExecute !== true;
+        const targetUserId = body.userId ? cleanUserIdStr(body.userId) : '';
+        const cursor = Math.max(0, parseInt(body.cursor, 10) || 0);
+        const limit = Math.min(100, Math.max(1, parseInt(body.limit, 10) || 25));
+        const now = Date.now();
+        const kv = getKV(env);
+        if (!kv) return jsonResponse({ ok: false, success: false, error: 'KV_NOT_BOUND' }, 503);
+
+        let userIds = [];
+        if (targetUserId) {
+          if (!/^\d+$/.test(targetUserId)) {
+            return jsonResponse({ ok: false, success: false, error: 'INVALID_USER_ID' }, 400);
+          }
+          userIds = [targetUserId];
+        } else {
+          const rawIdx = await kv.get(USER_INDEX_KEY);
+          const parsedIdx = rawIdx ? (typeof rawIdx === 'string' ? JSON.parse(rawIdx) : rawIdx) : [];
+          userIds = Array.isArray(parsedIdx) ? [...new Set(parsedIdx.map(cleanUserIdStr).filter(id => /^\d+$/.test(id)))] : [];
+        }
+
+        if (dryRun) {
+          const globalWds = await getGlobalWithdrawals(env);
+          const usersList = [];
+          for (const uid of userIds) {
+            const u = await getUserState(uid, env, false).catch(() => null);
+            if (u) usersList.push(u);
+          }
+          const plan = buildPendingWithdrawalRefundPlan(usersList, globalWds);
+          return jsonResponse({ ok: true, success: true, dryRun: true, confirmRequired: body.confirmExecute !== true, totalUsersScanned: usersList.length, ...plan }, 200);
+        }
+
+        const slice = targetUserId ? userIds : userIds.slice(cursor, cursor + limit);
+        const nextCursor = (!targetUserId && (cursor + slice.length) < userIds.length) ? (cursor + slice.length) : null;
+        let refundedWithdrawals = 0;
+        let skippedWithdrawals = 0;
+        let totalRefundedAmount = 0;
+        let failedUsers = 0;
+        const userResults = [];
+
+        for (const uid of slice) {
+          try {
+            const stub = getUserCoordinatorStub(env, uid);
+            if (!stub) {
+              failedUsers += 1;
+              continue;
+            }
+            const resRef = await callReferralGiftDO(stub, '/user/withdrawal-policy-refund', {
+              userId: uid,
+              adminId: auth.adminId || 'admin',
+              now,
+              withdrawalIds: Array.isArray(body.withdrawalIds) ? body.withdrawalIds : undefined
+            });
+            if (resRef.data?.ok) {
+              refundedWithdrawals += Number(resRef.data.refundedCount) || 0;
+              skippedWithdrawals += Number(resRef.data.skippedCount) || 0;
+              totalRefundedAmount = roundUsd(totalRefundedAmount + (Number(resRef.data.refundedAmount) || 0));
+              if ((resRef.data.refundedCount || 0) > 0 || targetUserId) {
+                userResults.push(resRef.data);
+              }
+            } else {
+              failedUsers += 1;
+            }
+          } catch (_) {
+            failedUsers += 1;
+          }
+        }
+
+        await appendAuditLog({
+          adminId: auth.adminId,
+          authMethod: auth.authMethod,
+          action: 'WITHDRAWAL_POLICY_BULK_REFUND',
+          target: targetUserId ? `user:${targetUserId}` : `batch:${cursor}-${cursor + slice.length}`,
+          newValue: { refundedWithdrawals, skippedWithdrawals, totalRefundedAmount, failedUsers },
+          reason: POLICY_REFUND_REASON
+        }, env);
+
+        return jsonResponse({
+          ok: true,
+          success: true,
+          dryRun: false,
+          reason: POLICY_REFUND_REASON,
+          totalUsers: userIds.length,
+          cursor,
+          processed: slice.length,
+          nextCursor,
+          refundedWithdrawals,
+          skippedWithdrawals,
+          totalRefundedAmount,
+          failedUsers,
+          userResults
         }, 200);
       }
 
