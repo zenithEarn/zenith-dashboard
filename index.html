@@ -12192,11 +12192,12 @@ body.is-page-hidden *::after {
     aria-label="ZENIVORA 33.33% DAILY RETURN. $3 ≈ $1 DAILY. $15 ≈ $5 DAILY. GROW YOUR DIGITAL JOURNEY. Invest • Earn • Refer • Grow. Explore Deposit.">
     <img class="deposit-promo-bg-img"
       src="./assets/deposit-promo-banner.jpg"
+      data-fallback-src="./public/assets/deposit-promo-banner.jpg"
       alt=""
       aria-hidden="true"
       loading="eager"
       referrerpolicy="no-referrer"
-      onerror="this.style.display='none'">
+      onerror="handleZenivoraBannerImgError(this)">
     <span class="deposit-promo-scrim" aria-hidden="true"></span>
     <svg class="deposit-promo-usdt-wm" viewBox="0 0 120 120" fill="none" aria-hidden="true">
       <polygon points="24,18 96,18 112,48 60,104 8,48" stroke="currentColor" stroke-width="5.5" stroke-linejoin="round"></polygon>
@@ -12235,11 +12236,12 @@ body.is-page-hidden *::after {
             aria-label="ZENIVORA. 2027 NEW YEAR SPECIAL. 100% ONE-TIME DEPOSIT BONUSES. Non-withdrawable bonus mining power only. $15 DEPOSIT to $15 BONUS. $25 DEPOSIT to $25 BONUS. $50 DEPOSIT to $50 BONUS. $100 DEPOSIT to $100 BONUS. BONUS MINING POWER. NEW & EXISTING USERS. LIMITED 72-HOUR CAMPAIGN.">
             <img class="ny2027-promo-bg-img"
               src="./assets/new-year-2027-banner.jpg"
+              data-fallback-src="./public/assets/new-year-2027-banner.jpg"
               alt=""
               aria-hidden="true"
               loading="eager"
               referrerpolicy="no-referrer"
-              onerror="this.style.display='none'">
+              onerror="handleZenivoraBannerImgError(this)">
             <span class="ny2027-promo-scrim" aria-hidden="true"></span>
             <canvas id="ny2027GiftFxCanvas" class="ny2027-fx-canvas" aria-hidden="true"></canvas>
             <svg class="ny2027-brand-wm" viewBox="0 0 60 60" fill="none" aria-hidden="true">
@@ -17482,6 +17484,11 @@ function applyPublicAppConfig(cfg) {
     renderTaskCardsFromConfig(cfg.tasks);
   }
 
+  // Public New Year 2027 campaign visibility (prevents carousel staying hidden while user endpoints load)
+  if (cfg.newYearCampaign && typeof applyPublicNewYearCampaignFallback === "function") {
+    applyPublicNewYearCampaignFallback(cfg.newYearCampaign, cfg.serverTime);
+  }
+
   // Turnstile config refresh
   if (typeof applyReferralVerificationUI === "function" && typeof referralVerificationState !== "undefined" && referralVerificationState) {
     applyReferralVerificationUI(referralVerificationState);
@@ -21321,12 +21328,75 @@ function buildNy2027LocalPreviewPayload() {
   };
 }
 
+function handleZenivoraBannerImgError(img) {
+  if (!img) return;
+  const fallback = img.getAttribute("data-fallback-src");
+  if (fallback && img.getAttribute("data-fallback-tried") !== "1") {
+    img.setAttribute("data-fallback-tried", "1");
+    img.src = fallback;
+    img.style.display = "";
+    return;
+  }
+  img.style.display = "none";
+}
+
+function initPromoBannerAssetPaths() {
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+  const host = String((window.location && window.location.hostname) || "").toLowerCase();
+  // GitHub Pages serves the repository root without copying public/ to root.
+  if (!host.endsWith(".github.io")) return;
+  document.querySelectorAll("img[data-fallback-src]").forEach(img => {
+    const fallback = img.getAttribute("data-fallback-src");
+    if (fallback && img.getAttribute("data-fallback-tried") !== "1") {
+      img.setAttribute("data-fallback-tried", "1");
+      img.src = fallback;
+      img.style.display = "";
+    }
+  });
+}
+
+function applyPublicNewYearCampaignFallback(publicCampaign, serverTime) {
+  if (!publicCampaign || typeof publicCampaign !== "object") return;
+  const existing = ny2027ClientState.payload;
+  // Never overwrite an authoritative per-user payload once loaded (e.g. alreadyRewarded=true or bonuses[]).
+  if (existing && !existing.__previewOverride && !existing.__publicConfigOnly) return;
+
+  const refNow = (typeof serverTime === "number" && serverTime > 0) ? serverTime : Date.now();
+  const endsAt = Number(publicCampaign.endsAt) || 0;
+  const isLive = Boolean(publicCampaign.enabled === true && publicCampaign.active === true && endsAt > refNow);
+  if (!isLive) {
+    if (isNy2027LocalPreviewOverrideActive()) return;
+    if (existing && existing.__publicConfigOnly) {
+      ny2027ClientState.payload = {
+        ...publicCampaign,
+        __publicConfigOnly: true,
+        eligible: false,
+        eligibleForBanner: false,
+        alreadyRewarded: false,
+        serverTime: refNow
+      };
+      syncPromoCarouselUI();
+    }
+    return;
+  }
+
+  applyNewYearCampaignPayload({
+    ...publicCampaign,
+    __publicConfigOnly: true,
+    eligible: false,
+    eligibleForBanner: true,
+    alreadyRewarded: false,
+    serverTime: refNow,
+    bonuses: Array.isArray(existing && existing.bonuses) ? existing.bonuses : []
+  });
+}
+
 function syncNy2027DepositNotice() {
   const notice = document.getElementById("ny2027DepositNotice");
   if (!notice) return;
   const p = ny2027ClientState.payload;
-  // Never claim real bonus eligibility from the local visual-only preview override
-  const show = Boolean(p && !p.__previewOverride && isNy2027BannerEligibleNow());
+  // Never claim real user-specific bonus eligibility from local preview or public-only config
+  const show = Boolean(p && !p.__previewOverride && !p.__publicConfigOnly && isNy2027BannerEligibleNow());
   notice.style.display = show ? "block" : "none";
 }
 
@@ -21384,6 +21454,7 @@ function applyNewYearCampaignPayload(payload, historySlice) {
 }
 
 function initNy2027LocalPreviewBanner() {
+  initPromoBannerAssetPaths();
   if (!isNy2027LocalPreviewOverrideActive()) return;
   if (ny2027ClientState.payload && !ny2027ClientState.payload.__previewOverride && isNy2027BannerEligibleNow()) return;
   ny2027ClientState.slideIndex = 0;
@@ -21391,6 +21462,7 @@ function initNy2027LocalPreviewBanner() {
 }
 
 if (typeof document !== "undefined") {
+  initPromoBannerAssetPaths();
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", initNy2027LocalPreviewBanner, { once: true });
   } else {

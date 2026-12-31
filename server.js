@@ -22,6 +22,7 @@ import {
   isCampaignWindowActive,
   isCampaignExpired,
   validateAdminCampaignUpdate,
+  resolveAtomicCampaignActivation,
   normalizeCampaignBonuses,
   evaluateBonusForCreditedDeposit,
   syncCampaignBonusMiningState,
@@ -38,7 +39,8 @@ import {
   applyWithdrawalPrincipalReduction,
   restoreWithdrawalPrincipalReductions,
   reconcileDepositPrincipalsWithBalances,
-  migrateSingleMiningPackageForUser
+  migrateSingleMiningPackageForUser,
+  migrateBalanceBasedMiningForUser
 } from './lib/mining.js';
 import {
   DAILY_GIFT_PACK_LIMIT,
@@ -8552,13 +8554,9 @@ app.post('/api/admin/users/balance', (req, res) => {
     syncDepositMiningForUser(state, cfgAdj, nowAdj, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
 
     state[field] = newBalance;
-    if (operation === 'debit') {
-      reconcileDepositPrincipalsWithBalances(state, { scope: balanceType === 'locked' ? 'locked' : 'unlocked' });
-    }
-    const miningSyncAdj = syncDepositMiningForUser(state, cfgAdj, nowAdj, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
 
     const adjRecord = {
-      id: `ADJ-${Date.now()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
+      id: `ADJ-${nowAdj}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
       idempotencyKey: cleanIdem || null,
       balanceType,
       operation,
@@ -8571,6 +8569,15 @@ app.post('/api/admin/users/balance', (req, res) => {
     };
     if (!Array.isArray(state.balanceAdjustments)) state.balanceAdjustments = [];
     state.balanceAdjustments.unshift(adjRecord);
+
+    if (operation === 'debit') {
+      reconcileDepositPrincipalsWithBalances(state, { scope: balanceType === 'locked' ? 'locked' : 'unlocked' });
+    }
+    const miningSyncAdj = syncDepositMiningForUser(state, cfgAdj, nowAdj, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
+    const balancesAdj = calculateUserBalances(state);
+    state.withdrawableBalance = balancesAdj.withdrawableBalance;
+    state.lockedBalance = balancesAdj.lockedBalance;
+    state.totalBalance = balancesAdj.totalBalance;
 
     saveUserState(cleanId, state);
     if (cleanIdem) {
@@ -8595,6 +8602,11 @@ app.post('/api/admin/users/balance', (req, res) => {
       adjustment: adjRecord,
       user: {
         ...state,
+        withdrawableBalance: balancesAdj.withdrawableBalance,
+        lockedBalance: balancesAdj.lockedBalance,
+        totalBalance: balancesAdj.totalBalance,
+        miningReservedMain: state.miningReservedMain || 0,
+        miningReservedLocked: state.miningReservedLocked || 0,
         depositMining: miningSyncAdj.depositMining,
         miningSummary: miningSyncAdj.miningSummary
       }
@@ -10527,6 +10539,109 @@ app.post('/api/admin/campaign/new-year-2027', (req, res) => {
     });
   } catch (err) {
     res.status(500).json({ ok: false, success: false, error: 'SERVER_ERROR', message: 'Failed to update campaign.' });
+  }
+});
+
+app.post('/api/admin/campaign/new-year-2027/activate', (req, res) => {
+  const auth = verifyAdminRequest(req);
+  if (!auth.ok) return sendAuthFail(res, auth);
+  try {
+    const cfg = getAppConfig();
+    const now = Date.now();
+    const check = resolveAtomicCampaignActivation(cfg.newYearCampaign, now, auth.adminId || 'admin', {
+      campaignId: req.body?.campaignId
+    });
+    if (check.created) {
+      saveAppConfig({ ...cfg, newYearCampaign: check.config });
+      appendAuditLog({
+        adminId: auth.adminId,
+        authMethod: auth.authMethod,
+        action: 'CAMPAIGN_NY2027_ATOMIC_ACTIVATE',
+        target: `campaign:${check.config.campaignId}`,
+        previousValue: null,
+        newValue: check.config,
+        reason: req.body?.reason ? String(req.body.reason).trim().slice(0, 200) : 'Atomic first-time 72h New Year 2027 campaign activation'
+      });
+    }
+    res.json({
+      ok: true,
+      success: true,
+      ...check,
+      serverTime: now,
+      status: {
+        enabled: check.config.enabled,
+        active: isCampaignWindowActive(check.config, now),
+        expired: isCampaignExpired(check.config, now),
+        lockedAfterStart: hasCampaignStarted(check.config, now),
+        remainingMs: isCampaignWindowActive(check.config, now) && check.config.endsAt ? Math.max(0, check.config.endsAt - now) : 0
+      }
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, success: false, error: 'SERVER_ERROR', message: 'Failed to activate campaign.' });
+  }
+});
+
+app.post('/api/admin/mining/reconcile-balances', (req, res) => {
+  const auth = verifyAdminRequest(req);
+  if (!auth.ok) return sendAuthFail(res, auth);
+  try {
+    const dryRun = req.body?.dryRun !== false;
+    const targetUserId = req.body?.userId ? cleanUserIdStr(req.body.userId) : '';
+    const cursor = Math.max(0, parseInt(req.body?.cursor, 10) || 0);
+    const limit = Math.min(100, Math.max(1, parseInt(req.body?.limit, 10) || 25));
+    const cfg = getAppConfig();
+    const now = Date.now();
+    const allUsers = listAllUsersFromDisk();
+    const userIds = targetUserId
+      ? (/^\d+$/.test(targetUserId) ? [targetUserId] : [])
+      : [...new Set(allUsers.map(u => cleanUserIdStr(u && u.userId)).filter(id => /^\d+$/.test(id)))];
+    if (targetUserId && userIds.length === 0) {
+      return res.status(400).json({ ok: false, success: false, error: 'INVALID_USER_ID' });
+    }
+    const slice = targetUserId ? userIds : userIds.slice(cursor, cursor + limit);
+    const nextCursor = (!targetUserId && (cursor + slice.length) < userIds.length) ? (cursor + slice.length) : null;
+    let migratedCount = 0;
+    let skippedCount = 0;
+    const details = [];
+    for (const uid of slice) {
+      const state = getUserState(uid);
+      const targetState = dryRun ? JSON.parse(JSON.stringify(state)) : state;
+      const mig = migrateBalanceBasedMiningForUser(targetState, cfg, now);
+      if (!dryRun && mig.changed) {
+        const b = calculateUserBalances(targetState);
+        targetState.withdrawableBalance = b.withdrawableBalance;
+        targetState.lockedBalance = b.lockedBalance;
+        targetState.totalBalance = b.totalBalance;
+        saveUserState(uid, targetState);
+      }
+      if (mig.migrated || mig.changed) migratedCount += 1;
+      else skippedCount += 1;
+      if (details.length < 50 && (mig.changed || targetUserId)) {
+        details.push({
+          userId: uid,
+          previousTierId: mig.previousTierId || null,
+          nextTierId: mig.nextTierId || null,
+          depositAllocatedPrincipal: mig.depositAllocatedPrincipal || 0,
+          balanceAllocatedPrincipal: mig.balanceAllocatedPrincipal || 0,
+          activePrincipal: mig.activePrincipal || 0
+        });
+      }
+    }
+    res.json({
+      ok: true,
+      success: true,
+      dryRun,
+      totalUsers: userIds.length,
+      cursor,
+      processed: slice.length,
+      nextCursor,
+      migratedCount,
+      skippedCount,
+      failedCount: 0,
+      details
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, success: false, error: 'SERVER_ERROR', message: 'Failed to reconcile balance-based mining.' });
   }
 });
 

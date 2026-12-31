@@ -215,6 +215,52 @@ function isCampaignExpired(rawCfg, now = Date.now()) {
   return now >= cfg.endsAt;
 }
 
+function resolveAtomicCampaignActivation(currentRaw, now = Date.now(), adminActor = 'admin', options = {}) {
+  const current = normalizeNewYearCampaignConfig(currentRaw);
+  const safeNow = Math.floor(Number.isFinite(Number(now)) && Number(now) > 0 ? Number(now) : Date.now());
+  const actor = String(adminActor || 'admin').slice(0, 64);
+
+  if (current.activatedAt && current.endsAt) {
+    const active = isCampaignWindowActive(current, safeNow);
+    const expired = isCampaignExpired(current, safeNow);
+    return {
+      ok: true,
+      alreadyActivated: true,
+      created: false,
+      active,
+      expired,
+      config: current,
+      action: expired ? 'already_expired' : (current.enabled ? 'already_active' : 'already_initialized_disabled')
+    };
+  }
+
+  const campaignId = options.campaignId ? nySafeCampaignSlug(options.campaignId) : current.campaignId;
+  const nextConfig = normalizeNewYearCampaignConfig({
+    enabled: true,
+    campaignId,
+    campaignName: NY_CAMPAIGN_NAME,
+    activatedAt: safeNow,
+    endsAt: safeNow + NY_CAMPAIGN_DURATION_MS,
+    durationMs: NY_CAMPAIGN_DURATION_MS,
+    minDeposit: NY_CAMPAIGN_MIN_DEPOSIT_USDT,
+    bonusPercent: NY_CAMPAIGN_BONUS_PERCENT,
+    bonusLockMs: NY_CAMPAIGN_BONUS_LOCK_MS,
+    dailyRateSource: NY_CAMPAIGN_DAILY_RATE_SOURCE,
+    updatedAt: safeNow,
+    updatedBy: actor
+  });
+
+  return {
+    ok: true,
+    alreadyActivated: false,
+    created: true,
+    active: true,
+    expired: false,
+    config: nextConfig,
+    action: 'activated'
+  };
+}
+
 function validateAdminCampaignUpdate(currentRaw, patchRaw, now = Date.now(), adminActor = 'admin') {
   const current = normalizeNewYearCampaignConfig(currentRaw);
   const patch = patchRaw && typeof patchRaw === 'object' ? patchRaw : {};
@@ -1352,6 +1398,24 @@ function addBalanceUsd(a, b) {
   return Number(roundedTenThousandths) / 10000;
 }
 
+function getMiningReservedBalances(state) {
+  const rawMain = state && typeof state.balance === 'number'
+    ? state.balance
+    : (parseFloat(state && state.balance) || 0);
+  const rawLocked = state && typeof state.lockedBalance === 'number'
+    ? state.lockedBalance
+    : (parseFloat(state && state.lockedBalance) || 0);
+  const safeMain = Math.max(0, rawMain);
+  const safeLocked = Math.max(0, rawLocked);
+  const reservedMain = roundBalanceUsd(Math.max(0, Math.min(safeMain, Number(state && state.miningReservedMain) || 0)));
+  const reservedLocked = roundBalanceUsd(Math.max(0, Math.min(safeLocked, Number(state && state.miningReservedLocked) || 0)));
+  return {
+    reservedMain,
+    reservedLocked,
+    totalReserved: roundBalanceUsd(reservedMain + reservedLocked)
+  };
+}
+
 function calculateUserBalances(state) {
   const rawMain = state && typeof state.balance === 'number'
     ? state.balance
@@ -1359,9 +1423,11 @@ function calculateUserBalances(state) {
   const rawLocked = state && typeof state.lockedBalance === 'number'
     ? state.lockedBalance
     : (parseFloat(state && state.lockedBalance) || 0);
-  const withdrawableBalance = roundBalanceUsd(rawMain);
+  const safeMain = roundBalanceUsd(rawMain);
+  const reservedMain = roundBalanceUsd(Math.max(0, Math.min(Math.max(0, safeMain), Number(state && state.miningReservedMain) || 0)));
+  const withdrawableBalance = roundBalanceUsd(reservedMain > 0 ? Math.max(0, safeMain - reservedMain) : safeMain);
   const lockedBalance = roundBalanceUsd(Math.max(0, rawLocked));
-  const totalBalance = roundBalanceUsd(withdrawableBalance + lockedBalance);
+  const totalBalance = roundBalanceUsd(Math.max(0, safeMain) + lockedBalance);
   return {
     withdrawableBalance,
     lockedBalance,
@@ -3087,10 +3153,25 @@ function roundMiningRate(value) {
   return fromMicroUsd(toMicroUsd(num));
 }
 
+const NON_ELIGIBLE_DEPOSIT_STATUSES = new Set([
+  'pending',
+  'pending review',
+  'pending_review',
+  'rejected',
+  'failed',
+  'refunded',
+  'reversed',
+  'cancelled',
+  'canceled',
+  'expired'
+]);
+
 function isDepositEligibleForMining(dep) {
   if (!dep || typeof dep !== 'object') return false;
   if (dep.credited !== true) return false;
-  if (dep.status !== 'Locked (120h)' && dep.status !== 'Completed') return false;
+  if (dep.reversed === true || dep.refunded === true) return false;
+  const st = String(dep.status || '').trim().toLowerCase();
+  if (st && NON_ELIGIBLE_DEPOSIT_STATUSES.has(st)) return false;
   const amt = roundUsd(dep.verifiedAmount ?? dep.amount);
   return amt > 0;
 }
@@ -3168,6 +3249,111 @@ function getUniqueCreditedDeposits(deposits) {
     withdrawnPrincipalTotal: roundUsd(sumWithdrawn),
     activeDepositsCount: activeCount
   };
+}
+
+function isLegitimateAdminPrincipalCredit(adj) {
+  if (!adj || typeof adj !== 'object') return false;
+  if (adj.operation !== 'credit') return false;
+  if (adj.balanceType !== 'main' && adj.balanceType !== 'locked') return false;
+  if (adj.excludeFromMining === true || adj.isCampaignBonus === true || adj.isEarnings === true) return false;
+  const reasonLower = String(adj.reason || '').toLowerCase();
+  if (reasonLower.includes('campaign bonus') || reasonLower.includes('new year bonus')) return false;
+  return toMicroUsd(adj.amount || 0) > 0n;
+}
+
+function getEligibleBalanceMiningBreakdown(state) {
+  const depInfo = getUniqueCreditedDeposits(state?.deposits);
+  const lockedDepositMicro = toMicroUsd(depInfo.lockedPrincipal);
+  const unlockedDepositMicro = toMicroUsd(depInfo.unlockedPrincipal);
+  const depositPrincipalMicro = lockedDepositMicro + unlockedDepositMicro;
+
+  const mainBalanceRawMicro = toMicroUsd(state?.balance || 0);
+  const mainBalanceMicro = mainBalanceRawMicro > 0n ? mainBalanceRawMicro : 0n;
+  const lockedBalanceRawMicro = toMicroUsd(state?.lockedBalance || 0);
+  const lockedBalanceMicro = lockedBalanceRawMicro > 0n ? lockedBalanceRawMicro : 0n;
+
+  const prevReservedMainMicro = toMicroUsd(Math.max(0, Number(state?.miningReservedMain) || 0));
+  const prevReservedLockedMicro = toMicroUsd(Math.max(0, Number(state?.miningReservedLocked) || 0));
+  const prevIds = Array.isArray(state?.miningAllocatedAdjustmentIds)
+    ? state.miningAllocatedAdjustmentIds.map(String).filter(Boolean)
+    : [];
+  const processedSet = new Set(prevIds);
+
+  let nextReservedMainMicro = prevReservedMainMicro;
+  let nextReservedLockedMicro = prevReservedLockedMicro;
+  let idsAdded = false;
+
+  const adjustments = Array.isArray(state?.balanceAdjustments) ? state.balanceAdjustments : [];
+  const orderedAdj = adjustments
+    .filter(a => a && typeof a === 'object' && a.id)
+    .slice()
+    .sort((a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0));
+
+  for (const adj of orderedAdj) {
+    const adjId = String(adj.id).trim();
+    if (!adjId || processedSet.has(adjId)) continue;
+    const adjMicro = toMicroUsd(Math.max(0, Number(adj.amount) || 0));
+    if (isLegitimateAdminPrincipalCredit(adj)) {
+      if (adj.balanceType === 'main') {
+        nextReservedMainMicro += adjMicro;
+      } else if (adj.balanceType === 'locked') {
+        nextReservedLockedMicro += adjMicro;
+      }
+    }
+    processedSet.add(adjId);
+    idsAdded = true;
+  }
+
+  const maxReservedLockedMicro = lockedBalanceMicro > lockedDepositMicro ? lockedBalanceMicro - lockedDepositMicro : 0n;
+  if (maxReservedLockedMicro > nextReservedLockedMicro) {
+    nextReservedLockedMicro = maxReservedLockedMicro;
+  }
+
+  const maxReservedMainMicro = mainBalanceMicro > unlockedDepositMicro ? mainBalanceMicro - unlockedDepositMicro : 0n;
+  if (nextReservedMainMicro > maxReservedMainMicro) {
+    nextReservedMainMicro = maxReservedMainMicro;
+  }
+  if (nextReservedLockedMicro > maxReservedLockedMicro) {
+    nextReservedLockedMicro = maxReservedLockedMicro;
+  }
+
+  const nextReservedMain = roundBalanceUsd(fromMicroUsd(nextReservedMainMicro));
+  const nextReservedLocked = roundBalanceUsd(fromMicroUsd(nextReservedLockedMicro));
+  const balanceAllocatedMicro = nextReservedMainMicro + nextReservedLockedMicro;
+  const totalActiveMicro = depositPrincipalMicro + balanceAllocatedMicro;
+
+  const changed = Boolean(
+    nextReservedMainMicro !== prevReservedMainMicro ||
+    nextReservedLockedMicro !== prevReservedLockedMicro ||
+    idsAdded
+  );
+
+  return {
+    ...depInfo,
+    depositPrincipal: roundBalanceUsd(fromMicroUsd(depositPrincipalMicro)),
+    reservedMain: nextReservedMain,
+    reservedLocked: nextReservedLocked,
+    balanceAllocatedPrincipal: roundBalanceUsd(fromMicroUsd(balanceAllocatedMicro)),
+    totalReservedMiningPrincipal: roundBalanceUsd(fromMicroUsd(balanceAllocatedMicro)),
+    activePrincipal: roundBalanceUsd(fromMicroUsd(totalActiveMicro)),
+    lockedPrincipal: roundBalanceUsd(fromMicroUsd(lockedDepositMicro + nextReservedLockedMicro)),
+    unlockedPrincipal: roundBalanceUsd(fromMicroUsd(unlockedDepositMicro + nextReservedMainMicro)),
+    changed,
+    nextProcessedIds: [...processedSet].slice(-200)
+  };
+}
+
+function reconcileBalanceMiningAllocations(state) {
+  if (!state || typeof state !== 'object') {
+    return { changed: false, reservedMain: 0, reservedLocked: 0, balanceAllocatedPrincipal: 0, depositPrincipal: 0, activePrincipal: 0 };
+  }
+  const b = getEligibleBalanceMiningBreakdown(state);
+  if (b.changed) {
+    state.miningReservedMain = b.reservedMain;
+    state.miningReservedLocked = b.reservedLocked;
+    state.miningAllocatedAdjustmentIds = b.nextProcessedIds;
+  }
+  return b;
 }
 
 function applyPrincipalReductionToDeposits(state, reductionAmount, options = {}) {
@@ -3408,10 +3594,14 @@ function calculateDepositMiningSnapshot(state, config = {}, now = Date.now()) {
   const {
     uniqueDeposits,
     activePrincipal,
+    depositPrincipal,
+    reservedMain,
+    reservedLocked,
+    balanceAllocatedPrincipal,
     lockedPrincipal,
     unlockedPrincipal,
     activeDepositsCount
-  } = getUniqueCreditedDeposits(state?.deposits);
+  } = getEligibleBalanceMiningBreakdown(state);
   const tiers = Array.isArray(config?.miningTiers) && config.miningTiers.length > 0
     ? config.miningTiers
     : DEFAULT_MINING_TIERS;
@@ -3471,6 +3661,12 @@ function calculateDepositMiningSnapshot(state, config = {}, now = Date.now()) {
       tierName: tier ? tier.name : null,
       dailyRate: tier ? tier.dailyRate : 0,
       activePrincipal,
+      depositAllocatedPrincipal: depositPrincipal,
+      balanceAllocatedPrincipal,
+      miningReservedMain: reservedMain,
+      miningReservedLocked: reservedLocked,
+      miningReservedBalance: balanceAllocatedPrincipal,
+      totalAllocatedPrincipal: activePrincipal,
       lockedPrincipal,
       unlockedPrincipal,
       activeDepositsCount,
@@ -3500,6 +3696,12 @@ function calculateDepositMiningSnapshot(state, config = {}, now = Date.now()) {
       depositDailyRate: tier ? tier.dailyRate : 0,
       activeDepositPrincipal: activePrincipal,
       eligibleDepositPrincipal: activePrincipal,
+      depositAllocatedPrincipal: depositPrincipal,
+      balanceAllocatedPrincipal,
+      miningReservedMain: reservedMain,
+      miningReservedLocked: reservedLocked,
+      miningReservedBalance: balanceAllocatedPrincipal,
+      totalAllocatedPrincipal: activePrincipal,
       lockedDepositPrincipal: lockedPrincipal,
       unlockedDepositPrincipal: unlockedPrincipal,
       depositDailyReward,
@@ -3564,9 +3766,10 @@ function syncDepositMiningState(state, config = {}, now = Date.now(), options = 
     legacyMultiTierCleaned = true;
   }
 
-  const { uniqueDeposits, activePrincipal } = getUniqueCreditedDeposits(state.deposits);
+  const allocRes = reconcileBalanceMiningAllocations(state);
+  const { uniqueDeposits, activePrincipal } = allocRes;
   const activatedSet = new Set(dm.activatedDepositIds.map(String));
-  let newlyActivated = false;
+  let newlyActivated = Boolean(allocRes.changed);
 
   for (const dep of uniqueDeposits) {
     const depKey = dep.id ? String(dep.id) : (dep.txid ? String(dep.txid).toLowerCase() : '');
@@ -3765,6 +3968,54 @@ function migrateSingleMiningPackageForUser(state, config = {}, now = Date.now())
     nextTierId,
     activePrincipal: syncRes.depositMining?.activePrincipal || 0,
     hadLegacyMultiTier: hadLegacyMulti
+  };
+}
+
+function migrateBalanceBasedMiningForUser(state, config = {}, now = Date.now()) {
+  if (!state || typeof state !== 'object') {
+    return { migrated: false, changed: false, skipped: true, reason: 'invalid_state' };
+  }
+  const prevDm = state.depositMining && typeof state.depositMining === 'object' ? { ...state.depositMining } : null;
+  const prevReservedMain = roundBalanceUsd(Math.max(0, Number(state.miningReservedMain) || 0));
+  const prevReservedLocked = roundBalanceUsd(Math.max(0, Number(state.miningReservedLocked) || 0));
+  const prevTierId = prevDm ? (prevDm.tierId || null) : null;
+
+  const allocRes = reconcileBalanceMiningAllocations(state);
+  const syncRes = syncDepositMiningState(state, config, now, { accrueOnly: true });
+
+  const nextReservedMain = roundBalanceUsd(Math.max(0, Number(state.miningReservedMain) || 0));
+  const nextReservedLocked = roundBalanceUsd(Math.max(0, Number(state.miningReservedLocked) || 0));
+  const nextTierId = syncRes.depositMining?.tierId || null;
+
+  const hadStamp = Boolean(state.balanceMiningMigrationV1);
+  const allocationChanged = Boolean(allocRes.changed || prevReservedMain !== nextReservedMain || prevReservedLocked !== nextReservedLocked);
+  const changed = Boolean(allocationChanged || syncRes.changed || !hadStamp);
+
+  if (!hadStamp || allocationChanged || prevTierId !== nextTierId) {
+    state.balanceMiningMigrationV1 = {
+      migratedAt: hadStamp ? (state.balanceMiningMigrationV1.migratedAt || now) : now,
+      lastCheckedAt: now,
+      previousTierId: prevTierId,
+      nextTierId,
+      depositAllocatedPrincipal: allocRes.depositPrincipal,
+      balanceAllocatedPrincipal: allocRes.balanceAllocatedPrincipal,
+      miningReservedMain: nextReservedMain,
+      miningReservedLocked: nextReservedLocked,
+      activePrincipal: syncRes.depositMining?.activePrincipal || 0
+    };
+  }
+
+  return {
+    migrated: Boolean(!hadStamp || allocationChanged || prevTierId !== nextTierId),
+    changed,
+    skipped: false,
+    previousTierId: prevTierId,
+    nextTierId,
+    depositAllocatedPrincipal: allocRes.depositPrincipal,
+    balanceAllocatedPrincipal: allocRes.balanceAllocatedPrincipal,
+    miningReservedMain: nextReservedMain,
+    miningReservedLocked: nextReservedLocked,
+    activePrincipal: syncRes.depositMining?.activePrincipal || 0
   };
 }
 
@@ -7752,9 +8003,19 @@ function hydrateUserState(rawState, cleanId) {
     .filter(r => r && (r.type === 'free_mining' || r.taskId === 'free_mining' || r.type === 'deposit_mining' || r.taskId === 'deposit_mining' || r.type === 'campaign_bonus_mining' || r.taskId === 'campaign_bonus_mining'))
     .reduce((acc, r) => acc + (Number(r.amount) || 0), 0);
 
+  const rawMain = roundBalanceUsd(typeof data.balance === 'number' ? data.balance : (parseFloat(data.balance) || 0.00));
+  const rawLocked = roundBalanceUsd(Math.max(0, typeof data.lockedBalance === 'number' ? data.lockedBalance : (parseFloat(data.lockedBalance) || 0.00)));
+  const miningReservedMain = roundBalanceUsd(Math.max(0, Math.min(Math.max(0, rawMain), Number(data.miningReservedMain) || 0)));
+  const miningReservedLocked = roundBalanceUsd(Math.max(0, Math.min(rawLocked, Number(data.miningReservedLocked) || 0)));
+  const miningAllocatedAdjustmentIds = Array.isArray(data.miningAllocatedAdjustmentIds)
+    ? [...new Set(data.miningAllocatedAdjustmentIds.map(String).filter(Boolean))].slice(-200)
+    : [];
+
   const balances = calculateUserBalances({
-    balance: typeof data.balance === 'number' ? data.balance : (parseFloat(data.balance) || 0.00),
-    lockedBalance: typeof data.lockedBalance === 'number' ? data.lockedBalance : (parseFloat(data.lockedBalance) || 0.00)
+    balance: rawMain,
+    lockedBalance: rawLocked,
+    miningReservedMain,
+    miningReservedLocked
   });
 
   const giftPackNormalized = normalizeGiftPackState(data);
@@ -7767,10 +8028,13 @@ function hydrateUserState(rawState, cleanId) {
     photoUrl: (typeof data.photoUrl === 'string' && /^https:\/\/[^\s"'<>]+$/.test(data.photoUrl.trim())) ? data.photoUrl.trim().slice(0, 512) : null,
     status: data.status === 'suspended' ? 'suspended' : 'active',
     miningDisabled: Boolean(data.miningDisabled),
-    balance: balances.withdrawableBalance,
+    balance: rawMain,
     withdrawableBalance: balances.withdrawableBalance,
     lockedBalance: balances.lockedBalance,
     totalBalance: balances.totalBalance,
+    miningReservedMain,
+    miningReservedLocked,
+    miningAllocatedAdjustmentIds,
     reservedBalance: roundUsd(typeof data.reservedBalance === 'number' ? data.reservedBalance : (parseFloat(data.reservedBalance) || 0.00)),
     totalEarned: roundBalanceUsd(typeof data.totalEarned === 'number' ? data.totalEarned : (parseFloat(data.totalEarned) || 0.00)),
     miningEarnings: roundBalanceUsd(typeof data.miningEarnings === 'number' ? data.miningEarnings : computedMining),
@@ -7798,6 +8062,9 @@ function hydrateUserState(rawState, cleanId) {
     giftPackStats: giftPackNormalized.giftPackStats,
     miningPackageMigrationV1: (data.miningPackageMigrationV1 && typeof data.miningPackageMigrationV1 === 'object')
       ? { ...data.miningPackageMigrationV1 }
+      : null,
+    balanceMiningMigrationV1: (data.balanceMiningMigrationV1 && typeof data.balanceMiningMigrationV1 === 'object')
+      ? { ...data.balanceMiningMigrationV1 }
       : null,
     security: (data.security && typeof data.security === 'object') ? { ...data.security } : {},
     tasks
@@ -16572,10 +16839,6 @@ export class ReferralGiftCoordinator {
         const cfgAdj = await getAppConfig(this.env);
         await syncDepositMiningForUser(state, this.env, cfgAdj, nowAdj, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
         state[field] = newBalance;
-        if (operation === 'debit') {
-          reconcileDepositPrincipalsWithBalances(state, { scope: balanceType === 'locked' ? 'locked' : 'unlocked' });
-        }
-        const miningSyncAdj = await syncDepositMiningForUser(state, this.env, cfgAdj, nowAdj, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
 
         const adjRecord = {
           id: `ADJ-${nowAdj}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
@@ -16591,6 +16854,16 @@ export class ReferralGiftCoordinator {
         };
         if (!Array.isArray(state.balanceAdjustments)) state.balanceAdjustments = [];
         state.balanceAdjustments.unshift(adjRecord);
+
+        if (operation === 'debit') {
+          reconcileDepositPrincipalsWithBalances(state, { scope: balanceType === 'locked' ? 'locked' : 'unlocked' });
+        }
+        // Recalculate balance-based auto mining AFTER adjRecord is appended so admin credits immediately allocate & reserve!
+        const miningSyncAdj = await syncDepositMiningForUser(state, this.env, cfgAdj, nowAdj, { accrueOnly: true, forceCommitAccrual: true, skipSave: true });
+        const balancesAdj = calculateUserBalances(state);
+        state.withdrawableBalance = balancesAdj.withdrawableBalance;
+        state.lockedBalance = balancesAdj.lockedBalance;
+        state.totalBalance = balancesAdj.totalBalance;
 
         await saveUserState(cleanId, state, this.env);
         if (markerKey) {
@@ -16609,8 +16882,85 @@ export class ReferralGiftCoordinator {
           adjustment: adjRecord,
           user: {
             ...state,
+            withdrawableBalance: balancesAdj.withdrawableBalance,
+            lockedBalance: balancesAdj.lockedBalance,
+            totalBalance: balancesAdj.totalBalance,
+            miningReservedMain: state.miningReservedMain || 0,
+            miningReservedLocked: state.miningReservedLocked || 0,
             depositMining: miningSyncAdj.depositMining,
             miningSummary: miningSyncAdj.miningSummary
+          }
+        }, 200);
+      });
+    }
+
+    if (path === '/user/mining-balance-migrate') {
+      return this.runExclusive(async () => {
+        const kv = getKV(this.env);
+        if (!kv) return this.jsonRes({ ok: false, success: false, error: 'KV_NOT_BOUND' }, 503);
+        const cleanId = cleanUserIdStr(body.userId);
+        const dryRun = body.dryRun === true;
+        const nowMig = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+        if (!cleanId || !/^\d+$/.test(cleanId)) {
+          return this.jsonRes({ ok: false, success: false, error: 'INVALID_USER_ID' }, 400);
+        }
+        const state = await getUserState(cleanId, this.env, false);
+        if (!state || !state.userId) {
+          return this.jsonRes({ ok: true, success: true, skipped: true, reason: 'user_not_found' }, 200);
+        }
+        await this.reconcileMiningCommit(state);
+        const cfgMig = await getAppConfig(this.env);
+        const snapshotClone = dryRun ? JSON.parse(JSON.stringify(state)) : state;
+        const mig = migrateBalanceBasedMiningForUser(snapshotClone, cfgMig, nowMig);
+        if (!dryRun && mig.changed) {
+          const b = calculateUserBalances(snapshotClone);
+          snapshotClone.withdrawableBalance = b.withdrawableBalance;
+          snapshotClone.lockedBalance = b.lockedBalance;
+          snapshotClone.totalBalance = b.totalBalance;
+          await saveUserState(cleanId, snapshotClone, this.env);
+        }
+        return this.jsonRes({
+          ok: true,
+          success: true,
+          dryRun,
+          userId: cleanId,
+          ...mig
+        }, 200);
+      });
+    }
+
+    if (path === '/campaign/activate') {
+      return this.runExclusive(async () => {
+        const kv = getKV(this.env);
+        if (!kv) return this.jsonRes({ ok: false, success: false, error: 'KV_NOT_BOUND' }, 503);
+        const nowAct = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+        const actor = String(body.adminId || 'admin').slice(0, 64);
+        const requestedCampaignId = body.campaignId ? nySafeCampaignSlug(body.campaignId) : NY_CAMPAIGN_DEFAULT_ID;
+        const lockKey = `campaign_activation:${requestedCampaignId}`;
+
+        const existingDo = await this.state.storage.get(lockKey);
+        const cfg = await getAppConfig(this.env);
+        const currentRaw = existingDo || cfg.newYearCampaign;
+        const check = resolveAtomicCampaignActivation(currentRaw, nowAct, actor, { campaignId: requestedCampaignId });
+
+        if (check.created) {
+          await this.state.storage.put(lockKey, check.config);
+          await saveAppConfig({ ...cfg, newYearCampaign: check.config }, this.env);
+        } else if (!existingDo && check.config.activatedAt && check.config.endsAt) {
+          await this.state.storage.put(lockKey, check.config);
+        }
+
+        return this.jsonRes({
+          ok: true,
+          success: true,
+          ...check,
+          serverTime: nowAct,
+          status: {
+            enabled: check.config.enabled,
+            active: isCampaignWindowActive(check.config, nowAct),
+            expired: isCampaignExpired(check.config, nowAct),
+            lockedAfterStart: hasCampaignStarted(check.config, nowAct),
+            remainingMs: isCampaignWindowActive(check.config, nowAct) && check.config.endsAt ? Math.max(0, check.config.endsAt - nowAct) : 0
           }
         }, 200);
       });
@@ -22561,6 +22911,115 @@ export default {
             lockedAfterStart: hasCampaignStarted(updated.newYearCampaign, now),
             remainingMs: isCampaignWindowActive(updated.newYearCampaign, now) && updated.newYearCampaign.endsAt ? Math.max(0, updated.newYearCampaign.endsAt - now) : 0
           }
+        }, 200);
+      }
+
+      if (pathname === '/api/admin/campaign/new-year-2027/activate' && request.method === 'POST') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+        const body = await request.json().catch(() => ({}));
+        const now = Date.now();
+        const requestedCampaignId = body.campaignId ? nySafeCampaignSlug(body.campaignId) : NY_CAMPAIGN_DEFAULT_ID;
+        const campaignStub = env.REFERRAL_GIFT_DO
+          ? env.REFERRAL_GIFT_DO.get(env.REFERRAL_GIFT_DO.idFromName(`campaign:${requestedCampaignId}`))
+          : null;
+        if (!campaignStub) {
+          return jsonResponse({ ok: false, success: false, error: 'ATOMIC_COORDINATOR_UNAVAILABLE', message: 'Atomic coordinator (REFERRAL_GIFT_DO) is not configured.' }, 503);
+        }
+        const actRes = await callReferralGiftDO(campaignStub, '/campaign/activate', {
+          campaignId: requestedCampaignId,
+          adminId: auth.adminId || 'admin',
+          now
+        });
+        if (!actRes.data?.ok) {
+          return jsonResponse(actRes.data || { ok: false, success: false, error: 'CAMPAIGN_ACTIVATE_FAILED' }, actRes.status || 500);
+        }
+        if (actRes.data.created) {
+          await appendAuditLog({
+            adminId: auth.adminId,
+            authMethod: auth.authMethod,
+            action: 'CAMPAIGN_NY2027_ATOMIC_ACTIVATE',
+            target: `campaign:${actRes.data.config.campaignId}`,
+            previousValue: null,
+            newValue: actRes.data.config,
+            reason: body.reason ? String(body.reason).trim().slice(0, 200) : 'Atomic first-time 72h New Year 2027 campaign activation'
+          }, env);
+        }
+        return jsonResponse(actRes.data, 200);
+      }
+
+      if (pathname === '/api/admin/mining/reconcile-balances' && request.method === 'POST') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+        const body = await request.json().catch(() => ({}));
+        const dryRun = body.dryRun !== false;
+        const targetUserId = body.userId ? cleanUserIdStr(body.userId) : '';
+        const cursor = Math.max(0, parseInt(body.cursor, 10) || 0);
+        const limit = Math.min(100, Math.max(1, parseInt(body.limit, 10) || 25));
+        const now = Date.now();
+
+        let userIds = [];
+        if (targetUserId) {
+          if (!/^\d+$/.test(targetUserId)) {
+            return jsonResponse({ ok: false, success: false, error: 'INVALID_USER_ID' }, 400);
+          }
+          userIds = [targetUserId];
+        } else {
+          const kv = getKV(env);
+          if (!kv) return jsonResponse({ ok: false, success: false, error: 'KV_NOT_BOUND' }, 503);
+          const rawIdx = await kv.get(USER_INDEX_KEY);
+          const parsedIdx = rawIdx ? (typeof rawIdx === 'string' ? JSON.parse(rawIdx) : rawIdx) : [];
+          userIds = Array.isArray(parsedIdx) ? [...new Set(parsedIdx.map(cleanUserIdStr).filter(id => /^\d+$/.test(id)))] : [];
+        }
+
+        const slice = targetUserId ? userIds : userIds.slice(cursor, cursor + limit);
+        const nextCursor = (!targetUserId && (cursor + slice.length) < userIds.length) ? (cursor + slice.length) : null;
+        let migratedCount = 0;
+        let skippedCount = 0;
+        let failedCount = 0;
+        const details = [];
+
+        for (const uid of slice) {
+          try {
+            const userStub = getUserCoordinatorStub(env, uid);
+            if (!userStub) {
+              failedCount += 1;
+              continue;
+            }
+            const resMig = await callReferralGiftDO(userStub, '/user/mining-balance-migrate', { userId: uid, dryRun, now });
+            if (resMig.data?.ok) {
+              if (resMig.data.migrated || resMig.data.changed) migratedCount += 1;
+              else skippedCount += 1;
+              if (details.length < 50 && (resMig.data.changed || targetUserId)) {
+                details.push({
+                  userId: uid,
+                  previousTierId: resMig.data.previousTierId || null,
+                  nextTierId: resMig.data.nextTierId || null,
+                  depositAllocatedPrincipal: resMig.data.depositAllocatedPrincipal || 0,
+                  balanceAllocatedPrincipal: resMig.data.balanceAllocatedPrincipal || 0,
+                  activePrincipal: resMig.data.activePrincipal || 0
+                });
+              }
+            } else {
+              failedCount += 1;
+            }
+          } catch (_) {
+            failedCount += 1;
+          }
+        }
+
+        return jsonResponse({
+          ok: true,
+          success: true,
+          dryRun,
+          totalUsers: userIds.length,
+          cursor,
+          processed: slice.length,
+          nextCursor,
+          migratedCount,
+          skippedCount,
+          failedCount,
+          details
         }, 200);
       }
 
