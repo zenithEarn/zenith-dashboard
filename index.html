@@ -1723,31 +1723,182 @@ html[data-theme="night"] .promo-carousel.is-at-legacy .promo-carousel-arrow {
 
 .ny2027-deposit-notice {
   margin: 0 0 12px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  border: 1px solid rgba(234, 179, 8, 0.55);
-  background: linear-gradient(135deg, rgba(10, 27, 68, 0.96), rgba(4, 11, 29, 0.96));
-  color: #f8fafc;
-  font-size: 11.5px;
-  line-height: 1.45;
+  padding: 13px 13px 11px;
+  border-radius: 14px;
+  border: 1px solid rgba(217, 179, 86, 0.34);
+  background: linear-gradient(155deg, rgba(12, 26, 58, 0.94) 0%, rgba(6, 13, 31, 0.97) 100%);
+  box-shadow: 0 10px 26px rgba(2, 6, 23, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #f1f5f9;
+  font-size: 11px;
+  line-height: 1.42;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.ny2027-dn-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin-bottom: 4px;
 }
 .ny2027-deposit-notice-title {
+  margin: 0;
+  font-weight: 800;
+  font-size: 13.5px;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+  color: #f5d073;
+  min-width: 0;
+}
+.ny2027-dn-timer {
+  display: inline-flex;
+  align-items: center;
+  padding: 2.5px 7.5px;
+  border-radius: 6px;
+  border: 1px solid rgba(234, 179, 8, 0.38);
+  background: rgba(234, 179, 8, 0.11);
+  color: #fde68a;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.ny2027-dn-subtitle {
+  margin: 0 0 9px;
+  color: #9fb2d1;
+  font-size: 10.5px;
+  line-height: 1.35;
+  font-weight: 500;
+}
+.ny2027-dn-list {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ny2027-dn-list li {
+  position: relative;
+  padding-left: 11px;
+  color: #d6e2f3;
+  font-size: 10.75px;
+  line-height: 1.36;
+  margin: 0;
+}
+.ny2027-dn-list li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.52em;
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: #e5bf5c;
+  opacity: 0.85;
+}
+.ny2027-dn-list strong {
+  color: #f8fafc;
+  font-weight: 700;
+}
+.ny2027-dn-summary {
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  background: rgba(15, 29, 60, 0.62);
+  padding: 8px 10px 9px;
+}
+.ny2027-dn-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-weight: 900;
-  font-size: 12px;
-  color: #fde047;
-  margin-bottom: 4px;
+  padding: 3.5px 0;
 }
-.ny2027-deposit-notice ul {
-  margin: 4px 0 0 16px;
-  padding: 0;
+.ny2027-dn-row + .ny2027-dn-row {
+  border-top: 1px solid rgba(148, 163, 184, 0.11);
+}
+.ny2027-dn-label {
+  font-size: 9.75px;
+  font-weight: 700;
+  letter-spacing: 0.055em;
+  color: #9bb0cf;
+  text-transform: uppercase;
+}
+.ny2027-dn-value {
+  font-size: 11.75px;
+  font-weight: 700;
   color: #e2e8f0;
-  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
-.ny2027-deposit-notice li { margin-bottom: 2px; }
+.ny2027-dn-row.is-bonus .ny2027-dn-value {
+  color: #f3ce6f;
+}
+.ny2027-dn-row.is-power {
+  margin-top: 2px;
+  padding: 6px 0 4px;
+  border-top: 1px solid rgba(217, 179, 86, 0.28);
+}
+.ny2027-dn-row.is-power .ny2027-dn-label {
+  color: #e8ecf4;
+  font-size: 10px;
+  font-weight: 800;
+}
+.ny2027-dn-row.is-power .ny2027-dn-value {
+  color: #f8fafc;
+  font-size: 13px;
+  font-weight: 800;
+}
+.ny2027-dn-highlight {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(217, 179, 86, 0.28);
+  background: linear-gradient(135deg, rgba(217, 179, 86, 0.13) 0%, rgba(15, 29, 60, 0.35) 100%);
+  text-align: center;
+}
+.ny2027-dn-highlight-value {
+  font-size: 16.5px;
+  font-weight: 900;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  color: #f5d073;
+  font-variant-numeric: tabular-nums;
+}
+.ny2027-dn-highlight-label {
+  margin-top: 2px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.015em;
+  color: #b7c8e1;
+}
+.ny2027-dn-disclaimer {
+  margin: 8px 0 0;
+  text-align: center;
+  color: #8297b8;
+  font-size: 9.5px;
+  line-height: 1.32;
+}
+@media (max-width: 360px) {
+  .ny2027-deposit-notice {
+    padding: 11px 11px 10px;
+  }
+  .ny2027-deposit-notice-title {
+    font-size: 12.75px;
+  }
+  .ny2027-dn-list li {
+    font-size: 10.25px;
+  }
+  .ny2027-dn-highlight-value {
+    font-size: 15.5px;
+  }
+}
 
 .ny2027-hist-section {
   margin: 0 0 10px;
@@ -14065,25 +14216,36 @@ body.is-page-hidden *::after {
     </div>
 
     <div id="ny2027DepositNotice" class="ny2027-deposit-notice" style="display:none;">
-      <div class="ny2027-deposit-notice-title">
-        <span>2027 New Year 100% One-Time Bonus</span>
-        <span id="ny2027DepositCountdown" style="font-variant-numeric:tabular-nums;font-size:10.5px;"></span>
+      <div class="ny2027-dn-header">
+        <div class="ny2027-deposit-notice-title">2027 New Year 100% Bonus</div>
+        <span id="ny2027DepositCountdown" class="ny2027-dn-timer"></span>
       </div>
-      <div>Available to all eligible new and existing users — one-time bonus per user (72 hours from server activation).</div>
-      <ul>
-        <li><strong>$15 USDT minimum</strong> on a credited deposit during the campaign (one bonus per user)</li>
-        <li><strong>100% one-time bonus</strong> ($15&rarr;$15, $25&rarr;$25, $50&rarr;$50, $100&rarr;$100)</li>
-        <li><strong>Non-withdrawable bonus mining power only</strong> (separate <strong>120-hour lock</strong>, never added to cash balance)</li>
-        <li>After unlock, earns at your <strong>existing configured 33.33% daily mining rate</strong> (never 100% daily)</li>
+      <div class="ny2027-dn-subtitle">For eligible new and existing users &bull; One bonus per user</div>
+      <ul class="ny2027-dn-list">
+        <li>Deposit <strong>$15 or more</strong> during the campaign.</li>
+        <li>Get a <strong>100% one-time bonus</strong>: $15 &rarr; $15 | $25 &rarr; $25 | $50 &rarr; $50 | $100 &rarr; $100.</li>
+        <li>Bonus adds mining power only. It is not withdrawable or transferable.</li>
+        <li>Bonus mining uses your configured <strong>33.33% daily rate</strong>.</li>
       </ul>
-      <div class="ny2027-earning-breakdown" aria-label="Campaign Example Daily Mining Estimate">
-        <div class="ny2027-earning-breakdown-row"><span>$15 Personal Deposit</span><span>+ $15.00</span></div>
-        <div class="ny2027-earning-breakdown-row"><span>+ $15 New Year Bonus (120h lock)</span><span>+ $15.00</span></div>
-        <div class="ny2027-earning-breakdown-row is-total"><span>= $30 Total Mining Power</span><span>$30.00</span></div>
-        <div class="ny2027-earning-breakdown-row"><span>33.33% Daily Mining Rate</span><span>33.33%/day</span></div>
-        <div class="ny2027-earning-breakdown-row is-total"><span>&asymp; $10 USDT Estimated Daily Mining Earnings</span><span>&asymp; $10.00/day</span></div>
-        <div class="ny2027-earning-estimate-note">Estimate only — not guaranteed income or an already credited balance. Bonus principal is non-withdrawable and non-transferable.</div>
+      <div class="ny2027-dn-summary" aria-label="Campaign Example Daily Mining Estimate">
+        <div class="ny2027-dn-row">
+          <span class="ny2027-dn-label">Personal Deposit</span>
+          <span class="ny2027-dn-value">+$15.00</span>
+        </div>
+        <div class="ny2027-dn-row is-bonus">
+          <span class="ny2027-dn-label">New Year Bonus</span>
+          <span class="ny2027-dn-value">+$15.00</span>
+        </div>
+        <div class="ny2027-dn-row is-power">
+          <span class="ny2027-dn-label">Total Mining Power</span>
+          <span class="ny2027-dn-value">$30.00</span>
+        </div>
+        <div class="ny2027-dn-highlight">
+          <div class="ny2027-dn-highlight-value">&asymp; $10 USDT / DAY</div>
+          <div class="ny2027-dn-highlight-label">Estimated Daily Mining Earnings</div>
+        </div>
       </div>
+      <div class="ny2027-dn-disclaimer">Estimated only. Not guaranteed income or an already credited balance.</div>
     </div>
 
     <div class="deposit-qr-card">

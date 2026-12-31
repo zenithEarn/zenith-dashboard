@@ -24,6 +24,10 @@ new_sqlite_classes = ["ReferralGiftCoordinator"]
 # wrangler secret put TELEGRAM_NOTIFICATION_CHAT_ID
 # wrangler secret put TURNSTILE_SITE_KEY
 # wrangler secret put TURNSTILE_SECRET_KEY
+# Optional (only after explicit review & approval of dry-run report):
+# wrangler secret put POLICY_REFUND_MIGRATION_AUTHORIZED   # set to "true"
+# wrangler secret put POLICY_REFUND_MIGRATION_AUTHORIZED_BY
+# wrangler secret put POLICY_REFUND_MIGRATION_EXPECTED_HASH
 
 [vars]
 WEBAPP_URL = "https://zenithearn.github.io/zenith-dashboard/"

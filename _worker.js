@@ -984,11 +984,25 @@ const QUALIFIED_DEPOSIT_STATUSES = Object.freeze(['Locked (120h)', 'Completed'])
 const FREE_LIFETIME_WITHDRAWAL_LIMIT = 0;
 const NY_WITHDRAWAL_MIN_DEPOSIT_USDT = 15.00;
 const POLICY_REFUND_REASON = 'Withdrawal policy update — New Year campaign deposit requirement.';
+const POLICY_REFUND_MIGRATION_ID = 'ny2027_withdrawal_policy_refund_v1';
+const POLICY_REFUND_MIGRATION_STATUS_KEY = `zenivora:migration:${POLICY_REFUND_MIGRATION_ID}:state`;
+const POLICY_REFUND_MIGRATION_LEASE_MS = 3 * 60 * 1000;
+const POLICY_REFUND_MIGRATION_BATCH_SIZE = 10;
 const NY_WITHDRAWAL_LOCK_MESSAGE = 'To unlock withdrawals, deposit at least $15 USDT and join the New Year 2027 Campaign. Receive a 100% one-time deposit bonus and increase your mining power!';
 const NY_WITHDRAWAL_LOCK_CTA = 'Deposit $15 & Join Campaign';
 const POLICY_PENDING_WD_STATUSES = Object.freeze(['Pending', 'Processing']);
 const POLICY_UNTOUCHABLE_WD_STATUSES = Object.freeze(['Paid', 'Rejected', 'Failed', 'Refunded']);
 const LIFETIME_WITHDRAWAL_COUNTED_STATUSES = Object.freeze(['Pending', 'Processing', 'Approved', 'Paid']);
+const EXCLUDED_PERSONAL_DEPOSIT_SOURCES = new Set([
+  'admin',
+  'admin_credit',
+  'admin_adjustment',
+  'referral',
+  'referral_reward',
+  'referral_deposit',
+  'campaign_bonus',
+  'bonus'
+]);
 const ELIGIBLE_MILESTONE_LEDGER_STATUSES = new Set(['completed', 'credited', 'claimed']);
 const EXCLUDED_MILESTONE_LEDGER_STATUSES = new Set([
   'pending',
@@ -1014,6 +1028,21 @@ const FREE_COMMISSION_SOURCE_TYPES = new Set([
   'tasks'
 ]);
 
+function isExcludedPersonalDepositRecord(dep) {
+  if (!dep || typeof dep !== 'object') return true;
+  if (dep.reversed === true || dep.refunded === true) return true;
+  if (dep.isBonus === true || dep.isAdminCredit === true || dep.isReferralReward === true || dep.isReferralDeposit === true) {
+    return true;
+  }
+  const src = String(dep.source || dep.type || dep.origin || '').trim().toLowerCase();
+  if (EXCLUDED_PERSONAL_DEPOSIT_SOURCES.has(src)) return true;
+  const depId = String(dep.id || '').trim().toUpperCase();
+  if (depId.startsWith('NY2027-BONUS') || depId.startsWith('ADJ-') || depId.startsWith('REF-')) {
+    return true;
+  }
+  return false;
+}
+
 function hasQualifyingDeposit(userState, minAmount = MIN_DEPOSIT_AMOUNT) {
   const threshold = Number.isFinite(Number(minAmount)) && Number(minAmount) > 0
     ? roundUsd(Number(minAmount))
@@ -1027,6 +1056,27 @@ function hasQualifyingDeposit(userState, minAmount = MIN_DEPOSIT_AMOUNT) {
       if (depUid && depUid !== ownerId) return false;
     }
     if (dep.credited !== true) return false;
+    const status = typeof dep.status === 'string' ? dep.status.trim() : '';
+    if (!QUALIFIED_DEPOSIT_STATUSES.includes(status)) return false;
+    const verifiedAmt = roundUsd(dep.verifiedAmount ?? dep.amount);
+    return verifiedAmt >= threshold;
+  });
+}
+
+function hasQualifyingPersonalLegacyDeposit(userState, minAmount = MIN_DEPOSIT_AMOUNT) {
+  const threshold = Number.isFinite(Number(minAmount)) && Number(minAmount) > 0
+    ? roundUsd(Number(minAmount))
+    : MIN_DEPOSIT_AMOUNT;
+  const ownerId = cleanUserIdStr(userState?.userId);
+  const deposits = Array.isArray(userState?.deposits) ? userState.deposits : [];
+  return deposits.some((dep) => {
+    if (!dep || typeof dep !== 'object') return false;
+    if (ownerId) {
+      const depUid = cleanUserIdStr(dep.userId);
+      if (depUid && depUid !== ownerId) return false;
+    }
+    if (dep.credited !== true) return false;
+    if (isExcludedPersonalDepositRecord(dep)) return false;
     const status = typeof dep.status === 'string' ? dep.status.trim() : '';
     if (!QUALIFIED_DEPOSIT_STATUSES.includes(status)) return false;
     const verifiedAmt = roundUsd(dep.verifiedAmount ?? dep.amount);
@@ -1058,30 +1108,9 @@ function hasQualifyingCampaignDeposit(userState, campaignConfig = null, options 
       if (depUid && depUid !== ownerId) return false;
     }
     if (dep.credited !== true) return false;
-    if (dep.reversed === true || dep.refunded === true) return false;
+    if (isExcludedPersonalDepositRecord(dep)) return false;
     const status = typeof dep.status === 'string' ? dep.status.trim() : '';
     if (!QUALIFIED_DEPOSIT_STATUSES.includes(status)) return false;
-
-    const src = String(dep.source || dep.type || dep.origin || '').trim().toLowerCase();
-    const depId = String(dep.id || '').trim().toUpperCase();
-    if (
-      src === 'admin' ||
-      src === 'admin_credit' ||
-      src === 'admin_adjustment' ||
-      src === 'referral' ||
-      src === 'referral_reward' ||
-      src === 'referral_deposit' ||
-      src === 'campaign_bonus' ||
-      src === 'bonus' ||
-      dep.isBonus === true ||
-      dep.isAdminCredit === true ||
-      dep.isReferralReward === true ||
-      depId.startsWith('NY2027-BONUS') ||
-      depId.startsWith('ADJ-') ||
-      depId.startsWith('REF-')
-    ) {
-      return false;
-    }
 
     const verifiedAmt = roundUsd(dep.verifiedAmount ?? dep.amount);
     if (!(verifiedAmt >= minAmount)) return false;
@@ -1100,6 +1129,23 @@ function hasQualifyingCampaignDeposit(userState, campaignConfig = null, options 
   });
 }
 
+function computeRefundPlanHash(items = []) {
+  const canonical = (Array.isArray(items) ? items : [])
+    .map(i => `${String(i.userId || '')}|${String(i.withdrawalId || '')}|${roundUsd(Number(i.amount) || 0).toFixed(2)}|${String(i.status || '')}`)
+    .sort()
+    .join('\n');
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < canonical.length; i++) {
+    const c = canonical.charCodeAt(i);
+    h1 ^= c;
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 ^= (c + i) & 0xff;
+    h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+  }
+  return `plan_${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}_${canonical.length}`;
+}
+
 function buildPendingWithdrawalRefundPlan(usersList = [], globalWithdrawals = []) {
   const safeUsers = Array.isArray(usersList) ? usersList : [];
   const safeGlobal = Array.isArray(globalWithdrawals) ? globalWithdrawals : [];
@@ -1114,6 +1160,7 @@ function buildPendingWithdrawalRefundPlan(usersList = [], globalWithdrawals = []
 
   const usersSummary = [];
   const items = [];
+  const haltedReasons = [];
   let affectedUserCount = 0;
   let totalPendingCount = 0;
   let totalRefundAmount = 0;
@@ -1128,7 +1175,7 @@ function buildPendingWithdrawalRefundPlan(usersList = [], globalWithdrawals = []
     if (!u || typeof u !== 'object') continue;
     const uid = cleanUserIdStr(u.userId);
     if (!uid) continue;
-    const hasLegacy3 = hasQualifyingDeposit(u, MIN_DEPOSIT_AMOUNT);
+    const hasLegacy3 = hasQualifyingPersonalLegacyDeposit(u, MIN_DEPOSIT_AMOUNT);
     const mergedWds = mergeUserWithdrawals(u, safeGlobal);
 
     for (const w of mergedWds) {
@@ -1169,6 +1216,7 @@ function buildPendingWithdrawalRefundPlan(usersList = [], globalWithdrawals = []
         if (seenReqIds.has(reqId)) {
           flags.push('DUPLICATE_REQUEST_ID');
           duplicateRequestCount += 1;
+          haltedReasons.push(`DUPLICATE_REQUEST_ID:${uid}:${wid}:${reqId}`);
         }
         seenReqIds.add(reqId);
       }
@@ -1178,6 +1226,7 @@ function buildPendingWithdrawalRefundPlan(usersList = [], globalWithdrawals = []
         if (Math.abs(createdAt - prevTs) <= 60000) {
           flags.push('POSSIBLE_DUPLICATE_SUBMISSION');
           duplicateRequestCount += 1;
+          haltedReasons.push(`POSSIBLE_DUPLICATE_SUBMISSION:${uid}:${wid}`);
         }
       }
       seenFingerprints.set(fp, createdAt);
@@ -1185,12 +1234,14 @@ function buildPendingWithdrawalRefundPlan(usersList = [], globalWithdrawals = []
       if (!(amt > 0)) {
         flags.push('INVALID_NON_POSITIVE_AMOUNT');
         inconsistencyCount += 1;
+        haltedReasons.push(`INVALID_NON_POSITIVE_AMOUNT:${uid}:${wid}`);
       }
 
       const gw = globalById.get(wid);
       if (gw && String(gw.status || '').trim() !== String(w.status || '').trim()) {
         flags.push(`STATUS_MISMATCH_GLOBAL:${gw.status}`);
         inconsistencyCount += 1;
+        haltedReasons.push(`STATUS_MISMATCH_GLOBAL:${uid}:${wid}:${w.status}!=${gw.status}`);
       }
       if (!gw) {
         flags.push('MISSING_FROM_GLOBAL_INDEX');
@@ -1223,6 +1274,7 @@ function buildPendingWithdrawalRefundPlan(usersList = [], globalWithdrawals = []
 
     if (currentReserved < userRefundTotal - 0.0001) {
       inconsistencyCount += 1;
+      haltedReasons.push(`RESERVED_BELOW_PENDING:${uid}:${currentReserved.toFixed(2)}<${userRefundTotal.toFixed(2)}`);
     }
     totalCurrentHeldAmount = roundBalanceUsd(totalCurrentHeldAmount + currentReserved);
 
@@ -1239,6 +1291,9 @@ function buildPendingWithdrawalRefundPlan(usersList = [], globalWithdrawals = []
     });
   }
 
+  const planHash = computeRefundPlanHash(items);
+  const canAutoExecute = inconsistencyCount === 0 && duplicateRequestCount === 0;
+
   return {
     affectedUserCount,
     totalPendingCount,
@@ -1249,6 +1304,9 @@ function buildPendingWithdrawalRefundPlan(usersList = [], globalWithdrawals = []
     paidUntouchedCount,
     alreadyRefundedCount,
     otherUntouchedCount,
+    planHash,
+    canAutoExecute,
+    haltedReasons: haltedReasons.slice(0, 100),
     reason: POLICY_REFUND_REASON,
     items,
     usersSummary
@@ -14423,6 +14481,163 @@ function getGiftCodeCoordinatorStub(env, code) {
   return ns.get(id);
 }
 
+function getPolicyRefundMigrationCoordinatorStub(env) {
+  const ns = env?.REFERRAL_GIFT_DO;
+  if (!ns || typeof ns.idFromName !== 'function' || typeof ns.get !== 'function') {
+    return null;
+  }
+  const key = `migration:${POLICY_REFUND_MIGRATION_ID}`;
+  const id = ns.idFromName(key);
+  return ns.get(id);
+}
+
+function hasWorkerAdminAuthConfigured(env) {
+  const configuredSecret = String(env?.ADMIN_SECRET || '').trim();
+  const botToken = String(env?.TELEGRAM_BOT_TOKEN || env?.BOT_TOKEN || '').trim().replace(/^["']+|["']+$/g, '');
+  const adminIds = getConfiguredAdminIds(env);
+  return Boolean(configuredSecret || (botToken && adminIds.length > 0));
+}
+
+function isPolicyRefundMigrationEnvAuthorized(env) {
+  const flag = String(env?.POLICY_REFUND_MIGRATION_AUTHORIZED || '').trim().toLowerCase();
+  if (flag !== 'true' && flag !== '1' && flag !== 'yes') return false;
+  return hasWorkerAdminAuthConfigured(env);
+}
+
+function createInitialPolicyRefundMigrationState() {
+  return {
+    migrationId: POLICY_REFUND_MIGRATION_ID,
+    version: 1,
+    status: 'awaiting_authorization',
+    authorized: false,
+    authorization: null,
+    lock: null,
+    phase: 'idle',
+    dryRunSummary: null,
+    targetUserIds: [],
+    targetWithdrawalIdsByUser: {},
+    cursor: 0,
+    processedUsers: 0,
+    refundedWithdrawals: 0,
+    skippedWithdrawals: 0,
+    totalRefundedAmount: 0,
+    failedUsers: 0,
+    failedUserIds: [],
+    refundedWithdrawalIds: [],
+    postVerification: null,
+    startedAt: null,
+    updatedAt: null,
+    completedAt: null,
+    haltedAt: null,
+    haltedReason: null,
+    attempts: 0,
+    lastRunAt: null
+  };
+}
+
+function sanitizePolicyRefundMigrationState(raw) {
+  const s = raw && typeof raw === 'object' ? raw : createInitialPolicyRefundMigrationState();
+  return {
+    migrationId: s.migrationId || POLICY_REFUND_MIGRATION_ID,
+    version: s.version || 1,
+    status: s.status || 'awaiting_authorization',
+    authorized: Boolean(s.authorized),
+    authorization: s.authorization ? {
+      mode: String(s.authorization.mode || ''),
+      authorizedBy: String(s.authorization.authorizedBy || ''),
+      authMethod: String(s.authorization.authMethod || ''),
+      authorizedAt: Number(s.authorization.authorizedAt) || null,
+      expectedPlanHash: s.authorization.expectedPlanHash || null,
+      reason: String(s.authorization.reason || POLICY_REFUND_REASON)
+    } : null,
+    locked: Boolean(s.lock && Number(s.lock.expiresAt) > Date.now()),
+    lockExpiresAt: s.lock ? Number(s.lock.expiresAt) || null : null,
+    phase: s.phase || 'idle',
+    dryRunSummary: s.dryRunSummary || null,
+    totalTargetUsers: Array.isArray(s.targetUserIds) ? s.targetUserIds.length : 0,
+    cursor: Number(s.cursor) || 0,
+    processedUsers: Number(s.processedUsers) || 0,
+    refundedWithdrawals: Number(s.refundedWithdrawals) || 0,
+    skippedWithdrawals: Number(s.skippedWithdrawals) || 0,
+    totalRefundedAmount: roundUsd(Number(s.totalRefundedAmount) || 0),
+    failedUsers: Number(s.failedUsers) || 0,
+    failedUserIds: Array.isArray(s.failedUserIds) ? s.failedUserIds.slice(0, 50) : [],
+    refundedWithdrawalIds: Array.isArray(s.refundedWithdrawalIds) ? s.refundedWithdrawalIds.slice(0, 200) : [],
+    postVerification: s.postVerification || null,
+    startedAt: s.startedAt || null,
+    updatedAt: s.updatedAt || null,
+    completedAt: s.completedAt || null,
+    haltedAt: s.haltedAt || null,
+    haltedReason: s.haltedReason || null,
+    attempts: Number(s.attempts) || 0,
+    lastRunAt: s.lastRunAt || null
+  };
+}
+
+async function persistPolicyRefundMigrationMirror(env, state) {
+  const kv = getKV(env);
+  if (!kv) return;
+  try {
+    await kv.put(POLICY_REFUND_MIGRATION_STATUS_KEY, JSON.stringify({
+      migrationId: state.migrationId,
+      status: state.status,
+      authorized: Boolean(state.authorized),
+      phase: state.phase,
+      cursor: Number(state.cursor) || 0,
+      totalTargetUsers: Array.isArray(state.targetUserIds) ? state.targetUserIds.length : 0,
+      refundedWithdrawals: Number(state.refundedWithdrawals) || 0,
+      totalRefundedAmount: roundUsd(Number(state.totalRefundedAmount) || 0),
+      completedAt: state.completedAt || null,
+      haltedAt: state.haltedAt || null,
+      haltedReason: state.haltedReason || null,
+      updatedAt: state.updatedAt || Date.now()
+    }));
+  } catch (_) {}
+}
+
+async function runScheduledPolicyRefundMigration(env, options = {}) {
+  const kv = getKV(env);
+  if (!kv) return { ok: false, skipped: true, reason: 'KV_NOT_BOUND' };
+
+  const envAuthorized = isPolicyRefundMigrationEnvAuthorized(env);
+  let mirror = null;
+  try {
+    const rawMirror = await kv.get(POLICY_REFUND_MIGRATION_STATUS_KEY);
+    if (rawMirror) mirror = typeof rawMirror === 'string' ? JSON.parse(rawMirror) : rawMirror;
+  } catch (_) {}
+
+  if (mirror && mirror.status === 'completed') {
+    return { ok: true, skipped: true, reason: 'ALREADY_COMPLETED' };
+  }
+  if (mirror && (mirror.status === 'halted_inconsistency' || mirror.status === 'halted_error')) {
+    return { ok: true, skipped: true, reason: String(mirror.status).toUpperCase() };
+  }
+
+  const mirrorAuthorized = Boolean(mirror && (mirror.authorized === true || mirror.status === 'authorized' || mirror.status === 'executing' || mirror.status === 'dry_running'));
+  if (!envAuthorized && !mirrorAuthorized) {
+    return { ok: true, skipped: true, reason: 'AWAITING_AUTHORIZATION' };
+  }
+
+  const stub = getPolicyRefundMigrationCoordinatorStub(env);
+  if (!stub) {
+    return { ok: false, skipped: true, reason: 'MIGRATION_DO_UNAVAILABLE' };
+  }
+
+  const authorizedBy = envAuthorized
+    ? String(env?.POLICY_REFUND_MIGRATION_AUTHORIZED_BY || 'deployment_env').trim().slice(0, 64)
+    : '';
+  const batchSize = Math.min(25, Math.max(1, parseInt(options.batchSize, 10) || POLICY_REFUND_MIGRATION_BATCH_SIZE));
+  const res = await callReferralGiftDO(stub, '/migration/policy-refund/step', {
+    now: Number.isFinite(Number(options.now)) ? Number(options.now) : Date.now(),
+    batchSize,
+    envAuthorized,
+    authorizedBy,
+    trigger: 'scheduled_cron',
+    expectedPlanHash: String(env?.POLICY_REFUND_MIGRATION_EXPECTED_HASH || '').trim() || null
+  });
+  return res.data || { ok: false, error: 'MIGRATION_STEP_FAILED' };
+}
+
 const DEPOSIT_TX_LEASE_MS = 60 * 1000;
 const GIFT_CODE_LEASE_MS = 60 * 1000;
 
@@ -17344,8 +17559,8 @@ export class ReferralGiftCoordinator {
         }
         const state = await getUserState(cleanId, this.env, false);
         await this.reconcileMiningCommit(state);
-        if (!hasQualifyingDeposit(state, MIN_DEPOSIT_AMOUNT)) {
-          return this.jsonRes({ ok: true, success: true, userId: cleanId, refundedCount: 0, skippedCount: 0, refundedAmount: 0, reason: 'NO_LEGACY_DEPOSIT' }, 200);
+        if (!hasQualifyingPersonalLegacyDeposit(state, MIN_DEPOSIT_AMOUNT)) {
+          return this.jsonRes({ ok: true, success: true, userId: cleanId, refundedCount: 0, skippedCount: 0, refundedAmount: 0, reason: 'NO_LEGACY_PERSONAL_DEPOSIT' }, 200);
         }
         const globalWds = await getGlobalWithdrawals(this.env);
         const merged = mergeUserWithdrawals(state, globalWds);
@@ -17442,6 +17657,408 @@ export class ReferralGiftCoordinator {
           refundedItems,
           skippedItems
         }, 200);
+      });
+    }
+
+    if (path === '/migration/policy-refund/status') {
+      return this.runExclusive(async () => {
+        const stored = (await this.state.storage.get('policy_refund_migration_state')) || createInitialPolicyRefundMigrationState();
+        return this.jsonRes({ ok: true, success: true, migration: sanitizePolicyRefundMigrationState(stored) }, 200);
+      });
+    }
+
+    if (path === '/migration/policy-refund/authorize') {
+      return this.runExclusive(async () => {
+        const nowRef = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+        let stored = (await this.state.storage.get('policy_refund_migration_state')) || createInitialPolicyRefundMigrationState();
+        if (stored.status === 'completed') {
+          return this.jsonRes({
+            ok: false,
+            success: false,
+            error: 'ALREADY_COMPLETED',
+            message: 'One-time refund migration has already completed and cannot run again.',
+            migration: sanitizePolicyRefundMigrationState(stored)
+          }, 409);
+        }
+        if (body.confirmExecute !== true) {
+          return this.jsonRes({
+            ok: false,
+            success: false,
+            error: 'CONFIRMATION_REQUIRED',
+            message: 'Explicit confirmExecute: true is required to authorize production refund migration.',
+            migration: sanitizePolicyRefundMigrationState(stored)
+          }, 400);
+        }
+        if (stored.status === 'halted_inconsistency' && body.retryAfterFix !== true) {
+          return this.jsonRes({
+            ok: false,
+            success: false,
+            error: 'HALTED_INCONSISTENCY',
+            message: 'Migration is halted due to accounting inconsistencies. Pass retryAfterFix: true only after resolving them.',
+            migration: sanitizePolicyRefundMigrationState(stored)
+          }, 409);
+        }
+
+        const isResetFromHalt = (stored.status === 'halted_inconsistency' || stored.status === 'halted_error') && body.retryAfterFix === true;
+        if (isResetFromHalt) {
+          stored = {
+            ...stored,
+            status: 'authorized',
+            phase: 'idle',
+            dryRunSummary: null,
+            haltedAt: null,
+            haltedReason: null,
+            failedUsers: 0,
+            failedUserIds: [],
+            lock: null
+          };
+        }
+
+        stored.authorized = true;
+        stored.status = stored.status === 'executing' ? 'executing' : 'authorized';
+        stored.authorization = {
+          mode: String(body.mode || 'admin_api').slice(0, 40),
+          authorizedBy: String(body.authorizedBy || 'admin').slice(0, 64),
+          authMethod: String(body.authMethod || 'admin_api').slice(0, 40),
+          authorizedAt: nowRef,
+          expectedPlanHash: body.expectedPlanHash ? String(body.expectedPlanHash).trim().slice(0, 64) : (stored.authorization?.expectedPlanHash || null),
+          reason: POLICY_REFUND_REASON
+        };
+        stored.updatedAt = nowRef;
+        await this.state.storage.put('policy_refund_migration_state', stored);
+        await persistPolicyRefundMigrationMirror(this.env, stored);
+        await appendAuditLog({
+          adminId: stored.authorization.authorizedBy,
+          authMethod: stored.authorization.authMethod,
+          action: 'WITHDRAWAL_POLICY_MIGRATION_AUTHORIZED',
+          target: `migration:${POLICY_REFUND_MIGRATION_ID}`,
+          newValue: {
+            mode: stored.authorization.mode,
+            expectedPlanHash: stored.authorization.expectedPlanHash,
+            retryAfterFix: isResetFromHalt
+          },
+          reason: POLICY_REFUND_REASON
+        }, this.env);
+
+        return this.jsonRes({ ok: true, success: true, migration: sanitizePolicyRefundMigrationState(stored) }, 200);
+      });
+    }
+
+    if (path === '/migration/policy-refund/step') {
+      return this.runExclusive(async () => {
+        const kv = getKV(this.env);
+        if (!kv) return this.jsonRes({ ok: false, success: false, error: 'KV_NOT_BOUND' }, 503);
+        const nowRef = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+        const batchSize = Math.min(25, Math.max(1, parseInt(body.batchSize, 10) || POLICY_REFUND_MIGRATION_BATCH_SIZE));
+        const runId = `migrun_${nowRef}_${Math.random().toString(36).slice(2, 10)}`;
+
+        let stored = (await this.state.storage.get('policy_refund_migration_state')) || createInitialPolicyRefundMigrationState();
+
+        if (stored.status === 'completed') {
+          await persistPolicyRefundMigrationMirror(this.env, stored);
+          return this.jsonRes({ ok: true, success: true, skipped: true, reason: 'ALREADY_COMPLETED', migration: sanitizePolicyRefundMigrationState(stored) }, 200);
+        }
+        if (stored.status === 'halted_inconsistency') {
+          return this.jsonRes({ ok: false, success: false, halted: true, error: 'HALTED_INCONSISTENCY', migration: sanitizePolicyRefundMigrationState(stored) }, 409);
+        }
+        if (stored.status === 'halted_error' && body.trigger === 'scheduled_cron') {
+          return this.jsonRes({ ok: true, success: true, skipped: true, reason: 'HALTED_ERROR', migration: sanitizePolicyRefundMigrationState(stored) }, 200);
+        }
+
+        if (!stored.authorized && body.envAuthorized === true) {
+          stored.authorized = true;
+          stored.status = 'authorized';
+          stored.authorization = {
+            mode: 'deployment_env_flag',
+            authorizedBy: String(body.authorizedBy || 'deployment_env').slice(0, 64),
+            authMethod: 'deployment_env_flag',
+            authorizedAt: nowRef,
+            expectedPlanHash: body.expectedPlanHash ? String(body.expectedPlanHash).trim().slice(0, 64) : null,
+            reason: POLICY_REFUND_REASON
+          };
+          stored.updatedAt = nowRef;
+          await this.state.storage.put('policy_refund_migration_state', stored);
+          await persistPolicyRefundMigrationMirror(this.env, stored);
+          await appendAuditLog({
+            adminId: stored.authorization.authorizedBy,
+            authMethod: 'deployment_env_flag',
+            action: 'WITHDRAWAL_POLICY_MIGRATION_AUTHORIZED',
+            target: `migration:${POLICY_REFUND_MIGRATION_ID}`,
+            newValue: { mode: 'deployment_env_flag', expectedPlanHash: stored.authorization.expectedPlanHash },
+            reason: POLICY_REFUND_REASON
+          }, this.env);
+        }
+
+        if (!stored.authorized) {
+          return this.jsonRes({ ok: true, success: true, skipped: true, reason: 'AWAITING_AUTHORIZATION', migration: sanitizePolicyRefundMigrationState(stored) }, 200);
+        }
+
+        if (stored.lock && Number(stored.lock.expiresAt) > nowRef && stored.lock.ownerId !== runId) {
+          return this.jsonRes({ ok: true, success: true, skipped: true, reason: 'LOCKED_BY_ANOTHER_RUN', migration: sanitizePolicyRefundMigrationState(stored) }, 200);
+        }
+
+        stored.lock = {
+          ownerId: runId,
+          acquiredAt: nowRef,
+          expiresAt: nowRef + POLICY_REFUND_MIGRATION_LEASE_MS
+        };
+        stored.attempts = (Number(stored.attempts) || 0) + 1;
+        stored.lastRunAt = nowRef;
+        if (!stored.startedAt) stored.startedAt = nowRef;
+        stored.updatedAt = nowRef;
+        await this.state.storage.put('policy_refund_migration_state', stored);
+
+        try {
+          // Phase 1: Always execute a complete read-only dry-run and consistency check first
+          if (!stored.dryRunSummary || stored.status === 'authorized' || stored.status === 'dry_running') {
+            stored.status = 'dry_running';
+            stored.phase = 'dry_run';
+            stored.updatedAt = nowRef;
+            await this.state.storage.put('policy_refund_migration_state', stored);
+            await persistPolicyRefundMigrationMirror(this.env, stored);
+
+            const rawIdx = await kv.get(USER_INDEX_KEY);
+            const parsedIdx = rawIdx ? (typeof rawIdx === 'string' ? JSON.parse(rawIdx) : rawIdx) : [];
+            const allUserIds = Array.isArray(parsedIdx) ? [...new Set(parsedIdx.map(cleanUserIdStr).filter(id => /^\d+$/.test(id)))] : [];
+            const globalWds = await getGlobalWithdrawals(this.env);
+            const usersList = [];
+            for (const uid of allUserIds) {
+              const u = await getUserState(uid, this.env, false).catch(() => null);
+              if (u) usersList.push(u);
+            }
+            const plan = buildPendingWithdrawalRefundPlan(usersList, globalWds);
+            const expectedHash = stored.authorization?.expectedPlanHash || null;
+            const hashMismatch = Boolean(expectedHash && expectedHash !== plan.planHash);
+
+            stored.dryRunSummary = {
+              executedAt: nowRef,
+              totalUsersScanned: usersList.length,
+              affectedUserCount: plan.affectedUserCount,
+              totalPendingCount: plan.totalPendingCount,
+              totalRefundAmount: plan.totalRefundAmount,
+              totalCurrentHeldAmount: plan.totalCurrentHeldAmount,
+              duplicateRequestCount: plan.duplicateRequestCount,
+              inconsistencyCount: plan.inconsistencyCount,
+              paidUntouchedCount: plan.paidUntouchedCount,
+              alreadyRefundedCount: plan.alreadyRefundedCount,
+              otherUntouchedCount: plan.otherUntouchedCount,
+              planHash: plan.planHash,
+              canAutoExecute: plan.canAutoExecute && !hashMismatch,
+              haltedReasons: hashMismatch
+                ? [`PLAN_HASH_MISMATCH:expected=${expectedHash}:actual=${plan.planHash}`, ...plan.haltedReasons].slice(0, 100)
+                : plan.haltedReasons,
+              items: plan.items.slice(0, 200)
+            };
+
+            if (!plan.canAutoExecute || hashMismatch) {
+              stored.status = 'halted_inconsistency';
+              stored.phase = 'halted';
+              stored.haltedAt = nowRef;
+              stored.haltedReason = hashMismatch ? 'PLAN_HASH_MISMATCH' : 'ACCOUNTING_INCONSISTENCY_OR_DUPLICATE';
+              stored.lock = null;
+              stored.updatedAt = nowRef;
+              await this.state.storage.put('policy_refund_migration_state', stored);
+              await persistPolicyRefundMigrationMirror(this.env, stored);
+              await appendAuditLog({
+                adminId: stored.authorization?.authorizedBy || 'system_migration',
+                authMethod: stored.authorization?.authMethod || 'system',
+                action: 'WITHDRAWAL_POLICY_MIGRATION_HALTED',
+                target: `migration:${POLICY_REFUND_MIGRATION_ID}`,
+                newValue: {
+                  reason: stored.haltedReason,
+                  inconsistencyCount: plan.inconsistencyCount,
+                  duplicateRequestCount: plan.duplicateRequestCount,
+                  planHash: plan.planHash
+                },
+                reason: POLICY_REFUND_REASON
+              }, this.env);
+              return this.jsonRes({
+                ok: false,
+                success: false,
+                halted: true,
+                error: stored.haltedReason,
+                migration: sanitizePolicyRefundMigrationState(stored)
+              }, 409);
+            }
+
+            const wdMap = {};
+            for (const us of plan.usersSummary) {
+              wdMap[us.userId] = Array.isArray(us.withdrawalIds) ? [...us.withdrawalIds] : [];
+            }
+            stored.targetUserIds = plan.usersSummary.map(us => us.userId);
+            stored.targetWithdrawalIdsByUser = wdMap;
+            stored.cursor = 0;
+            stored.processedUsers = 0;
+            stored.failedUsers = 0;
+            stored.failedUserIds = [];
+            stored.status = 'executing';
+            stored.phase = 'executing';
+            stored.updatedAt = nowRef;
+            await this.state.storage.put('policy_refund_migration_state', stored);
+            await persistPolicyRefundMigrationMirror(this.env, stored);
+          }
+
+          // Phase 2: Resume safely from persisted cursor in bounded batches
+          const targets = Array.isArray(stored.targetUserIds) ? stored.targetUserIds : [];
+          if (stored.status === 'halted_error' && Array.isArray(stored.failedUserIds) && stored.failedUserIds.length > 0) {
+            const retryList = [...stored.failedUserIds];
+            stored.targetUserIds = retryList;
+            stored.cursor = 0;
+            stored.failedUsers = 0;
+            stored.failedUserIds = [];
+            stored.haltedAt = null;
+            stored.haltedReason = null;
+            stored.status = 'executing';
+            stored.phase = 'executing';
+            await this.state.storage.put('policy_refund_migration_state', stored);
+          }
+
+          const activeTargets = Array.isArray(stored.targetUserIds) ? stored.targetUserIds : [];
+          const startCursor = Math.max(0, Number(stored.cursor) || 0);
+          const slice = activeTargets.slice(startCursor, startCursor + batchSize);
+          let batchRefundedCount = 0;
+          let batchSkippedCount = 0;
+          let batchRefundedAmount = 0;
+          let batchFailedUsers = 0;
+
+          if (slice.length > 0) {
+            for (const uid of slice) {
+              try {
+                const userStub = getUserCoordinatorStub(this.env, uid);
+                if (!userStub) {
+                  throw new Error('USER_DO_UNAVAILABLE');
+                }
+                const targetWds = stored.targetWithdrawalIdsByUser?.[uid];
+                const resRef = await callReferralGiftDO(userStub, '/user/withdrawal-policy-refund', {
+                  userId: uid,
+                  adminId: `migration:${POLICY_REFUND_MIGRATION_ID}`,
+                  migrationId: POLICY_REFUND_MIGRATION_ID,
+                  now: nowRef,
+                  withdrawalIds: Array.isArray(targetWds) && targetWds.length > 0 ? targetWds : undefined
+                });
+                if (!resRef.data?.ok) {
+                  throw new Error(resRef.data?.error || 'USER_REFUND_FAILED');
+                }
+                const uRefCount = Number(resRef.data.refundedCount) || 0;
+                const uSkipCount = Number(resRef.data.skippedCount) || 0;
+                const uRefAmt = roundUsd(Number(resRef.data.refundedAmount) || 0);
+                batchRefundedCount += uRefCount;
+                batchSkippedCount += uSkipCount;
+                batchRefundedAmount = roundUsd(batchRefundedAmount + uRefAmt);
+                stored.refundedWithdrawals = (Number(stored.refundedWithdrawals) || 0) + uRefCount;
+                stored.skippedWithdrawals = (Number(stored.skippedWithdrawals) || 0) + uSkipCount;
+                stored.totalRefundedAmount = roundUsd((Number(stored.totalRefundedAmount) || 0) + uRefAmt);
+                if (Array.isArray(resRef.data.refundedItems)) {
+                  const idSet = new Set(Array.isArray(stored.refundedWithdrawalIds) ? stored.refundedWithdrawalIds : []);
+                  for (const item of resRef.data.refundedItems) {
+                    if (item?.withdrawalId) idSet.add(String(item.withdrawalId));
+                  }
+                  stored.refundedWithdrawalIds = [...idSet].slice(0, 500);
+                }
+              } catch (_) {
+                batchFailedUsers += 1;
+                stored.failedUsers = (Number(stored.failedUsers) || 0) + 1;
+                const failSet = new Set(Array.isArray(stored.failedUserIds) ? stored.failedUserIds : []);
+                failSet.add(uid);
+                stored.failedUserIds = [...failSet].slice(0, 200);
+              }
+
+              stored.cursor = (Number(stored.cursor) || 0) + 1;
+              stored.processedUsers = (Number(stored.processedUsers) || 0) + 1;
+              stored.updatedAt = Date.now();
+              await this.state.storage.put('policy_refund_migration_state', stored);
+            }
+          }
+
+          if (stored.cursor >= activeTargets.length) {
+            if ((Number(stored.failedUsers) || 0) > 0 || (Array.isArray(stored.failedUserIds) && stored.failedUserIds.length > 0)) {
+              stored.status = 'halted_error';
+              stored.phase = 'halted';
+              stored.haltedAt = Date.now();
+              stored.haltedReason = 'SOME_USERS_FAILED';
+            } else {
+              // Post-execution check across targeted users
+              const globalAfter = await getGlobalWithdrawals(this.env);
+              let remainingPending = 0;
+              const checkUsers = Object.keys(stored.targetWithdrawalIdsByUser || {});
+              for (const uid of checkUsers) {
+                const uAfter = await getUserState(uid, this.env, false).catch(() => null);
+                if (!uAfter || !hasQualifyingPersonalLegacyDeposit(uAfter, MIN_DEPOSIT_AMOUNT)) continue;
+                const mergedAfter = mergeUserWithdrawals(uAfter, globalAfter);
+                const targetSet = new Set(stored.targetWithdrawalIdsByUser[uid] || []);
+                for (const w of mergedAfter) {
+                  const wid = String(w.id || w.referenceId || '').trim();
+                  if (targetSet.size > 0 && !targetSet.has(wid)) continue;
+                  if (POLICY_PENDING_WD_STATUSES.includes(String(w.status || '').trim()) && w.refunded !== true) {
+                    remainingPending += 1;
+                  }
+                }
+              }
+              stored.postVerification = {
+                verifiedAt: Date.now(),
+                remainingPendingInTargets: remainingPending
+              };
+              if (remainingPending > 0) {
+                stored.status = 'halted_error';
+                stored.phase = 'halted';
+                stored.haltedAt = Date.now();
+                stored.haltedReason = 'POST_CHECK_REMAINING_PENDING';
+              } else {
+                stored.status = 'completed';
+                stored.phase = 'completed';
+                stored.completedAt = Date.now();
+                stored.haltedAt = null;
+                stored.haltedReason = null;
+                await appendAuditLog({
+                  adminId: stored.authorization?.authorizedBy || 'system_migration',
+                  authMethod: stored.authorization?.authMethod || 'system',
+                  action: 'WITHDRAWAL_POLICY_MIGRATION_COMPLETED',
+                  target: `migration:${POLICY_REFUND_MIGRATION_ID}`,
+                  newValue: {
+                    refundedWithdrawals: stored.refundedWithdrawals,
+                    skippedWithdrawals: stored.skippedWithdrawals,
+                    totalRefundedAmount: stored.totalRefundedAmount,
+                    planHash: stored.dryRunSummary?.planHash || null
+                  },
+                  reason: POLICY_REFUND_REASON
+                }, this.env);
+              }
+            }
+          }
+
+          stored.lock = null;
+          stored.updatedAt = Date.now();
+          await this.state.storage.put('policy_refund_migration_state', stored);
+          await persistPolicyRefundMigrationMirror(this.env, stored);
+
+          return this.jsonRes({
+            ok: stored.status !== 'halted_error',
+            success: stored.status !== 'halted_error',
+            batch: {
+              processed: slice.length,
+              refundedCount: batchRefundedCount,
+              skippedCount: batchSkippedCount,
+              refundedAmount: batchRefundedAmount,
+              failedUsers: batchFailedUsers
+            },
+            migration: sanitizePolicyRefundMigrationState(stored)
+          }, stored.status === 'halted_error' ? 500 : 200);
+        } catch (err) {
+          stored.lock = null;
+          stored.status = 'halted_error';
+          stored.phase = 'halted';
+          stored.haltedAt = Date.now();
+          stored.haltedReason = String(err && err.message ? err.message : 'MIGRATION_EXCEPTION').slice(0, 120);
+          stored.updatedAt = Date.now();
+          await this.state.storage.put('policy_refund_migration_state', stored);
+          await persistPolicyRefundMigrationMirror(this.env, stored);
+          return this.jsonRes({
+            ok: false,
+            success: false,
+            error: stored.haltedReason,
+            migration: sanitizePolicyRefundMigrationState(stored)
+          }, 500);
+        }
       });
     }
 
@@ -23625,6 +24242,66 @@ export default {
         }, 200);
       }
 
+      if (pathname === '/api/admin/withdrawals/policy-refund/migration/status' && request.method === 'GET') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+        const stub = getPolicyRefundMigrationCoordinatorStub(env);
+        if (!stub) return jsonResponse({ ok: false, success: false, error: 'MIGRATION_DO_UNAVAILABLE' }, 503);
+        const resMig = await callReferralGiftDO(stub, '/migration/policy-refund/status', {});
+        return jsonResponse({
+          ok: true,
+          success: true,
+          envAuthorized: isPolicyRefundMigrationEnvAuthorized(env),
+          adminAuthConfigured: hasWorkerAdminAuthConfigured(env),
+          ...(resMig.data || {})
+        }, resMig.status || 200);
+      }
+
+      if (pathname === '/api/admin/withdrawals/policy-refund/migration/authorize' && request.method === 'POST') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+        const body = await request.json().catch(() => ({}));
+        const stub = getPolicyRefundMigrationCoordinatorStub(env);
+        if (!stub) return jsonResponse({ ok: false, success: false, error: 'MIGRATION_DO_UNAVAILABLE' }, 503);
+        const resAuth = await callReferralGiftDO(stub, '/migration/policy-refund/authorize', {
+          confirmExecute: body.confirmExecute === true,
+          retryAfterFix: body.retryAfterFix === true,
+          expectedPlanHash: body.expectedPlanHash || null,
+          mode: 'admin_api',
+          authorizedBy: auth.adminId || 'admin',
+          authMethod: auth.authMethod || 'admin_api',
+          now: Date.now()
+        });
+        if (!resAuth.data?.ok || body.runImmediately === false) {
+          return jsonResponse(resAuth.data || { ok: false, success: false, error: 'MIGRATION_AUTH_FAILED' }, resAuth.status || 400);
+        }
+        const batchSize = Math.min(25, Math.max(1, parseInt(body.batchSize, 10) || POLICY_REFUND_MIGRATION_BATCH_SIZE));
+        const resStep = await callReferralGiftDO(stub, '/migration/policy-refund/step', {
+          now: Date.now(),
+          batchSize,
+          envAuthorized: false,
+          trigger: 'admin_authorize'
+        });
+        return jsonResponse(resStep.data || resAuth.data, resStep.status || 200);
+      }
+
+      if (pathname === '/api/admin/withdrawals/policy-refund/migration/run-step' && request.method === 'POST') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+        const body = await request.json().catch(() => ({}));
+        const stub = getPolicyRefundMigrationCoordinatorStub(env);
+        if (!stub) return jsonResponse({ ok: false, success: false, error: 'MIGRATION_DO_UNAVAILABLE' }, 503);
+        const batchSize = Math.min(25, Math.max(1, parseInt(body.batchSize, 10) || POLICY_REFUND_MIGRATION_BATCH_SIZE));
+        const resStep = await callReferralGiftDO(stub, '/migration/policy-refund/step', {
+          now: Date.now(),
+          batchSize,
+          envAuthorized: isPolicyRefundMigrationEnvAuthorized(env),
+          authorizedBy: auth.adminId || 'admin',
+          trigger: 'admin_run_step'
+        });
+        return jsonResponse(resStep.data || { ok: false, success: false, error: 'MIGRATION_STEP_FAILED' }, resStep.status || 200);
+      }
+
       if (pathname === '/api/admin/deposits/reverse-bonus' && request.method === 'POST') {
         const auth = await verifyAdminRequest(request, env);
         if (!auth.ok) return authFailResponse(auth);
@@ -23790,6 +24467,13 @@ export default {
         concurrency: 2
       }).catch(err => {
         console.error('[Scheduled Membership Reverification Error]:', err);
+      });
+
+      await runScheduledPolicyRefundMigration(env, {
+        now,
+        batchSize: POLICY_REFUND_MIGRATION_BATCH_SIZE
+      }).catch(err => {
+        console.error('[Scheduled Policy Refund Migration Error]:', err);
       });
     };
     const combined = runWork();

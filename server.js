@@ -80,9 +80,11 @@ import {
   authorizeReferralCaller,
   hasCircularReferralAncestor,
   hasQualifyingDeposit,
+  hasQualifyingPersonalLegacyDeposit,
   hasQualifyingCampaignDeposit,
   NY_WITHDRAWAL_MIN_DEPOSIT_USDT,
   POLICY_REFUND_REASON,
+  POLICY_REFUND_MIGRATION_ID,
   NY_WITHDRAWAL_LOCK_MESSAGE,
   NY_WITHDRAWAL_LOCK_CTA,
   buildPendingWithdrawalRefundPlan,
@@ -10717,7 +10719,7 @@ app.post('/api/admin/withdrawals/policy-refund/execute', (req, res) => {
       const uid = cleanUserIdStr(rawU && rawU.userId);
       if (!/^\d+$/.test(uid)) continue;
       const state = getUserState(uid);
-      if (!hasQualifyingDeposit(state, MIN_DEPOSIT_AMOUNT)) continue;
+      if (!hasQualifyingPersonalLegacyDeposit(state, MIN_DEPOSIT_AMOUNT)) continue;
       let userRefunded = 0;
       let userSkipped = 0;
       let userRefundedAmt = 0;
@@ -10759,6 +10761,21 @@ app.post('/api/admin/withdrawals/policy-refund/execute', (req, res) => {
   } catch (err) {
     res.status(500).json({ ok: false, success: false, error: 'SERVER_ERROR', message: 'Failed to execute policy refunds.' });
   }
+});
+
+app.get('/api/admin/withdrawals/policy-refund/migration/status', (req, res) => {
+  const auth = verifyAdminRequest(req);
+  if (!auth.ok) return sendAuthFail(res, auth);
+  res.json({
+    ok: true,
+    success: true,
+    envAuthorized: false,
+    migration: {
+      migrationId: POLICY_REFUND_MIGRATION_ID,
+      status: 'worker_managed',
+      note: 'Automatic one-time refund migration executes exclusively on the Cloudflare Worker Durable Object coordinator.'
+    }
+  });
 });
 
 app.post('/api/admin/deposits/reverse-bonus', (req, res) => {
