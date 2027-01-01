@@ -117,6 +117,7 @@ import {
   NY2027_BROADCAST_CAPTION,
   NY2027_BROADCAST_BANNER_PATH,
   NY2027_BROADCAST_BANNER_AISTUDIO_PATH,
+  NY2027_BROADCAST_PREPARE_STEP_SIZE,
   collectEligibleBroadcastRecipients,
   createInitialBroadcastState,
   sanitizeBroadcastState,
@@ -10905,6 +10906,11 @@ app.post('/api/admin/broadcast/ny2027/prepare', (req, res) => {
     recipients,
     totalRecipients: recipients.length,
     recipientStats: stats,
+    prepareStatus: 'ready',
+    prepareMethod: 'local_indexed_fast',
+    prepareCursor: recipients.length,
+    prepareTotal: recipients.length,
+    prepareProgress: { scanned: recipients.length, total: recipients.length, percent: 100 },
     cursor: 0,
     preparedAt: now,
     updatedAt: now,
@@ -10912,6 +10918,15 @@ app.post('/api/admin/broadcast/ny2027/prepare', (req, res) => {
   };
   writeLocalBroadcastState(next);
   res.json({ ok: true, success: true, broadcast: sanitizeBroadcastState(next, { botTokenConfigured }) });
+});
+
+app.post('/api/admin/broadcast/ny2027/prepare-step', (req, res) => {
+  const auth = verifyAdminRequest(req);
+  if (!auth.ok) return sendAuthFail(res, auth);
+  const state = readLocalBroadcastState();
+  const botTokenConfigured = Boolean((process.env.TELEGRAM_BOT_TOKEN || process.env.BOT_TOKEN || '').trim());
+  const stepSize = Math.min(NY2027_BROADCAST_PREPARE_STEP_SIZE, Math.max(1, parseInt(req.body?.stepSize, 10) || NY2027_BROADCAST_PREPARE_STEP_SIZE));
+  res.json({ ok: true, success: true, done: true, stepSize, broadcast: sanitizeBroadcastState(state, { botTokenConfigured }) });
 });
 
 app.post('/api/admin/broadcast/ny2027/start', (req, res) => {

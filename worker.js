@@ -108,7 +108,8 @@ const NY_CAMPAIGN_NAME = 'ZENIVORA 2027 HAPPY NEW YEAR SPECIAL BONUS';
 const NY_CAMPAIGN_DURATION_MS = 72 * 60 * 60 * 1000;
 const NY_CAMPAIGN_MIN_DEPOSIT_USDT = 15;
 const NY_CAMPAIGN_BONUS_PERCENT = 100;
-const NY_CAMPAIGN_BONUS_LOCK_MS = 120 * 60 * 60 * 1000;
+const NY_CAMPAIGN_BONUS_LOCK_MS = 0;
+const NY_CAMPAIGN_LEGACY_BONUS_LOCK_MS = 120 * 60 * 60 * 1000;
 const NY_CAMPAIGN_DAILY_RATE_SOURCE = 'existing_tier_config';
 const NY_CAMPAIGN_FALLBACK_DAILY_RATE = 33.33;
 const NY_CAMPAIGN_LEDGER_KEY = 'zenivora:campaign:ny2027:ledger';
@@ -329,8 +330,12 @@ function validateAdminCampaignUpdate(currentRaw, patchRaw, now = Date.now(), adm
   if (patch.bonusPercent !== undefined && Number(patch.bonusPercent) !== NY_CAMPAIGN_BONUS_PERCENT) {
     return { ok: false, statusCode: 400, error: 'INVALID_BONUS_PERCENT', message: 'Campaign bonus rate is fixed at 100% one-time deposit bonus.' };
   }
-  if (patch.bonusLockMs !== undefined && Number(patch.bonusLockMs) !== NY_CAMPAIGN_BONUS_LOCK_MS) {
-    return { ok: false, statusCode: 400, error: 'INVALID_BONUS_LOCK', message: 'Campaign bonus lock duration is fixed at 120 hours (432000000 ms).' };
+  if (
+    patch.bonusLockMs !== undefined &&
+    Number(patch.bonusLockMs) !== NY_CAMPAIGN_BONUS_LOCK_MS &&
+    Number(patch.bonusLockMs) !== NY_CAMPAIGN_LEGACY_BONUS_LOCK_MS
+  ) {
+    return { ok: false, statusCode: 400, error: 'INVALID_BONUS_LOCK', message: 'Campaign bonus lock duration must be 0 (immediate mining activation).' };
   }
   const nextEnabled = patch.enabled !== undefined ? patch.enabled === true : current.enabled;
   const nextCampaignId = patch.campaignId !== undefined ? nySafeCampaignSlug(patch.campaignId) : current.campaignId;
@@ -414,7 +419,7 @@ function normalizeCampaignBonuses(raw) {
     const reversed = item.reversed === true || item.status === 'Reversed';
     const refunded = item.refunded === true || item.status === 'Refunded';
     const unlocked = !reversed && !refunded && item.unlocked === true;
-    const status = reversed ? 'Reversed' : refunded ? 'Refunded' : unlocked ? 'Mining Active (Unlocked)' : 'Locked (120h)';
+    const status = reversed ? 'Reversed' : refunded ? 'Refunded' : unlocked ? 'Active Mining Power' : 'Locked (120h)';
     out.push({
       id,
       campaignId: nySafeCampaignSlug(item.campaignId),
@@ -429,8 +434,8 @@ function normalizeCampaignBonuses(raw) {
       amountMicro: amountMicro.toString(),
       nonWithdrawable: true,
       grantedAt: Number(item.grantedAt) > 0 ? Math.floor(Number(item.grantedAt)) : 0,
-      lockDurationMs: Number(item.lockDurationMs) > 0 ? Math.floor(Number(item.lockDurationMs)) : NY_CAMPAIGN_BONUS_LOCK_MS,
-      unlockAt: Number(item.unlockAt) > 0 ? Math.floor(Number(item.unlockAt)) : 0,
+      lockDurationMs: Number.isFinite(Number(item.lockDurationMs)) && Number(item.lockDurationMs) >= 0 ? Math.floor(Number(item.lockDurationMs)) : NY_CAMPAIGN_BONUS_LOCK_MS,
+      unlockAt: Number.isFinite(Number(item.unlockAt)) && Number(item.unlockAt) >= 0 ? Math.floor(Number(item.unlockAt)) : 0,
       unlocked,
       unlockedAt: Number(item.unlockedAt) > 0 ? Math.floor(Number(item.unlockedAt)) : null,
       status,
@@ -452,6 +457,7 @@ function normalizeCampaignBonuses(raw) {
       refunded,
       reversedAt: Number(item.reversedAt) > 0 ? Math.floor(Number(item.reversedAt)) : null,
       reversalReason: item.reversalReason ? String(item.reversalReason).slice(0, 200) : null,
+      migratedImmediateV1: item.migratedImmediateV1 === true,
       updatedAt: Number(item.updatedAt) > 0 ? Math.floor(Number(item.updatedAt)) : 0
     });
   }
@@ -572,7 +578,7 @@ function evaluateBonusForCreditedDeposit(state, deposit, rawCfg, now = Date.now(
   if (bonusMicro <= 0n) return { eligible: false, reason: 'ZERO_BONUS_AMOUNT', alreadyRewarded: false, config: cfg };
 
   const bonusId = `NY2027-BONUS-${cfg.campaignId}-${userId}`;
-  const unlockAt = creditTs + cfg.bonusLockMs;
+  const unlockAt = creditTs;
   const rateInfo = nyResolveBonusDailyRate(state, {
     sourceDepositMicro: depositMicro.toString(),
     sourceDepositAmount: fromMicroUsd(depositMicro),
@@ -592,14 +598,14 @@ function evaluateBonusForCreditedDeposit(state, deposit, rawCfg, now = Date.now(
     amountMicro: bonusMicro.toString(),
     nonWithdrawable: true,
     grantedAt: creditTs,
-    lockDurationMs: cfg.bonusLockMs,
+    lockDurationMs: 0,
     unlockAt,
-    unlocked: false,
-    unlockedAt: null,
-    status: 'Locked (120h)',
-    miningEligible: false,
-    miningStartedAt: null,
-    lastAccruedAt: null,
+    unlocked: true,
+    unlockedAt: creditTs,
+    status: 'Active Mining Power',
+    miningEligible: true,
+    miningStartedAt: creditTs,
+    lastAccruedAt: creditTs,
     accrualRemainder: 0,
     pendingAccruedMicro: '0',
     pendingAccrued: 0,
@@ -615,6 +621,7 @@ function evaluateBonusForCreditedDeposit(state, deposit, rawCfg, now = Date.now(
     refunded: false,
     reversedAt: null,
     reversalReason: null,
+    migratedImmediateV1: false,
     updatedAt: Math.floor(now)
   };
   const historyEntry = {
@@ -628,9 +635,9 @@ function evaluateBonusForCreditedDeposit(state, deposit, rawCfg, now = Date.now(
     amount: 0,
     bonusPrincipal: bonusRecord.amount,
     nonWithdrawable: true,
-    status: 'Locked (120h)',
+    status: 'Active Mining Power',
     unlockAt,
-    description: `2027 New Year 100% One-Time Bonus ($${bonusRecord.amount.toFixed(2)} non-withdrawable mining power, separate 120h lock, ${rateInfo.dailyRate}% daily after unlock)`,
+    description: `2027 New Year 100% One-Time Bonus ($${bonusRecord.amount.toFixed(2)} non-withdrawable mining power, active immediately at ${rateInfo.dailyRate}% daily)`,
     timestamp: creditTs
   };
   return { eligible: true, reason: 'ELIGIBLE', alreadyRewarded: false, bonus: bonusRecord, historyEntry, config: cfg };
@@ -639,17 +646,27 @@ function evaluateBonusForCreditedDeposit(state, deposit, rawCfg, now = Date.now(
 function unlockMatureCampaignBonusesSync(state, now = Date.now()) {
   if (!state || !Array.isArray(state.campaignBonuses) || state.campaignBonuses.length === 0) return false;
   let changed = false;
+  const safeNow = Math.floor(now);
   const normalized = normalizeCampaignBonuses(state.campaignBonuses);
   for (const b of normalized) {
-    if (b.reversed || b.refunded || b.unlocked || !(b.unlockAt > 0) || now < b.unlockAt) continue;
-    b.unlocked = true;
-    b.unlockedAt = Math.floor(now);
-    b.status = 'Mining Active (Unlocked)';
-    b.miningEligible = true;
-    b.miningStartedAt = b.miningStartedAt || b.unlockAt;
-    b.lastAccruedAt = b.lastAccruedAt || b.unlockAt;
-    b.updatedAt = Math.floor(now);
-    changed = true;
+    if (b.reversed || b.refunded) continue;
+    // Idempotent policy migration: activate existing valid locked NY2027 bonus records immediately
+    // while keeping nonWithdrawable strictly true and never crediting bonus principal twice.
+    if (!b.unlocked || b.lockDurationMs !== 0 || b.status !== 'Active Mining Power' || !b.miningEligible) {
+      const wasLocked = !b.unlocked;
+      b.unlocked = true;
+      b.unlockedAt = b.unlockedAt || safeNow;
+      b.lockDurationMs = 0;
+      b.unlockAt = b.grantedAt > 0 ? b.grantedAt : safeNow;
+      b.status = 'Active Mining Power';
+      b.miningEligible = true;
+      b.nonWithdrawable = true;
+      b.miningStartedAt = b.miningStartedAt || safeNow;
+      b.lastAccruedAt = wasLocked ? safeNow : (b.lastAccruedAt || safeNow);
+      b.migratedImmediateV1 = wasLocked ? true : b.migratedImmediateV1;
+      b.updatedAt = safeNow;
+      changed = true;
+    }
   }
   if (changed) state.campaignBonuses = normalized;
   return changed;
@@ -1835,10 +1852,35 @@ function calculateUserBalances(state) {
   const withdrawableBalance = roundBalanceUsd(reservedMain > 0 ? Math.max(0, safeMain - reservedMain) : safeMain);
   const lockedBalance = roundBalanceUsd(Math.max(0, rawLocked));
   const totalBalance = roundBalanceUsd(Math.max(0, safeMain) + lockedBalance);
+
+  // Strictly separated non-withdrawable New Year campaign bonus principal:
+  // NEVER added to withdrawableBalance or personal cash totalBalance.
+  let bonusMicro = 0n;
+  if (state && Array.isArray(state.campaignBonuses)) {
+    const seenBonusIds = new Set();
+    for (const b of state.campaignBonuses) {
+      if (!b || typeof b !== 'object') continue;
+      if (b.reversed === true || b.refunded === true || b.status === 'Reversed' || b.status === 'Refunded') continue;
+      const bId = b.id ? String(b.id).trim() : '';
+      if (bId) {
+        if (seenBonusIds.has(bId)) continue;
+        seenBonusIds.add(bId);
+      }
+      const amtMicro = (typeof b.amountMicro === 'string' && /^\d+$/.test(b.amountMicro.trim()))
+        ? BigInt(b.amountMicro.trim())
+        : toMicroUsd(Math.max(0, Number(b.amount) || 0));
+      if (amtMicro > 0n) bonusMicro += amtMicro;
+    }
+  }
+  const bonusPrincipal = roundBalanceUsd(fromMicroUsd(bonusMicro));
+  const combinedTotalBalance = roundBalanceUsd(totalBalance + bonusPrincipal);
+
   return {
     withdrawableBalance,
     lockedBalance,
-    totalBalance
+    totalBalance,
+    bonusPrincipal,
+    combinedTotalBalance
   };
 }
 
@@ -14668,6 +14710,7 @@ const NY2027_BROADCAST_STATUS_KEY = `zenivora:broadcast:${NY2027_BROADCAST_ID}:s
 const NY2027_BROADCAST_BANNER_PATH = 'public/assets/ny2027-broadcast-banner.png';
 const NY2027_BROADCAST_BANNER_AISTUDIO_PATH = 'public/assets/aistudio/file_00000000ad709212ab728d1ab2b414b3_8055f8cb.png';
 const NY2027_BROADCAST_QUEUE_CHUNK_SIZE = 500;
+const NY2027_BROADCAST_PREPARE_STEP_SIZE = 50;
 const NY2027_BROADCAST_CRON_BATCH_SIZE = 20;
 const NY2027_BROADCAST_ADMIN_BATCH_SIZE = 10;
 const NY2027_BROADCAST_MAX_BATCH_SIZE = 25;
@@ -14801,6 +14844,11 @@ function createInitialBroadcastState() {
     totalRecipients: 0,
     queueChunks: 0,
     recipientStats: null,
+    prepareStatus: 'idle',
+    prepareMethod: null,
+    prepareCursor: 0,
+    prepareTotal: 0,
+    prepareProgress: null,
     cursor: 0,
     sentCount: 0,
     failedCount: 0,
@@ -14872,6 +14920,11 @@ function sanitizeBroadcastState(raw, options = {}) {
     captionLength: NY2027_BROADCAST_CAPTION.length,
     ...progress,
     recipientStats: s.recipientStats || null,
+    prepareStatus: s.prepareStatus || (s.status === 'prepared' || s.status === 'running' || s.status === 'paused' || s.status === 'completed' ? 'ready' : 'idle'),
+    prepareMethod: s.prepareMethod || null,
+    prepareCursor: Number(s.prepareCursor) || 0,
+    prepareTotal: Number(s.prepareTotal) || 0,
+    prepareProgress: s.prepareProgress || null,
     cursor: Number(s.cursor) || 0,
     skippedDuplicateCount: Number(s.skippedDuplicateCount) || 0,
     rateLimitHits: Number(s.rateLimitHits) || 0,
@@ -14914,10 +14967,14 @@ async function persistBroadcastMirrorKV(env, state) {
   } catch (_) {}
 }
 
-async function collectStoredBotUserRecordsKV(env) {
+// Index-first O(1) subrequest collector: reads USER_INDEX_KEY (1 KV read) or
+// falls back to paginated kv.list (1 KV read per 1,000 keys) — NEVER performs
+// an N+1 kv.get loop over 1,500+ users inside a single Worker request.
+async function collectIndexedBotUserIdsKV(env) {
   const kv = getKV(env);
-  if (!kv) return [];
+  if (!kv) return { userIds: [], source: 'no_kv' };
   let userIds = [];
+  let source = 'user_index';
   try {
     const rawIdx = await kv.get(USER_INDEX_KEY);
     const parsedIdx = rawIdx ? (typeof rawIdx === 'string' ? JSON.parse(rawIdx) : rawIdx) : [];
@@ -14926,11 +14983,11 @@ async function collectStoredBotUserRecordsKV(env) {
     }
   } catch (_) {}
 
-  // Fallback: paginated kv.list when index is empty
   if (userIds.length === 0 && typeof kv.list === 'function') {
+    source = 'kv_list_fallback';
     let cursor = undefined;
     let guard = 0;
-    while (guard < 50) {
+    while (guard < 20) {
       guard += 1;
       const page = await kv.list({ prefix: 'zenivora:user:', ...(cursor ? { cursor } : {}) });
       const keys = Array.isArray(page?.keys) ? page.keys : [];
@@ -14945,43 +15002,58 @@ async function collectStoredBotUserRecordsKV(env) {
     }
   }
 
-  const records = [];
-  const seen = new Set();
-  for (const rawId of userIds) {
+  return { userIds, source };
+}
+
+async function scanBroadcastUsersBatchKV(env, rawIds = []) {
+  const kv = getKV(env);
+  if (!kv || !Array.isArray(rawIds) || rawIds.length === 0) return [];
+  const slice = rawIds.slice(0, NY2027_BROADCAST_PREPARE_STEP_SIZE);
+  return Promise.all(slice.map(async (rawId) => {
     const cleanId = normalizeBroadcastChatId(rawId);
-    if (!cleanId) {
-      records.push(rawId);
-      continue;
-    }
-    if (seen.has(cleanId)) {
-      records.push({ userId: cleanId });
-      continue;
-    }
-    seen.add(cleanId);
+    if (!cleanId) return { invalid: true, rawId };
     try {
       const rawUser = await kv.get(getCanonicalUserKey(cleanId));
-      if (!rawUser) {
-        records.push({ userId: cleanId });
-        continue;
-      }
+      if (!rawUser) return { userId: cleanId };
       const u = typeof rawUser === 'string' ? JSON.parse(rawUser) : rawUser;
       if (u && typeof u === 'object') {
-        records.push({
+        return {
           userId: cleanId,
           botChatId: u.botChatId || u.telegramChatId || cleanId,
           isBot: u.isBot === true || u.is_bot === true,
           botBlocked: u.botBlocked === true,
           telegramBlocked: u.telegramBlocked === true,
           chatUnavailable: u.chatUnavailable === true
-        });
-      } else {
-        records.push({ userId: cleanId });
+        };
       }
+      return { userId: cleanId };
     } catch (_) {
-      records.push({ userId: cleanId });
+      return { userId: cleanId };
     }
+  }));
+}
+
+async function checkBroadcastRecipientEligibilityKV(env, chatId) {
+  const kv = getKV(env);
+  if (!kv || !chatId) return { skip: false };
+  try {
+    const rawUser = await kv.get(getCanonicalUserKey(chatId));
+    if (!rawUser) return { skip: false };
+    const u = typeof rawUser === 'string' ? JSON.parse(rawUser) : rawUser;
+    if (!u || typeof u !== 'object') return { skip: false };
+    if (u.isBot === true || u.is_bot === true) {
+      return { skip: true, kind: 'bot', reason: 'Skipped bot account' };
+    }
+    if (u.botBlocked === true || u.telegramBlocked === true) {
+      return { skip: true, kind: 'blocked', reason: 'User previously marked as bot blocked' };
+    }
+    if (u.chatUnavailable === true) {
+      return { skip: true, kind: 'chat_unavailable', reason: 'User chat previously marked unavailable' };
+    }
+    return { skip: false };
+  } catch (_) {
+    return { skip: false };
   }
-  return records;
 }
 
 async function fetchBroadcastBannerBlob(miniAppUrl) {
@@ -18556,6 +18628,7 @@ export class ReferralGiftCoordinator {
     if (path === '/broadcast/ny2027/prepare') {
       return this.runExclusive(async () => {
         const nowRef = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+        const mode = body.mode === 'verify' ? 'verify' : 'fast';
         const stored = (await this.state.storage.get('ny2027_broadcast_meta')) || createInitialBroadcastState();
         if (stored.status === 'completed') {
           return this.jsonRes({
@@ -18576,8 +18649,8 @@ export class ReferralGiftCoordinator {
           }, 409);
         }
 
-        const rawRecords = await collectStoredBotUserRecordsKV(this.env);
-        const { recipients, stats } = collectEligibleBroadcastRecipients(rawRecords);
+        const { userIds, source } = await collectIndexedBotUserIdsKV(this.env);
+        const { recipients, stats } = collectEligibleBroadcastRecipients(userIds);
         const prevChunks = Number(stored.queueChunks) || 0;
         for (let i = 0; i < prevChunks; i++) {
           await this.state.storage.delete(`ny2027_broadcast_queue:${i}`);
@@ -18590,6 +18663,40 @@ export class ReferralGiftCoordinator {
 
         const miniAppUrl = String(this.env?.WEBAPP_URL || this.env?.APP_URL || 'https://zenithearn.github.io/zenith-dashboard/').trim();
         const [primaryBannerUrl] = resolveBroadcastBannerUrls(miniAppUrl);
+        if (mode === 'verify' && recipients.length > 0) {
+          await this.state.storage.put('ny2027_broadcast_verify_work', {
+            rawIds: recipients,
+            eligible: [],
+            stats: { totalEligible: 0, excludedInvalid: stats.excludedInvalid, excludedDuplicate: stats.excludedDuplicate, excludedBlocked: 0, excludedBot: 0 }
+          });
+          const preparingState = {
+            ...stored,
+            status: 'idle',
+            authorized: false,
+            authorization: null,
+            bannerUrl: primaryBannerUrl,
+            totalRecipients: recipients.length,
+            queueChunks: chunkCount,
+            recipientStats: stats,
+            prepareStatus: 'preparing',
+            prepareMethod: `${source}_paginated_verify`,
+            prepareCursor: 0,
+            prepareTotal: recipients.length,
+            prepareProgress: { scanned: 0, total: recipients.length, percent: 0 },
+            cursor: 0,
+            updatedAt: nowRef,
+            lastError: null
+          };
+          await this.state.storage.put('ny2027_broadcast_meta', preparingState);
+          await persistBroadcastMirrorKV(this.env, preparingState);
+          return this.jsonRes({
+            ok: true,
+            success: true,
+            accepted: true,
+            broadcast: sanitizeBroadcastState(preparingState, { botTokenConfigured: Boolean(resolveTelegramBotToken(this.env)) })
+          }, 200);
+        }
+
         const nextState = {
           ...stored,
           status: 'prepared',
@@ -18599,6 +18706,11 @@ export class ReferralGiftCoordinator {
           totalRecipients: recipients.length,
           queueChunks: chunkCount,
           recipientStats: stats,
+          prepareStatus: 'ready',
+          prepareMethod: `${source}_fast`,
+          prepareCursor: recipients.length,
+          prepareTotal: recipients.length,
+          prepareProgress: { scanned: recipients.length, total: recipients.length, percent: 100 },
           cursor: 0,
           preparedAt: nowRef,
           updatedAt: nowRef,
@@ -18610,6 +18722,93 @@ export class ReferralGiftCoordinator {
           ok: true,
           success: true,
           broadcast: sanitizeBroadcastState(nextState, { botTokenConfigured: Boolean(resolveTelegramBotToken(this.env)) })
+        }, 200);
+      });
+    }
+
+    if (path === '/broadcast/ny2027/prepare-step') {
+      return this.runExclusive(async () => {
+        const nowRef = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+        const stored = (await this.state.storage.get('ny2027_broadcast_meta')) || createInitialBroadcastState();
+        const botTokenConfigured = Boolean(resolveTelegramBotToken(this.env));
+        if (stored.prepareStatus !== 'preparing') {
+          return this.jsonRes({
+            ok: true,
+            success: true,
+            done: true,
+            broadcast: sanitizeBroadcastState(stored, { botTokenConfigured })
+          }, 200);
+        }
+        const work = await this.state.storage.get('ny2027_broadcast_verify_work');
+        if (!work || !Array.isArray(work.rawIds)) {
+          stored.prepareStatus = stored.totalRecipients > 0 ? 'ready' : 'idle';
+          stored.status = stored.totalRecipients > 0 ? 'prepared' : 'idle';
+          stored.updatedAt = nowRef;
+          await this.state.storage.put('ny2027_broadcast_meta', stored);
+          await persistBroadcastMirrorKV(this.env, stored);
+          return this.jsonRes({ ok: true, success: true, done: true, broadcast: sanitizeBroadcastState(stored, { botTokenConfigured }) }, 200);
+        }
+        const stepSize = Math.min(NY2027_BROADCAST_PREPARE_STEP_SIZE, Math.max(1, parseInt(body.stepSize, 10) || NY2027_BROADCAST_PREPARE_STEP_SIZE));
+        const start = Math.max(0, Number(stored.prepareCursor) || 0);
+        const rawSlice = work.rawIds.slice(start, start + stepSize);
+        const scannedRecords = await scanBroadcastUsersBatchKV(this.env, rawSlice);
+        const stepResult = collectEligibleBroadcastRecipients(scannedRecords);
+        const nextEligible = Array.isArray(work.eligible) ? work.eligible : [];
+        const existingSet = new Set(nextEligible);
+        for (const id of stepResult.recipients) {
+          if (!existingSet.has(id)) {
+            existingSet.add(id);
+            nextEligible.push(id);
+          }
+        }
+        const nextStats = {
+          totalEligible: nextEligible.length,
+          excludedInvalid: (work.stats?.excludedInvalid || 0) + stepResult.stats.excludedInvalid,
+          excludedDuplicate: (work.stats?.excludedDuplicate || 0) + stepResult.stats.excludedDuplicate,
+          excludedBlocked: (work.stats?.excludedBlocked || 0) + stepResult.stats.excludedBlocked,
+          excludedBot: (work.stats?.excludedBot || 0) + stepResult.stats.excludedBot
+        };
+        const nextCursor = Math.min(work.rawIds.length, start + rawSlice.length);
+        const done = nextCursor >= work.rawIds.length;
+        const pct = work.rawIds.length > 0 ? Math.min(100, Math.round((nextCursor / work.rawIds.length) * 1000) / 10) : 100;
+
+        if (done) {
+          const prevChunks = Number(stored.queueChunks) || 0;
+          for (let i = 0; i < prevChunks; i++) {
+            await this.state.storage.delete(`ny2027_broadcast_queue:${i}`);
+          }
+          const chunkCount = Math.ceil(nextEligible.length / NY2027_BROADCAST_QUEUE_CHUNK_SIZE);
+          for (let i = 0; i < chunkCount; i++) {
+            const slice = nextEligible.slice(i * NY2027_BROADCAST_QUEUE_CHUNK_SIZE, (i + 1) * NY2027_BROADCAST_QUEUE_CHUNK_SIZE);
+            await this.state.storage.put(`ny2027_broadcast_queue:${i}`, slice);
+          }
+          await this.state.storage.delete('ny2027_broadcast_verify_work');
+          stored.status = 'prepared';
+          stored.prepareStatus = 'ready';
+          stored.totalRecipients = nextEligible.length;
+          stored.queueChunks = chunkCount;
+          stored.recipientStats = nextStats;
+          stored.prepareCursor = nextCursor;
+          stored.prepareProgress = { scanned: nextCursor, total: work.rawIds.length, percent: 100 };
+          stored.preparedAt = nowRef;
+          stored.cursor = 0;
+        } else {
+          work.eligible = nextEligible;
+          work.stats = nextStats;
+          await this.state.storage.put('ny2027_broadcast_verify_work', work);
+          stored.prepareCursor = nextCursor;
+          stored.recipientStats = nextStats;
+          stored.prepareProgress = { scanned: nextCursor, total: work.rawIds.length, percent: pct };
+        }
+        stored.updatedAt = nowRef;
+        await this.state.storage.put('ny2027_broadcast_meta', stored);
+        await persistBroadcastMirrorKV(this.env, stored);
+        return this.jsonRes({
+          ok: true,
+          success: true,
+          done,
+          scannedInStep: rawSlice.length,
+          broadcast: sanitizeBroadcastState(stored, { botTokenConfigured })
         }, 200);
       });
     }
@@ -18805,6 +19004,28 @@ export class ReferralGiftCoordinator {
               }
               stored.cursor = cur + 1;
               batchFailed += 1;
+              await this.state.storage.put('ny2027_broadcast_meta', stored);
+              continue;
+            }
+
+            // Per-recipient KV eligibility check runs only inside the small batch (10-20 reads/batch)
+            // instead of N+1 reads during prepare.
+            const eligCheck = await checkBroadcastRecipientEligibilityKV(this.env, chatId);
+            if (eligCheck.skip) {
+              const terminalStatus = eligCheck.kind === 'blocked' ? 'blocked' : 'unavailable';
+              await this.state.storage.put(rcptKey, {
+                status: terminalStatus,
+                attempts: 0,
+                at: Date.now(),
+                reason: eligCheck.reason
+              });
+              if (terminalStatus === 'blocked') {
+                stored.blockedCount = (Number(stored.blockedCount) || 0) + 1;
+              } else {
+                stored.unavailableCount = (Number(stored.unavailableCount) || 0) + 1;
+              }
+              stored.cursor = cur + 1;
+              batchSkipped += 1;
               await this.state.storage.put('ny2027_broadcast_meta', stored);
               continue;
             }
@@ -25211,10 +25432,27 @@ export default {
       if (pathname === '/api/admin/broadcast/ny2027/prepare' && request.method === 'POST') {
         const auth = await verifyAdminRequest(request, env);
         if (!auth.ok) return authFailResponse(auth);
+        const body = await request.json().catch(() => ({}));
         const stub = getBroadcastCoordinatorStub(env);
         if (!stub) return jsonResponse({ ok: false, success: false, error: 'BROADCAST_DO_UNAVAILABLE' }, 503);
-        const resBc = await callReferralGiftDO(stub, '/broadcast/ny2027/prepare', { now: Date.now() });
+        const resBc = await callReferralGiftDO(stub, '/broadcast/ny2027/prepare', {
+          now: Date.now(),
+          mode: body?.mode === 'verify' ? 'verify' : 'fast'
+        });
         return jsonResponse(resBc.data || { ok: false, success: false, error: 'PREPARE_FAILED' }, resBc.status || 200);
+      }
+
+      if (pathname === '/api/admin/broadcast/ny2027/prepare-step' && request.method === 'POST') {
+        const auth = await verifyAdminRequest(request, env);
+        if (!auth.ok) return authFailResponse(auth);
+        const body = await request.json().catch(() => ({}));
+        const stub = getBroadcastCoordinatorStub(env);
+        if (!stub) return jsonResponse({ ok: false, success: false, error: 'BROADCAST_DO_UNAVAILABLE' }, 503);
+        const resStep = await callReferralGiftDO(stub, '/broadcast/ny2027/prepare-step', {
+          now: Date.now(),
+          stepSize: Math.min(NY2027_BROADCAST_PREPARE_STEP_SIZE, Math.max(1, parseInt(body?.stepSize, 10) || NY2027_BROADCAST_PREPARE_STEP_SIZE))
+        });
+        return jsonResponse(resStep.data || { ok: false, success: false, error: 'PREPARE_STEP_FAILED' }, resStep.status || 200);
       }
 
       if (pathname === '/api/admin/broadcast/ny2027/start' && request.method === 'POST') {
