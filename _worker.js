@@ -4061,6 +4061,131 @@ function calculateFreeMiningAccrual(state, config = {}, now = Date.now()) {
   };
 }
 
+function resolveBonusMiningRatePct(state, bonus, miningTiers, activePersonalPrincipal = 0) {
+  let depMicro = 0n;
+  if (state && Array.isArray(state.deposits)) {
+    const seenIds = new Set();
+    const seenTxids = new Set();
+    for (const dep of state.deposits) {
+      if (!isDepositEligibleForMining(dep)) continue;
+      if (dep.isReferralDeposit === true || dep.referralDeposit === true || dep.isAdminCredit === true) continue;
+      const src = String(dep.source || '').trim().toLowerCase();
+      if (src === 'referral' || src === 'referral_deposit' || src === 'admin_credit' || src === 'campaign_bonus' || src === 'bonus') continue;
+      const idKey = dep.id ? String(dep.id).trim() : '';
+      const txKey = dep.txid ? String(dep.txid).trim().toLowerCase() : '';
+      if (idKey && seenIds.has(idKey)) continue;
+      if (txKey && seenTxids.has(txKey)) continue;
+      if (idKey) seenIds.add(idKey);
+      if (txKey) seenTxids.add(txKey);
+      const originalMicro = toMicroUsd(dep.verifiedAmount ?? dep.amount);
+      const withdrawnMicro = toMicroUsd(Math.max(0, Number(dep.withdrawnPrincipal) || 0));
+      depMicro += originalMicro > withdrawnMicro ? originalMicro - withdrawnMicro : 0n;
+    }
+  }
+  const personalMicro = toMicroUsd(Math.max(0, Number(activePersonalPrincipal) || 0));
+  const fallbackMicro = bonus
+    ? nyParseMicroBigInt(bonus.sourceDepositMicro, bonus.sourceDepositAmount || bonus.amount)
+    : 0n;
+  const basisUsd = fromMicroUsd(depMicro > 0n ? depMicro : (personalMicro > 0n ? personalMicro : fallbackMicro));
+
+  if (!Array.isArray(miningTiers) || miningTiers.length === 0) {
+    const storedRate = Number(bonus?.dailyRate);
+    return (Number.isFinite(storedRate) && storedRate > 0)
+      ? Math.round(storedRate * 100) / 100
+      : NY_CAMPAIGN_FALLBACK_DAILY_RATE;
+  }
+
+  const matched = matchMiningTier(basisUsd, miningTiers);
+  if (matched && Number(matched.dailyRate) > 0) {
+    return Math.round(Number(matched.dailyRate) * 100) / 100;
+  }
+  return 0;
+}
+
+function getActiveBonusMiningBreakdown(state, config = {}, now = Date.now(), activePersonalPrincipal = 0) {
+  const empty = {
+    activeBonusPrincipal: 0,
+    activeBonusPrincipalMicro: 0n,
+    bonusDailyRate: 0,
+    bonusDailyMicro: 0n,
+    bonusDailyReward: 0,
+    bonusHourlyReward: 0,
+    bonusMonthlyReward: 0,
+    bonusPendingMicro: 0n,
+    bonusPendingAccrued: 0,
+    bonusClaimableMicro: 0n,
+    bonusClaimableReward: 0,
+    bonusTotalEarned: 0,
+    bonusCount: 0
+  };
+  if (!state || !Array.isArray(state.campaignBonuses) || state.campaignBonuses.length === 0) {
+    return empty;
+  }
+
+  const miningPaused = Boolean(config?.miningEnabled === false || state?.miningDisabled);
+  const seenKeys = new Set();
+  let activeBonusPrincipalMicro = 0n;
+  let bonusDailyMicro = 0n;
+  let bonusPendingMicro = 0n;
+  let bonusEarnedMicro = 0n;
+  let effectiveRate = 0;
+  let bonusCount = 0;
+
+  for (let i = 0; i < state.campaignBonuses.length; i++) {
+    const b = state.campaignBonuses[i];
+    if (!b || typeof b !== 'object') continue;
+    if (b.reversed === true || b.refunded === true) continue;
+    const dedupKey = b.id
+      ? `id:${String(b.id).trim()}`
+      : (b.campaignId ? `cmp:${String(b.campaignId).trim()}:${String(b.sourceDepositId || b.sourceTxid || '').trim()}` : `idx:${i}`);
+    if (seenKeys.has(dedupKey)) continue;
+    seenKeys.add(dedupKey);
+
+    const principalMicro = nyParseMicroBigInt(b.amountMicro, b.amount);
+    if (principalMicro <= 0n) continue;
+
+    const ratePct = resolveBonusMiningRatePct(state, b, config?.miningTiers, activePersonalPrincipal);
+    const dailyMicro = calcDailyDepositRewardMicro(fromMicroUsd(principalMicro), ratePct);
+    activeBonusPrincipalMicro += principalMicro;
+    bonusDailyMicro += dailyMicro;
+    if (ratePct > effectiveRate) effectiveRate = ratePct;
+    bonusCount += 1;
+
+    let pendingMicro = nyParseMicroBigInt(b.pendingAccruedMicro, b.pendingAccrued);
+    const earnedMicro = nyParseMicroBigInt(b.totalEarnedMicro, b.totalEarned);
+    bonusEarnedMicro += earnedMicro;
+
+    if (b.unlocked === true && !miningPaused && dailyMicro > 0n) {
+      const unlockAt = Number.isFinite(Number(b.unlockAt)) && Number(b.unlockAt) > 0 ? Math.floor(Number(b.unlockAt)) : 0;
+      const lastAccruedAt = Number.isFinite(Number(b.lastAccruedAt)) && Number(b.lastAccruedAt) > 0 ? Math.floor(Number(b.lastAccruedAt)) : 0;
+      const anchorTs = Math.max(unlockAt, lastAccruedAt || unlockAt || Math.floor(now));
+      if (now > anchorTs) {
+        const acc = calcElapsedAccrualMicro(now - anchorTs, dailyMicro, b.accrualRemainder || 0);
+        pendingMicro += acc.accruedMicro;
+      }
+    }
+    bonusPendingMicro += pendingMicro;
+  }
+
+  const bonusDailyReward = fromMicroUsd(bonusDailyMicro);
+  const bonusClaimableMicro = !miningPaused ? roundMiningSettlementMicro(bonusPendingMicro) : 0n;
+  return {
+    activeBonusPrincipal: roundBalanceUsd(fromMicroUsd(activeBonusPrincipalMicro)),
+    activeBonusPrincipalMicro,
+    bonusDailyRate: effectiveRate,
+    bonusDailyMicro,
+    bonusDailyReward,
+    bonusHourlyReward: roundMiningRate(bonusDailyReward / 24),
+    bonusMonthlyReward: fromMicroUsd(bonusDailyMicro * 30n),
+    bonusPendingMicro,
+    bonusPendingAccrued: fromMicroUsd(bonusPendingMicro),
+    bonusClaimableMicro,
+    bonusClaimableReward: fromMicroUsd(bonusClaimableMicro),
+    bonusTotalEarned: fromMicroUsd(bonusEarnedMicro),
+    bonusCount
+  };
+}
+
 function calculateDepositMiningSnapshot(state, config = {}, now = Date.now()) {
   const {
     uniqueDeposits,
@@ -4091,8 +4216,17 @@ function calculateDepositMiningSnapshot(state, config = {}, now = Date.now()) {
   const depositHourlyReward = roundMiningRate(depositDailyReward / 24);
   const depositMonthlyReward = fromMicroUsd(depositDailyMicro * 30n);
 
+  const bonusInfo = getActiveBonusMiningBreakdown(state, config, now, activePrincipal);
+  const bonusPrincipal = bonusInfo.activeBonusPrincipal;
+  const combinedPrincipalMicro = toMicroUsd(activePrincipal) + bonusInfo.activeBonusPrincipalMicro;
+  const combinedPrincipal = roundBalanceUsd(fromMicroUsd(combinedPrincipalMicro));
+  const combinedPrincipalDailyMicro = depositDailyMicro + bonusInfo.bonusDailyMicro;
+  const combinedPrincipalDailyReward = fromMicroUsd(combinedPrincipalDailyMicro);
+  const combinedPrincipalHourlyReward = roundMiningRate(combinedPrincipalDailyReward / 24);
+  const combinedPrincipalMonthlyReward = fromMicroUsd(combinedPrincipalDailyMicro * 30n);
+
   const freeDailyMicro = toMicroUsd(freeDailyReward);
-  const combinedDailyMicro = freeDailyMicro + depositDailyMicro;
+  const combinedDailyMicro = freeDailyMicro + depositDailyMicro + bonusInfo.bonusDailyMicro;
   const combinedDailyReward = fromMicroUsd(combinedDailyMicro);
   const combinedHourlyReward = roundMiningRate(combinedDailyReward / 24);
   const combinedMonthlyReward = fromMicroUsd(combinedDailyMicro * 30n);
@@ -4118,20 +4252,36 @@ function calculateDepositMiningSnapshot(state, config = {}, now = Date.now()) {
 
   const depositClaimable = !miningPaused ? fromMicroUsd(roundMiningSettlementMicro(livePendingMicro)) : 0;
   const effectiveDepositPending = !miningPaused ? livePending : basePending;
-  const totalAccruedReward = fromMicroUsd(toMicroUsd(freeAccrual.accrued) + (!miningPaused ? livePendingMicro : 0n));
+  const effectiveBonusPending = !miningPaused ? bonusInfo.bonusPendingAccrued : 0;
+  const totalAccruedReward = fromMicroUsd(
+    toMicroUsd(freeAccrual.accrued) + (!miningPaused ? (livePendingMicro + bonusInfo.bonusPendingMicro) : 0n)
+  );
   const totalClaimableReward = freeAccrual.eligible
-    ? addBalanceUsd(freeAccrual.claimable, depositClaimable)
+    ? addBalanceUsd(addBalanceUsd(freeAccrual.claimable, depositClaimable), bonusInfo.bonusClaimableReward)
     : 0;
   const claimedMiningRewards = roundBalanceUsd(state?.miningEarnings || 0);
 
   return {
     depositMining: {
       active,
+      combinedActive: Boolean(active || bonusPrincipal > 0),
       paused: miningPaused,
       tierId: tier ? tier.id : null,
       tierName: tier ? tier.name : null,
       dailyRate: tier ? tier.dailyRate : 0,
       activePrincipal,
+      bonusPrincipal,
+      bonusDailyRate: bonusInfo.bonusDailyRate,
+      bonusDailyReward: bonusInfo.bonusDailyReward,
+      bonusHourlyReward: bonusInfo.bonusHourlyReward,
+      bonusMonthlyReward: bonusInfo.bonusMonthlyReward,
+      bonusPendingAccrued: effectiveBonusPending,
+      bonusClaimableReward: bonusInfo.bonusClaimableReward,
+      bonusTotalEarned: bonusInfo.bonusTotalEarned,
+      combinedPrincipal,
+      combinedDailyReward: combinedPrincipalDailyReward,
+      combinedHourlyReward: combinedPrincipalHourlyReward,
+      combinedMonthlyReward: combinedPrincipalMonthlyReward,
       depositAllocatedPrincipal: depositPrincipal,
       balanceAllocatedPrincipal,
       miningReservedMain: reservedMain,
@@ -4167,6 +4317,17 @@ function calculateDepositMiningSnapshot(state, config = {}, now = Date.now()) {
       depositDailyRate: tier ? tier.dailyRate : 0,
       activeDepositPrincipal: activePrincipal,
       eligibleDepositPrincipal: activePrincipal,
+      bonusPrincipal,
+      activeBonusPrincipal: bonusPrincipal,
+      bonusDailyRate: bonusInfo.bonusDailyRate,
+      bonusDailyReward: bonusInfo.bonusDailyReward,
+      bonusHourlyReward: bonusInfo.bonusHourlyReward,
+      bonusMonthlyReward: bonusInfo.bonusMonthlyReward,
+      bonusPendingAccrued: effectiveBonusPending,
+      bonusClaimableReward: bonusInfo.bonusClaimableReward,
+      bonusTotalEarned: bonusInfo.bonusTotalEarned,
+      combinedMiningPrincipal: combinedPrincipal,
+      combinedPrincipalDailyReward: combinedPrincipalDailyReward,
       depositAllocatedPrincipal: depositPrincipal,
       balanceAllocatedPrincipal,
       miningReservedMain: reservedMain,
@@ -17146,8 +17307,8 @@ export class ReferralGiftCoordinator {
             await saveUserState(cleanId, state, this.env);
             await flushDepositUnlockGuardsKV(pendingUnlocks, this.env);
           }
-          const passiveSync = await syncDepositMiningForUser(state, this.env, cfg, now, { accrueOnly: true, skipSave: true });
           const nyBonusPassive = syncCampaignBonusMiningState(state, cfg, now, { accrueOnly: true });
+          const passiveSync = await syncDepositMiningForUser(state, this.env, cfg, now, { accrueOnly: true, skipSave: true });
           const nyCampaignPayload = buildPublicNewYearCampaignPayload(state, cfg.newYearCampaign, now, cfg);
           const balances = calculateUserBalances(state);
           const pendingAccrued = Number(passiveSync.depositMining?.pendingAccrued || 0);
@@ -20188,8 +20349,8 @@ export default {
           getAppConfig(env),
           buildPublicAppConfigPayload(env)
         ]);
-        const miningSync = await syncDepositMiningForUser(state, env, appConfig, now, { accrueOnly: true, skipSave: true });
         syncCampaignBonusMiningState(state, rawCfg, now, { accrueOnly: true });
+        const miningSync = await syncDepositMiningForUser(state, env, appConfig, now, { accrueOnly: true, skipSave: true });
         const newYearCampaign = buildPublicNewYearCampaignPayload(state, rawCfg.newYearCampaign, now, rawCfg);
         const campaignRewardHistory = getCampaignRewardHistorySlice(state, 50);
         const freeMining = getFreeMiningTiming(state, now, rawCfg);
@@ -20274,7 +20435,9 @@ export default {
         const now = Date.now();
         await unlockMatureDepositsForUser(state, env, now);
         const cfg = await getAppConfig(env);
+        syncCampaignBonusMiningState(state, cfg, now, { accrueOnly: true });
         const miningSync = await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true, skipSave: true });
+        const newYearCampaign = buildPublicNewYearCampaignPayload(state, cfg.newYearCampaign, now, cfg);
         const freeMining = getFreeMiningTiming(state, now, cfg);
         const balances = calculateUserBalances(state);
         return jsonResponse({
@@ -20286,6 +20449,8 @@ export default {
           lockedBalance: balances.lockedBalance,
           totalBalance: balances.totalBalance,
           lockedDeposits: getActiveLockedDeposits(state.deposits),
+          lockedBonusBalance: newYearCampaign.lockedBonusBalance,
+          newYearCampaign,
           serverTime: now,
           totalEarned: state.totalEarned,
           miningEarnings: state.miningEarnings || 0.00,
@@ -20312,7 +20477,9 @@ export default {
         const now = Date.now();
         await unlockMatureDepositsForUser(state, env, now);
         const cfg = await getAppConfig(env);
+        syncCampaignBonusMiningState(state, cfg, now, { accrueOnly: true });
         const miningSync = await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true, skipSave: true });
+        const newYearCampaign = buildPublicNewYearCampaignPayload(state, cfg.newYearCampaign, now, cfg);
         const freeMining = getFreeMiningTiming(state, now, cfg);
         const balances = calculateUserBalances(state);
         return jsonResponse({
@@ -20323,6 +20490,8 @@ export default {
           withdrawableBalance: balances.withdrawableBalance,
           lockedBalance: balances.lockedBalance,
           totalBalance: balances.totalBalance,
+          lockedBonusBalance: newYearCampaign.lockedBonusBalance,
+          newYearCampaign,
           totalEarned: state.totalEarned,
           miningEarnings: state.miningEarnings || 0.00,
           miningPower: state.miningPower || 0.00,
@@ -23258,7 +23427,9 @@ export default {
         ]);
         const now = Date.now();
         await unlockMatureDepositsForUser(state, env, now);
+        syncCampaignBonusMiningState(state, cfg, now, { accrueOnly: true });
         const miningSync = await syncDepositMiningForUser(state, env, cfg, now, { accrueOnly: true, skipSave: true });
+        const newYearCampaign = buildPublicNewYearCampaignPayload(state, cfg.newYearCampaign, now, cfg);
         const userGraph = buildReferralGraph(mergeRootUserIntoList(graphRead.users, state));
         const userTree = buildReferralTreeForUser(cleanId, userGraph, MAX_REFERRAL_LEVELS);
         return jsonResponse({
@@ -23273,6 +23444,7 @@ export default {
             pendingDirectReferralCount: userTree.pendingDirectReferralCount ?? userTree.totalPendingDirectReferrals ?? 0,
             levelCounts: userTree.levelCounts,
             ...(graphRead.partial ? { referralGraphPartial: true, referralGraphReason: graphRead.partialReason || 'kv_read_error' } : {}),
+            newYearCampaign,
             depositMining: miningSync.depositMining,
             miningSummary: miningSync.miningSummary
           }

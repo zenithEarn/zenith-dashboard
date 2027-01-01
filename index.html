@@ -12770,9 +12770,6 @@ body.is-page-hidden *::after {
     <div class="task-msg-box" id="freeMiningMsg" style="margin-top:8px;"></div>
   </div>
 
-  <!-- 2027 NEW YEAR BONUS MINING POWER CARD (SEPARATE FROM CASH BALANCE & DEPOSIT MINING) -->
-  <div id="ny2027HomeBonusCard" class="ny2027-home-bonus-card" style="display:none;" aria-label="2027 New Year Bonus Mining Power"></div>
-
   <!-- DEPOSIT MINING SECTION -->
   <div class="deposit-card">
     <div class="deposit-header">
@@ -16229,6 +16226,9 @@ async function fetchFreeMiningStatus(options = {}) {
               if (earnedEl) earnedEl.textContent = "$" + formattedEarned;
             } catch (e) {}
           }
+          if (data.newYearCampaign && typeof applyNewYearCampaignPayload === "function") {
+            applyNewYearCampaignPayload(data.newYearCampaign);
+          }
           if (typeof applyDepositMiningUI === "function") {
             applyDepositMiningUI(data, userId);
           }
@@ -18120,7 +18120,15 @@ function renderTotalBalanceUI(explicitTotal) {
   const totalMiningValEl = document.getElementById("mainBalanceTotalMiningVal");
   const bonusPrincipal = getActiveNewYearBonusPrincipalClient();
   const hasBonus = bonusPrincipal > 0;
-  const totalMiningPower = roundClientUsd(computedTotal + bonusPrincipal);
+  const summaryObj = (typeof activeMiningSummaryState !== "undefined" && activeMiningSummaryState && typeof activeMiningSummaryState === "object")
+    ? activeMiningSummaryState
+    : null;
+  const backendCombinedPrincipal = summaryObj && Number.isFinite(Number(summaryObj.combinedMiningPrincipal))
+    ? roundClientUsd(summaryObj.combinedMiningPrincipal)
+    : null;
+  const totalMiningPower = (hasBonus && backendCombinedPrincipal !== null && backendCombinedPrincipal > 0)
+    ? backendCombinedPrincipal
+    : roundClientUsd(computedTotal + bonusPrincipal);
 
   if (balanceVisible) {
     if (balanceEl) balanceEl.textContent = formattedTotal;
@@ -18235,10 +18243,26 @@ function renderDepositMiningSummaryUI() {
   const depositDaily = Number.isFinite(Number(summary.depositDailyReward))
     ? Number(summary.depositDailyReward)
     : (dm.active ? Number(dm.dailyReward) || 0 : 0);
+  const bonusPrincipal = Number.isFinite(Number(summary.bonusPrincipal))
+    ? roundClientUsd(summary.bonusPrincipal)
+    : (Number.isFinite(Number(dm.bonusPrincipal)) ? roundClientUsd(dm.bonusPrincipal) : 0);
+  const bonusDaily = Number.isFinite(Number(summary.bonusDailyReward))
+    ? Number(summary.bonusDailyReward)
+    : (Number.isFinite(Number(dm.bonusDailyReward)) ? Number(dm.bonusDailyReward) : 0);
+  const bonusRate = Number.isFinite(Number(summary.bonusDailyRate)) && Number(summary.bonusDailyRate) > 0
+    ? Number(summary.bonusDailyRate)
+    : (Number(dm.bonusDailyRate) > 0 ? Number(dm.bonusDailyRate) : 33.33);
+  const hasActiveBonus = bonusPrincipal > 0 || bonusDaily > 0;
+  const combinedPrincipal = Number.isFinite(Number(summary.combinedMiningPrincipal))
+    ? roundClientUsd(summary.combinedMiningPrincipal)
+    : roundClientUsd((Number(dm.activePrincipal || summary.activeDepositPrincipal || 0)) + bonusPrincipal);
+  const combinedPrincipalDaily = Number.isFinite(Number(summary.combinedPrincipalDailyReward))
+    ? Number(summary.combinedPrincipalDailyReward)
+    : (depositDaily + bonusDaily);
 
   const combinedDaily = Number.isFinite(Number(summary.combinedDailyReward))
     ? Number(summary.combinedDailyReward)
-    : (freeDaily + depositDaily);
+    : (freeDaily + depositDaily + bonusDaily);
   const combinedHourly = Number.isFinite(Number(summary.combinedHourlyReward))
     ? Number(summary.combinedHourlyReward)
     : (combinedDaily / 24);
@@ -18265,6 +18289,9 @@ function renderDepositMiningSummaryUI() {
   const depositClaimable = Number.isFinite(Number(summary.depositClaimableReward))
     ? roundClientUsd(summary.depositClaimableReward)
     : (Number.isFinite(Number(dm.claimableReward)) ? roundClientUsd(dm.claimableReward) : 0);
+  const bonusClaimable = Number.isFinite(Number(summary.bonusClaimableReward))
+    ? roundClientUsd(summary.bonusClaimableReward)
+    : (Number.isFinite(Number(dm.bonusClaimableReward)) ? roundClientUsd(dm.bonusClaimableReward) : 0);
   const canShowExactClaimable = Boolean(
     freeMiningStatusLoaded &&
     summary.canClaim === true &&
@@ -18285,12 +18312,26 @@ function renderDepositMiningSummaryUI() {
     }
   }
   if (freeDescEl) {
-    if (dm && dm.active) {
+    if (dm && dm.active && hasActiveBonus) {
+      freeDescEl.dataset.i18nKey = "";
+      if (canShowExactClaimable && (summary.depositIsPartialCycle || depositClaimable < depositDaily - 0.001 || bonusClaimable < bonusDaily - 0.001)) {
+        freeDescEl.textContent = `Ready: $${formatClientUsdValue(freeClaimable)} Free + $${formatClientUsdValue(depositClaimable)} Personal + $${formatClientUsdValue(bonusClaimable)} Bonus · Rate ${formatMiningRateUsd(combinedDaily, "daily")}/day`;
+      } else {
+        freeDescEl.textContent = `Free ($${formatClientUsdValue(freeDaily)}) + ${dm.tierName} (${formatMiningRateUsd(depositDaily, "daily")}) + Bonus (${formatMiningRateUsd(bonusDaily, "daily")})`;
+      }
+    } else if (dm && dm.active) {
       freeDescEl.dataset.i18nKey = "";
       if (canShowExactClaimable && (summary.depositIsPartialCycle || depositClaimable < depositDaily - 0.001)) {
         freeDescEl.textContent = `Ready: $${formatClientUsdValue(freeClaimable)} Free + $${formatClientUsdValue(depositClaimable)} accrued · Rate ${formatMiningRateUsd(combinedDaily, "daily")}/day`;
       } else {
         freeDescEl.textContent = `Free ($${formatClientUsdValue(freeDaily)}) + ${dm.tierName} Deposit (${formatMiningRateUsd(depositDaily, "daily")})`;
+      }
+    } else if (hasActiveBonus) {
+      freeDescEl.dataset.i18nKey = "";
+      if (canShowExactClaimable && bonusClaimable < bonusDaily - 0.001) {
+        freeDescEl.textContent = `Ready: $${formatClientUsdValue(freeClaimable)} Free + $${formatClientUsdValue(bonusClaimable)} Bonus · Rate ${formatMiningRateUsd(combinedDaily, "daily")}/day`;
+      } else {
+        freeDescEl.textContent = `Free ($${formatClientUsdValue(freeDaily)}) + Bonus (${formatMiningRateUsd(bonusDaily, "daily")})`;
       }
     } else {
       freeDescEl.dataset.i18nKey = "Login daily and earn free USDT";
@@ -18306,13 +18347,20 @@ function renderDepositMiningSummaryUI() {
   const rateValEl = document.getElementById("depositMiningRateVal");
   const subEl = document.getElementById("depositMiningSub");
 
-  if (dm && dm.active && dm.tierName) {
-    const principalNum = roundClientUsd(dm.activePrincipal || summary.activeDepositPrincipal || 0);
+  if ((dm && dm.active && dm.tierName) || hasActiveBonus) {
+    const personalPrincipalNum = roundClientUsd(dm.activePrincipal || summary.activeDepositPrincipal || 0);
     const pausedText = dm.paused ? " · Paused" : "";
-    const rateFormatted = formatMiningRateUsd(depositDaily, "daily");
+    const ratePct = (dm && dm.active && dm.dailyRate) ? dm.dailyRate : bonusRate;
+    const rateFormatted = formatMiningRateUsd(hasActiveBonus ? combinedPrincipalDaily : depositDaily, "daily");
 
     if (rateTierEl) {
-      rateTierEl.textContent = `${String(dm.tierName).toUpperCase()} · ${String(dm.dailyRate || 0)}%`;
+      if (dm && dm.active && dm.tierName && hasActiveBonus) {
+        rateTierEl.textContent = `${String(dm.tierName).toUpperCase()} + BONUS · ${String(ratePct || 0)}%`;
+      } else if (dm && dm.active && dm.tierName) {
+        rateTierEl.textContent = `${String(dm.tierName).toUpperCase()} · ${String(ratePct || 0)}%`;
+      } else {
+        rateTierEl.textContent = `BONUS · ${String(ratePct || 0)}%`;
+      }
     }
     if (rateValEl) {
       rateValEl.innerHTML = `${escapeHtml(rateFormatted)}<span>/day</span>`;
@@ -18322,7 +18370,13 @@ function renderDepositMiningSummaryUI() {
     }
     if (subEl) {
       subEl.dataset.i18nKey = "";
-      subEl.textContent = `${dm.tierName} Active · $${principalNum.toFixed(2)} USDT · ${dm.dailyRate || 0}%/day${pausedText}`;
+      if (dm && dm.active && dm.tierName && hasActiveBonus) {
+        subEl.textContent = `${dm.tierName} Active · $${combinedPrincipal.toFixed(2)} USDT ($${personalPrincipalNum.toFixed(2)} + $${bonusPrincipal.toFixed(2)} Bonus) · ${ratePct || 0}%/day${pausedText}`;
+      } else if (dm && dm.active && dm.tierName) {
+        subEl.textContent = `${dm.tierName} Active · $${personalPrincipalNum.toFixed(2)} USDT · ${ratePct || 0}%/day${pausedText}`;
+      } else {
+        subEl.textContent = `Bonus Active · $${bonusPrincipal.toFixed(2)} USDT · ${ratePct || 0}%/day${pausedText}`;
+      }
     }
   } else {
     if (rateBoxEl) rateBoxEl.style.display = "none";
@@ -18370,6 +18424,9 @@ function applyDepositMiningUI(data, userIdOverride) {
       }));
     } catch (e) {}
     renderDepositMiningSummaryUI();
+    if (typeof renderTotalBalanceUI === "function") {
+      renderTotalBalanceUI();
+    }
   }
 }
 
@@ -21950,84 +22007,11 @@ if (typeof document !== "undefined") {
 }
 
 function renderNy2027HomeBonusCard() {
+  // Redundant Home/Farm bonus event card removed; bonus principal & total mining power are shown in Main Balance and Deposit History.
   const card = document.getElementById("ny2027HomeBonusCard");
   if (!card) return;
-  const p = ny2027ClientState.payload;
-  const bonuses = (p && Array.isArray(p.bonuses)) ? p.bonuses.filter(b => b && typeof b === "object") : [];
-  if (bonuses.length === 0) {
-    card.style.display = "none";
-    card.innerHTML = "";
-    return;
-  }
-  const activeBonuses = bonuses.filter(b => !b.reversed && !b.refunded);
-  if (activeBonuses.length === 0) {
-    const rev = bonuses[0];
-    card.style.display = "block";
-    card.innerHTML = `
-      <div class="ny2027-home-bonus-head">
-        <div>
-          <div class="ny2027-home-bonus-kicker">2027 New Year Bonus</div>
-          <div class="ny2027-home-bonus-title">Bonus Mining Power Reversed</div>
-        </div>
-        <span class="ny2027-badge is-reversed">Reversed</span>
-      </div>
-      <div class="ny2027-home-bonus-note">${escapeHtml(rev.reversalReason || "Qualifying deposit was reversed.")}</div>
-    `;
-    return;
-  }
-  const serverNow = Date.now() + (ny2027ClientState.serverOffsetMs || 0);
-  const totalBonusPower = activeBonuses.reduce((s, b) => s + (Number(b.amount) || 0), 0);
-  const totalPending = activeBonuses.reduce((s, b) => s + (Number(b.pendingAccrued) || 0), 0);
-  const totalEarned = activeBonuses.reduce((s, b) => s + (Number(b.totalEarned) || 0), 0);
-  const totalClaimed = activeBonuses.reduce((s, b) => s + (Number(b.totalClaimed) || 0), 0);
-  const primary = activeBonuses[0];
-  const personalPrincipal = activeBonuses.reduce((s, b) => s + (Number(b.sourceDepositAmount) || 0), 0);
-  const totalMiningBalance = personalPrincipal + totalBonusPower;
-  const ratePct = Number(primary.dailyRate || p.bonusDailyRate || p.bonusConfiguredRate || 33.33);
-  const combinedDailyReward = totalMiningBalance * (ratePct / 100);
-  const bonusOnlyDaily = totalBonusPower * (ratePct / 100);
-
-  card.style.display = "block";
-  card.innerHTML = `
-    <div class="ny2027-home-bonus-head">
-      <div>
-        <div class="ny2027-home-bonus-kicker">2027 New Year Bonus &bull; Permanently Non-Withdrawable</div>
-        <div class="ny2027-home-bonus-title">Active Mining Power</div>
-      </div>
-      <span class="ny2027-badge is-active">Active Mining Power</span>
-    </div>
-    <div class="ny2027-home-bonus-grid">
-      <div class="ny2027-home-bonus-stat">
-        <small>Total Mining Power</small>
-        <strong>$${totalMiningBalance.toFixed(2)}</strong>
-        <span class="ny2027-stat-sub">Personal + Bonus Active Now</span>
-      </div>
-      <div class="ny2027-home-bonus-stat">
-        <small>Bonus Principal</small>
-        <strong>$${totalBonusPower.toFixed(2)}</strong>
-        <span class="ny2027-stat-sub">Permanently Non-withdrawable</span>
-      </div>
-      <div class="ny2027-home-bonus-stat">
-        <small>Combined Daily Reward</small>
-        <strong>&asymp; $${combinedDailyReward.toFixed(2)}/day</strong>
-        <span class="ny2027-stat-sub">${ratePct.toFixed(2)}%/day (Bonus: $${bonusOnlyDaily.toFixed(2)})</span>
-      </div>
-      <div class="ny2027-home-bonus-stat">
-        <small>Bonus Earnings (Pending)</small>
-        <strong>$${totalPending.toFixed(4)}</strong>
-        <span class="ny2027-stat-sub">Earned: $${totalEarned.toFixed(4)} &bull; Claimed: $${totalClaimed.toFixed(4)}</span>
-      </div>
-    </div>
-    <div class="ny2027-earning-breakdown" aria-label="Active Campaign Daily Mining Estimate">
-      <div class="ny2027-earning-breakdown-row"><span>Personal Balance Principal</span><span>$${personalPrincipal.toFixed(2)}</span></div>
-      <div class="ny2027-earning-breakdown-row"><span>+ Bonus (Non-withdrawable)</span><span>+ $${totalBonusPower.toFixed(2)}</span></div>
-      <div class="ny2027-earning-breakdown-row is-total"><span>= Total Mining Power</span><span>$${totalMiningBalance.toFixed(2)}</span></div>
-      <div class="ny2027-earning-breakdown-row"><span>${ratePct.toFixed(2)}% Daily Mining Rate</span><span>${ratePct.toFixed(2)}%/day</span></div>
-      <div class="ny2027-earning-breakdown-row is-total"><span>&asymp; Combined Daily Mining Reward</span><span>&asymp; $${combinedDailyReward.toFixed(2)}/day</span></div>
-      <div class="ny2027-earning-estimate-note">Estimate only — not guaranteed income. Bonus principal is active immediately for mining and is permanently non-withdrawable.</div>
-    </div>
-    <div class="ny2027-home-bonus-note">Bonus principal ($${totalBonusPower.toFixed(2)}) is <strong>Active Mining Power</strong> and is <strong>permanently non-withdrawable</strong> and non-transferable. It is strictly separated from your withdrawable personal cash balance.</div>
-  `;
+  card.style.display = "none";
+  card.innerHTML = "";
 }
 
 function renderNy2027HistorySection() {
@@ -23373,7 +23357,7 @@ async function loadAdminUserDetail(userId) {
         <div class="admin-kpi-card"><div class="admin-kpi-label">Withdrawable Balance</div><div class="admin-kpi-val">${fmtUsd(u.withdrawableBalance !== undefined ? u.withdrawableBalance : u.balance)}</div>${Number(u.miningReservedMain) > 0 ? `<div class="admin-kpi-sub">Mining Reserved: ${fmtUsd(u.miningReservedMain)}</div>` : ""}</div>
         <div class="admin-kpi-card"><div class="admin-kpi-label">Locked Balance</div><div class="admin-kpi-val">${fmtUsd(u.lockedBalance)}</div></div>
         <div class="admin-kpi-card"><div class="admin-kpi-label">Reserved Payouts</div><div class="admin-kpi-val">${fmtUsd(u.reservedBalance)}</div></div>
-        <div class="admin-kpi-card"><div class="admin-kpi-label">Active Mining Package</div><div class="admin-kpi-val">${u.depositMining && u.depositMining.active ? `${escapeHtml(u.depositMining.tierName)} (${u.depositMining.dailyRate}%)` : "Inactive"}</div><div class="admin-kpi-sub">${u.depositMining && u.depositMining.active ? `Principal ${fmtUsd(u.depositMining.activePrincipal || 0)} · +$${Number(u.depositMining.dailyReward || 0).toFixed(2)}/day · Earned ${fmtUsd(u.depositMining.totalEarned || 0)}` : "Free $0.01/day"}</div></div>
+        <div class="admin-kpi-card"><div class="admin-kpi-label">Active Mining Package</div><div class="admin-kpi-val">${u.depositMining && u.depositMining.active ? `${escapeHtml(u.depositMining.tierName)}${Number(u.depositMining.bonusPrincipal) > 0 ? " + Bonus" : ""} (${u.depositMining.dailyRate}%)` : (u.depositMining && Number(u.depositMining.bonusPrincipal) > 0 ? `Bonus (${u.depositMining.bonusDailyRate || 33.33}%)` : "Inactive")}</div><div class="admin-kpi-sub">${u.depositMining && (u.depositMining.active || Number(u.depositMining.bonusPrincipal) > 0) ? (Number(u.depositMining.bonusPrincipal) > 0 ? `Principal ${fmtUsd(u.depositMining.combinedPrincipal || ((Number(u.depositMining.activePrincipal) || 0) + (Number(u.depositMining.bonusPrincipal) || 0)))} (${fmtUsd(u.depositMining.activePrincipal || 0)} + ${fmtUsd(u.depositMining.bonusPrincipal)} Bonus) · +$${Number(u.depositMining.combinedDailyReward ?? ((Number(u.depositMining.dailyReward) || 0) + (Number(u.depositMining.bonusDailyReward) || 0))).toFixed(2)}/day · Earned ${fmtUsd((Number(u.depositMining.totalEarned) || 0) + (Number(u.depositMining.bonusTotalEarned) || 0))}` : `Principal ${fmtUsd(u.depositMining.activePrincipal || 0)} · +$${Number(u.depositMining.dailyReward || 0).toFixed(2)}/day · Earned ${fmtUsd(u.depositMining.totalEarned || 0)}`) : "Free $0.01/day"}</div></div>
         <div class="admin-kpi-card"><div class="admin-kpi-label">Referrals / Earnings</div><div class="admin-kpi-val">${u.totalVerifiedReferrals ?? u.totalReferrals ?? 0}${(typeof u.lifetimeTotalReferrals === "number" && u.lifetimeTotalReferrals > (u.totalVerifiedReferrals ?? u.totalReferrals ?? 0)) ? ` / ${u.lifetimeTotalReferrals}` : ""}</div><div class="admin-kpi-sub">${fmtUsd(u.referralEarnings)}${typeof u.verifiedDirectReferralCount === "number" ? ` · L1: ${u.verifiedDirectReferralCount}${Number(u.pendingDirectReferralCount) > 0 ? ` (${u.pendingDirectReferralCount} pending)` : ""}` : ""}</div></div>
       </div>
 
