@@ -4553,6 +4553,11 @@ function buildPublicAppConfigPayload(reqHost = '') {
         activatedAt: ny.activatedAt,
         endsAt: ny.endsAt,
         durationMs: ny.durationMs,
+        originalDurationMs: 72 * 60 * 60 * 1000,
+        extensionMs: 48 * 60 * 60 * 1000,
+        durationHours: 120,
+        extended: true,
+        extendedHours: 48,
         minDeposit: ny.minDeposit,
         bonusPercent: ny.bonusPercent,
         bonusLockMs: ny.bonusLockMs,
@@ -10548,6 +10553,9 @@ app.get('/api/admin/campaign/new-year-2027', (req, res) => {
         active: isCampaignWindowActive(ny, now),
         expired: isCampaignExpired(ny, now),
         lockedAfterStart: hasCampaignStarted(ny, now),
+        durationHours: 120,
+        extended: true,
+        extendedHours: 48,
         remainingMs: isCampaignWindowActive(ny, now) && ny.endsAt ? Math.max(0, ny.endsAt - now) : 0
       },
       stats: {
@@ -10597,6 +10605,9 @@ app.post('/api/admin/campaign/new-year-2027', (req, res) => {
         active: isCampaignWindowActive(updated.newYearCampaign, now),
         expired: isCampaignExpired(updated.newYearCampaign, now),
         lockedAfterStart: hasCampaignStarted(updated.newYearCampaign, now),
+        durationHours: 120,
+        extended: true,
+        extendedHours: 48,
         remainingMs: isCampaignWindowActive(updated.newYearCampaign, now) && updated.newYearCampaign.endsAt ? Math.max(0, updated.newYearCampaign.endsAt - now) : 0
       }
     });
@@ -10623,7 +10634,7 @@ app.post('/api/admin/campaign/new-year-2027/activate', (req, res) => {
         target: `campaign:${check.config.campaignId}`,
         previousValue: null,
         newValue: check.config,
-        reason: req.body?.reason ? String(req.body.reason).trim().slice(0, 200) : 'Atomic first-time 72h New Year 2027 campaign activation'
+        reason: req.body?.reason ? String(req.body.reason).trim().slice(0, 200) : 'Atomic first-time 120h New Year 2027 campaign activation'
       });
     }
     res.json({

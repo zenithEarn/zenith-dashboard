@@ -105,7 +105,10 @@ const DEPOSIT_LOCK_MS = 120 * 60 * 60 * 1000;
 // === 2027 NEW YEAR 100% ONE-TIME DEPOSIT BONUS CAMPAIGN ===
 const NY_CAMPAIGN_DEFAULT_ID = 'ny_2027_deposit_bonus';
 const NY_CAMPAIGN_NAME = 'ZENIVORA 2027 HAPPY NEW YEAR SPECIAL BONUS';
-const NY_CAMPAIGN_DURATION_MS = 72 * 60 * 60 * 1000;
+const NY_CAMPAIGN_ORIGINAL_DURATION_MS = 72 * 60 * 60 * 1000;
+const NY_CAMPAIGN_EXTENSION_MS = 48 * 60 * 60 * 1000;
+const NY_CAMPAIGN_DURATION_HOURS = 120;
+const NY_CAMPAIGN_DURATION_MS = NY_CAMPAIGN_ORIGINAL_DURATION_MS + NY_CAMPAIGN_EXTENSION_MS;
 const NY_CAMPAIGN_MIN_DEPOSIT_USDT = 15;
 const NY_CAMPAIGN_BONUS_PERCENT = 100;
 const NY_CAMPAIGN_BONUS_LOCK_MS = 0;
@@ -322,7 +325,7 @@ function validateAdminCampaignUpdate(currentRaw, patchRaw, now = Date.now(), adm
     }
   }
   if (patch.durationMs !== undefined && Number(patch.durationMs) !== NY_CAMPAIGN_DURATION_MS) {
-    return { ok: false, statusCode: 400, error: 'INVALID_DURATION', message: 'Campaign duration is fixed at exactly 72 hours (259200000 ms).' };
+    return { ok: false, statusCode: 400, error: 'INVALID_DURATION', message: 'Campaign duration is fixed at exactly 120 hours (432000000 ms).' };
   }
   if (patch.minDeposit !== undefined && Number(patch.minDeposit) !== NY_CAMPAIGN_MIN_DEPOSIT_USDT) {
     return { ok: false, statusCode: 400, error: 'INVALID_MIN_DEPOSIT', message: 'Campaign minimum qualifying deposit is fixed at $15 USDT.' };
@@ -367,12 +370,12 @@ function validateAdminCampaignUpdate(currentRaw, patchRaw, now = Date.now(), adm
         ? Number(patch.endsAt.trim())
         : Date.parse(String(patch.endsAt)));
     if (!Number.isFinite(requestedEnd) || Math.floor(requestedEnd) !== nextActivatedAt + NY_CAMPAIGN_DURATION_MS) {
-      return { ok: false, statusCode: 400, error: 'INVALID_ENDS_AT', message: 'endsAt must equal exactly activatedAt + 72 hours.' };
+      return { ok: false, statusCode: 400, error: 'INVALID_ENDS_AT', message: 'endsAt must equal exactly activatedAt + 120 hours.' };
     }
   }
   const nextEndsAt = nextActivatedAt ? nextActivatedAt + NY_CAMPAIGN_DURATION_MS : null;
   if (nextEnabled && nextEndsAt && nextEndsAt <= now) {
-    return { ok: false, statusCode: 400, error: 'CAMPAIGN_ALREADY_EXPIRED', message: 'Cannot enable a campaign whose 72-hour window has already ended.' };
+    return { ok: false, statusCode: 400, error: 'CAMPAIGN_ALREADY_EXPIRED', message: 'Cannot enable a campaign whose 120-hour window has already ended.' };
   }
   return {
     ok: true,
@@ -884,6 +887,11 @@ function buildPublicNewYearCampaignPayload(state, rawCfg, now = Date.now(), appC
     activatedAt: cfg.activatedAt,
     endsAt: cfg.endsAt,
     durationMs: cfg.durationMs,
+    originalDurationMs: NY_CAMPAIGN_ORIGINAL_DURATION_MS,
+    extensionMs: NY_CAMPAIGN_EXTENSION_MS,
+    durationHours: NY_CAMPAIGN_DURATION_HOURS,
+    extended: true,
+    extendedHours: 48,
     minDeposit: cfg.minDeposit,
     bonusPercent: cfg.bonusPercent,
     bonusLockMs: cfg.bonusLockMs,
@@ -14388,6 +14396,11 @@ async function buildPublicAppConfigPayload(env, activeHostname = null) {
         activatedAt: ny.activatedAt,
         endsAt: ny.endsAt,
         durationMs: ny.durationMs,
+        originalDurationMs: NY_CAMPAIGN_ORIGINAL_DURATION_MS,
+        extensionMs: NY_CAMPAIGN_EXTENSION_MS,
+        durationHours: NY_CAMPAIGN_DURATION_HOURS,
+        extended: true,
+        extendedHours: 48,
         minDeposit: ny.minDeposit,
         bonusPercent: ny.bonusPercent,
         bonusLockMs: ny.bonusLockMs,
@@ -25751,6 +25764,9 @@ export default {
             active: isCampaignWindowActive(ny, now),
             expired: isCampaignExpired(ny, now),
             lockedAfterStart: hasCampaignStarted(ny, now),
+            durationHours: NY_CAMPAIGN_DURATION_HOURS,
+            extended: true,
+            extendedHours: 48,
             remainingMs: isCampaignWindowActive(ny, now) && ny.endsAt ? Math.max(0, ny.endsAt - now) : 0
           },
           stats: {
@@ -25797,6 +25813,9 @@ export default {
             active: isCampaignWindowActive(updated.newYearCampaign, now),
             expired: isCampaignExpired(updated.newYearCampaign, now),
             lockedAfterStart: hasCampaignStarted(updated.newYearCampaign, now),
+            durationHours: NY_CAMPAIGN_DURATION_HOURS,
+            extended: true,
+            extendedHours: 48,
             remainingMs: isCampaignWindowActive(updated.newYearCampaign, now) && updated.newYearCampaign.endsAt ? Math.max(0, updated.newYearCampaign.endsAt - now) : 0
           }
         }, 200);
@@ -25830,7 +25849,7 @@ export default {
             target: `campaign:${actRes.data.config.campaignId}`,
             previousValue: null,
             newValue: actRes.data.config,
-            reason: body.reason ? String(body.reason).trim().slice(0, 200) : 'Atomic first-time 72h New Year 2027 campaign activation'
+            reason: body.reason ? String(body.reason).trim().slice(0, 200) : 'Atomic first-time 120h New Year 2027 campaign activation'
           }, env);
         }
         return jsonResponse(actRes.data, 200);

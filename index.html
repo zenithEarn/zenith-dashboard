@@ -2001,6 +2001,66 @@ html[data-theme="night"] .promo-carousel.is-at-legacy .promo-carousel-arrow {
   font-size: 9.5px;
   line-height: 1.32;
 }
+.ny2027-extended-strip {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin-top: 6px;
+  padding: 5.5px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(163, 230, 53, 0.38);
+  background: linear-gradient(125deg, rgba(4, 15, 38, 0.96) 0%, rgba(7, 26, 62, 0.94) 60%, rgba(16, 38, 52, 0.92) 100%);
+  box-shadow: 0 4px 12px rgba(2, 8, 23, 0.28), inset 0 1px 0 rgba(253, 224, 71, 0.16);
+  text-align: center;
+  line-height: 1.25;
+  box-sizing: border-box;
+}
+.ny2027-extended-strip-title {
+  font-size: 9.8px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #bef264;
+}
+.ny2027-extended-strip-deadline {
+  font-size: 9.8px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: #f5d073;
+  white-space: nowrap;
+}
+.ny2027-dn-ext-banner {
+  margin: 0 0 8px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(163, 230, 53, 0.42);
+  background: linear-gradient(125deg, rgba(19, 44, 68, 0.85) 0%, rgba(12, 32, 60, 0.9) 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  text-align: center;
+}
+.ny2027-dn-ext-title {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.035em;
+  line-height: 1.25;
+  color: #bef264;
+  text-transform: uppercase;
+}
+.ny2027-dn-ext-deadline {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  line-height: 1.25;
+  color: #fde047;
+  text-transform: uppercase;
+}
 @media (max-width: 360px) {
   .ny2027-deposit-notice {
     padding: 11px 11px 10px;
@@ -2013,6 +2073,14 @@ html[data-theme="night"] .promo-carousel.is-at-legacy .promo-carousel-arrow {
   }
   .ny2027-dn-highlight-value {
     font-size: 15.5px;
+  }
+  .ny2027-extended-strip-title,
+  .ny2027-extended-strip-deadline {
+    font-size: 9px;
+  }
+  .ny2027-dn-ext-title,
+  .ny2027-dn-ext-deadline {
+    font-size: 9.75px;
   }
 }
 
@@ -12605,7 +12673,7 @@ body.is-page-hidden *::after {
             id="ny2027PromoBanner"
             class="ny2027-promo-banner"
             onclick="openDepositFromNewYearBanner(event)"
-            aria-label="ZENIVORA. 2027 NEW YEAR SPECIAL. 100% ONE-TIME DEPOSIT BONUSES. Non-withdrawable bonus mining power only. $15 DEPOSIT to $15 BONUS. $25 DEPOSIT to $25 BONUS. $50 DEPOSIT to $50 BONUS. $100 DEPOSIT to $100 BONUS. BONUS MINING POWER. NEW & EXISTING USERS. LIMITED 72-HOUR CAMPAIGN.">
+            aria-label="ZENIVORA. 2027 NEW YEAR SPECIAL. 100% ONE-TIME DEPOSIT BONUSES. Non-withdrawable bonus mining power only. $15 DEPOSIT to $15 BONUS. $25 DEPOSIT to $25 BONUS. $50 DEPOSIT to $50 BONUS. $100 DEPOSIT to $100 BONUS. BONUS MINING POWER. NEW & EXISTING USERS. NEW YEAR EVENT EXTENDED BY 48 HOURS. NEW DEADLINE: 4 JANUARY 2027.">
             <img class="ny2027-promo-bg-img"
               src="./assets/new-year-2027-banner.jpg"
               data-fallback-src="./public/assets/new-year-2027-banner.jpg"
@@ -12630,7 +12698,7 @@ body.is-page-hidden *::after {
                   <svg class="ny2027-timer-ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                     <path d="M12 2a10 10 0 1 0 10 10A10.011 10.011 0 0 0 12 2Zm1 10.414 3.293 3.293-1.414 1.414L11 13.243V6h2Z"/>
                   </svg>
-                  <span id="ny2027BannerCountdown">71:59:42</span>
+                  <span id="ny2027BannerCountdown">4d 23:59:42</span>
                 </span>
               </span>
               <span class="ny2027-hero-row">
@@ -12688,13 +12756,17 @@ body.is-page-hidden *::after {
                   <svg class="ny2027-feat-ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                     <path d="M13 2 4.5 13.5H11l-1 8.5 8.5-11.5H12L13 2Z"/>
                   </svg>
-                  <span>LIMITED 72-HOUR CAMPAIGN</span>
+                  <span>EXTENDED +48H &bull; 4 JAN 2027</span>
                 </span>
               </span>
             </span>
           </button>
         </div>
       </div>
+    </div>
+    <div id="ny2027ExtendedStrip" class="ny2027-extended-strip" role="status" aria-live="polite" style="display:none;">
+      <span class="ny2027-extended-strip-title">NEW YEAR EVENT EXTENDED BY 48 HOURS!</span>
+      <span id="ny2027ExtendedDeadline" class="ny2027-extended-strip-deadline">NEW DEADLINE: 4 JANUARY 2027</span>
     </div>
     <div class="promo-carousel-controls">
       <button type="button" id="promoCarouselPrevBtn" class="promo-carousel-arrow is-prev" onclick="movePromoCarousel(-1, event)" aria-label="Previous banner">&#8592;</button>
@@ -14383,6 +14455,10 @@ body.is-page-hidden *::after {
       <div class="ny2027-dn-header">
         <div class="ny2027-deposit-notice-title">2027 New Year 100% Bonus</div>
         <span id="ny2027DepositCountdown" class="ny2027-dn-timer"></span>
+      </div>
+      <div class="ny2027-dn-ext-banner" role="status">
+        <span class="ny2027-dn-ext-title">NEW YEAR EVENT EXTENDED BY 48 HOURS!</span>
+        <span id="ny2027DepositDeadlineText" class="ny2027-dn-ext-deadline">NEW DEADLINE: 4 JANUARY 2027</span>
       </div>
       <div class="ny2027-dn-subtitle">For eligible new and existing users &bull; One bonus per user</div>
       <ul class="ny2027-dn-list">
@@ -21345,6 +21421,14 @@ function formatNy2027Countdown(ms) {
   return days > 0 ? `${days}d ${p(hrs)}:${p(mins)}:${p(secs)}` : `${p(hrs)}:${p(mins)}:${p(secs)}`;
 }
 
+function formatNy2027UtcDeadlineShort(ms) {
+  const num = Number(ms);
+  if (!Number.isFinite(num) || num <= 0) return "4 JANUARY 2027";
+  const d = new Date(num);
+  const months = ["JANUARY","FEBRUARY","MARCH","APRIL","MAY","JUNE","JULY","AUGUST","SEPTEMBER","OCTOBER","NOVEMBER","DECEMBER"];
+  return `${d.getUTCDate()} ${months[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+}
+
 function getNy2027RemainingMs() {
   const p = ny2027ClientState.payload;
   if (!p || !p.endsAt || !p.enabled || !p.active) return 0;
@@ -21380,6 +21464,18 @@ function syncPromoCarouselUI() {
   if (!carousel || !track || !nySlide) return;
 
   const showNy = isNy2027BannerEligibleNow();
+  const extStrip = document.getElementById("ny2027ExtendedStrip");
+  if (extStrip) {
+    extStrip.style.display = showNy ? "flex" : "none";
+    const extDeadline = document.getElementById("ny2027ExtendedDeadline");
+    if (extDeadline && ny2027ClientState.payload && ny2027ClientState.payload.endsAt) {
+      extDeadline.textContent = "NEW DEADLINE: " + formatNy2027UtcDeadlineShort(ny2027ClientState.payload.endsAt);
+    }
+  }
+  const dnDeadline = document.getElementById("ny2027DepositDeadlineText");
+  if (dnDeadline && ny2027ClientState.payload && ny2027ClientState.payload.endsAt) {
+    dnDeadline.textContent = "NEW DEADLINE: " + formatNy2027UtcDeadlineShort(ny2027ClientState.payload.endsAt);
+  }
   carousel.classList.toggle("is-single", !showNy);
   stopPromoCarouselAuto();
 
@@ -21857,7 +21953,11 @@ function buildNy2027LocalPreviewPayload() {
     eligibleForBanner: true,
     alreadyRewarded: false,
     serverTime: now,
-    endsAt: now + (72 * 60 * 60 * 1000 - 1000),
+    endsAt: now + (120 * 60 * 60 * 1000 - 1000),
+    durationMs: 120 * 60 * 60 * 1000,
+    durationHours: 120,
+    extended: true,
+    extendedHours: 48,
     bonusConfiguredRate: 33.33,
     bonuses: []
   };
@@ -21955,7 +22055,7 @@ function applyNewYearCampaignPayload(payload, historySlice) {
     // localhost / 127.0.0.1 / *.run.app while production backend stays disabled.
     const existingEnds = ny2027ClientState.payload && ny2027ClientState.payload.__previewOverride && ny2027ClientState.payload.endsAt > Date.now()
       ? ny2027ClientState.payload.endsAt
-      : (Date.now() + 72 * 60 * 60 * 1000 - 1000);
+      : (Date.now() + 120 * 60 * 60 * 1000 - 1000);
     ny2027ClientState.payload = {
       ...buildNy2027LocalPreviewPayload(),
       endsAt: existingEnds,
@@ -25044,9 +25144,22 @@ async function loadAdminNewYearCampaign() {
     const st = data.status || {};
     const stats = data.stats || {};
     const locked = Boolean(st.lockedAfterStart);
-    const statusLabel = st.active ? "ACTIVE (72h Window)" : (st.expired ? "EXPIRED" : (c.enabled ? "SCHEDULED" : "DISABLED"));
+    const statusLabel = st.active ? "ACTIVE (120h Extended Window)" : (st.expired ? "EXPIRED" : (c.enabled ? "SCHEDULED" : "DISABLED"));
     const actIso = c.activatedAt ? new Date(c.activatedAt).toISOString().slice(0, 16) : "";
-    const endIso = c.endsAt ? new Date(c.endsAt).toISOString().replace("T", " ").slice(0, 19) + " UTC" : "Auto (+72h from activation)";
+    const actFullIso = c.activatedAt ? new Date(c.activatedAt).toISOString().replace("T", " ").slice(0, 19) + " UTC" : "Not activated";
+    const endIso = c.endsAt ? new Date(c.endsAt).toISOString().replace("T", " ").slice(0, 19) + " UTC" : "Auto (+120h from activation)";
+    const totalHours = Math.round((Number(c.durationMs) || (120 * 3600 * 1000)) / 3600000);
+    const serverOffsetMs = (Number(data.serverTime) || Date.now()) - Date.now();
+    if (window.__ny2027AdminTimer) {
+      clearInterval(window.__ny2027AdminTimer);
+      window.__ny2027AdminTimer = null;
+    }
+    const formatAdminRem = () => {
+      if (!st.active || !c.endsAt) return st.expired ? "Expired" : "Not active";
+      const rem = Math.max(0, Number(c.endsAt) - (Date.now() + serverOffsetMs));
+      if (rem <= 0) return "Expired";
+      return typeof formatNy2027Countdown === "function" ? formatNy2027Countdown(rem) : Math.floor(rem / 1000) + "s";
+    };
     const rows = (data.issuances || []).slice(0, 15).map(x => `
       <tr>
         <td style="padding:4px 6px;font-family:monospace;">${escapeHtml(x.userIdMasked || "")}</td>
@@ -25060,11 +25173,16 @@ async function loadAdminNewYearCampaign() {
     box.innerHTML = `
       <div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
         <div><strong>Status:</strong> ${escapeHtml(statusLabel)}${locked ? " · LOCKED" : ""}</div>
+        <div><strong>Window:</strong> ${totalHours}h (72h + 48h ext.)</div>
+        <div><strong>Remaining:</strong> <span id="ny2027AdminCountdown" style="color:#fde047;font-variant-numeric:tabular-nums;">${escapeHtml(formatAdminRem())}</span></div>
         <div><strong>Rewarded:</strong> ${Number(stats.rewardedUsersCount || 0)}</div>
         <div><strong>Reversed:</strong> ${Number(stats.reversedCount || 0)}</div>
         <div><strong>Ineligible:</strong> ${Number(stats.rejectedCount || 0)}</div>
         <div><strong>Deposits:</strong> $${(Number(stats.totalQualifyingDeposits) || 0).toFixed(2)}</div>
         <div><strong>Bonuses Issued:</strong> $${(Number(stats.totalBonusIssued) || 0).toFixed(2)}</div>
+      </div>
+      <div style="font-size:11px;color:#cbd5e1;margin-bottom:10px;padding:7px 9px;border-radius:8px;border:1px solid rgba(163,230,53,0.35);background:rgba(15,34,64,0.6);">
+        <strong style="color:#bef264;">Extended +48 Hours:</strong> Activated ${escapeHtml(actFullIso)} &rarr; New Deadline <strong style="color:#fde047;">${escapeHtml(endIso)}</strong>
       </div>
       <div class="admin-form-grid">
         <div class="admin-field">
@@ -25075,7 +25193,7 @@ async function loadAdminNewYearCampaign() {
           <label>Enabled</label>
           <select id="ny2027CfgEnabled" class="admin-select" ${locked ? "disabled" : ""}>
             <option value="false" ${!c.enabled ? "selected" : ""}>Disabled</option>
-            <option value="true" ${c.enabled ? "selected" : ""}>Enabled (Strict 72h)</option>
+            <option value="true" ${c.enabled ? "selected" : ""}>Enabled (Strict 120h)</option>
           </select>
         </div>
         <div class="admin-field">
@@ -25083,7 +25201,7 @@ async function loadAdminNewYearCampaign() {
           <input id="ny2027CfgActivatedAt" type="datetime-local" class="admin-input" value="${escapeHtml(actIso)}" ${locked ? "disabled" : ""}>
         </div>
         <div class="admin-field">
-          <label>Ends At (Fixed +72h)</label>
+          <label>Ends At (Fixed +120h)</label>
           <input type="text" class="admin-input" value="${escapeHtml(endIso)}" disabled>
         </div>
       </div>
@@ -25095,6 +25213,17 @@ async function loadAdminNewYearCampaign() {
       </div>
       ${rows ? `<div style="overflow-x:auto;margin-top:10px;"><table style="width:100%;border-collapse:collapse;font-size:11px;"><thead><tr style="text-align:left;border-bottom:1px solid rgba(148,163,184,0.3);"><th style="padding:4px 6px;">User</th><th style="padding:4px 6px;">Deposit</th><th style="padding:4px 6px;">Bonus</th><th style="padding:4px 6px;">Status</th><th style="padding:4px 6px;">Tier Rate</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div style="margin-top:8px;opacity:0.8;">No bonus issuances recorded yet.</div>`}
     `;
+    if (st.active && c.endsAt) {
+      window.__ny2027AdminTimer = setInterval(() => {
+        const el = document.getElementById("ny2027AdminCountdown");
+        if (!el) {
+          clearInterval(window.__ny2027AdminTimer);
+          window.__ny2027AdminTimer = null;
+          return;
+        }
+        el.textContent = formatAdminRem();
+      }, 1000);
+    }
   } catch (err) {
     box.textContent = "Failed to load campaign: " + (err && err.message ? err.message : "Error");
   }
