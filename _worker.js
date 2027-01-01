@@ -14915,8 +14915,12 @@ const NY2027_BROADCAST_BANNER_AISTUDIO_PATH = 'public/assets/aistudio/file_00000
 const NY2027_BROADCAST_QUEUE_CHUNK_SIZE = 500;
 const NY2027_BROADCAST_PREPARE_STEP_SIZE = 50;
 const NY2027_BROADCAST_CRON_BATCH_SIZE = 20;
-const NY2027_BROADCAST_ADMIN_BATCH_SIZE = 5;
+const NY2027_BROADCAST_ADMIN_BATCH_SIZE = 12;
 const NY2027_BROADCAST_MAX_BATCH_SIZE = 25;
+const NY2027_BROADCAST_MIN_BATCH_SIZE = 5;
+const NY2027_BROADCAST_ADMIN_CONCURRENCY = 4;
+const NY2027_BROADCAST_CRON_CONCURRENCY = 5;
+const NY2027_BROADCAST_MAX_CONCURRENCY = 8;
 const NY2027_BROADCAST_ADMIN_BUDGET_MS = 6500;
 const NY2027_BROADCAST_CRON_BUDGET_MS = 18000;
 const NY2027_BROADCAST_SEND_TIMEOUT_ADMIN_MS = 5000;
@@ -14925,7 +14929,9 @@ const NY2027_BROADCAST_BANNER_TIMEOUT_ADMIN_MS = 5000;
 const NY2027_BROADCAST_BANNER_TIMEOUT_CRON_MS = 8000;
 const NY2027_BROADCAST_LEASE_MS = 3 * 60 * 1000;
 const NY2027_BROADCAST_MAX_TRANSIENT_RETRIES = 3;
-const NY2027_BROADCAST_MIN_DELAY_MS = 100;
+const NY2027_BROADCAST_MIN_DELAY_MS = 50;
+const NY2027_BROADCAST_MIN_MS_PER_MSG = 50; // ~20 msg/sec sustained ceiling (safely under Telegram ~30 msg/sec)
+const NY2027_BROADCAST_MAX_WAVE_DELAY_MS = 500;
 
 const NY2027_BROADCAST_CAPTION = [
   '🎉 ZENIVORA NEW YEAR 2027 BONUS!',
@@ -15146,7 +15152,51 @@ function sanitizeBroadcastState(raw, options = {}) {
     lastRunAt: s.lastRunAt || null,
     lastError: s.lastError ? sanitizeTelegramBroadcastError(s.lastError) : null,
     sampleFailures: Array.isArray(s.sampleFailures) ? s.sampleFailures.slice(0, 25) : [],
+    adaptive: s.adaptive && typeof s.adaptive === 'object' ? {
+      concurrency: Math.max(1, Math.min(NY2027_BROADCAST_MAX_CONCURRENCY, Number(s.adaptive.concurrency) || NY2027_BROADCAST_ADMIN_CONCURRENCY)),
+      recommendedBatchSize: Math.max(NY2027_BROADCAST_MIN_BATCH_SIZE, Math.min(NY2027_BROADCAST_MAX_BATCH_SIZE, Number(s.adaptive.recommendedBatchSize) || NY2027_BROADCAST_ADMIN_BATCH_SIZE)),
+      waveDelayMs: Math.max(0, Math.min(NY2027_BROADCAST_MAX_WAVE_DELAY_MS, Number(s.adaptive.waveDelayMs) || NY2027_BROADCAST_MIN_DELAY_MS)),
+      avgLatencyMs: Math.max(0, Math.round(Number(s.adaptive.avgLatencyMs) || 0))
+    } : null,
     botTokenConfigured: options.botTokenConfigured !== undefined ? Boolean(options.botTokenConfigured) : undefined
+  };
+}
+
+function computeNextBroadcastAdaptiveState(prev, sample = {}) {
+  const isCron = Boolean(sample.isCron);
+  const maxConcurrency = isCron ? Math.min(6, NY2027_BROADCAST_MAX_CONCURRENCY) : Math.min(5, NY2027_BROADCAST_MAX_CONCURRENCY);
+  const baseConcurrency = isCron ? NY2027_BROADCAST_CRON_CONCURRENCY : NY2027_BROADCAST_ADMIN_CONCURRENCY;
+  const baseBatch = isCron ? NY2027_BROADCAST_CRON_BATCH_SIZE : NY2027_BROADCAST_ADMIN_BATCH_SIZE;
+
+  let concurrency = Math.max(1, Math.min(maxConcurrency, Number(prev?.concurrency) || baseConcurrency));
+  let recommendedBatchSize = Math.max(NY2027_BROADCAST_MIN_BATCH_SIZE, Math.min(NY2027_BROADCAST_MAX_BATCH_SIZE, Number(prev?.recommendedBatchSize) || baseBatch));
+  let waveDelayMs = Number.isFinite(Number(prev?.waveDelayMs)) ? Math.max(25, Math.min(NY2027_BROADCAST_MAX_WAVE_DELAY_MS, Number(prev.waveDelayMs))) : NY2027_BROADCAST_MIN_DELAY_MS;
+  const prevAvg = Number(prev?.avgLatencyMs) || 0;
+  const sampleLatency = Number(sample.avgLatencyMs) || 0;
+  const avgLatencyMs = sampleLatency > 0
+    ? (prevAvg > 0 ? Math.round(prevAvg * 0.6 + sampleLatency * 0.4) : Math.round(sampleLatency))
+    : prevAvg;
+
+  if (sample.rateLimited) {
+    concurrency = Math.max(1, Math.floor(concurrency / 2));
+    recommendedBatchSize = Math.max(NY2027_BROADCAST_MIN_BATCH_SIZE, Math.floor(recommendedBatchSize / 2));
+    waveDelayMs = Math.min(NY2027_BROADCAST_MAX_WAVE_DELAY_MS, Math.max(200, waveDelayMs * 2));
+  } else if ((Number(sample.transientErrors) || 0) > 0 || (Number(sample.timeouts) || 0) > 0 || avgLatencyMs > 800) {
+    concurrency = Math.max(1, concurrency - 1);
+    recommendedBatchSize = Math.max(NY2027_BROADCAST_MIN_BATCH_SIZE, recommendedBatchSize - 3);
+    waveDelayMs = Math.min(NY2027_BROADCAST_MAX_WAVE_DELAY_MS, waveDelayMs + 75);
+  } else if ((Number(sample.sentCount) || 0) > 0 && (avgLatencyMs === 0 || avgLatencyMs <= 400)) {
+    concurrency = Math.min(maxConcurrency, concurrency + 1);
+    recommendedBatchSize = Math.min(NY2027_BROADCAST_MAX_BATCH_SIZE, recommendedBatchSize + 2);
+    waveDelayMs = Math.max(25, waveDelayMs - 20);
+  }
+
+  return {
+    concurrency,
+    recommendedBatchSize,
+    waveDelayMs,
+    avgLatencyMs,
+    updatedAt: Date.now()
   };
 }
 
@@ -19188,21 +19238,26 @@ export class ReferralGiftCoordinator {
 
     // /run-batch NEVER holds this.runExclusive() across external network I/O
     // (banner fetch, KV eligibility reads, or Telegram sendPhoto calls).
-    // Short exclusive critical sections protect the durable lease, cursor, receipts,
-    // and counters so /status and /pause respond instantaneously even under load.
+    // Uses bounded concurrent waves with atomic contiguous cursor advancement so
+    // throughput scales safely without duplicates, lost receipts, or blocking /status & /pause.
     if (path === '/broadcast/ny2027/run-batch') {
       const batchStartMs = Date.now();
       const nowRef = Number.isFinite(Number(body.now)) ? Number(body.now) : batchStartMs;
       const isCron = body.trigger === 'scheduled_cron';
       const botToken = resolveTelegramBotToken(this.env);
-      const defaultBatchSize = isCron ? NY2027_BROADCAST_CRON_BATCH_SIZE : NY2027_BROADCAST_ADMIN_BATCH_SIZE;
-      const batchSize = Math.min(NY2027_BROADCAST_MAX_BATCH_SIZE, Math.max(1, parseInt(body.batchSize, 10) || defaultBatchSize));
       const budgetMs = Math.max(1000, Math.min(25000, Number(body.budgetMs) || (isCron ? NY2027_BROADCAST_CRON_BUDGET_MS : NY2027_BROADCAST_ADMIN_BUDGET_MS)));
       const sendTimeoutMs = isCron ? NY2027_BROADCAST_SEND_TIMEOUT_CRON_MS : NY2027_BROADCAST_SEND_TIMEOUT_ADMIN_MS;
       const bannerTimeoutMs = isCron ? NY2027_BROADCAST_BANNER_TIMEOUT_CRON_MS : NY2027_BROADCAST_BANNER_TIMEOUT_ADMIN_MS;
+      const maxAllowedConcurrency = isCron ? Math.min(6, NY2027_BROADCAST_MAX_CONCURRENCY) : Math.min(5, NY2027_BROADCAST_MAX_CONCURRENCY);
+      const requestedConcurrency = Number.isFinite(Number(body.concurrency)) && Number(body.concurrency) >= 1
+        ? Math.min(maxAllowedConcurrency, Math.max(1, Math.floor(Number(body.concurrency))))
+        : null;
+      const requestedBatchSize = Number.isFinite(Number(body.batchSize)) && Number(body.batchSize) >= 1
+        ? Math.min(NY2027_BROADCAST_MAX_BATCH_SIZE, Math.max(1, parseInt(body.batchSize, 10)))
+        : null;
       const runId = `bc_${nowRef}_${Math.random().toString(36).slice(2, 10)}`;
 
-      // Phase 1: Atomically check state and acquire durable lease
+      // Phase 1: Atomically check state, read adaptive settings, and acquire durable lease
       const leaseAcquire = await this.runExclusive(async () => {
         const [meta, pauseFlag] = await Promise.all([
           this.state.storage.get('ny2027_broadcast_meta'),
@@ -19235,12 +19290,31 @@ export class ReferralGiftCoordinator {
         stored.lastRunAt = nowRef;
         stored.updatedAt = nowRef;
         await this.state.storage.put('ny2027_broadcast_meta', stored);
-        return { skip: false, hasPhotoFileId: Boolean(stored.photoFileId), photoFileId: stored.photoFileId || null };
+        return {
+          skip: false,
+          hasPhotoFileId: Boolean(stored.photoFileId),
+          photoFileId: stored.photoFileId || null,
+          adaptive: stored.adaptive && typeof stored.adaptive === 'object' ? { ...stored.adaptive } : null
+        };
       });
 
       if (leaseAcquire.skip) {
         return this.jsonRes(leaseAcquire.payload, leaseAcquire.status);
       }
+
+      const defaultBatchSize = isCron ? NY2027_BROADCAST_CRON_BATCH_SIZE : NY2027_BROADCAST_ADMIN_BATCH_SIZE;
+      const defaultConcurrency = isCron ? NY2027_BROADCAST_CRON_CONCURRENCY : NY2027_BROADCAST_ADMIN_CONCURRENCY;
+      const batchSize = requestedBatchSize || Math.max(NY2027_BROADCAST_MIN_BATCH_SIZE, Math.min(NY2027_BROADCAST_MAX_BATCH_SIZE, Number(leaseAcquire.adaptive?.recommendedBatchSize) || defaultBatchSize));
+      let activeConcurrency = requestedConcurrency || Math.max(1, Math.min(maxAllowedConcurrency, Number(leaseAcquire.adaptive?.concurrency) || defaultConcurrency));
+      let activeWaveDelayMs = Number.isFinite(Number(leaseAcquire.adaptive?.waveDelayMs))
+        ? Math.max(25, Math.min(NY2027_BROADCAST_MAX_WAVE_DELAY_MS, Number(leaseAcquire.adaptive.waveDelayMs)))
+        : NY2027_BROADCAST_MIN_DELAY_MS;
+      let adaptiveState = leaseAcquire.adaptive || {
+        concurrency: activeConcurrency,
+        recommendedBatchSize: batchSize,
+        waveDelayMs: activeWaveDelayMs,
+        avgLatencyMs: 0
+      };
 
       const miniAppUrl = String(this.env?.WEBAPP_URL || this.env?.APP_URL || 'https://zenithearn.github.io/zenith-dashboard/').trim();
       let bannerBlob = null;
@@ -19249,26 +19323,40 @@ export class ReferralGiftCoordinator {
       let batchSent = 0;
       let batchFailed = 0;
       let batchSkipped = 0;
+      let batchRateLimitHits = 0;
+      let batchTransientErrors = 0;
+      let batchTimeouts = 0;
       let rateLimited = false;
+      let shouldStopAfterWave = false;
       let stoppedByBudget = false;
       let stoppedByPause = false;
       let latestPhotoFileId = leaseAcquire.photoFileId;
+      let latencySumMs = 0;
+      let latencyCount = 0;
 
       try {
-        // Phase 2: Optional banner fetch OUTSIDE DO mutex with bounded timeout
+        // Phase 2: Optional banner fetch ONCE outside DO mutex only when photoFileId is uncached
         if (!latestPhotoFileId) {
           bannerBlob = await fetchBroadcastBannerBlob(miniAppUrl, { timeoutMs: bannerTimeoutMs });
         }
 
         let processedInBatch = 0;
-        while (processedInBatch < batchSize) {
+        let wavesExecuted = 0;
+        while (processedInBatch < batchSize && !shouldStopAfterWave) {
           if (processedInBatch > 0 && (Date.now() - batchStartMs) >= budgetMs) {
             stoppedByBudget = true;
             break;
           }
 
-          // Step A (inside short mutex): inspect cursor, handle terminal/sending guards, resolve chatId
-          const slot = await this.runExclusive(async () => {
+          // When photoFileId is NOT cached yet, send strictly 1 prime message first so the
+          // banner is uploaded exactly once before enabling bounded parallel sends.
+          const targetWaveSize = !latestPhotoFileId
+            ? 1
+            : Math.min(activeConcurrency, Math.max(1, batchSize - processedInBatch));
+
+          // Step A (single short mutex): claim a contiguous wave of recipients, skipping
+          // already-terminal receipts immediately with ZERO KV reads & ZERO Telegram calls.
+          const waveClaim = await this.runExclusive(async () => {
             const [meta, pauseFlag] = await Promise.all([
               this.state.storage.get('ny2027_broadcast_meta'),
               this.state.storage.get('ny2027_broadcast_pause_requested')
@@ -19280,80 +19368,115 @@ export class ReferralGiftCoordinator {
             if ((pauseFlag && pauseFlag.requested) || stored.status !== 'running') {
               return { action: 'stop', reason: 'PAUSED' };
             }
-            if (Number(stored.cursor) >= Number(stored.totalRecipients)) {
+            const total = Number(stored.totalRecipients) || 0;
+            let scanCur = Number(stored.cursor) || 0;
+            if (scanCur >= total) {
               return { action: 'stop', reason: 'END_OF_QUEUE' };
             }
 
-            const cur = Number(stored.cursor) || 0;
-            const chunkIndex = Math.floor(cur / NY2027_BROADCAST_QUEUE_CHUNK_SIZE);
-            const offsetInChunk = cur % NY2027_BROADCAST_QUEUE_CHUNK_SIZE;
-            if (chunkIndex !== cachedChunkIndex) {
-              cachedChunk = (await this.state.storage.get(`ny2027_broadcast_queue:${chunkIndex}`)) || [];
-              cachedChunkIndex = chunkIndex;
-            }
-            const chatId = normalizeBroadcastChatId(cachedChunk[offsetInChunk]);
-            if (!chatId) {
-              stored.cursor = cur + 1;
-              stored.unavailableCount = (Number(stored.unavailableCount) || 0) + 1;
-              stored.updatedAt = Date.now();
-              await this.state.storage.put('ny2027_broadcast_meta', stored);
-              return { action: 'continue' };
-            }
-
-            const rcptKey = `ny2027_broadcast_rcpt:${chatId}`;
-            const existingRcpt = await this.state.storage.get(rcptKey);
-            if (existingRcpt && ['sent', 'blocked', 'unavailable', 'failed', 'ambiguous_timeout'].includes(existingRcpt.status)) {
-              stored.skippedDuplicateCount = (Number(stored.skippedDuplicateCount) || 0) + 1;
-              stored.cursor = cur + 1;
-              stored.updatedAt = Date.now();
-              await this.state.storage.put('ny2027_broadcast_meta', stored);
-              return { action: 'continue', skipped: true };
-            }
-
-            // Crash-safe in-flight guard: never blindly resend after an interrupted send
-            if (existingRcpt && existingRcpt.status === 'sending') {
-              await this.state.storage.put(rcptKey, {
-                status: 'ambiguous_timeout',
-                attempts: existingRcpt.attempts || 1,
-                at: Date.now(),
-                reason: 'DELIVERY_TIMEOUT_UNCONFIRMED_NO_RESEND'
-              });
-              stored.timeoutUnconfirmedCount = (Number(stored.timeoutUnconfirmedCount) || 0) + 1;
-              if (!Array.isArray(stored.sampleFailures)) stored.sampleFailures = [];
-              if (stored.sampleFailures.length < 25) {
-                stored.sampleFailures.push({ chatId, kind: 'ambiguous_timeout', error: 'Previous request interrupted mid-flight; skipped resend to prevent duplicates.' });
+            const candidates = [];
+            let scanGuard = 0;
+            let metaDirty = false;
+            const maxScanAhead = Math.max(targetWaveSize * 4, 20);
+            while (candidates.length < targetWaveSize && scanCur < total && scanGuard < maxScanAhead) {
+              scanGuard += 1;
+              const chunkIndex = Math.floor(scanCur / NY2027_BROADCAST_QUEUE_CHUNK_SIZE);
+              const offsetInChunk = scanCur % NY2027_BROADCAST_QUEUE_CHUNK_SIZE;
+              if (chunkIndex !== cachedChunkIndex) {
+                cachedChunk = (await this.state.storage.get(`ny2027_broadcast_queue:${chunkIndex}`)) || [];
+                cachedChunkIndex = chunkIndex;
               }
-              stored.cursor = cur + 1;
-              stored.updatedAt = Date.now();
-              await this.state.storage.put('ny2027_broadcast_meta', stored);
-              return { action: 'continue', failed: true };
+              const chatId = normalizeBroadcastChatId(cachedChunk[offsetInChunk]);
+              if (!chatId) {
+                // Only advance stored.cursor directly when no earlier candidate is pending in this wave
+                if (candidates.length === 0) {
+                  stored.cursor = scanCur + 1;
+                  stored.unavailableCount = (Number(stored.unavailableCount) || 0) + 1;
+                  metaDirty = true;
+                }
+                scanCur += 1;
+                continue;
+              }
+
+              const rcptKey = `ny2027_broadcast_rcpt:${chatId}`;
+              const existingRcpt = await this.state.storage.get(rcptKey);
+              if (existingRcpt && ['sent', 'blocked', 'unavailable', 'failed', 'ambiguous_timeout'].includes(existingRcpt.status)) {
+                if (candidates.length === 0) {
+                  stored.skippedDuplicateCount = (Number(stored.skippedDuplicateCount) || 0) + 1;
+                  batchSkipped += 1;
+                  stored.cursor = scanCur + 1;
+                  metaDirty = true;
+                }
+                scanCur += 1;
+                continue;
+              }
+
+              // Crash-safe in-flight guard: never blindly resend after an interrupted send
+              if (existingRcpt && existingRcpt.status === 'sending') {
+                await this.state.storage.put(rcptKey, {
+                  status: 'ambiguous_timeout',
+                  attempts: existingRcpt.attempts || 1,
+                  at: Date.now(),
+                  reason: 'DELIVERY_TIMEOUT_UNCONFIRMED_NO_RESEND'
+                });
+                stored.timeoutUnconfirmedCount = (Number(stored.timeoutUnconfirmedCount) || 0) + 1;
+                if (!Array.isArray(stored.sampleFailures)) stored.sampleFailures = [];
+                if (stored.sampleFailures.length < 25) {
+                  stored.sampleFailures.push({ chatId, kind: 'ambiguous_timeout', error: 'Previous request interrupted mid-flight; skipped resend to prevent duplicates.' });
+                }
+                batchFailed += 1;
+                metaDirty = true;
+                if (candidates.length === 0) {
+                  stored.cursor = scanCur + 1;
+                }
+                scanCur += 1;
+                continue;
+              }
+
+              candidates.push({
+                cur: scanCur,
+                chatId,
+                rcptKey,
+                prevAttempts: Number(existingRcpt?.attempts || 0)
+              });
+              scanCur += 1;
             }
 
+            if (metaDirty) {
+              stored.updatedAt = Date.now();
+              await this.state.storage.put('ny2027_broadcast_meta', stored);
+            }
+            if (candidates.length === 0) {
+              return { action: 'continue_scan', cursor: stored.cursor, totalRecipients: total };
+            }
             return {
-              action: 'check_and_send',
-              cur,
-              chatId,
-              rcptKey,
-              prevAttempts: Number(existingRcpt?.attempts || 0),
+              action: 'wave',
+              startCur: Number(stored.cursor) || 0,
+              endCur: scanCur,
+              candidates,
               photoFileId: stored.photoFileId || latestPhotoFileId || null
             };
           });
 
-          if (slot.action === 'stop') {
-            if (slot.reason === 'PAUSED') stoppedByPause = true;
+          if (waveClaim.action === 'stop') {
+            if (waveClaim.reason === 'PAUSED') stoppedByPause = true;
             break;
           }
-          if (slot.action === 'continue') {
-            if (slot.skipped) batchSkipped += 1;
-            if (slot.failed) batchFailed += 1;
+          if (waveClaim.action === 'continue_scan') {
+            if (waveClaim.cursor >= waveClaim.totalRecipients) break;
             continue;
           }
 
-          // Step B (OUTSIDE mutex): KV eligibility read for this single recipient
-          const eligCheck = await checkBroadcastRecipientEligibilityKV(this.env, slot.chatId);
+          // Step B (OUTSIDE mutex): parallel KV eligibility reads for the wave
+          const eligResults = await Promise.all(
+            waveClaim.candidates.map(async (slot) => ({
+              slot,
+              eligCheck: await checkBroadcastRecipientEligibilityKV(this.env, slot.chatId)
+            }))
+          );
 
-          // Step C (short mutex): commit eligibility skip OR atomically mark 'sending'
-          const prepSend = await this.runExclusive(async () => {
+          // Step C (single short mutex): commit KV-ineligible skips OR atomically mark eligible slots 'sending'
+          const wavePrep = await this.runExclusive(async () => {
             const [meta, pauseFlag] = await Promise.all([
               this.state.storage.get('ny2027_broadcast_meta'),
               this.state.storage.get('ny2027_broadcast_pause_requested')
@@ -19365,154 +19488,258 @@ export class ReferralGiftCoordinator {
             if ((pauseFlag && pauseFlag.requested) || stored.status !== 'running') {
               return { action: 'stop', reason: 'PAUSED' };
             }
-            if (eligCheck.skip) {
-              const terminalStatus = eligCheck.kind === 'blocked' ? 'blocked' : 'unavailable';
-              await this.state.storage.put(slot.rcptKey, {
-                status: terminalStatus,
-                attempts: 0,
-                at: Date.now(),
-                reason: eligCheck.reason
-              });
-              if (terminalStatus === 'blocked') {
-                stored.blockedCount = (Number(stored.blockedCount) || 0) + 1;
-              } else {
-                stored.unavailableCount = (Number(stored.unavailableCount) || 0) + 1;
+
+            const toSend = [];
+            const nowPrep = Date.now();
+            let metaDirty = false;
+            for (const { slot, eligCheck } of eligResults) {
+              if (eligCheck.skip) {
+                const terminalStatus = eligCheck.kind === 'blocked' ? 'blocked' : 'unavailable';
+                await this.state.storage.put(slot.rcptKey, {
+                  status: terminalStatus,
+                  attempts: 0,
+                  at: nowPrep,
+                  reason: eligCheck.reason
+                });
+                if (terminalStatus === 'blocked') {
+                  stored.blockedCount = (Number(stored.blockedCount) || 0) + 1;
+                } else {
+                  stored.unavailableCount = (Number(stored.unavailableCount) || 0) + 1;
+                }
+                batchSkipped += 1;
+                metaDirty = true;
+                continue;
               }
-              stored.cursor = slot.cur + 1;
-              stored.updatedAt = Date.now();
-              await this.state.storage.put('ny2027_broadcast_meta', stored);
-              return { action: 'skipped' };
+              const existingRcpt = await this.state.storage.get(slot.rcptKey);
+              if (existingRcpt && ['sent', 'blocked', 'unavailable', 'failed', 'ambiguous_timeout', 'sending'].includes(existingRcpt.status)) {
+                continue;
+              }
+              const attempts = slot.prevAttempts + 1;
+              await this.state.storage.put(slot.rcptKey, { status: 'sending', attempts, startedAt: nowPrep });
+              toSend.push({ ...slot, attempts });
             }
 
-            const existingRcpt = await this.state.storage.get(slot.rcptKey);
-            if (existingRcpt && ['sent', 'blocked', 'unavailable', 'failed', 'ambiguous_timeout', 'sending'].includes(existingRcpt.status)) {
-              return { action: 'skipped_race' };
+            // If every candidate in the wave was skipped by KV eligibility, advance cursor cleanly now
+            if (toSend.length === 0) {
+              stored.cursor = Math.max(Number(stored.cursor) || 0, waveClaim.endCur);
+              metaDirty = true;
             }
-            const attempts = slot.prevAttempts + 1;
-            await this.state.storage.put(slot.rcptKey, { status: 'sending', attempts, startedAt: Date.now() });
-            return { action: 'send', attempts, photoFileId: stored.photoFileId || slot.photoFileId || null };
+            if (metaDirty) {
+              stored.updatedAt = nowPrep;
+              await this.state.storage.put('ny2027_broadcast_meta', stored);
+            }
+            return {
+              action: 'send_wave',
+              toSend,
+              photoFileId: stored.photoFileId || waveClaim.photoFileId || null
+            };
           });
 
-          if (prepSend.action === 'stop') {
-            if (prepSend.reason === 'PAUSED') stoppedByPause = true;
+          if (wavePrep.action === 'stop') {
+            if (wavePrep.reason === 'PAUSED') stoppedByPause = true;
             break;
           }
-          if (prepSend.action === 'skipped') {
-            batchSkipped += 1;
-            continue;
-          }
-          if (prepSend.action === 'skipped_race') {
+          if (wavePrep.toSend.length === 0) {
             continue;
           }
 
-          // Step D (OUTSIDE mutex): Telegram sendPhoto with strict per-call timeout
+          // Step D (OUTSIDE mutex): bounded concurrent Telegram sendPhoto calls with strict per-call timeout
           const remainingBudgetMs = Math.max(1500, budgetMs - (Date.now() - batchStartMs) + 1500);
-          const sendRes = await sendNy2027BroadcastPhoto({
-            botToken,
-            chatId: slot.chatId,
-            miniAppUrl,
-            photoFileId: prepSend.photoFileId,
-            bannerBlob,
-            timeoutMs: Math.min(sendTimeoutMs, remainingBudgetMs)
-          });
+          const effectiveSendTimeoutMs = Math.min(sendTimeoutMs, remainingBudgetMs);
+          const waveSendStart = Date.now();
+          const sendOutcomes = await Promise.all(
+            wavePrep.toSend.map(async (slot) => {
+              const callStart = Date.now();
+              try {
+                const sendRes = await sendNy2027BroadcastPhoto({
+                  botToken,
+                  chatId: slot.chatId,
+                  miniAppUrl,
+                  photoFileId: wavePrep.photoFileId,
+                  bannerBlob,
+                  timeoutMs: effectiveSendTimeoutMs
+                });
+                return { slot, sendRes, latencyMs: Date.now() - callStart };
+              } catch (err) {
+                return {
+                  slot,
+                  latencyMs: Date.now() - callStart,
+                  sendRes: {
+                    ok: false,
+                    ambiguousTimeout: true,
+                    kind: 'timeout',
+                    retryable: false,
+                    retryAfterMs: 3000,
+                    errorCode: 0,
+                    description: sanitizeTelegramBroadcastError(err?.message || 'Unexpected send error', botToken)
+                  }
+                };
+              }
+            })
+          );
+          wavesExecuted += 1;
+          const waveElapsedMs = Math.max(1, Date.now() - waveSendStart);
 
-          // Step E (short mutex): record receipt, update counters/cursor without overwriting pause
-          const recordRes = await this.runExclusive(async () => {
+          // Step E (single short mutex): commit ALL wave receipts, compute exact contiguous
+          // cursor (never skipping retry_pending indices!), and update adaptive concurrency state.
+          const commitRes = await this.runExclusive(async () => {
             const stored = (await this.state.storage.get('ny2027_broadcast_meta')) || createInitialBroadcastState();
             if (!Array.isArray(stored.sampleFailures)) stored.sampleFailures = [];
-            let shouldBreak = false;
+            const nowCommit = Date.now();
+            let waveSent = 0;
+            let waveRateLimited = false;
+            let maxRetryAfterMs = 0;
+            let waveTransientErrors = 0;
+            let waveTimeouts = 0;
+            let waveLatencySum = 0;
+            let firstRetryCursor = null;
 
-            if (sendRes.ok) {
-              if (!stored.photoFileId && sendRes.photoFileId) {
-                stored.photoFileId = sendRes.photoFileId;
-                latestPhotoFileId = sendRes.photoFileId;
+            for (const { slot, sendRes, latencyMs } of sendOutcomes) {
+              waveLatencySum += Number(latencyMs) || 0;
+              latencySumMs += Number(latencyMs) || 0;
+              latencyCount += 1;
+
+              if (sendRes.ok) {
+                if (!stored.photoFileId && sendRes.photoFileId) {
+                  stored.photoFileId = sendRes.photoFileId;
+                  latestPhotoFileId = sendRes.photoFileId;
+                  bannerBlob = null; // Free banner bytes once Telegram photoFileId is cached
+                }
+                await this.state.storage.put(slot.rcptKey, {
+                  status: 'sent',
+                  messageId: sendRes.messageId || null,
+                  attempts: slot.attempts,
+                  at: nowCommit
+                });
+                stored.sentCount = (Number(stored.sentCount) || 0) + 1;
+                batchSent += 1;
+                waveSent += 1;
+                processedInBatch += 1;
+              } else if (sendRes.kind === 'rate_limited') {
+                await this.state.storage.put(slot.rcptKey, {
+                  status: 'retry_pending',
+                  attempts: Math.max(0, slot.attempts - 1),
+                  lastError: sendRes.description,
+                  at: nowCommit
+                });
+                stored.rateLimitHits = (Number(stored.rateLimitHits) || 0) + 1;
+                batchRateLimitHits += 1;
+                const retryMs = Math.max(1000, Number(sendRes.retryAfterMs) || 5000);
+                if (retryMs > maxRetryAfterMs) maxRetryAfterMs = retryMs;
+                stored.lastError = `Rate limited by Telegram (retry after ${Math.ceil(retryMs / 1000)}s)`;
+                waveRateLimited = true;
+                rateLimited = true;
+                if (firstRetryCursor === null || slot.cur < firstRetryCursor) {
+                  firstRetryCursor = slot.cur;
+                }
+              } else if (sendRes.ambiguousTimeout) {
+                await this.state.storage.put(slot.rcptKey, {
+                  status: 'ambiguous_timeout',
+                  attempts: slot.attempts,
+                  at: nowCommit,
+                  reason: sendRes.description
+                });
+                stored.timeoutUnconfirmedCount = (Number(stored.timeoutUnconfirmedCount) || 0) + 1;
+                if (stored.sampleFailures.length < 25) {
+                  stored.sampleFailures.push({ chatId: slot.chatId, kind: 'ambiguous_timeout', error: sendRes.description });
+                }
+                batchFailed += 1;
+                batchTimeouts += 1;
+                waveTimeouts += 1;
+                processedInBatch += 1;
+              } else if (sendRes.kind === 'blocked') {
+                await this.state.storage.put(slot.rcptKey, { status: 'blocked', attempts: slot.attempts, at: nowCommit, error: sendRes.description });
+                stored.blockedCount = (Number(stored.blockedCount) || 0) + 1;
+                batchFailed += 1;
+                processedInBatch += 1;
+              } else if (sendRes.kind === 'chat_unavailable') {
+                await this.state.storage.put(slot.rcptKey, { status: 'unavailable', attempts: slot.attempts, at: nowCommit, error: sendRes.description });
+                stored.unavailableCount = (Number(stored.unavailableCount) || 0) + 1;
+                batchFailed += 1;
+                processedInBatch += 1;
+              } else if (sendRes.retryable && slot.attempts < NY2027_BROADCAST_MAX_TRANSIENT_RETRIES) {
+                await this.state.storage.put(slot.rcptKey, {
+                  status: 'retry_pending',
+                  attempts: slot.attempts,
+                  lastError: sendRes.description,
+                  at: nowCommit
+                });
+                stored.lastError = sendRes.description;
+                batchTransientErrors += 1;
+                waveTransientErrors += 1;
+                if (firstRetryCursor === null || slot.cur < firstRetryCursor) {
+                  firstRetryCursor = slot.cur;
+                }
+              } else {
+                await this.state.storage.put(slot.rcptKey, { status: 'failed', attempts: slot.attempts, at: nowCommit, error: sendRes.description });
+                stored.failedCount = (Number(stored.failedCount) || 0) + 1;
+                if (stored.sampleFailures.length < 25) {
+                  stored.sampleFailures.push({ chatId: slot.chatId, kind: 'failed', error: sendRes.description });
+                }
+                batchFailed += 1;
+                processedInBatch += 1;
               }
-              await this.state.storage.put(slot.rcptKey, {
-                status: 'sent',
-                messageId: sendRes.messageId || null,
-                attempts: prepSend.attempts,
-                at: Date.now()
-              });
-              stored.sentCount = (Number(stored.sentCount) || 0) + 1;
-              stored.cursor = slot.cur + 1;
-              batchSent += 1;
-              processedInBatch += 1;
-            } else if (sendRes.kind === 'rate_limited') {
-              await this.state.storage.put(slot.rcptKey, {
-                status: 'retry_pending',
-                attempts: Math.max(0, prepSend.attempts - 1),
-                lastError: sendRes.description,
-                at: Date.now()
-              });
-              stored.rateLimitHits = (Number(stored.rateLimitHits) || 0) + 1;
-              stored.rateLimitUntil = Date.now() + (sendRes.retryAfterMs || 5000);
-              stored.lastError = `Rate limited by Telegram (retry after ${Math.ceil((sendRes.retryAfterMs || 5000) / 1000)}s)`;
-              rateLimited = true;
-              shouldBreak = true;
-            } else if (sendRes.ambiguousTimeout) {
-              await this.state.storage.put(slot.rcptKey, {
-                status: 'ambiguous_timeout',
-                attempts: prepSend.attempts,
-                at: Date.now(),
-                reason: sendRes.description
-              });
-              stored.timeoutUnconfirmedCount = (Number(stored.timeoutUnconfirmedCount) || 0) + 1;
-              if (stored.sampleFailures.length < 25) {
-                stored.sampleFailures.push({ chatId: slot.chatId, kind: 'ambiguous_timeout', error: sendRes.description });
-              }
-              stored.cursor = slot.cur + 1;
-              batchFailed += 1;
-              processedInBatch += 1;
-            } else if (sendRes.kind === 'blocked') {
-              await this.state.storage.put(slot.rcptKey, { status: 'blocked', attempts: prepSend.attempts, at: Date.now(), error: sendRes.description });
-              stored.blockedCount = (Number(stored.blockedCount) || 0) + 1;
-              stored.cursor = slot.cur + 1;
-              batchFailed += 1;
-              processedInBatch += 1;
-            } else if (sendRes.kind === 'chat_unavailable') {
-              await this.state.storage.put(slot.rcptKey, { status: 'unavailable', attempts: prepSend.attempts, at: Date.now(), error: sendRes.description });
-              stored.unavailableCount = (Number(stored.unavailableCount) || 0) + 1;
-              stored.cursor = slot.cur + 1;
-              batchFailed += 1;
-              processedInBatch += 1;
-            } else if (sendRes.retryable && prepSend.attempts < NY2027_BROADCAST_MAX_TRANSIENT_RETRIES) {
-              await this.state.storage.put(slot.rcptKey, {
-                status: 'retry_pending',
-                attempts: prepSend.attempts,
-                lastError: sendRes.description,
-                at: Date.now()
-              });
-              stored.lastError = sendRes.description;
-              stored.rateLimitUntil = Date.now() + 2000;
-              shouldBreak = true;
-            } else {
-              await this.state.storage.put(slot.rcptKey, { status: 'failed', attempts: prepSend.attempts, at: Date.now(), error: sendRes.description });
-              stored.failedCount = (Number(stored.failedCount) || 0) + 1;
-              if (stored.sampleFailures.length < 25) {
-                stored.sampleFailures.push({ chatId: slot.chatId, kind: 'failed', error: sendRes.description });
-              }
-              stored.cursor = slot.cur + 1;
-              batchFailed += 1;
-              processedInBatch += 1;
             }
 
-            stored.updatedAt = Date.now();
+            if (waveRateLimited) {
+              stored.rateLimitUntil = Math.max(Number(stored.rateLimitUntil) || 0, nowCommit + maxRetryAfterMs);
+            } else if (waveTransientErrors > 0) {
+              stored.rateLimitUntil = Math.max(Number(stored.rateLimitUntil) || 0, nowCommit + 2000);
+            }
+
+            // Contiguous cursor advance: stop AT the earliest retry_pending index so it is
+            // retried on the next batch while already-terminal later receipts are skipped safely.
+            if (firstRetryCursor !== null) {
+              stored.cursor = Math.max(Number(stored.cursor) || 0, firstRetryCursor);
+            } else {
+              stored.cursor = Math.max(Number(stored.cursor) || 0, waveClaim.endCur);
+            }
+
+            const waveAvgLatencyMs = sendOutcomes.length > 0 ? Math.round(waveLatencySum / sendOutcomes.length) : waveElapsedMs;
+            adaptiveState = computeNextBroadcastAdaptiveState(adaptiveState, {
+              isCron,
+              rateLimited: waveRateLimited,
+              transientErrors: waveTransientErrors,
+              timeouts: waveTimeouts,
+              sentCount: waveSent,
+              avgLatencyMs: waveAvgLatencyMs
+            });
+            stored.adaptive = adaptiveState;
+            if (!requestedConcurrency) {
+              activeConcurrency = adaptiveState.concurrency;
+            }
+            activeWaveDelayMs = adaptiveState.waveDelayMs;
+
+            stored.updatedAt = nowCommit;
             await this.state.storage.put('ny2027_broadcast_meta', stored);
-            return { shouldBreak, cursor: stored.cursor, totalRecipients: stored.totalRecipients, status: stored.status };
+            return {
+              shouldBreak: waveRateLimited || waveTransientErrors > 0,
+              cursor: stored.cursor,
+              totalRecipients: stored.totalRecipients,
+              status: stored.status
+            };
           });
 
-          if (recordRes.shouldBreak) break;
-          if (recordRes.status !== 'running') {
+          if (commitRes.shouldBreak) {
+            shouldStopAfterWave = true;
+            break;
+          }
+          if (commitRes.status !== 'running') {
             stoppedByPause = true;
             break;
           }
-          if (processedInBatch < batchSize && recordRes.cursor < recordRes.totalRecipients) {
+          if (processedInBatch < batchSize && commitRes.cursor < commitRes.totalRecipients) {
             if ((Date.now() - batchStartMs) >= budgetMs) {
               stoppedByBudget = true;
               break;
             }
-            if (NY2027_BROADCAST_MIN_DELAY_MS > 0 && !body.skipDelayForTest) {
-              await new Promise(r => setTimeout(r, NY2027_BROADCAST_MIN_DELAY_MS));
+            if (!body.skipDelayForTest) {
+              const targetWaveMs = sendOutcomes.length * NY2027_BROADCAST_MIN_MS_PER_MSG;
+              const ratePacingGapMs = Math.max(0, targetWaveMs - waveElapsedMs);
+              const sleepMs = Math.min(NY2027_BROADCAST_MAX_WAVE_DELAY_MS, Math.max(activeWaveDelayMs, ratePacingGapMs));
+              if (sleepMs > 0) {
+                await new Promise(r => setTimeout(r, sleepMs));
+              }
             }
           }
         }
@@ -19552,14 +19779,26 @@ export class ReferralGiftCoordinator {
         });
 
         await persistBroadcastMirrorKV(this.env, finalStored);
+        const totalDurationMs = Math.max(1, Date.now() - batchStartMs);
         return this.jsonRes({
           ok: true,
           success: true,
           rateLimited,
           stoppedByBudget,
           stoppedByPause,
-          durationMs: Date.now() - batchStartMs,
-          batch: { sent: batchSent, failed: batchFailed, skipped: batchSkipped },
+          durationMs: totalDurationMs,
+          wavesExecuted,
+          concurrencyUsed: requestedConcurrency || activeConcurrency,
+          recommendedBatchSize: adaptiveState.recommendedBatchSize,
+          avgLatencyMs: latencyCount > 0 ? Math.round(latencySumMs / latencyCount) : 0,
+          batch: {
+            sent: batchSent,
+            failed: batchFailed,
+            skipped: batchSkipped,
+            rateLimitHits: batchRateLimitHits,
+            transientErrors: batchTransientErrors,
+            timeouts: batchTimeouts
+          },
           broadcast: sanitizeBroadcastState(finalStored, { botTokenConfigured: true })
         }, 200);
       } catch (err) {
@@ -25965,7 +26204,12 @@ export default {
           if (!stub) return respondBc({ ok: false, success: false, error: 'BROADCAST_DO_UNAVAILABLE' }, 503, 'do_lookup', 'error');
           const resBatch = await callReferralGiftDO(stub, '/broadcast/ny2027/run-batch', {
             now: Date.now(),
-            batchSize: Math.min(NY2027_BROADCAST_MAX_BATCH_SIZE, Math.max(1, parseInt(body.batchSize, 10) || NY2027_BROADCAST_ADMIN_BATCH_SIZE)),
+            ...(Number.isFinite(Number(body.batchSize)) && Number(body.batchSize) >= 1
+              ? { batchSize: Math.min(NY2027_BROADCAST_MAX_BATCH_SIZE, Math.max(1, parseInt(body.batchSize, 10))) }
+              : {}),
+            ...(Number.isFinite(Number(body.concurrency)) && Number(body.concurrency) >= 1
+              ? { concurrency: Math.min(5, Math.max(1, parseInt(body.concurrency, 10))) }
+              : {}),
             budgetMs: NY2027_BROADCAST_ADMIN_BUDGET_MS,
             trigger: 'admin_live_progress'
           }, { requestId });

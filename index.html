@@ -25790,13 +25790,14 @@ async function _driveNy2027BroadcastLiveLoop() {
   if (_ny2027BcLoopActive) return;
   _ny2027BcLoopActive = true;
   _ny2027BcConsecutiveErrors = 0;
+  let nextBatchSize = Math.max(5, Math.min(25, Number(_ny2027BcState?.adaptive?.recommendedBatchSize) || 12));
   try {
     while (_ny2027BcLoopActive && activeAdminTab === "ny2027_broadcast" && adminUnlocked) {
       let data = null;
       try {
         data = await adminApiFetch("/api/admin/broadcast/ny2027/run-batch", {
           method: "POST",
-          body: { batchSize: 5 },
+          body: { batchSize: nextBatchSize },
           timeoutMs: 15000
         });
       } catch (batchErr) {
@@ -25820,6 +25821,7 @@ async function _driveNy2027BroadcastLiveLoop() {
         } catch (_) {}
 
         _ny2027BcConsecutiveErrors += 1;
+        nextBatchSize = Math.max(5, Math.floor(nextBatchSize / 2));
         if (_ny2027BcConsecutiveErrors >= 3) {
           const errMsg = (batchErr && batchErr.message) || "Live batch paused after repeated timeouts on /api/admin/broadcast/ny2027/run-batch.";
           _ny2027BcNotice = { type: "error", message: errMsg, endpoint: "/api/admin/broadcast/ny2027/run-batch" };
@@ -25838,6 +25840,11 @@ async function _driveNy2027BroadcastLiveLoop() {
 
       _ny2027BcConsecutiveErrors = 0;
       _ny2027BcState = data.broadcast || _ny2027BcState;
+      if (Number.isFinite(Number(data.recommendedBatchSize)) && Number(data.recommendedBatchSize) >= 5) {
+        nextBatchSize = Math.max(5, Math.min(25, Number(data.recommendedBatchSize)));
+      } else if (_ny2027BcState?.adaptive?.recommendedBatchSize) {
+        nextBatchSize = Math.max(5, Math.min(25, Number(_ny2027BcState.adaptive.recommendedBatchSize)));
+      }
       clearAdminFeedback("/api/admin/broadcast/ny2027");
       if (data.skipped && data.reason === "LOCKED_BY_ANOTHER_RUN") {
         _ny2027BcNotice = {
@@ -25859,7 +25866,7 @@ async function _driveNy2027BroadcastLiveLoop() {
       if (st !== "running") break;
       const waitMs = _ny2027BcState?.rateLimitUntil && Number(_ny2027BcState.rateLimitUntil) > Date.now()
         ? Math.min(15000, Number(_ny2027BcState.rateLimitUntil) - Date.now() + 250)
-        : 750;
+        : (data.stoppedByBudget ? 250 : 150);
       await new Promise(r => setTimeout(r, waitMs));
     }
   } finally {
