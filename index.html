@@ -22619,24 +22619,33 @@ function invalidateAdminClientCache(prefix = "") {
   }
 }
 
+function _createAdminRequestId() {
+  return `adm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
 async function adminApiFetch(path, options = {}) {
   const method = (options.method || "GET").toUpperCase();
   const cacheTtlMs = method === "GET" ? Math.max(0, Number(options.cacheTtlMs) || 0) : 0;
   const force = Boolean(options.force);
   const timeoutMs = Math.max(3000, Number(options.timeoutMs) || 15000);
+  const dedupeGet = method === "GET" && !force;
+  const cleanEndpoint = String(path || "").split("?")[0] || path;
 
   if (method === "GET" && cacheTtlMs > 0 && !force) {
     const cached = _adminApiCache.get(path);
     if (cached && (Date.now() - cached.ts) < cacheTtlMs) {
       return cached.data;
     }
-    if (_adminApiInFlight.has(path)) {
-      return _adminApiInFlight.get(path);
-    }
+  }
+  if (dedupeGet && _adminApiInFlight.has(path)) {
+    return _adminApiInFlight.get(path);
   }
 
+  const reqId = _createAdminRequestId();
+  const startMs = Date.now();
   const run = (async () => {
     const headers = getAdminAuthHeaders(method !== "GET");
+    headers["X-Request-Id"] = reqId;
     const controller = typeof AbortController === "function" ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
     try {
@@ -22648,12 +22657,26 @@ async function adminApiFetch(path, options = {}) {
         body: options.body ? JSON.stringify(options.body) : undefined
       });
       const data = await res.json().catch(() => null);
+      const durationMs = Date.now() - startMs;
+      const serverReqId = (res.headers && typeof res.headers.get === "function" && res.headers.get("X-Request-Id")) || reqId;
       if (res.status === 401 || res.status === 403) {
         if (res.status === 401) lockAdminPanel((data && data.message) || "Admin session expired.");
-        throw new Error((data && data.message) || "Unauthorized admin request.");
+        const authErr = new Error((data && data.message) || `Unauthorized request (${cleanEndpoint}).`);
+        authErr.endpoint = cleanEndpoint;
+        authErr.status = res.status;
+        authErr.requestId = serverReqId;
+        authErr.durationMs = durationMs;
+        authErr.category = "auth";
+        throw authErr;
       }
       if (!res.ok || !data || !data.ok) {
-        throw new Error((data && data.message) || "Admin request failed.");
+        const httpErr = new Error((data && data.message) || `Request failed for ${cleanEndpoint} (HTTP ${res.status}, Ref: ${serverReqId}).`);
+        httpErr.endpoint = cleanEndpoint;
+        httpErr.status = res.status;
+        httpErr.requestId = serverReqId;
+        httpErr.durationMs = durationMs;
+        httpErr.category = "http";
+        throw httpErr;
       }
       if (method !== "GET") {
         if (Array.isArray(options.invalidatePrefixes) && options.invalidatePrefixes.length > 0) {
@@ -22666,10 +22689,30 @@ async function adminApiFetch(path, options = {}) {
       } else if (cacheTtlMs > 0) {
         _adminApiCache.set(path, { ts: Date.now(), data });
       }
+      // Clear any stale error banner previously raised by this exact endpoint
+      if (typeof clearAdminFeedback === "function") {
+        clearAdminFeedback(cleanEndpoint);
+      }
       return data;
     } catch (err) {
+      const durationMs = Date.now() - startMs;
       if (err && (err.name === "AbortError" || /abort/i.test(String(err.message || "")))) {
-        throw new Error("Admin request timed out. Please retry.");
+        const sec = (timeoutMs / 1000).toFixed(1);
+        const timeoutErr = new Error(`Request timed out on ${cleanEndpoint} after ${sec}s (Ref: ${reqId}). Please retry.`);
+        timeoutErr.name = "TimeoutError";
+        timeoutErr.isTimeout = true;
+        timeoutErr.endpoint = cleanEndpoint;
+        timeoutErr.requestId = reqId;
+        timeoutErr.durationMs = durationMs;
+        timeoutErr.category = "timeout";
+        console.warn("[AdminAPI Timeout]", JSON.stringify({ requestId: reqId, endpoint: cleanEndpoint, durationMs, timeoutMs, category: "timeout" }));
+        throw timeoutErr;
+      }
+      if (err && !err.endpoint) {
+        err.endpoint = cleanEndpoint;
+        err.requestId = reqId;
+        err.durationMs = durationMs;
+        err.category = err.category || "network";
       }
       throw err;
     } finally {
@@ -22677,7 +22720,7 @@ async function adminApiFetch(path, options = {}) {
     }
   })();
 
-  if (method === "GET" && cacheTtlMs > 0 && !force) {
+  if (dedupeGet) {
     _adminApiInFlight.set(path, run);
     try {
       return await run;
@@ -22940,17 +22983,32 @@ function lockAdminPanel(optionalMsg) {
   }
 }
 
-function showAdminFeedback(type, message) {
+let _adminFeedbackSource = "";
+
+function showAdminFeedback(type, message, source = "") {
   const el = document.getElementById("adminActionFeedback");
   if (!el) return;
   if (!message) {
     el.style.display = "none";
     el.textContent = "";
+    _adminFeedbackSource = "";
     return;
   }
-  el.className = "withdraw-feedback " + (type === "success" ? "is-success" : "is-error");
+  const styleClass = type === "success" ? "is-success" : (type === "info" ? "is-info" : "is-error");
+  el.className = "withdraw-feedback " + styleClass;
   el.textContent = message;
   el.style.display = "block";
+  _adminFeedbackSource = String(source || "");
+}
+
+function clearAdminFeedback(sourcePrefix = "") {
+  if (!sourcePrefix) {
+    showAdminFeedback(null, "");
+    return;
+  }
+  if (_adminFeedbackSource && (_adminFeedbackSource === sourcePrefix || _adminFeedbackSource.startsWith(sourcePrefix))) {
+    showAdminFeedback(null, "");
+  }
 }
 
 async function unlockAdminPanel() {
@@ -25315,6 +25373,9 @@ let _ny2027BcLoopActive = false;
 let _ny2027BcState = null;
 let _ny2027BcConfirmOpen = false;
 let _ny2027BcBusy = false;
+let _ny2027BcStatusInFlight = null;
+let _ny2027BcNotice = null;
+let _ny2027BcConsecutiveErrors = 0;
 
 function _stopNy2027BroadcastLoop() {
   _ny2027BcLoopActive = false;
@@ -25338,25 +25399,70 @@ function _ny2027BcStatusBadge(status) {
   return `<span class="admin-badge is-gray">NOT PREPARED</span>`;
 }
 
-async function loadAdminNy2027Broadcast() {
+async function loadAdminNy2027Broadcast(options = {}) {
   const body = document.getElementById("adminWorkspaceBody");
   if (!body) return;
+  // Prevent duplicate stacked Refresh Status requests on Android WebView double-taps
+  if (_ny2027BcStatusInFlight) {
+    return _ny2027BcStatusInFlight;
+  }
   const reqSeq = ++_adminTabReqSeq;
   if (!_ny2027BcState) {
     body.innerHTML = `<div class="withdraw-empty-state">Loading New Year 2027 broadcast status...</div>`;
-  }
-  try {
-    const data = await adminApiFetch("/api/admin/broadcast/ny2027/status");
-    if (reqSeq !== _adminTabReqSeq || activeAdminTab !== "ny2027_broadcast") return;
-    _ny2027BcState = data.broadcast || null;
-    renderAdminNy2027Broadcast(_ny2027BcState);
-    if (_ny2027BcState && _ny2027BcState.status === "running" && _ny2027BcState.authorized && !_ny2027BcLoopActive) {
-      _driveNy2027BroadcastLiveLoop();
+  } else if (activeAdminTab === "ny2027_broadcast") {
+    const refreshBtn = document.getElementById("ny2027BcRefreshBtn");
+    if (refreshBtn) {
+      refreshBtn.disabled = true;
+      refreshBtn.textContent = "Refreshing...";
     }
-  } catch (err) {
-    if (reqSeq !== _adminTabReqSeq || activeAdminTab !== "ny2027_broadcast") return;
-    body.innerHTML = `<div class="withdraw-empty-state">${escapeHtml(err.message || "Failed to load broadcast status.")}</div>`;
   }
+  const task = (async () => {
+    try {
+      const data = await adminApiFetch("/api/admin/broadcast/ny2027/status", {
+        method: "GET",
+        force: Boolean(options && options.force),
+        timeoutMs: 12000
+      });
+      if (reqSeq !== _adminTabReqSeq || activeAdminTab !== "ny2027_broadcast") return;
+      _ny2027BcState = data.broadcast || _ny2027BcState;
+      _ny2027BcNotice = null;
+      _ny2027BcConsecutiveErrors = 0;
+      clearAdminFeedback("/api/admin/broadcast/ny2027");
+      renderAdminNy2027Broadcast(_ny2027BcState);
+      if (
+        _ny2027BcState &&
+        _ny2027BcState.status === "running" &&
+        _ny2027BcState.authorized &&
+        !_ny2027BcLoopActive
+      ) {
+        _driveNy2027BroadcastLiveLoop();
+      }
+    } catch (err) {
+      if (reqSeq !== _adminTabReqSeq || activeAdminTab !== "ny2027_broadcast") return;
+      const msg = (err && err.message) || "Failed to load /api/admin/broadcast/ny2027/status.";
+      _ny2027BcNotice = { type: "error", message: msg, endpoint: (err && err.endpoint) || "/api/admin/broadcast/ny2027/status" };
+      // Preserve existing live progress instead of wiping the Broadcast panel on a transient error
+      if (_ny2027BcState) {
+        renderAdminNy2027Broadcast(_ny2027BcState);
+      } else {
+        body.innerHTML = `
+          <div class="admin-panel-card" style="border-color:rgba(248,113,113,0.45);background:rgba(239,68,68,0.08);">
+            <div style="font-size:13px;font-weight:700;color:#fecaca;margin-bottom:6px;">Unable to load Broadcast status</div>
+            <div style="font-size:12px;color:#fee2e2;margin-bottom:10px;">${escapeHtml(msg)}</div>
+            <button type="button" class="admin-btn-sm admin-btn-blue" onclick="loadAdminNy2027Broadcast({ force: true })">Retry Status</button>
+          </div>`;
+      }
+    } finally {
+      _ny2027BcStatusInFlight = null;
+      const refreshBtn = document.getElementById("ny2027BcRefreshBtn");
+      if (refreshBtn) {
+        refreshBtn.disabled = false;
+        refreshBtn.textContent = "Refresh Status";
+      }
+    }
+  })();
+  _ny2027BcStatusInFlight = task;
+  return task;
 }
 
 function renderAdminNy2027Broadcast(raw) {
@@ -25434,9 +25540,17 @@ function renderAdminNy2027Broadcast(raw) {
         <p class="admin-section-sub">Campaign ID: <code>${escapeHtml(b.broadcastId || NY2027_BC_CAMPAIGN_ID)}</code> &middot; ${_ny2027BcStatusBadge(status)}</p>
       </div>
       <div class="admin-action-row" style="margin:0;">
-        <button type="button" class="admin-btn-sm admin-btn-soft" onclick="loadAdminNy2027Broadcast()">Refresh Status</button>
+        <button id="ny2027BcRefreshBtn" type="button" class="admin-btn-sm admin-btn-soft" onclick="loadAdminNy2027Broadcast({ force: true })" ${_ny2027BcStatusInFlight ? "disabled" : ""}>${_ny2027BcStatusInFlight ? "Refreshing..." : "Refresh Status"}</button>
       </div>
     </div>
+
+    ${_ny2027BcNotice && _ny2027BcNotice.message ? `
+      <div id="ny2027BcInlineNotice" class="admin-panel-card" style="border-color:${_ny2027BcNotice.type === "info" ? "rgba(59,130,246,0.45)" : "rgba(248,113,113,0.45)"};background:${_ny2027BcNotice.type === "info" ? "rgba(59,130,246,0.1)" : "rgba(239,68,68,0.1)"};margin-bottom:12px;">
+        <div style="font-size:12px;color:${_ny2027BcNotice.type === "info" ? "#bfdbfe" : "#fecaca"};line-height:1.45;">
+          <strong>${_ny2027BcNotice.type === "info" ? "Status:" : "Request notice:"}</strong> ${escapeHtml(_ny2027BcNotice.message)}
+        </div>
+      </div>
+    ` : ""}
 
     ${botReady ? "" : `
       <div class="admin-panel-card" style="border-color:rgba(248,113,113,0.45);background:rgba(239,68,68,0.1);margin-bottom:12px;">
@@ -25570,7 +25684,7 @@ async function prepareNy2027Broadcast() {
         if (stepRes.done) break;
       }
     }
-    showAdminFeedback("success", `Recipient list prepared: ${(Number(_ny2027BcState?.totalRecipients) || 0).toLocaleString()} eligible users.`);
+    showAdminFeedback("success", `Recipient list prepared: ${(Number(_ny2027BcState?.totalRecipients) || 0).toLocaleString()} eligible users.`, "/api/admin/broadcast/ny2027/prepare");
   } catch (err) {
     // Before showing a timeout error, check live backend status once in case preparation already finished.
     let recovered = false;
@@ -25579,16 +25693,16 @@ async function prepareNy2027Broadcast() {
       if (check && check.broadcast) {
         _ny2027BcState = check.broadcast;
         if (_ny2027BcState.prepareStatus === "ready" && _ny2027BcState.status === "prepared") {
-          showAdminFeedback("success", `Recipient list prepared: ${(Number(_ny2027BcState.totalRecipients) || 0).toLocaleString()} eligible users.`);
+          showAdminFeedback("success", `Recipient list prepared: ${(Number(_ny2027BcState.totalRecipients) || 0).toLocaleString()} eligible users.`, "/api/admin/broadcast/ny2027/prepare");
           recovered = true;
         } else if (_ny2027BcState.prepareStatus === "preparing") {
-          showAdminFeedback("info", "Preparation is still running in batches. Click Prepare Recipient Count again to resume scanning.");
+          showAdminFeedback("info", "Preparation is still running in batches. Click Prepare Recipient Count again to resume scanning.", "/api/admin/broadcast/ny2027/prepare");
           recovered = true;
         }
       }
     } catch (_) {}
     if (!recovered) {
-      showAdminFeedback("error", err.message || "Failed to prepare recipient list.");
+      showAdminFeedback("error", err.message || "Failed to prepare recipient list.", "/api/admin/broadcast/ny2027/prepare");
     }
   } finally {
     _ny2027BcBusy = false;
@@ -25613,7 +25727,7 @@ function cancelNy2027BroadcastConfirm() {
 async function confirmStartNy2027Broadcast() {
   const chk = document.getElementById("ny2027BcConfirmChk");
   if (!chk || !chk.checked) {
-    showAdminFeedback("error", "Check the confirmation box before starting the one-time broadcast.");
+    showAdminFeedback("error", "Check the confirmation box before starting the one-time broadcast.", "/api/admin/broadcast/ny2027/start");
     return;
   }
   if (_ny2027BcBusy) return;
@@ -25624,12 +25738,13 @@ async function confirmStartNy2027Broadcast() {
       body: { confirmSend: true, campaignId: NY2027_BC_CAMPAIGN_ID }
     });
     _ny2027BcConfirmOpen = false;
+    _ny2027BcNotice = null;
     _ny2027BcState = data.broadcast || _ny2027BcState;
-    showAdminFeedback("success", "Broadcast authorized and started.");
+    showAdminFeedback("success", "Broadcast authorized and started.", "/api/admin/broadcast/ny2027/start");
     if (activeAdminTab === "ny2027_broadcast") renderAdminNy2027Broadcast(_ny2027BcState);
     _driveNy2027BroadcastLiveLoop();
   } catch (err) {
-    showAdminFeedback("error", err.message || "Unable to start broadcast.");
+    showAdminFeedback("error", err.message || "Unable to start broadcast.", "/api/admin/broadcast/ny2027/start");
   } finally {
     _ny2027BcBusy = false;
     if (activeAdminTab === "ny2027_broadcast") renderAdminNy2027Broadcast(_ny2027BcState);
@@ -25641,11 +25756,12 @@ async function pauseNy2027Broadcast() {
   if (_ny2027BcBusy) return;
   _ny2027BcBusy = true;
   try {
-    const data = await adminApiFetch("/api/admin/broadcast/ny2027/pause", { method: "POST", body: {} });
+    const data = await adminApiFetch("/api/admin/broadcast/ny2027/pause", { method: "POST", body: {}, timeoutMs: 12000 });
+    _ny2027BcNotice = null;
     _ny2027BcState = data.broadcast || _ny2027BcState;
-    showAdminFeedback("success", "Broadcast paused. Resume anytime without duplicates.");
+    showAdminFeedback("success", "Broadcast paused. Resume anytime without duplicates.", "/api/admin/broadcast/ny2027/pause");
   } catch (err) {
-    showAdminFeedback("error", err.message || "Failed to pause broadcast.");
+    showAdminFeedback("error", err.message || "Failed to pause broadcast.", "/api/admin/broadcast/ny2027/pause");
   } finally {
     _ny2027BcBusy = false;
     if (activeAdminTab === "ny2027_broadcast") renderAdminNy2027Broadcast(_ny2027BcState);
@@ -25656,13 +25772,14 @@ async function resumeNy2027Broadcast() {
   if (_ny2027BcBusy) return;
   _ny2027BcBusy = true;
   try {
-    const data = await adminApiFetch("/api/admin/broadcast/ny2027/resume", { method: "POST", body: {} });
+    const data = await adminApiFetch("/api/admin/broadcast/ny2027/resume", { method: "POST", body: {}, timeoutMs: 12000 });
+    _ny2027BcNotice = null;
     _ny2027BcState = data.broadcast || _ny2027BcState;
-    showAdminFeedback("success", "Broadcast resumed.");
+    showAdminFeedback("success", "Broadcast resumed.", "/api/admin/broadcast/ny2027/resume");
     if (activeAdminTab === "ny2027_broadcast") renderAdminNy2027Broadcast(_ny2027BcState);
     _driveNy2027BroadcastLiveLoop();
   } catch (err) {
-    showAdminFeedback("error", err.message || "Failed to resume broadcast.");
+    showAdminFeedback("error", err.message || "Failed to resume broadcast.", "/api/admin/broadcast/ny2027/resume");
   } finally {
     _ny2027BcBusy = false;
     if (activeAdminTab === "ny2027_broadcast") renderAdminNy2027Broadcast(_ny2027BcState);
@@ -25672,13 +25789,69 @@ async function resumeNy2027Broadcast() {
 async function _driveNy2027BroadcastLiveLoop() {
   if (_ny2027BcLoopActive) return;
   _ny2027BcLoopActive = true;
+  _ny2027BcConsecutiveErrors = 0;
   try {
     while (_ny2027BcLoopActive && activeAdminTab === "ny2027_broadcast" && adminUnlocked) {
-      const data = await adminApiFetch("/api/admin/broadcast/ny2027/run-batch", {
-        method: "POST",
-        body: { batchSize: 10 }
-      });
+      let data = null;
+      try {
+        data = await adminApiFetch("/api/admin/broadcast/ny2027/run-batch", {
+          method: "POST",
+          body: { batchSize: 5 },
+          timeoutMs: 15000
+        });
+      } catch (batchErr) {
+        // Always reconcile with fast /status before surfacing an error (backend batch
+        // may have already completed after a slow response or mobile network blip).
+        try {
+          const check = await adminApiFetch("/api/admin/broadcast/ny2027/status", {
+            method: "GET",
+            force: true,
+            timeoutMs: 10000
+          });
+          if (check && check.broadcast) {
+            _ny2027BcState = check.broadcast;
+            if (activeAdminTab === "ny2027_broadcast") renderAdminNy2027Broadcast(_ny2027BcState);
+            if (_ny2027BcState.status !== "running") {
+              _ny2027BcNotice = null;
+              clearAdminFeedback("/api/admin/broadcast/ny2027");
+              break;
+            }
+          }
+        } catch (_) {}
+
+        _ny2027BcConsecutiveErrors += 1;
+        if (_ny2027BcConsecutiveErrors >= 3) {
+          const errMsg = (batchErr && batchErr.message) || "Live batch paused after repeated timeouts on /api/admin/broadcast/ny2027/run-batch.";
+          _ny2027BcNotice = { type: "error", message: errMsg, endpoint: "/api/admin/broadcast/ny2027/run-batch" };
+          if (activeAdminTab === "ny2027_broadcast") renderAdminNy2027Broadcast(_ny2027BcState);
+          break;
+        }
+        _ny2027BcNotice = {
+          type: "info",
+          message: `Slow response from /api/admin/broadcast/ny2027/run-batch — verifying live progress and retrying (${_ny2027BcConsecutiveErrors}/3)...`,
+          endpoint: "/api/admin/broadcast/ny2027/run-batch"
+        };
+        if (activeAdminTab === "ny2027_broadcast") renderAdminNy2027Broadcast(_ny2027BcState);
+        await new Promise(r => setTimeout(r, 1500 * _ny2027BcConsecutiveErrors));
+        continue;
+      }
+
+      _ny2027BcConsecutiveErrors = 0;
       _ny2027BcState = data.broadcast || _ny2027BcState;
+      clearAdminFeedback("/api/admin/broadcast/ny2027");
+      if (data.skipped && data.reason === "LOCKED_BY_ANOTHER_RUN") {
+        _ny2027BcNotice = {
+          type: "info",
+          message: "Another active worker batch is sending safely in the background — waiting briefly to avoid duplicates.",
+          endpoint: "/api/admin/broadcast/ny2027/run-batch"
+        };
+        if (activeAdminTab === "ny2027_broadcast") renderAdminNy2027Broadcast(_ny2027BcState);
+        const waitLockMs = Math.min(5000, Math.max(1500, Number(data.retryAfterMs) || 2000));
+        await new Promise(r => setTimeout(r, waitLockMs));
+        continue;
+      }
+
+      _ny2027BcNotice = null;
       if (activeAdminTab === "ny2027_broadcast") {
         renderAdminNy2027Broadcast(_ny2027BcState);
       }
@@ -25686,12 +25859,8 @@ async function _driveNy2027BroadcastLiveLoop() {
       if (st !== "running") break;
       const waitMs = _ny2027BcState?.rateLimitUntil && Number(_ny2027BcState.rateLimitUntil) > Date.now()
         ? Math.min(15000, Number(_ny2027BcState.rateLimitUntil) - Date.now() + 250)
-        : 600;
+        : 750;
       await new Promise(r => setTimeout(r, waitMs));
-    }
-  } catch (err) {
-    if (activeAdminTab === "ny2027_broadcast") {
-      showAdminFeedback("error", err.message || "Live batch paused on error.");
     }
   } finally {
     _ny2027BcLoopActive = false;

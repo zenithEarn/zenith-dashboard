@@ -10530,7 +10530,8 @@ async function syncUserProfileFromRequest(request, state, env, bodyInitData, opt
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, X-Admin-Secret, X-Telegram-Init-Data, X-Zenivora-User-Id, X-Zenivora-Device-Id, X-Zenivora-Captcha-Session, Cache-Control, Pragma',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, X-Admin-Secret, X-Telegram-Init-Data, X-Zenivora-User-Id, X-Zenivora-Device-Id, X-Zenivora-Captcha-Session, X-Request-Id, Cache-Control, Pragma',
+  'Access-Control-Expose-Headers': 'X-Request-Id, X-Admin-Endpoint, X-Admin-Duration-Ms',
   'Content-Type': 'application/json'
 };
 
@@ -12598,6 +12599,47 @@ function authFailResponse(auth) {
     error: auth.error,
     message: auth.message
   }, auth.status);
+}
+
+function resolveAdminRequestId(request) {
+  const incoming = String(request?.headers?.get('X-Request-Id') || request?.headers?.get('x-request-id') || '').trim();
+  if (/^[a-zA-Z0-9_-]{4,64}$/.test(incoming)) return incoming;
+  return `req_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function logAdminApiDiagnostic({ requestId, endpoint, stage, status, durationMs, category = 'ok', detail = null }) {
+  try {
+    const safeEntry = {
+      type: 'admin_api_diag',
+      requestId: String(requestId || '').slice(0, 64),
+      endpoint: String(endpoint || '').slice(0, 120),
+      stage: String(stage || 'complete').slice(0, 48),
+      status: Number(status) || 0,
+      durationMs: Math.max(0, Math.round(Number(durationMs) || 0)),
+      category: String(category || 'ok').slice(0, 32)
+    };
+    if (detail) {
+      safeEntry.detail = String(detail).replace(/bot\d+:[a-zA-Z0-9_-]+/gi, 'bot[REDACTED]').slice(0, 160);
+    }
+    if (status >= 500 || category === 'timeout' || category === 'error' || durationMs >= 3000) {
+      console.warn('[AdminAPI]', JSON.stringify(safeEntry));
+    } else {
+      console.log('[AdminAPI]', JSON.stringify(safeEntry));
+    }
+  } catch (_) {}
+}
+
+function jsonAdminDiagResponse(data, status = 200, diag = {}) {
+  const headers = {
+    ...corsHeaders,
+    'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+    'Pragma': 'no-cache',
+    'Expires': '0'
+  };
+  if (diag.requestId) headers['X-Request-Id'] = String(diag.requestId).slice(0, 64);
+  if (diag.endpoint) headers['X-Admin-Endpoint'] = String(diag.endpoint).slice(0, 120);
+  if (Number.isFinite(Number(diag.durationMs))) headers['X-Admin-Duration-Ms'] = String(Math.max(0, Math.round(Number(diag.durationMs))));
+  return new Response(JSON.stringify(data), { status, headers });
 }
 
 async function verifyTelegramMembershipWithBot(channelUsername, userId, botToken, options = {}) {
@@ -14873,8 +14915,14 @@ const NY2027_BROADCAST_BANNER_AISTUDIO_PATH = 'public/assets/aistudio/file_00000
 const NY2027_BROADCAST_QUEUE_CHUNK_SIZE = 500;
 const NY2027_BROADCAST_PREPARE_STEP_SIZE = 50;
 const NY2027_BROADCAST_CRON_BATCH_SIZE = 20;
-const NY2027_BROADCAST_ADMIN_BATCH_SIZE = 10;
+const NY2027_BROADCAST_ADMIN_BATCH_SIZE = 5;
 const NY2027_BROADCAST_MAX_BATCH_SIZE = 25;
+const NY2027_BROADCAST_ADMIN_BUDGET_MS = 6500;
+const NY2027_BROADCAST_CRON_BUDGET_MS = 18000;
+const NY2027_BROADCAST_SEND_TIMEOUT_ADMIN_MS = 5000;
+const NY2027_BROADCAST_SEND_TIMEOUT_CRON_MS = 8000;
+const NY2027_BROADCAST_BANNER_TIMEOUT_ADMIN_MS = 5000;
+const NY2027_BROADCAST_BANNER_TIMEOUT_CRON_MS = 8000;
 const NY2027_BROADCAST_LEASE_MS = 3 * 60 * 1000;
 const NY2027_BROADCAST_MAX_TRANSIENT_RETRIES = 3;
 const NY2027_BROADCAST_MIN_DELAY_MS = 100;
@@ -15217,12 +15265,13 @@ async function checkBroadcastRecipientEligibilityKV(env, chatId) {
   }
 }
 
-async function fetchBroadcastBannerBlob(miniAppUrl) {
+async function fetchBroadcastBannerBlob(miniAppUrl, options = {}) {
+  const timeoutMs = Math.max(1500, Math.min(12000, Number(options.timeoutMs) || NY2027_BROADCAST_BANNER_TIMEOUT_ADMIN_MS));
   const urls = resolveBroadcastBannerUrls(miniAppUrl);
   for (const bannerUrl of urls) {
     try {
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 12000);
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
       let res;
       try {
         res = await fetch(bannerUrl, { method: 'GET', signal: ctrl.signal });
@@ -15240,11 +15289,12 @@ async function fetchBroadcastBannerBlob(miniAppUrl) {
   return null;
 }
 
-async function sendNy2027BroadcastPhoto({ botToken, chatId, miniAppUrl, photoFileId = null, bannerBlob = null }) {
+async function sendNy2027BroadcastPhoto({ botToken, chatId, miniAppUrl, photoFileId = null, bannerBlob = null, timeoutMs = NY2027_BROADCAST_SEND_TIMEOUT_ADMIN_MS }) {
   const replyMarkup = buildBroadcastReplyMarkup(miniAppUrl);
   const url = `https://api.telegram.org/bot${botToken}/sendPhoto`;
+  const effectiveTimeoutMs = Math.max(1000, Math.min(12000, Number(timeoutMs) || NY2027_BROADCAST_SEND_TIMEOUT_ADMIN_MS));
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12000);
+  const timer = setTimeout(() => controller.abort(), effectiveTimeoutMs);
   let res;
   let fetchStarted = false;
   try {
@@ -15771,10 +15821,12 @@ async function mutateUserStateSerializedKV(userId, env, payload = {}) {
   });
 }
 
-async function callReferralGiftDO(stub, path, payload = {}) {
+async function callReferralGiftDO(stub, path, payload = {}, options = {}) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (options && options.requestId) headers['X-Request-Id'] = String(options.requestId).slice(0, 64);
   const res = await stub.fetch(new Request(`https://referral-gift-coordinator.internal${path}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify(payload)
   }));
   const data = await res.json().catch(() => ({}));
@@ -18778,12 +18830,44 @@ export class ReferralGiftCoordinator {
     }
 
     // --- ONE-TIME NY 2027 TELEGRAM BROADCAST DO HANDLERS ---
+    // /status MUST bypass this.runExclusive() so it returns immediately from compact
+    // metadata even while /run-batch is mid-flight sending Telegram photos.
     if (path === '/broadcast/ny2027/status') {
-      return this.runExclusive(async () => {
-        const stored = (await this.state.storage.get('ny2027_broadcast_meta')) || createInitialBroadcastState();
-        const botTokenConfigured = Boolean(resolveTelegramBotToken(this.env));
-        return this.jsonRes({ ok: true, success: true, broadcast: sanitizeBroadcastState(stored, { botTokenConfigured }) }, 200);
-      });
+      const botTokenConfigured = Boolean(resolveTelegramBotToken(this.env));
+      try {
+        const [meta, pauseFlag] = await Promise.all([
+          this.state.storage.get('ny2027_broadcast_meta'),
+          this.state.storage.get('ny2027_broadcast_pause_requested')
+        ]);
+        const stored = meta || createInitialBroadcastState();
+        const effective = (pauseFlag && pauseFlag.requested && stored.status === 'running')
+          ? { ...stored, status: 'paused', pausedAt: stored.pausedAt || pauseFlag.at || Date.now() }
+          : stored;
+        return this.jsonRes({
+          ok: true,
+          success: true,
+          source: 'do_storage',
+          broadcast: sanitizeBroadcastState(effective, { botTokenConfigured })
+        }, 200);
+      } catch (err) {
+        // Safe compact KV mirror fallback (1 KV read, zero user scans)
+        const kv = getKV(this.env);
+        if (kv) {
+          try {
+            const rawMirror = await kv.get(NY2027_BROADCAST_STATUS_KEY);
+            const mirror = rawMirror ? (typeof rawMirror === 'string' ? JSON.parse(rawMirror) : rawMirror) : null;
+            if (mirror && typeof mirror === 'object') {
+              return this.jsonRes({
+                ok: true,
+                success: true,
+                source: 'kv_mirror_fallback',
+                broadcast: sanitizeBroadcastState(mirror, { botTokenConfigured })
+              }, 200);
+            }
+          } catch (_) {}
+        }
+        return this.jsonRes({ ok: false, success: false, error: 'STATUS_READ_ERROR', message: 'Unable to read broadcast metadata.' }, 503);
+      }
     }
 
     if (path === '/broadcast/ny2027/prepare') {
@@ -19025,6 +19109,7 @@ export class ReferralGiftCoordinator {
         stored.pausedAt = null;
         stored.updatedAt = nowRef;
         stored.lastError = null;
+        await this.state.storage.delete('ny2027_broadcast_pause_requested');
         await this.state.storage.put('ny2027_broadcast_meta', stored);
         await persistBroadcastMirrorKV(this.env, stored);
         await appendAuditLog({
@@ -19043,21 +19128,42 @@ export class ReferralGiftCoordinator {
       });
     }
 
+    // /pause bypasses blocking on an active Telegram send inside /run-batch.
+    // It writes a durable pause signal immediately; if a batch currently holds
+    // the lease, the active batch observes the flag between sends and commits
+    // status='paused' atomically in Phase 3 so zero counters are ever lost.
     if (path === '/broadcast/ny2027/pause') {
-      return this.runExclusive(async () => {
-        const nowRef = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
-        const stored = (await this.state.storage.get('ny2027_broadcast_meta')) || createInitialBroadcastState();
-        if (stored.status !== 'running') {
-          return this.jsonRes({ ok: true, success: true, broadcast: sanitizeBroadcastState(stored, { botTokenConfigured: Boolean(resolveTelegramBotToken(this.env)) }) }, 200);
-        }
-        stored.status = 'paused';
-        stored.pausedAt = nowRef;
-        stored.lock = null;
-        stored.updatedAt = nowRef;
-        await this.state.storage.put('ny2027_broadcast_meta', stored);
-        await persistBroadcastMirrorKV(this.env, stored);
-        return this.jsonRes({ ok: true, success: true, broadcast: sanitizeBroadcastState(stored, { botTokenConfigured: Boolean(resolveTelegramBotToken(this.env)) }) }, 200);
+      const nowRef = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+      const botTokenConfigured = Boolean(resolveTelegramBotToken(this.env));
+      const stored = (await this.state.storage.get('ny2027_broadcast_meta')) || createInitialBroadcastState();
+      if (stored.status !== 'running') {
+        return this.jsonRes({ ok: true, success: true, broadcast: sanitizeBroadcastState(stored, { botTokenConfigured }) }, 200);
+      }
+      await this.state.storage.put('ny2027_broadcast_pause_requested', { requested: true, at: nowRef });
+      const activeLock = Boolean(stored.lock && Number(stored.lock.expiresAt) > nowRef);
+      if (activeLock) {
+        const effectivePaused = {
+          ...stored,
+          status: 'paused',
+          pausedAt: stored.pausedAt || nowRef,
+          updatedAt: nowRef
+        };
+        return this.jsonRes({ ok: true, success: true, pausePending: true, broadcast: sanitizeBroadcastState(effectivePaused, { botTokenConfigured }) }, 200);
+      }
+      const pausedNext = await this.runExclusive(async () => {
+        const curMeta = (await this.state.storage.get('ny2027_broadcast_meta')) || createInitialBroadcastState();
+        if (curMeta.status !== 'running') return curMeta;
+        const next = {
+          ...curMeta,
+          status: 'paused',
+          pausedAt: curMeta.pausedAt || nowRef,
+          updatedAt: nowRef
+        };
+        await this.state.storage.put('ny2027_broadcast_meta', next);
+        return next;
       });
+      await persistBroadcastMirrorKV(this.env, pausedNext);
+      return this.jsonRes({ ok: true, success: true, broadcast: sanitizeBroadcastState(pausedNext, { botTokenConfigured }) }, 200);
     }
 
     if (path === '/broadcast/ny2027/resume') {
@@ -19070,6 +19176,7 @@ export class ReferralGiftCoordinator {
         if (!stored.authorized || stored.status !== 'paused') {
           return this.jsonRes({ ok: false, success: false, error: 'NOT_PAUSED', message: 'Broadcast must be authorized and paused to resume.', broadcast: sanitizeBroadcastState(stored) }, 400);
         }
+        await this.state.storage.delete('ny2027_broadcast_pause_requested');
         stored.status = 'running';
         stored.pausedAt = null;
         stored.updatedAt = nowRef;
@@ -19079,52 +19186,104 @@ export class ReferralGiftCoordinator {
       });
     }
 
+    // /run-batch NEVER holds this.runExclusive() across external network I/O
+    // (banner fetch, KV eligibility reads, or Telegram sendPhoto calls).
+    // Short exclusive critical sections protect the durable lease, cursor, receipts,
+    // and counters so /status and /pause respond instantaneously even under load.
     if (path === '/broadcast/ny2027/run-batch') {
-      return this.runExclusive(async () => {
-        const nowRef = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
-        const botToken = resolveTelegramBotToken(this.env);
-        const batchSize = Math.min(NY2027_BROADCAST_MAX_BATCH_SIZE, Math.max(1, parseInt(body.batchSize, 10) || NY2027_BROADCAST_ADMIN_BATCH_SIZE));
-        const stored = (await this.state.storage.get('ny2027_broadcast_meta')) || createInitialBroadcastState();
+      const batchStartMs = Date.now();
+      const nowRef = Number.isFinite(Number(body.now)) ? Number(body.now) : batchStartMs;
+      const isCron = body.trigger === 'scheduled_cron';
+      const botToken = resolveTelegramBotToken(this.env);
+      const defaultBatchSize = isCron ? NY2027_BROADCAST_CRON_BATCH_SIZE : NY2027_BROADCAST_ADMIN_BATCH_SIZE;
+      const batchSize = Math.min(NY2027_BROADCAST_MAX_BATCH_SIZE, Math.max(1, parseInt(body.batchSize, 10) || defaultBatchSize));
+      const budgetMs = Math.max(1000, Math.min(25000, Number(body.budgetMs) || (isCron ? NY2027_BROADCAST_CRON_BUDGET_MS : NY2027_BROADCAST_ADMIN_BUDGET_MS)));
+      const sendTimeoutMs = isCron ? NY2027_BROADCAST_SEND_TIMEOUT_CRON_MS : NY2027_BROADCAST_SEND_TIMEOUT_ADMIN_MS;
+      const bannerTimeoutMs = isCron ? NY2027_BROADCAST_BANNER_TIMEOUT_CRON_MS : NY2027_BROADCAST_BANNER_TIMEOUT_ADMIN_MS;
+      const runId = `bc_${nowRef}_${Math.random().toString(36).slice(2, 10)}`;
 
+      // Phase 1: Atomically check state and acquire durable lease
+      const leaseAcquire = await this.runExclusive(async () => {
+        const [meta, pauseFlag] = await Promise.all([
+          this.state.storage.get('ny2027_broadcast_meta'),
+          this.state.storage.get('ny2027_broadcast_pause_requested')
+        ]);
+        const stored = meta || createInitialBroadcastState();
         if (stored.status === 'completed') {
-          return this.jsonRes({ ok: true, success: true, skipped: true, reason: 'ALREADY_COMPLETED', broadcast: sanitizeBroadcastState(stored, { botTokenConfigured: Boolean(botToken) }) }, 200);
+          return { skip: true, status: 200, payload: { ok: true, success: true, skipped: true, reason: 'ALREADY_COMPLETED', broadcast: sanitizeBroadcastState(stored, { botTokenConfigured: Boolean(botToken) }) } };
+        }
+        if (pauseFlag && pauseFlag.requested && stored.status === 'running') {
+          stored.status = 'paused';
+          stored.pausedAt = stored.pausedAt || pauseFlag.at || nowRef;
+          await this.state.storage.put('ny2027_broadcast_meta', stored);
+          return { skip: true, status: 200, payload: { ok: true, success: true, skipped: true, reason: 'NOT_RUNNING', broadcast: sanitizeBroadcastState(stored, { botTokenConfigured: Boolean(botToken) }) } };
         }
         if (!stored.authorized || stored.status !== 'running') {
-          return this.jsonRes({ ok: true, success: true, skipped: true, reason: 'NOT_RUNNING', broadcast: sanitizeBroadcastState(stored, { botTokenConfigured: Boolean(botToken) }) }, 200);
+          return { skip: true, status: 200, payload: { ok: true, success: true, skipped: true, reason: 'NOT_RUNNING', broadcast: sanitizeBroadcastState(stored, { botTokenConfigured: Boolean(botToken) }) } };
         }
         if (!botToken) {
-          return this.jsonRes({ ok: false, success: false, error: 'MISSING_BOT_TOKEN', message: 'Telegram Bot token is not configured.' }, 503);
+          return { skip: true, status: 503, payload: { ok: false, success: false, error: 'MISSING_BOT_TOKEN', message: 'Telegram Bot token is not configured.' } };
         }
         if (Number(stored.rateLimitUntil) > nowRef) {
-          return this.jsonRes({ ok: true, success: true, skipped: true, reason: 'RATE_LIMITED', retryAfterMs: Number(stored.rateLimitUntil) - nowRef, broadcast: sanitizeBroadcastState(stored, { botTokenConfigured: true }) }, 200);
+          return { skip: true, status: 200, payload: { ok: true, success: true, skipped: true, reason: 'RATE_LIMITED', retryAfterMs: Number(stored.rateLimitUntil) - nowRef, broadcast: sanitizeBroadcastState(stored, { botTokenConfigured: true }) } };
         }
-
-        const runId = `bc_${nowRef}_${Math.random().toString(36).slice(2, 10)}`;
         if (stored.lock && Number(stored.lock.expiresAt) > nowRef && stored.lock.ownerId !== runId) {
-          return this.jsonRes({ ok: true, success: true, skipped: true, reason: 'LOCKED_BY_ANOTHER_RUN', broadcast: sanitizeBroadcastState(stored, { botTokenConfigured: true }) }, 200);
+          const retryAfterMs = Math.min(5000, Math.max(1000, 1500));
+          return { skip: true, status: 200, payload: { ok: true, success: true, skipped: true, reason: 'LOCKED_BY_ANOTHER_RUN', retryAfterMs, broadcast: sanitizeBroadcastState(stored, { botTokenConfigured: true }) } };
         }
-
         stored.lock = { ownerId: runId, acquiredAt: nowRef, expiresAt: nowRef + NY2027_BROADCAST_LEASE_MS };
         stored.lastRunAt = nowRef;
         stored.updatedAt = nowRef;
         await this.state.storage.put('ny2027_broadcast_meta', stored);
+        return { skip: false, hasPhotoFileId: Boolean(stored.photoFileId), photoFileId: stored.photoFileId || null };
+      });
 
-        const miniAppUrl = String(this.env?.WEBAPP_URL || this.env?.APP_URL || 'https://zenithearn.github.io/zenith-dashboard/').trim();
-        let bannerBlob = null;
-        let cachedChunkIndex = -1;
-        let cachedChunk = [];
-        let batchSent = 0;
-        let batchFailed = 0;
-        let batchSkipped = 0;
-        let rateLimited = false;
+      if (leaseAcquire.skip) {
+        return this.jsonRes(leaseAcquire.payload, leaseAcquire.status);
+      }
 
-        try {
-          if (!stored.photoFileId) {
-            bannerBlob = await fetchBroadcastBannerBlob(miniAppUrl);
+      const miniAppUrl = String(this.env?.WEBAPP_URL || this.env?.APP_URL || 'https://zenithearn.github.io/zenith-dashboard/').trim();
+      let bannerBlob = null;
+      let cachedChunkIndex = -1;
+      let cachedChunk = [];
+      let batchSent = 0;
+      let batchFailed = 0;
+      let batchSkipped = 0;
+      let rateLimited = false;
+      let stoppedByBudget = false;
+      let stoppedByPause = false;
+      let latestPhotoFileId = leaseAcquire.photoFileId;
+
+      try {
+        // Phase 2: Optional banner fetch OUTSIDE DO mutex with bounded timeout
+        if (!latestPhotoFileId) {
+          bannerBlob = await fetchBroadcastBannerBlob(miniAppUrl, { timeoutMs: bannerTimeoutMs });
+        }
+
+        let processedInBatch = 0;
+        while (processedInBatch < batchSize) {
+          if (processedInBatch > 0 && (Date.now() - batchStartMs) >= budgetMs) {
+            stoppedByBudget = true;
+            break;
           }
 
-          let processedInBatch = 0;
-          while (processedInBatch < batchSize && stored.cursor < stored.totalRecipients) {
+          // Step A (inside short mutex): inspect cursor, handle terminal/sending guards, resolve chatId
+          const slot = await this.runExclusive(async () => {
+            const [meta, pauseFlag] = await Promise.all([
+              this.state.storage.get('ny2027_broadcast_meta'),
+              this.state.storage.get('ny2027_broadcast_pause_requested')
+            ]);
+            const stored = meta || createInitialBroadcastState();
+            if (!stored.lock || stored.lock.ownerId !== runId) {
+              return { action: 'stop', reason: 'LOCK_LOST' };
+            }
+            if ((pauseFlag && pauseFlag.requested) || stored.status !== 'running') {
+              return { action: 'stop', reason: 'PAUSED' };
+            }
+            if (Number(stored.cursor) >= Number(stored.totalRecipients)) {
+              return { action: 'stop', reason: 'END_OF_QUEUE' };
+            }
+
             const cur = Number(stored.cursor) || 0;
             const chunkIndex = Math.floor(cur / NY2027_BROADCAST_QUEUE_CHUNK_SIZE);
             const offsetInChunk = cur % NY2027_BROADCAST_QUEUE_CHUNK_SIZE;
@@ -19136,22 +19295,22 @@ export class ReferralGiftCoordinator {
             if (!chatId) {
               stored.cursor = cur + 1;
               stored.unavailableCount = (Number(stored.unavailableCount) || 0) + 1;
+              stored.updatedAt = Date.now();
               await this.state.storage.put('ny2027_broadcast_meta', stored);
-              continue;
+              return { action: 'continue' };
             }
 
             const rcptKey = `ny2027_broadcast_rcpt:${chatId}`;
             const existingRcpt = await this.state.storage.get(rcptKey);
             if (existingRcpt && ['sent', 'blocked', 'unavailable', 'failed', 'ambiguous_timeout'].includes(existingRcpt.status)) {
               stored.skippedDuplicateCount = (Number(stored.skippedDuplicateCount) || 0) + 1;
-              batchSkipped += 1;
               stored.cursor = cur + 1;
+              stored.updatedAt = Date.now();
               await this.state.storage.put('ny2027_broadcast_meta', stored);
-              continue;
+              return { action: 'continue', skipped: true };
             }
 
-            // Crash-safe in-flight guard: if a previous Worker died mid-request after sending to Telegram,
-            // do NOT blindly resend and risk a duplicate campaign message.
+            // Crash-safe in-flight guard: never blindly resend after an interrupted send
             if (existingRcpt && existingRcpt.status === 'sending') {
               await this.state.storage.put(rcptKey, {
                 status: 'ambiguous_timeout',
@@ -19160,21 +19319,55 @@ export class ReferralGiftCoordinator {
                 reason: 'DELIVERY_TIMEOUT_UNCONFIRMED_NO_RESEND'
               });
               stored.timeoutUnconfirmedCount = (Number(stored.timeoutUnconfirmedCount) || 0) + 1;
+              if (!Array.isArray(stored.sampleFailures)) stored.sampleFailures = [];
               if (stored.sampleFailures.length < 25) {
                 stored.sampleFailures.push({ chatId, kind: 'ambiguous_timeout', error: 'Previous request interrupted mid-flight; skipped resend to prevent duplicates.' });
               }
               stored.cursor = cur + 1;
-              batchFailed += 1;
+              stored.updatedAt = Date.now();
               await this.state.storage.put('ny2027_broadcast_meta', stored);
-              continue;
+              return { action: 'continue', failed: true };
             }
 
-            // Per-recipient KV eligibility check runs only inside the small batch (10-20 reads/batch)
-            // instead of N+1 reads during prepare.
-            const eligCheck = await checkBroadcastRecipientEligibilityKV(this.env, chatId);
+            return {
+              action: 'check_and_send',
+              cur,
+              chatId,
+              rcptKey,
+              prevAttempts: Number(existingRcpt?.attempts || 0),
+              photoFileId: stored.photoFileId || latestPhotoFileId || null
+            };
+          });
+
+          if (slot.action === 'stop') {
+            if (slot.reason === 'PAUSED') stoppedByPause = true;
+            break;
+          }
+          if (slot.action === 'continue') {
+            if (slot.skipped) batchSkipped += 1;
+            if (slot.failed) batchFailed += 1;
+            continue;
+          }
+
+          // Step B (OUTSIDE mutex): KV eligibility read for this single recipient
+          const eligCheck = await checkBroadcastRecipientEligibilityKV(this.env, slot.chatId);
+
+          // Step C (short mutex): commit eligibility skip OR atomically mark 'sending'
+          const prepSend = await this.runExclusive(async () => {
+            const [meta, pauseFlag] = await Promise.all([
+              this.state.storage.get('ny2027_broadcast_meta'),
+              this.state.storage.get('ny2027_broadcast_pause_requested')
+            ]);
+            const stored = meta || createInitialBroadcastState();
+            if (!stored.lock || stored.lock.ownerId !== runId) {
+              return { action: 'stop', reason: 'LOCK_LOST' };
+            }
+            if ((pauseFlag && pauseFlag.requested) || stored.status !== 'running') {
+              return { action: 'stop', reason: 'PAUSED' };
+            }
             if (eligCheck.skip) {
               const terminalStatus = eligCheck.kind === 'blocked' ? 'blocked' : 'unavailable';
-              await this.state.storage.put(rcptKey, {
+              await this.state.storage.put(slot.rcptKey, {
                 status: terminalStatus,
                 attempts: 0,
                 at: Date.now(),
@@ -19185,41 +19378,69 @@ export class ReferralGiftCoordinator {
               } else {
                 stored.unavailableCount = (Number(stored.unavailableCount) || 0) + 1;
               }
-              stored.cursor = cur + 1;
-              batchSkipped += 1;
+              stored.cursor = slot.cur + 1;
+              stored.updatedAt = Date.now();
               await this.state.storage.put('ny2027_broadcast_meta', stored);
-              continue;
+              return { action: 'skipped' };
             }
 
-            const attempts = Number(existingRcpt?.attempts || 0) + 1;
-            await this.state.storage.put(rcptKey, { status: 'sending', attempts, startedAt: Date.now() });
+            const existingRcpt = await this.state.storage.get(slot.rcptKey);
+            if (existingRcpt && ['sent', 'blocked', 'unavailable', 'failed', 'ambiguous_timeout', 'sending'].includes(existingRcpt.status)) {
+              return { action: 'skipped_race' };
+            }
+            const attempts = slot.prevAttempts + 1;
+            await this.state.storage.put(slot.rcptKey, { status: 'sending', attempts, startedAt: Date.now() });
+            return { action: 'send', attempts, photoFileId: stored.photoFileId || slot.photoFileId || null };
+          });
 
-            const sendRes = await sendNy2027BroadcastPhoto({
-              botToken,
-              chatId,
-              miniAppUrl,
-              photoFileId: stored.photoFileId,
-              bannerBlob
-            });
+          if (prepSend.action === 'stop') {
+            if (prepSend.reason === 'PAUSED') stoppedByPause = true;
+            break;
+          }
+          if (prepSend.action === 'skipped') {
+            batchSkipped += 1;
+            continue;
+          }
+          if (prepSend.action === 'skipped_race') {
+            continue;
+          }
+
+          // Step D (OUTSIDE mutex): Telegram sendPhoto with strict per-call timeout
+          const remainingBudgetMs = Math.max(1500, budgetMs - (Date.now() - batchStartMs) + 1500);
+          const sendRes = await sendNy2027BroadcastPhoto({
+            botToken,
+            chatId: slot.chatId,
+            miniAppUrl,
+            photoFileId: prepSend.photoFileId,
+            bannerBlob,
+            timeoutMs: Math.min(sendTimeoutMs, remainingBudgetMs)
+          });
+
+          // Step E (short mutex): record receipt, update counters/cursor without overwriting pause
+          const recordRes = await this.runExclusive(async () => {
+            const stored = (await this.state.storage.get('ny2027_broadcast_meta')) || createInitialBroadcastState();
+            if (!Array.isArray(stored.sampleFailures)) stored.sampleFailures = [];
+            let shouldBreak = false;
 
             if (sendRes.ok) {
               if (!stored.photoFileId && sendRes.photoFileId) {
                 stored.photoFileId = sendRes.photoFileId;
+                latestPhotoFileId = sendRes.photoFileId;
               }
-              await this.state.storage.put(rcptKey, {
+              await this.state.storage.put(slot.rcptKey, {
                 status: 'sent',
                 messageId: sendRes.messageId || null,
-                attempts,
+                attempts: prepSend.attempts,
                 at: Date.now()
               });
               stored.sentCount = (Number(stored.sentCount) || 0) + 1;
-              stored.cursor = cur + 1;
+              stored.cursor = slot.cur + 1;
               batchSent += 1;
               processedInBatch += 1;
             } else if (sendRes.kind === 'rate_limited') {
-              await this.state.storage.put(rcptKey, {
+              await this.state.storage.put(slot.rcptKey, {
                 status: 'retry_pending',
-                attempts: Math.max(0, attempts - 1),
+                attempts: Math.max(0, prepSend.attempts - 1),
                 lastError: sendRes.description,
                 at: Date.now()
               });
@@ -19227,69 +19448,92 @@ export class ReferralGiftCoordinator {
               stored.rateLimitUntil = Date.now() + (sendRes.retryAfterMs || 5000);
               stored.lastError = `Rate limited by Telegram (retry after ${Math.ceil((sendRes.retryAfterMs || 5000) / 1000)}s)`;
               rateLimited = true;
-              await this.state.storage.put('ny2027_broadcast_meta', stored);
-              break;
+              shouldBreak = true;
             } else if (sendRes.ambiguousTimeout) {
-              await this.state.storage.put(rcptKey, {
+              await this.state.storage.put(slot.rcptKey, {
                 status: 'ambiguous_timeout',
-                attempts,
+                attempts: prepSend.attempts,
                 at: Date.now(),
                 reason: sendRes.description
               });
               stored.timeoutUnconfirmedCount = (Number(stored.timeoutUnconfirmedCount) || 0) + 1;
               if (stored.sampleFailures.length < 25) {
-                stored.sampleFailures.push({ chatId, kind: 'ambiguous_timeout', error: sendRes.description });
+                stored.sampleFailures.push({ chatId: slot.chatId, kind: 'ambiguous_timeout', error: sendRes.description });
               }
-              stored.cursor = cur + 1;
+              stored.cursor = slot.cur + 1;
               batchFailed += 1;
               processedInBatch += 1;
             } else if (sendRes.kind === 'blocked') {
-              await this.state.storage.put(rcptKey, { status: 'blocked', attempts, at: Date.now(), error: sendRes.description });
+              await this.state.storage.put(slot.rcptKey, { status: 'blocked', attempts: prepSend.attempts, at: Date.now(), error: sendRes.description });
               stored.blockedCount = (Number(stored.blockedCount) || 0) + 1;
-              stored.cursor = cur + 1;
+              stored.cursor = slot.cur + 1;
               batchFailed += 1;
               processedInBatch += 1;
             } else if (sendRes.kind === 'chat_unavailable') {
-              await this.state.storage.put(rcptKey, { status: 'unavailable', attempts, at: Date.now(), error: sendRes.description });
+              await this.state.storage.put(slot.rcptKey, { status: 'unavailable', attempts: prepSend.attempts, at: Date.now(), error: sendRes.description });
               stored.unavailableCount = (Number(stored.unavailableCount) || 0) + 1;
-              stored.cursor = cur + 1;
+              stored.cursor = slot.cur + 1;
               batchFailed += 1;
               processedInBatch += 1;
-            } else if (sendRes.retryable && attempts < NY2027_BROADCAST_MAX_TRANSIENT_RETRIES) {
-              await this.state.storage.put(rcptKey, {
+            } else if (sendRes.retryable && prepSend.attempts < NY2027_BROADCAST_MAX_TRANSIENT_RETRIES) {
+              await this.state.storage.put(slot.rcptKey, {
                 status: 'retry_pending',
-                attempts,
+                attempts: prepSend.attempts,
                 lastError: sendRes.description,
                 at: Date.now()
               });
               stored.lastError = sendRes.description;
               stored.rateLimitUntil = Date.now() + 2000;
-              await this.state.storage.put('ny2027_broadcast_meta', stored);
-              break;
+              shouldBreak = true;
             } else {
-              await this.state.storage.put(rcptKey, { status: 'failed', attempts, at: Date.now(), error: sendRes.description });
+              await this.state.storage.put(slot.rcptKey, { status: 'failed', attempts: prepSend.attempts, at: Date.now(), error: sendRes.description });
               stored.failedCount = (Number(stored.failedCount) || 0) + 1;
               if (stored.sampleFailures.length < 25) {
-                stored.sampleFailures.push({ chatId, kind: 'failed', error: sendRes.description });
+                stored.sampleFailures.push({ chatId: slot.chatId, kind: 'failed', error: sendRes.description });
               }
-              stored.cursor = cur + 1;
+              stored.cursor = slot.cur + 1;
               batchFailed += 1;
               processedInBatch += 1;
             }
 
             stored.updatedAt = Date.now();
             await this.state.storage.put('ny2027_broadcast_meta', stored);
+            return { shouldBreak, cursor: stored.cursor, totalRecipients: stored.totalRecipients, status: stored.status };
+          });
 
-            if (processedInBatch < batchSize && stored.cursor < stored.totalRecipients && NY2027_BROADCAST_MIN_DELAY_MS > 0 && !body.skipDelayForTest) {
+          if (recordRes.shouldBreak) break;
+          if (recordRes.status !== 'running') {
+            stoppedByPause = true;
+            break;
+          }
+          if (processedInBatch < batchSize && recordRes.cursor < recordRes.totalRecipients) {
+            if ((Date.now() - batchStartMs) >= budgetMs) {
+              stoppedByBudget = true;
+              break;
+            }
+            if (NY2027_BROADCAST_MIN_DELAY_MS > 0 && !body.skipDelayForTest) {
               await new Promise(r => setTimeout(r, NY2027_BROADCAST_MIN_DELAY_MS));
             }
           }
+        }
 
-          if (stored.cursor >= stored.totalRecipients && !rateLimited) {
+        // Phase 3: Finalize batch, mark completed if finished, and release lease atomically
+        const finalStored = await this.runExclusive(async () => {
+          const [meta, pauseFlag] = await Promise.all([
+            this.state.storage.get('ny2027_broadcast_meta'),
+            this.state.storage.get('ny2027_broadcast_pause_requested')
+          ]);
+          const stored = meta || createInitialBroadcastState();
+          if (pauseFlag && pauseFlag.requested && stored.status === 'running') {
+            stored.status = 'paused';
+            stored.pausedAt = stored.pausedAt || pauseFlag.at || Date.now();
+          }
+          if (stored.cursor >= stored.totalRecipients && !rateLimited && stored.status !== 'completed') {
             stored.status = 'completed';
             stored.completedAt = Date.now();
             stored.rateLimitUntil = 0;
             stored.lastError = null;
+            await this.state.storage.delete('ny2027_broadcast_pause_requested');
             await appendAuditLog({
               adminId: stored.authorization?.authorizedBy || 'admin',
               authMethod: stored.authorization?.authMethod || 'admin_api',
@@ -19299,33 +19543,45 @@ export class ReferralGiftCoordinator {
               reason: 'One-time New Year 2027 Telegram broadcast completed'
             }, this.env);
           }
-
-          stored.lock = null;
+          if (stored.lock && stored.lock.ownerId === runId) {
+            stored.lock = null;
+          }
           stored.updatedAt = Date.now();
           await this.state.storage.put('ny2027_broadcast_meta', stored);
-          await persistBroadcastMirrorKV(this.env, stored);
+          return stored;
+        });
 
-          return this.jsonRes({
-            ok: true,
-            success: true,
-            rateLimited,
-            batch: { sent: batchSent, failed: batchFailed, skipped: batchSkipped },
-            broadcast: sanitizeBroadcastState(stored, { botTokenConfigured: true })
-          }, 200);
-        } catch (err) {
-          stored.lock = null;
+        await persistBroadcastMirrorKV(this.env, finalStored);
+        return this.jsonRes({
+          ok: true,
+          success: true,
+          rateLimited,
+          stoppedByBudget,
+          stoppedByPause,
+          durationMs: Date.now() - batchStartMs,
+          batch: { sent: batchSent, failed: batchFailed, skipped: batchSkipped },
+          broadcast: sanitizeBroadcastState(finalStored, { botTokenConfigured: true })
+        }, 200);
+      } catch (err) {
+        const errStored = await this.runExclusive(async () => {
+          const stored = (await this.state.storage.get('ny2027_broadcast_meta')) || createInitialBroadcastState();
+          if (stored.lock && stored.lock.ownerId === runId) {
+            stored.lock = null;
+          }
           stored.lastError = sanitizeTelegramBroadcastError(err?.message || 'Broadcast batch error', botToken);
           stored.updatedAt = Date.now();
           await this.state.storage.put('ny2027_broadcast_meta', stored);
-          await persistBroadcastMirrorKV(this.env, stored);
-          return this.jsonRes({
-            ok: false,
-            success: false,
-            error: stored.lastError,
-            broadcast: sanitizeBroadcastState(stored, { botTokenConfigured: true })
-          }, 500);
-        }
-      });
+          return stored;
+        });
+        await persistBroadcastMirrorKV(this.env, errStored);
+        return this.jsonRes({
+          ok: false,
+          success: false,
+          error: errStored.lastError,
+          durationMs: Date.now() - batchStartMs,
+          broadcast: sanitizeBroadcastState(errStored, { botTokenConfigured: true })
+        }, 500);
+      }
     }
 
     if (path === '/user/commission-decision') {
@@ -25592,87 +25848,131 @@ export default {
       }
 
       // --- ADMIN-ONLY ONE-TIME NY 2027 TELEGRAM BROADCAST ROUTES ---
-      if (pathname === '/api/admin/broadcast/ny2027/status' && request.method === 'GET') {
-        const auth = await verifyAdminRequest(request, env);
-        if (!auth.ok) return authFailResponse(auth);
-        const stub = getBroadcastCoordinatorStub(env);
-        if (!stub) return jsonResponse({ ok: false, success: false, error: 'BROADCAST_DO_UNAVAILABLE' }, 503);
-        const resBc = await callReferralGiftDO(stub, '/broadcast/ny2027/status', {});
-        return jsonResponse(resBc.data || { ok: false, success: false, error: 'STATUS_FAILED' }, resBc.status || 200);
-      }
+      if (pathname.startsWith('/api/admin/broadcast/ny2027/')) {
+        const reqStartMs = Date.now();
+        const requestId = resolveAdminRequestId(request);
+        const respondBc = (payload, status, stage, category = 'ok', detail = null) => {
+          const durationMs = Date.now() - reqStartMs;
+          logAdminApiDiagnostic({ requestId, endpoint: pathname, stage, status, durationMs, category, detail });
+          return jsonAdminDiagResponse(payload, status, { requestId, endpoint: pathname, durationMs });
+        };
 
-      if (pathname === '/api/admin/broadcast/ny2027/prepare' && request.method === 'POST') {
-        const auth = await verifyAdminRequest(request, env);
-        if (!auth.ok) return authFailResponse(auth);
-        const body = await request.json().catch(() => ({}));
-        const stub = getBroadcastCoordinatorStub(env);
-        if (!stub) return jsonResponse({ ok: false, success: false, error: 'BROADCAST_DO_UNAVAILABLE' }, 503);
-        const resBc = await callReferralGiftDO(stub, '/broadcast/ny2027/prepare', {
-          now: Date.now(),
-          mode: body?.mode === 'verify' ? 'verify' : 'fast'
-        });
-        return jsonResponse(resBc.data || { ok: false, success: false, error: 'PREPARE_FAILED' }, resBc.status || 200);
-      }
+        if (pathname === '/api/admin/broadcast/ny2027/status' && request.method === 'GET') {
+          const auth = await verifyAdminRequest(request, env);
+          if (!auth.ok) {
+            logAdminApiDiagnostic({ requestId, endpoint: pathname, stage: 'auth', status: auth.status, durationMs: Date.now() - reqStartMs, category: 'auth' });
+            return authFailResponse(auth);
+          }
+          const stub = getBroadcastCoordinatorStub(env);
+          if (!stub) return respondBc({ ok: false, success: false, error: 'BROADCAST_DO_UNAVAILABLE' }, 503, 'do_lookup', 'error');
+          try {
+            const resBc = await callReferralGiftDO(stub, '/broadcast/ny2027/status', {}, { requestId });
+            const st = resBc.status || 200;
+            return respondBc(resBc.data || { ok: false, success: false, error: 'STATUS_FAILED' }, st, 'status', st >= 400 ? 'error' : 'ok');
+          } catch (err) {
+            return respondBc({ ok: false, success: false, error: 'STATUS_FAILED', message: 'Unable to read broadcast status.' }, 503, 'status', 'error', err?.message);
+          }
+        }
 
-      if (pathname === '/api/admin/broadcast/ny2027/prepare-step' && request.method === 'POST') {
-        const auth = await verifyAdminRequest(request, env);
-        if (!auth.ok) return authFailResponse(auth);
-        const body = await request.json().catch(() => ({}));
-        const stub = getBroadcastCoordinatorStub(env);
-        if (!stub) return jsonResponse({ ok: false, success: false, error: 'BROADCAST_DO_UNAVAILABLE' }, 503);
-        const resStep = await callReferralGiftDO(stub, '/broadcast/ny2027/prepare-step', {
-          now: Date.now(),
-          stepSize: Math.min(NY2027_BROADCAST_PREPARE_STEP_SIZE, Math.max(1, parseInt(body?.stepSize, 10) || NY2027_BROADCAST_PREPARE_STEP_SIZE))
-        });
-        return jsonResponse(resStep.data || { ok: false, success: false, error: 'PREPARE_STEP_FAILED' }, resStep.status || 200);
-      }
+        if (pathname === '/api/admin/broadcast/ny2027/prepare' && request.method === 'POST') {
+          const auth = await verifyAdminRequest(request, env);
+          if (!auth.ok) {
+            logAdminApiDiagnostic({ requestId, endpoint: pathname, stage: 'auth', status: auth.status, durationMs: Date.now() - reqStartMs, category: 'auth' });
+            return authFailResponse(auth);
+          }
+          const body = await request.json().catch(() => ({}));
+          const stub = getBroadcastCoordinatorStub(env);
+          if (!stub) return respondBc({ ok: false, success: false, error: 'BROADCAST_DO_UNAVAILABLE' }, 503, 'do_lookup', 'error');
+          const resBc = await callReferralGiftDO(stub, '/broadcast/ny2027/prepare', {
+            now: Date.now(),
+            mode: body?.mode === 'verify' ? 'verify' : 'fast'
+          }, { requestId });
+          const st = resBc.status || 200;
+          return respondBc(resBc.data || { ok: false, success: false, error: 'PREPARE_FAILED' }, st, 'prepare', st >= 400 ? 'error' : 'ok');
+        }
 
-      if (pathname === '/api/admin/broadcast/ny2027/start' && request.method === 'POST') {
-        const auth = await verifyAdminRequest(request, env);
-        if (!auth.ok) return authFailResponse(auth);
-        const body = await request.json().catch(() => ({}));
-        const stub = getBroadcastCoordinatorStub(env);
-        if (!stub) return jsonResponse({ ok: false, success: false, error: 'BROADCAST_DO_UNAVAILABLE' }, 503);
-        const resStart = await callReferralGiftDO(stub, '/broadcast/ny2027/start', {
-          confirmSend: body.confirmSend === true,
-          campaignId: body.campaignId,
-          authorizedBy: auth.adminId || 'admin',
-          authMethod: auth.authMethod || 'admin_api',
-          now: Date.now()
-        });
-        return jsonResponse(resStart.data || { ok: false, success: false, error: 'START_FAILED' }, resStart.status || 400);
-      }
+        if (pathname === '/api/admin/broadcast/ny2027/prepare-step' && request.method === 'POST') {
+          const auth = await verifyAdminRequest(request, env);
+          if (!auth.ok) {
+            logAdminApiDiagnostic({ requestId, endpoint: pathname, stage: 'auth', status: auth.status, durationMs: Date.now() - reqStartMs, category: 'auth' });
+            return authFailResponse(auth);
+          }
+          const body = await request.json().catch(() => ({}));
+          const stub = getBroadcastCoordinatorStub(env);
+          if (!stub) return respondBc({ ok: false, success: false, error: 'BROADCAST_DO_UNAVAILABLE' }, 503, 'do_lookup', 'error');
+          const resStep = await callReferralGiftDO(stub, '/broadcast/ny2027/prepare-step', {
+            now: Date.now(),
+            stepSize: Math.min(NY2027_BROADCAST_PREPARE_STEP_SIZE, Math.max(1, parseInt(body?.stepSize, 10) || NY2027_BROADCAST_PREPARE_STEP_SIZE))
+          }, { requestId });
+          const st = resStep.status || 200;
+          return respondBc(resStep.data || { ok: false, success: false, error: 'PREPARE_STEP_FAILED' }, st, 'prepare_step', st >= 400 ? 'error' : 'ok');
+        }
 
-      if (pathname === '/api/admin/broadcast/ny2027/pause' && request.method === 'POST') {
-        const auth = await verifyAdminRequest(request, env);
-        if (!auth.ok) return authFailResponse(auth);
-        const stub = getBroadcastCoordinatorStub(env);
-        if (!stub) return jsonResponse({ ok: false, success: false, error: 'BROADCAST_DO_UNAVAILABLE' }, 503);
-        const resPause = await callReferralGiftDO(stub, '/broadcast/ny2027/pause', { now: Date.now() });
-        return jsonResponse(resPause.data || { ok: false, success: false, error: 'PAUSE_FAILED' }, resPause.status || 200);
-      }
+        if (pathname === '/api/admin/broadcast/ny2027/start' && request.method === 'POST') {
+          const auth = await verifyAdminRequest(request, env);
+          if (!auth.ok) {
+            logAdminApiDiagnostic({ requestId, endpoint: pathname, stage: 'auth', status: auth.status, durationMs: Date.now() - reqStartMs, category: 'auth' });
+            return authFailResponse(auth);
+          }
+          const body = await request.json().catch(() => ({}));
+          const stub = getBroadcastCoordinatorStub(env);
+          if (!stub) return respondBc({ ok: false, success: false, error: 'BROADCAST_DO_UNAVAILABLE' }, 503, 'do_lookup', 'error');
+          const resStart = await callReferralGiftDO(stub, '/broadcast/ny2027/start', {
+            confirmSend: body.confirmSend === true,
+            campaignId: body.campaignId,
+            authorizedBy: auth.adminId || 'admin',
+            authMethod: auth.authMethod || 'admin_api',
+            now: Date.now()
+          }, { requestId });
+          const st = resStart.status || 400;
+          return respondBc(resStart.data || { ok: false, success: false, error: 'START_FAILED' }, st, 'start', st >= 400 ? 'error' : 'ok');
+        }
 
-      if (pathname === '/api/admin/broadcast/ny2027/resume' && request.method === 'POST') {
-        const auth = await verifyAdminRequest(request, env);
-        if (!auth.ok) return authFailResponse(auth);
-        const stub = getBroadcastCoordinatorStub(env);
-        if (!stub) return jsonResponse({ ok: false, success: false, error: 'BROADCAST_DO_UNAVAILABLE' }, 503);
-        const resResume = await callReferralGiftDO(stub, '/broadcast/ny2027/resume', { now: Date.now() });
-        return jsonResponse(resResume.data || { ok: false, success: false, error: 'RESUME_FAILED' }, resResume.status || 400);
-      }
+        if (pathname === '/api/admin/broadcast/ny2027/pause' && request.method === 'POST') {
+          const auth = await verifyAdminRequest(request, env);
+          if (!auth.ok) {
+            logAdminApiDiagnostic({ requestId, endpoint: pathname, stage: 'auth', status: auth.status, durationMs: Date.now() - reqStartMs, category: 'auth' });
+            return authFailResponse(auth);
+          }
+          const stub = getBroadcastCoordinatorStub(env);
+          if (!stub) return respondBc({ ok: false, success: false, error: 'BROADCAST_DO_UNAVAILABLE' }, 503, 'do_lookup', 'error');
+          const resPause = await callReferralGiftDO(stub, '/broadcast/ny2027/pause', { now: Date.now() }, { requestId });
+          const st = resPause.status || 200;
+          return respondBc(resPause.data || { ok: false, success: false, error: 'PAUSE_FAILED' }, st, 'pause', st >= 400 ? 'error' : 'ok');
+        }
 
-      if (pathname === '/api/admin/broadcast/ny2027/run-batch' && request.method === 'POST') {
-        const auth = await verifyAdminRequest(request, env);
-        if (!auth.ok) return authFailResponse(auth);
-        const body = await request.json().catch(() => ({}));
-        const stub = getBroadcastCoordinatorStub(env);
-        if (!stub) return jsonResponse({ ok: false, success: false, error: 'BROADCAST_DO_UNAVAILABLE' }, 503);
-        const resBatch = await callReferralGiftDO(stub, '/broadcast/ny2027/run-batch', {
-          now: Date.now(),
-          batchSize: Math.min(NY2027_BROADCAST_MAX_BATCH_SIZE, Math.max(1, parseInt(body.batchSize, 10) || NY2027_BROADCAST_ADMIN_BATCH_SIZE)),
-          trigger: 'admin_live_progress'
-        });
-        return jsonResponse(resBatch.data || { ok: false, success: false, error: 'BATCH_FAILED' }, resBatch.status || 200);
+        if (pathname === '/api/admin/broadcast/ny2027/resume' && request.method === 'POST') {
+          const auth = await verifyAdminRequest(request, env);
+          if (!auth.ok) {
+            logAdminApiDiagnostic({ requestId, endpoint: pathname, stage: 'auth', status: auth.status, durationMs: Date.now() - reqStartMs, category: 'auth' });
+            return authFailResponse(auth);
+          }
+          const stub = getBroadcastCoordinatorStub(env);
+          if (!stub) return respondBc({ ok: false, success: false, error: 'BROADCAST_DO_UNAVAILABLE' }, 503, 'do_lookup', 'error');
+          const resResume = await callReferralGiftDO(stub, '/broadcast/ny2027/resume', { now: Date.now() }, { requestId });
+          const st = resResume.status || 400;
+          return respondBc(resResume.data || { ok: false, success: false, error: 'RESUME_FAILED' }, st, 'resume', st >= 400 ? 'error' : 'ok');
+        }
+
+        if (pathname === '/api/admin/broadcast/ny2027/run-batch' && request.method === 'POST') {
+          const auth = await verifyAdminRequest(request, env);
+          if (!auth.ok) {
+            logAdminApiDiagnostic({ requestId, endpoint: pathname, stage: 'auth', status: auth.status, durationMs: Date.now() - reqStartMs, category: 'auth' });
+            return authFailResponse(auth);
+          }
+          const body = await request.json().catch(() => ({}));
+          const stub = getBroadcastCoordinatorStub(env);
+          if (!stub) return respondBc({ ok: false, success: false, error: 'BROADCAST_DO_UNAVAILABLE' }, 503, 'do_lookup', 'error');
+          const resBatch = await callReferralGiftDO(stub, '/broadcast/ny2027/run-batch', {
+            now: Date.now(),
+            batchSize: Math.min(NY2027_BROADCAST_MAX_BATCH_SIZE, Math.max(1, parseInt(body.batchSize, 10) || NY2027_BROADCAST_ADMIN_BATCH_SIZE)),
+            budgetMs: NY2027_BROADCAST_ADMIN_BUDGET_MS,
+            trigger: 'admin_live_progress'
+          }, { requestId });
+          const st = resBatch.status || 200;
+          const cat = resBatch.data?.skipped ? 'skipped' : (st >= 400 ? 'error' : 'ok');
+          return respondBc(resBatch.data || { ok: false, success: false, error: 'BATCH_FAILED' }, st, 'run_batch', cat, resBatch.data?.reason || null);
+        }
       }
 
       if (pathname === '/api/admin/deposits/reverse-bonus' && request.method === 'POST') {
