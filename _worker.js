@@ -15452,6 +15452,566 @@ async function runScheduledNy2027Broadcast(env, options = {}) {
   return res.data || { ok: false, error: 'BROADCAST_BATCH_FAILED' };
 }
 
+// ---------------------------------------------------------------------------
+// NY 2027 FINAL REMINDER 48H TELEGRAM INBOX BROADCAST (ISOLATED DO + LIVE COUNTDOWN)
+// Campaign ID: ZENIVORA_NY2027_FINAL_REMINDER_48H
+// ---------------------------------------------------------------------------
+const NY2027_FINAL_REMINDER_ID = 'ZENIVORA_NY2027_FINAL_REMINDER_48H';
+const NY2027_FINAL_REMINDER_STATUS_KEY = `zenivora:broadcast:${NY2027_FINAL_REMINDER_ID}:state`;
+const NY2027_FINAL_REMINDER_DO_NAME = `broadcast:${NY2027_FINAL_REMINDER_ID}`;
+const NY2027_FINAL_REMINDER_DEADLINE_ISO = '2027-01-04T10:15:48Z';
+const NY2027_FINAL_REMINDER_DEADLINE_MS = Date.parse(NY2027_FINAL_REMINDER_DEADLINE_ISO);
+const NY2027_FINAL_REMINDER_DEADLINE_DISPLAY = '4 JANUARY 2027 — 10:15:48 UTC';
+const NY2027_FINAL_REMINDER_EVENT_ENDED_TEXT = 'EVENT ENDED';
+const NY2027_FINAL_REMINDER_BANNER_PATH = 'public/assets/ny2027-final-reminder-banner.jpg';
+const NY2027_FINAL_REMINDER_MAX_CAPTION_LENGTH = 1024;
+const NY2027_FINAL_REMINDER_EDIT_INTERVAL_MS = 5 * 60 * 1000;
+
+const NY2027_FINAL_REMINDER_QUEUE_CHUNK_SIZE = 500;
+const NY2027_FINAL_REMINDER_PREPARE_STEP_SIZE = 50;
+const NY2027_FINAL_REMINDER_CRON_BATCH_SIZE = 20;
+const NY2027_FINAL_REMINDER_ADMIN_BATCH_SIZE = 12;
+const NY2027_FINAL_REMINDER_MAX_BATCH_SIZE = 25;
+const NY2027_FINAL_REMINDER_MIN_BATCH_SIZE = 5;
+const NY2027_FINAL_REMINDER_ADMIN_CONCURRENCY = 4;
+const NY2027_FINAL_REMINDER_CRON_CONCURRENCY = 5;
+const NY2027_FINAL_REMINDER_EDIT_ADMIN_BATCH_SIZE = 20;
+const NY2027_FINAL_REMINDER_EDIT_CRON_BATCH_SIZE = 40;
+const NY2027_FINAL_REMINDER_EDIT_MAX_BATCH_SIZE = 60;
+const NY2027_FINAL_REMINDER_EDIT_CONCURRENCY = 5;
+const NY2027_FINAL_REMINDER_MAX_CONCURRENCY = 8;
+const NY2027_FINAL_REMINDER_ADMIN_BUDGET_MS = 6500;
+const NY2027_FINAL_REMINDER_CRON_BUDGET_MS = 18000;
+const NY2027_FINAL_REMINDER_SEND_TIMEOUT_ADMIN_MS = 5000;
+const NY2027_FINAL_REMINDER_SEND_TIMEOUT_CRON_MS = 8000;
+const NY2027_FINAL_REMINDER_BANNER_TIMEOUT_ADMIN_MS = 5000;
+const NY2027_FINAL_REMINDER_BANNER_TIMEOUT_CRON_MS = 8000;
+const NY2027_FINAL_REMINDER_LEASE_MS = 3 * 60 * 1000;
+const NY2027_FINAL_REMINDER_EDIT_LEASE_MS = 3 * 60 * 1000;
+const NY2027_FINAL_REMINDER_MAX_TRANSIENT_RETRIES = 3;
+const NY2027_FINAL_REMINDER_MIN_DELAY_MS = 50;
+const NY2027_FINAL_REMINDER_MIN_MS_PER_MSG = 50;
+const NY2027_FINAL_REMINDER_MAX_WAVE_DELAY_MS = 500;
+
+const NY2027_FINAL_REMINDER_CAPTION_TEMPLATE = [
+  '🎉 ZENIVORA NEW YEAR EVENT 2027 🎉',
+  '⏳ FINAL HOURS! TIME IS RUNNING OUT!',
+  '💰 Deposit $15 USDT or more',
+  '🎁 GET AN EXTRA $15 NEW YEAR BONUS!',
+  '⚡ $15 Deposit + $15 Bonus = $30 TOTAL MINING POWER!',
+  '📈 33.33% Daily Mining Rate',
+  '👥 5-Level Referral Rewards',
+  '🎁 More exciting rewards and features are coming!',
+  '💸 WITHDRAWAL ELIGIBILITY:',
+  'Complete the $15 minimum deposit and New Year Event requirement to become eligible for withdrawal under the existing platform rules.',
+  '⚠️ BONUS NOTICE:',
+  'The $15 New Year Bonus is non-withdrawable and non-transferable. It increases your Mining Power, not your withdrawable cash balance.',
+  '⏳ LIVE TIME REMAINING:',
+  '[DYNAMIC COUNTDOWN]',
+  '🗓 FINAL DEADLINE:',
+  NY2027_FINAL_REMINDER_DEADLINE_DISPLAY,
+  '🚀 Don\'t miss this opportunity!',
+  'ZENIVORA — Mine • Earn • Grow'
+].join('\n');
+
+function resolveFinalReminderBannerUrls(miniAppUrl = 'https://zenithearn.github.io/zenith-dashboard/') {
+  const base = String(miniAppUrl || 'https://zenithearn.github.io/zenith-dashboard/').trim().replace(/\/+$/, '');
+  return [`${base}/${NY2027_FINAL_REMINDER_BANNER_PATH}`];
+}
+
+function formatFinalReminderCountdown(deadlineMs = NY2027_FINAL_REMINDER_DEADLINE_MS, nowMs = Date.now()) {
+  const safeDeadline = Number.isFinite(Number(deadlineMs)) ? Number(deadlineMs) : NY2027_FINAL_REMINDER_DEADLINE_MS;
+  const safeNow = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const remainingMs = safeDeadline - safeNow;
+  if (remainingMs <= 0) {
+    return NY2027_FINAL_REMINDER_EVENT_ENDED_TEXT;
+  }
+  const totalSeconds = Math.floor(remainingMs / 1000);
+  const days = Math.floor(totalSeconds / 86400);
+  const hours = Math.floor((totalSeconds % 86400) / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const hh = String(hours).padStart(2, '0');
+  const mm = String(minutes).padStart(2, '0');
+  const ss = String(seconds).padStart(2, '0');
+  return days > 0 ? `${days}d ${hh}:${mm}:${ss}` : `${hh}:${mm}:${ss}`;
+}
+
+function buildFinalReminderCaption(nowMs = Date.now(), deadlineMs = NY2027_FINAL_REMINDER_DEADLINE_MS) {
+  const countdownText = formatFinalReminderCountdown(deadlineMs, nowMs);
+  const caption = NY2027_FINAL_REMINDER_CAPTION_TEMPLATE.replace('[DYNAMIC COUNTDOWN]', countdownText);
+  if (caption.length >= NY2027_FINAL_REMINDER_MAX_CAPTION_LENGTH) {
+    throw new Error(`Final reminder caption exceeds Telegram 1024-char limit (${caption.length})`);
+  }
+  return caption;
+}
+
+function classifyTelegramEditCaptionError(httpStatus, tgJson = null, botToken = '') {
+  const status = Number(httpStatus) || 0;
+  const errorCode = Number(tgJson?.error_code) || status;
+  const safeDesc = sanitizeTelegramBroadcastError(tgJson?.description || `HTTP ${status || 'ERR'}`, botToken);
+  const lower = safeDesc.toLowerCase();
+
+  if (status === 429 || errorCode === 429) {
+    const rawRetry = Number(tgJson?.parameters?.retry_after);
+    const retryAfterSec = Number.isFinite(rawRetry) && rawRetry > 0 ? Math.min(3600, Math.ceil(rawRetry)) : 5;
+    return { kind: 'rate_limited', retryable: true, disableEdit: false, retryAfterMs: retryAfterSec * 1000, errorCode: 429, description: safeDesc };
+  }
+  if (errorCode === 400 && lower.includes('message is not modified')) {
+    return { kind: 'not_modified', retryable: false, disableEdit: false, retryAfterMs: 0, errorCode, description: safeDesc };
+  }
+  if (
+    errorCode === 400 && (
+      lower.includes('message to edit not found') ||
+      lower.includes('message can\'t be edited') ||
+      lower.includes('message cannot be edited') ||
+      lower.includes('message identifier is not specified') ||
+      lower.includes('message_id_invalid') ||
+      lower.includes('message is deleted')
+    )
+  ) {
+    return { kind: 'message_gone', retryable: false, disableEdit: true, retryAfterMs: 0, errorCode, description: safeDesc };
+  }
+  if (errorCode === 403 && (lower.includes('blocked') || lower.includes('deactivated') || lower.includes('forbidden') || lower.includes('can\'t initiate') || lower.includes('bot was kicked'))) {
+    return { kind: 'blocked', retryable: false, disableEdit: true, retryAfterMs: 0, errorCode, description: safeDesc };
+  }
+  if (errorCode === 400 && (lower.includes('chat not found') || lower.includes('user not found') || lower.includes('peer_id_invalid') || lower.includes('bot was kicked'))) {
+    return { kind: 'chat_unavailable', retryable: false, disableEdit: true, retryAfterMs: 0, errorCode, description: safeDesc };
+  }
+  if (status >= 500 || errorCode >= 500 || status === 0) {
+    return { kind: 'transient', retryable: true, disableEdit: false, retryAfterMs: 3000, errorCode, description: safeDesc };
+  }
+  return { kind: 'failed', retryable: false, disableEdit: true, retryAfterMs: 0, errorCode, description: safeDesc };
+}
+
+function createInitialFinalReminderState() {
+  return {
+    broadcastId: NY2027_FINAL_REMINDER_ID,
+    version: 1,
+    deadlineIso: NY2027_FINAL_REMINDER_DEADLINE_ISO,
+    deadlineMs: NY2027_FINAL_REMINDER_DEADLINE_MS,
+    deadlineDisplay: NY2027_FINAL_REMINDER_DEADLINE_DISPLAY,
+    editIntervalMs: NY2027_FINAL_REMINDER_EDIT_INTERVAL_MS,
+    status: 'idle',
+    authorized: false,
+    authorization: null,
+    lock: null,
+    editLock: null,
+    photoFileId: null,
+    bannerUrl: null,
+    totalRecipients: 0,
+    queueChunks: 0,
+    recipientStats: null,
+    prepareStatus: 'idle',
+    prepareMethod: null,
+    prepareCursor: 0,
+    prepareTotal: 0,
+    prepareProgress: null,
+    cursor: 0,
+    sentCount: 0,
+    deliveredMessageCount: 0,
+    failedCount: 0,
+    blockedCount: 0,
+    unavailableCount: 0,
+    timeoutUnconfirmedCount: 0,
+    skippedDuplicateCount: 0,
+    rateLimitHits: 0,
+    rateLimitUntil: 0,
+    editCursor: 0,
+    editPassNumber: 0,
+    editPassMode: 'countdown',
+    editRateLimitUntil: 0,
+    lastEditPassStartedAt: null,
+    lastEditPassAt: null,
+    editStats: {
+      totalEditsAttempted: 0,
+      editedCount: 0,
+      notModifiedCount: 0,
+      goneCount: 0,
+      blockedCount: 0,
+      unavailableCount: 0,
+      failedCount: 0,
+      rateLimitHits: 0,
+      endedUpdatedCount: 0
+    },
+    endedBroadcastUpdated: false,
+    preparedAt: null,
+    startedAt: null,
+    pausedAt: null,
+    completedAt: null,
+    updatedAt: null,
+    lastRunAt: null,
+    lastError: null,
+    lastEditError: null,
+    sampleFailures: []
+  };
+}
+
+function computeFinalReminderProgress(raw) {
+  const s = raw && typeof raw === 'object' ? raw : createInitialFinalReminderState();
+  const total = Math.max(0, Number(s.totalRecipients) || 0);
+  const sent = Math.max(0, Number(s.sentCount) || 0);
+  const failed = Math.max(0, Number(s.failedCount) || 0);
+  const blocked = Math.max(0, Number(s.blockedCount) || 0);
+  const unavailable = Math.max(0, Number(s.unavailableCount) || 0);
+  const timeoutUnconfirmed = Math.max(0, Number(s.timeoutUnconfirmedCount) || 0);
+  const terminalFailed = failed + blocked + unavailable + timeoutUnconfirmed;
+  const processed = Math.min(total, sent + terminalFailed);
+  const pending = Math.max(0, total - processed);
+  const progressPercent = total > 0 ? Math.min(100, Math.round((processed / total) * 1000) / 10) : (s.status === 'completed' ? 100 : 0);
+  return {
+    totalRecipients: total,
+    sentCount: sent,
+    deliveredMessageCount: Math.max(0, Number(s.deliveredMessageCount) || 0),
+    pendingCount: pending,
+    failedCount: terminalFailed,
+    errorFailedCount: failed,
+    blockedCount: blocked,
+    unavailableCount: unavailable,
+    timeoutUnconfirmedCount: timeoutUnconfirmed,
+    processedCount: processed,
+    progressPercent
+  };
+}
+
+function shouldRunFinalReminderEditPass(state, nowMs = Date.now()) {
+  if (!state || typeof state !== 'object') return { shouldRun: false, mode: null, reason: 'NO_STATE' };
+  const delivered = Math.max(0, Number(state.deliveredMessageCount) || Number(state.sentCount) || 0);
+  if (delivered <= 0) return { shouldRun: false, mode: null, reason: 'NO_DELIVERED_MESSAGES' };
+  if (Number(state.editRateLimitUntil) > nowMs) return { shouldRun: false, mode: null, reason: 'EDIT_RATE_LIMITED' };
+  const deadlineMs = Number(state.deadlineMs) || NY2027_FINAL_REMINDER_DEADLINE_MS;
+  if (nowMs >= deadlineMs) {
+    if (state.endedBroadcastUpdated === true) {
+      return { shouldRun: false, mode: 'ended', reason: 'ENDED_PASS_COMPLETE' };
+    }
+    return { shouldRun: true, mode: 'ended', reason: 'DEADLINE_REACHED_FINAL_PASS' };
+  }
+  const intervalMs = Math.max(60 * 1000, Number(state.editIntervalMs) || NY2027_FINAL_REMINDER_EDIT_INTERVAL_MS);
+  const editCursor = Math.max(0, Number(state.editCursor) || 0);
+  if (editCursor > 0 && editCursor < delivered) {
+    return { shouldRun: true, mode: 'countdown', reason: 'CONTINUE_ACTIVE_PASS' };
+  }
+  const lastPassAt = Number(state.lastEditPassAt) || 0;
+  if (lastPassAt > 0 && (nowMs - lastPassAt) < intervalMs) {
+    return { shouldRun: false, mode: 'countdown', reason: 'INTERVAL_NOT_ELAPSED' };
+  }
+  return { shouldRun: true, mode: 'countdown', reason: 'INTERVAL_DUE' };
+}
+
+function sanitizeFinalReminderState(raw, options = {}) {
+  const s = raw && typeof raw === 'object' ? raw : createInitialFinalReminderState();
+  const progress = computeFinalReminderProgress(s);
+  const now = Number.isFinite(Number(options.now)) ? Number(options.now) : Date.now();
+  const deadlineMs = Number(s.deadlineMs) || NY2027_FINAL_REMINDER_DEADLINE_MS;
+  const sampleCaption = buildFinalReminderCaption(now, deadlineMs);
+  const es = s.editStats && typeof s.editStats === 'object' ? s.editStats : {};
+  return {
+    broadcastId: s.broadcastId || NY2027_FINAL_REMINDER_ID,
+    version: s.version || 1,
+    deadlineIso: s.deadlineIso || NY2027_FINAL_REMINDER_DEADLINE_ISO,
+    deadlineMs,
+    deadlineDisplay: s.deadlineDisplay || NY2027_FINAL_REMINDER_DEADLINE_DISPLAY,
+    editIntervalMs: Number(s.editIntervalMs) || NY2027_FINAL_REMINDER_EDIT_INTERVAL_MS,
+    countdownPreview: formatFinalReminderCountdown(deadlineMs, now),
+    eventEnded: now >= deadlineMs,
+    inlineButtons: false,
+    status: s.status || 'idle',
+    authorized: Boolean(s.authorized),
+    authorization: s.authorization ? {
+      authorizedBy: String(s.authorization.authorizedBy || ''),
+      authMethod: String(s.authorization.authMethod || ''),
+      confirmedAt: Number(s.authorization.confirmedAt) || null
+    } : null,
+    locked: Boolean(s.lock && Number(s.lock.expiresAt) > now),
+    editLocked: Boolean(s.editLock && Number(s.editLock.expiresAt) > now),
+    hasCachedPhotoFileId: Boolean(s.photoFileId),
+    bannerUrl: s.bannerUrl || null,
+    bannerAssetPath: NY2027_FINAL_REMINDER_BANNER_PATH,
+    caption: sampleCaption,
+    captionLength: sampleCaption.length,
+    ...progress,
+    recipientStats: s.recipientStats || null,
+    prepareStatus: s.prepareStatus || (['prepared', 'running', 'paused', 'completed'].includes(s.status) ? 'ready' : 'idle'),
+    prepareMethod: s.prepareMethod || null,
+    prepareCursor: Number(s.prepareCursor) || 0,
+    prepareTotal: Number(s.prepareTotal) || 0,
+    prepareProgress: s.prepareProgress || null,
+    cursor: Number(s.cursor) || 0,
+    skippedDuplicateCount: Number(s.skippedDuplicateCount) || 0,
+    rateLimitHits: Number(s.rateLimitHits) || 0,
+    rateLimitUntil: Number(s.rateLimitUntil) > now ? Number(s.rateLimitUntil) : 0,
+    editCursor: Math.max(0, Number(s.editCursor) || 0),
+    editPassNumber: Math.max(0, Number(s.editPassNumber) || 0),
+    editPassMode: s.editPassMode || 'countdown',
+    editRateLimitUntil: Number(s.editRateLimitUntil) > now ? Number(s.editRateLimitUntil) : 0,
+    lastEditPassStartedAt: s.lastEditPassStartedAt || null,
+    lastEditPassAt: s.lastEditPassAt || null,
+    endedBroadcastUpdated: Boolean(s.endedBroadcastUpdated),
+    editStats: {
+      totalEditsAttempted: Number(es.totalEditsAttempted) || 0,
+      editedCount: Number(es.editedCount) || 0,
+      notModifiedCount: Number(es.notModifiedCount) || 0,
+      goneCount: Number(es.goneCount) || 0,
+      blockedCount: Number(es.blockedCount) || 0,
+      unavailableCount: Number(es.unavailableCount) || 0,
+      failedCount: Number(es.failedCount) || 0,
+      rateLimitHits: Number(es.rateLimitHits) || 0,
+      endedUpdatedCount: Number(es.endedUpdatedCount) || 0
+    },
+    preparedAt: s.preparedAt || null,
+    startedAt: s.startedAt || null,
+    pausedAt: s.pausedAt || null,
+    completedAt: s.completedAt || null,
+    updatedAt: s.updatedAt || null,
+    lastRunAt: s.lastRunAt || null,
+    lastError: s.lastError ? sanitizeTelegramBroadcastError(s.lastError) : null,
+    lastEditError: s.lastEditError ? sanitizeTelegramBroadcastError(s.lastEditError) : null,
+    sampleFailures: Array.isArray(s.sampleFailures) ? s.sampleFailures.slice(0, 25) : [],
+    adaptive: s.adaptive && typeof s.adaptive === 'object' ? {
+      concurrency: Math.max(1, Math.min(NY2027_FINAL_REMINDER_MAX_CONCURRENCY, Number(s.adaptive.concurrency) || NY2027_FINAL_REMINDER_ADMIN_CONCURRENCY)),
+      recommendedBatchSize: Math.max(NY2027_FINAL_REMINDER_MIN_BATCH_SIZE, Math.min(NY2027_FINAL_REMINDER_MAX_BATCH_SIZE, Number(s.adaptive.recommendedBatchSize) || NY2027_FINAL_REMINDER_ADMIN_BATCH_SIZE)),
+      waveDelayMs: Math.max(0, Math.min(NY2027_FINAL_REMINDER_MAX_WAVE_DELAY_MS, Number(s.adaptive.waveDelayMs) || NY2027_FINAL_REMINDER_MIN_DELAY_MS)),
+      avgLatencyMs: Math.max(0, Math.round(Number(s.adaptive.avgLatencyMs) || 0))
+    } : null,
+    botTokenConfigured: options.botTokenConfigured !== undefined ? Boolean(options.botTokenConfigured) : undefined
+  };
+}
+
+function getFinalReminderCoordinatorStub(env) {
+  const ns = env?.REFERRAL_GIFT_DO;
+  if (!ns || typeof ns.idFromName !== 'function' || typeof ns.get !== 'function') {
+    return null;
+  }
+  const id = ns.idFromName(NY2027_FINAL_REMINDER_DO_NAME);
+  return ns.get(id);
+}
+
+async function persistFinalReminderMirrorKV(env, state) {
+  const kv = getKV(env);
+  if (!kv) return;
+  try {
+    const progress = computeFinalReminderProgress(state);
+    await kv.put(NY2027_FINAL_REMINDER_STATUS_KEY, JSON.stringify({
+      broadcastId: state.broadcastId || NY2027_FINAL_REMINDER_ID,
+      deadlineIso: state.deadlineIso || NY2027_FINAL_REMINDER_DEADLINE_ISO,
+      deadlineMs: Number(state.deadlineMs) || NY2027_FINAL_REMINDER_DEADLINE_MS,
+      editIntervalMs: Number(state.editIntervalMs) || NY2027_FINAL_REMINDER_EDIT_INTERVAL_MS,
+      status: state.status || 'idle',
+      authorized: Boolean(state.authorized),
+      ...progress,
+      rateLimitUntil: Number(state.rateLimitUntil) || 0,
+      editCursor: Number(state.editCursor) || 0,
+      editRateLimitUntil: Number(state.editRateLimitUntil) || 0,
+      lastEditPassAt: state.lastEditPassAt || null,
+      endedBroadcastUpdated: Boolean(state.endedBroadcastUpdated),
+      completedAt: state.completedAt || null,
+      updatedAt: state.updatedAt || Date.now()
+    }));
+  } catch (_) {}
+}
+
+async function fetchFinalReminderBannerBlob(miniAppUrl, options = {}) {
+  const timeoutMs = Math.max(1500, Math.min(12000, Number(options.timeoutMs) || NY2027_FINAL_REMINDER_BANNER_TIMEOUT_ADMIN_MS));
+  const urls = resolveFinalReminderBannerUrls(miniAppUrl);
+  for (const bannerUrl of urls) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      let res;
+      try {
+        res = await fetch(bannerUrl, { method: 'GET', signal: ctrl.signal });
+      } finally {
+        clearTimeout(timer);
+      }
+      if (!res.ok) continue;
+      const bytes = await res.arrayBuffer();
+      if (bytes && bytes.byteLength > 1000) {
+        const ct = res.headers.get('content-type') || 'image/jpeg';
+        return { bytes, contentType: ct.startsWith('image/') ? ct : 'image/jpeg', url: bannerUrl };
+      }
+    } catch (_) {}
+  }
+  return null;
+}
+
+// Intentionally omits reply_markup so NO Open Now / Open Event / Join Now button is attached.
+async function sendNy2027FinalReminderPhoto({ botToken, chatId, miniAppUrl, caption, photoFileId = null, bannerBlob = null, timeoutMs = NY2027_FINAL_REMINDER_SEND_TIMEOUT_ADMIN_MS }) {
+  const safeCaption = String(caption || '');
+  if (safeCaption.length >= NY2027_FINAL_REMINDER_MAX_CAPTION_LENGTH) {
+    return {
+      ok: false,
+      ambiguousTimeout: false,
+      kind: 'failed',
+      retryable: false,
+      retryAfterMs: 0,
+      errorCode: 400,
+      description: `Caption exceeds Telegram ${NY2027_FINAL_REMINDER_MAX_CAPTION_LENGTH}-char limit`
+    };
+  }
+  const url = `https://api.telegram.org/bot${botToken}/sendPhoto`;
+  const effectiveTimeoutMs = Math.max(1000, Math.min(12000, Number(timeoutMs) || NY2027_FINAL_REMINDER_SEND_TIMEOUT_ADMIN_MS));
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), effectiveTimeoutMs);
+  let res;
+  let fetchStarted = false;
+  try {
+    if (photoFileId) {
+      fetchStarted = true;
+      res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: String(chatId),
+          photo: photoFileId,
+          caption: safeCaption
+        }),
+        signal: controller.signal
+      });
+    } else if (bannerBlob && bannerBlob.bytes) {
+      const form = new FormData();
+      form.append('chat_id', String(chatId));
+      form.append('photo', new Blob([bannerBlob.bytes], { type: bannerBlob.contentType || 'image/jpeg' }), 'ny2027-final-reminder-banner.jpg');
+      form.append('caption', safeCaption);
+      fetchStarted = true;
+      res = await fetch(url, { method: 'POST', body: form, signal: controller.signal });
+    } else {
+      const [primaryUrl] = resolveFinalReminderBannerUrls(miniAppUrl);
+      fetchStarted = true;
+      res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: String(chatId),
+          photo: primaryUrl,
+          caption: safeCaption
+        }),
+        signal: controller.signal
+      });
+    }
+  } catch (err) {
+    const isAbort = err?.name === 'AbortError';
+    return {
+      ok: false,
+      ambiguousTimeout: Boolean(fetchStarted && isAbort),
+      kind: isAbort ? 'timeout' : 'transient',
+      retryable: !isAbort,
+      retryAfterMs: 3000,
+      errorCode: 0,
+      description: sanitizeTelegramBroadcastError(err?.message || (isAbort ? 'Request timed out' : 'Network error'), botToken)
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const tgJson = await res.json().catch(() => null);
+  if (res.ok && tgJson && tgJson.ok === true) {
+    const photos = Array.isArray(tgJson.result?.photo) ? tgJson.result.photo : [];
+    const largest = photos.length > 0 ? photos[photos.length - 1] : null;
+    return {
+      ok: true,
+      messageId: tgJson.result?.message_id || null,
+      photoFileId: largest?.file_id || null
+    };
+  }
+
+  const classified = classifyTelegramBroadcastError(res.status, tgJson, botToken);
+  return { ok: false, ...classified };
+}
+
+// Updates only the existing message caption in place via Telegram editMessageCaption.
+async function editNy2027FinalReminderCaption({ botToken, chatId, messageId, caption, timeoutMs = NY2027_FINAL_REMINDER_SEND_TIMEOUT_CRON_MS }) {
+  const safeCaption = String(caption || '');
+  if (safeCaption.length >= NY2027_FINAL_REMINDER_MAX_CAPTION_LENGTH) {
+    return {
+      ok: false,
+      kind: 'failed',
+      retryable: false,
+      disableEdit: true,
+      retryAfterMs: 0,
+      errorCode: 400,
+      description: `Caption exceeds Telegram ${NY2027_FINAL_REMINDER_MAX_CAPTION_LENGTH}-char limit`
+    };
+  }
+  const url = `https://api.telegram.org/bot${botToken}/editMessageCaption`;
+  const effectiveTimeoutMs = Math.max(1000, Math.min(12000, Number(timeoutMs) || NY2027_FINAL_REMINDER_SEND_TIMEOUT_CRON_MS));
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), effectiveTimeoutMs);
+  let res;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: String(chatId),
+        message_id: Number(messageId),
+        caption: safeCaption
+      }),
+      signal: controller.signal
+    });
+  } catch (err) {
+    const isAbort = err?.name === 'AbortError';
+    return {
+      ok: false,
+      kind: isAbort ? 'timeout' : 'transient',
+      retryable: true,
+      disableEdit: false,
+      retryAfterMs: 3000,
+      errorCode: 0,
+      description: sanitizeTelegramBroadcastError(err?.message || (isAbort ? 'Edit timed out' : 'Network error'), botToken)
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const tgJson = await res.json().catch(() => null);
+  if (res.ok && tgJson && tgJson.ok === true) {
+    return { ok: true, kind: 'edited' };
+  }
+
+  const classified = classifyTelegramEditCaptionError(res.status, tgJson, botToken);
+  return { ok: false, ...classified };
+}
+
+async function runScheduledNy2027FinalReminder(env, options = {}) {
+  const kv = getKV(env);
+  if (!kv) return { ok: false, skipped: true, reason: 'KV_NOT_BOUND' };
+  let mirror = null;
+  try {
+    const rawMirror = await kv.get(NY2027_FINAL_REMINDER_STATUS_KEY);
+    if (rawMirror) mirror = typeof rawMirror === 'string' ? JSON.parse(rawMirror) : rawMirror;
+  } catch (_) {}
+  if (!mirror) {
+    return { ok: true, skipped: true, reason: 'NOT_INITIALIZED' };
+  }
+
+  const now = Number.isFinite(Number(options.now)) ? Number(options.now) : Date.now();
+  const stub = getFinalReminderCoordinatorStub(env);
+  if (!stub) return { ok: false, skipped: true, reason: 'FINAL_REMINDER_DO_UNAVAILABLE' };
+
+  let sendResult = { ok: true, skipped: true, reason: 'NOT_RUNNING' };
+  if (mirror.authorized === true && mirror.status === 'running' && !(Number(mirror.rateLimitUntil) > now)) {
+    const resSend = await callReferralGiftDO(stub, '/broadcast/final-reminder/run-batch', {
+      now,
+      batchSize: Math.min(NY2027_FINAL_REMINDER_MAX_BATCH_SIZE, Math.max(1, parseInt(options.batchSize, 10) || NY2027_FINAL_REMINDER_CRON_BATCH_SIZE)),
+      trigger: 'scheduled_cron'
+    });
+    sendResult = resSend.data || { ok: false, error: 'FINAL_REMINDER_BATCH_FAILED' };
+  }
+
+  const editDecision = shouldRunFinalReminderEditPass(mirror, now);
+  let editResult = { ok: true, skipped: true, reason: editDecision.reason };
+  if (editDecision.shouldRun) {
+    const resEdit = await callReferralGiftDO(stub, '/broadcast/final-reminder/run-countdown-edits', {
+      now,
+      batchSize: Math.min(NY2027_FINAL_REMINDER_EDIT_MAX_BATCH_SIZE, Math.max(1, parseInt(options.editBatchSize, 10) || NY2027_FINAL_REMINDER_EDIT_CRON_BATCH_SIZE)),
+      trigger: 'scheduled_cron'
+    });
+    editResult = resEdit.data || { ok: false, error: 'FINAL_REMINDER_EDIT_FAILED' };
+  }
+
+  return { ok: true, send: sendResult, edit: editResult };
+}
+
 const DEPOSIT_TX_LEASE_MS = 60 * 1000;
 const GIFT_CODE_LEASE_MS = 60 * 1000;
 
@@ -19832,6 +20392,1296 @@ export class ReferralGiftCoordinator {
           error: errStored.lastError,
           durationMs: Date.now() - batchStartMs,
           broadcast: sanitizeBroadcastState(errStored, { botTokenConfigured: true })
+        }, 500);
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // NY 2027 FINAL REMINDER 48H DO ROUTES (ISOLATED INSTANCE)
+    // Storage keys prefixed with fr_ — never overlaps ZENIVORA_NY2027_BROADCAST_V1
+    // -----------------------------------------------------------------------
+    if (path === '/broadcast/final-reminder/status') {
+      const botTokenConfigured = Boolean(resolveTelegramBotToken(this.env));
+      try {
+        const [storedRaw, pauseFlag] = await Promise.all([
+          this.state.storage.get('fr_meta'),
+          this.state.storage.get('fr_pause_requested')
+        ]);
+        const stored = storedRaw ? { ...createInitialFinalReminderState(), ...storedRaw } : createInitialFinalReminderState();
+        const effective = (pauseFlag && pauseFlag.requested && stored.status === 'running')
+          ? { ...stored, status: 'paused', pausedAt: stored.pausedAt || pauseFlag.at || Date.now() }
+          : stored;
+        return this.jsonRes({
+          ok: true,
+          success: true,
+          source: 'do_direct',
+          broadcast: sanitizeFinalReminderState(effective, { botTokenConfigured, now: Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now() })
+        }, 200);
+      } catch (err) {
+        const kv = getKV(this.env);
+        if (kv) {
+          try {
+            const rawMirror = await kv.get(NY2027_FINAL_REMINDER_STATUS_KEY);
+            const mirror = rawMirror ? (typeof rawMirror === 'string' ? JSON.parse(rawMirror) : rawMirror) : null;
+            if (mirror && typeof mirror === 'object') {
+              return this.jsonRes({
+                ok: true,
+                success: true,
+                source: 'kv_mirror_fallback',
+                broadcast: sanitizeFinalReminderState(mirror, { botTokenConfigured, now: Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now() })
+              }, 200);
+            }
+          } catch (_) {}
+        }
+        return this.jsonRes({ ok: false, success: false, error: 'STATUS_READ_ERROR', message: 'Unable to read final reminder broadcast metadata.' }, 503);
+      }
+    }
+
+    if (path === '/broadcast/final-reminder/prepare') {
+      return this.runExclusive(async () => {
+        const nowRef = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+        const mode = body.mode === 'verify' ? 'verify' : 'fast';
+        const stored = (await this.state.storage.get('fr_meta')) || createInitialFinalReminderState();
+        if (stored.status === 'completed') {
+          return this.jsonRes({
+            ok: false,
+            success: false,
+            error: 'ALREADY_COMPLETED',
+            message: 'This one-time Final Reminder broadcast has already completed and cannot be resent.',
+            broadcast: sanitizeFinalReminderState(stored, { botTokenConfigured: Boolean(resolveTelegramBotToken(this.env)), now: nowRef })
+          }, 409);
+        }
+        if (stored.status === 'running') {
+          return this.jsonRes({
+            ok: false,
+            success: false,
+            error: 'ALREADY_RUNNING',
+            message: 'Final Reminder broadcast is currently running. Pause it before refreshing recipients.',
+            broadcast: sanitizeFinalReminderState(stored, { botTokenConfigured: Boolean(resolveTelegramBotToken(this.env)), now: nowRef })
+          }, 409);
+        }
+
+        const { userIds, source } = await collectIndexedBotUserIdsKV(this.env);
+        const { recipients, stats } = collectEligibleBroadcastRecipients(userIds);
+        const prevChunks = Number(stored.queueChunks) || 0;
+        for (let i = 0; i < prevChunks; i++) {
+          await this.state.storage.delete(`fr_queue:${i}`);
+        }
+        const chunkCount = Math.ceil(recipients.length / NY2027_FINAL_REMINDER_QUEUE_CHUNK_SIZE);
+        for (let i = 0; i < chunkCount; i++) {
+          const slice = recipients.slice(i * NY2027_FINAL_REMINDER_QUEUE_CHUNK_SIZE, (i + 1) * NY2027_FINAL_REMINDER_QUEUE_CHUNK_SIZE);
+          await this.state.storage.put(`fr_queue:${i}`, slice);
+        }
+
+        const miniAppUrl = String(this.env?.WEBAPP_URL || this.env?.APP_URL || 'https://zenithearn.github.io/zenith-dashboard/').trim();
+        const [primaryBannerUrl] = resolveFinalReminderBannerUrls(miniAppUrl);
+        if (mode === 'verify' && recipients.length > 0) {
+          await this.state.storage.put('fr_verify_work', {
+            rawIds: recipients,
+            eligible: [],
+            stats: { totalEligible: 0, excludedInvalid: stats.excludedInvalid, excludedDuplicate: stats.excludedDuplicate, excludedBlocked: 0, excludedBot: 0 }
+          });
+          const preparingState = {
+            ...stored,
+            status: 'idle',
+            authorized: false,
+            authorization: null,
+            bannerUrl: primaryBannerUrl,
+            totalRecipients: recipients.length,
+            queueChunks: chunkCount,
+            recipientStats: stats,
+            prepareStatus: 'preparing',
+            prepareMethod: `${source}_paginated_verify`,
+            prepareCursor: 0,
+            prepareTotal: recipients.length,
+            prepareProgress: { scanned: 0, total: recipients.length, percent: 0 },
+            cursor: 0,
+            updatedAt: nowRef,
+            lastError: null
+          };
+          await this.state.storage.put('fr_meta', preparingState);
+          await persistFinalReminderMirrorKV(this.env, preparingState);
+          return this.jsonRes({
+            ok: true,
+            success: true,
+            accepted: true,
+            broadcast: sanitizeFinalReminderState(preparingState, { botTokenConfigured: Boolean(resolveTelegramBotToken(this.env)), now: nowRef })
+          }, 200);
+        }
+
+        const nextState = {
+          ...stored,
+          status: 'prepared',
+          authorized: false,
+          authorization: null,
+          bannerUrl: primaryBannerUrl,
+          totalRecipients: recipients.length,
+          queueChunks: chunkCount,
+          recipientStats: stats,
+          prepareStatus: 'ready',
+          prepareMethod: `${source}_fast`,
+          prepareCursor: recipients.length,
+          prepareTotal: recipients.length,
+          prepareProgress: { scanned: recipients.length, total: recipients.length, percent: 100 },
+          cursor: 0,
+          preparedAt: nowRef,
+          updatedAt: nowRef,
+          lastError: null
+        };
+        await this.state.storage.put('fr_meta', nextState);
+        await persistFinalReminderMirrorKV(this.env, nextState);
+        return this.jsonRes({
+          ok: true,
+          success: true,
+          broadcast: sanitizeFinalReminderState(nextState, { botTokenConfigured: Boolean(resolveTelegramBotToken(this.env)), now: nowRef })
+        }, 200);
+      });
+    }
+
+    if (path === '/broadcast/final-reminder/prepare-step') {
+      return this.runExclusive(async () => {
+        const nowRef = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+        const stored = (await this.state.storage.get('fr_meta')) || createInitialFinalReminderState();
+        const botTokenConfigured = Boolean(resolveTelegramBotToken(this.env));
+        if (stored.prepareStatus !== 'preparing') {
+          return this.jsonRes({
+            ok: true,
+            success: true,
+            done: true,
+            broadcast: sanitizeFinalReminderState(stored, { botTokenConfigured, now: nowRef })
+          }, 200);
+        }
+        const work = await this.state.storage.get('fr_verify_work');
+        if (!work || !Array.isArray(work.rawIds)) {
+          stored.prepareStatus = stored.totalRecipients > 0 ? 'ready' : 'idle';
+          stored.status = stored.totalRecipients > 0 ? 'prepared' : 'idle';
+          stored.updatedAt = nowRef;
+          await this.state.storage.put('fr_meta', stored);
+          await persistFinalReminderMirrorKV(this.env, stored);
+          return this.jsonRes({ ok: true, success: true, done: true, broadcast: sanitizeFinalReminderState(stored, { botTokenConfigured, now: nowRef }) }, 200);
+        }
+        const stepSize = Math.min(NY2027_FINAL_REMINDER_PREPARE_STEP_SIZE, Math.max(1, parseInt(body.stepSize, 10) || NY2027_FINAL_REMINDER_PREPARE_STEP_SIZE));
+        const start = Math.max(0, Number(stored.prepareCursor) || 0);
+        const rawSlice = work.rawIds.slice(start, start + stepSize);
+        const scannedRecords = await scanBroadcastUsersBatchKV(this.env, rawSlice);
+        const stepResult = collectEligibleBroadcastRecipients(scannedRecords);
+        const nextEligible = Array.isArray(work.eligible) ? work.eligible : [];
+        const existingSet = new Set(nextEligible);
+        for (const id of stepResult.recipients) {
+          if (!existingSet.has(id)) {
+            existingSet.add(id);
+            nextEligible.push(id);
+          }
+        }
+        const nextStats = {
+          totalEligible: nextEligible.length,
+          excludedInvalid: (work.stats?.excludedInvalid || 0) + stepResult.stats.excludedInvalid,
+          excludedDuplicate: (work.stats?.excludedDuplicate || 0) + stepResult.stats.excludedDuplicate,
+          excludedBlocked: (work.stats?.excludedBlocked || 0) + stepResult.stats.excludedBlocked,
+          excludedBot: (work.stats?.excludedBot || 0) + stepResult.stats.excludedBot
+        };
+        const nextCursor = Math.min(work.rawIds.length, start + rawSlice.length);
+        const done = nextCursor >= work.rawIds.length;
+        const pct = work.rawIds.length > 0 ? Math.min(100, Math.round((nextCursor / work.rawIds.length) * 1000) / 10) : 100;
+
+        if (done) {
+          const prevChunks = Number(stored.queueChunks) || 0;
+          for (let i = 0; i < prevChunks; i++) {
+            await this.state.storage.delete(`fr_queue:${i}`);
+          }
+          const chunkCount = Math.ceil(nextEligible.length / NY2027_FINAL_REMINDER_QUEUE_CHUNK_SIZE);
+          for (let i = 0; i < chunkCount; i++) {
+            const slice = nextEligible.slice(i * NY2027_FINAL_REMINDER_QUEUE_CHUNK_SIZE, (i + 1) * NY2027_FINAL_REMINDER_QUEUE_CHUNK_SIZE);
+            await this.state.storage.put(`fr_queue:${i}`, slice);
+          }
+          await this.state.storage.delete('fr_verify_work');
+          stored.status = 'prepared';
+          stored.prepareStatus = 'ready';
+          stored.totalRecipients = nextEligible.length;
+          stored.queueChunks = chunkCount;
+          stored.recipientStats = nextStats;
+          stored.prepareCursor = nextCursor;
+          stored.prepareProgress = { scanned: nextCursor, total: work.rawIds.length, percent: 100 };
+          stored.preparedAt = nowRef;
+          stored.cursor = 0;
+        } else {
+          work.eligible = nextEligible;
+          work.stats = nextStats;
+          await this.state.storage.put('fr_verify_work', work);
+          stored.prepareCursor = nextCursor;
+          stored.recipientStats = nextStats;
+          stored.prepareProgress = { scanned: nextCursor, total: work.rawIds.length, percent: pct };
+        }
+        stored.updatedAt = nowRef;
+        await this.state.storage.put('fr_meta', stored);
+        await persistFinalReminderMirrorKV(this.env, stored);
+        return this.jsonRes({
+          ok: true,
+          success: true,
+          done,
+          scannedInStep: rawSlice.length,
+          broadcast: sanitizeFinalReminderState(stored, { botTokenConfigured, now: nowRef })
+        }, 200);
+      });
+    }
+
+    if (path === '/broadcast/final-reminder/start') {
+      return this.runExclusive(async () => {
+        const nowRef = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+        const stored = (await this.state.storage.get('fr_meta')) || createInitialFinalReminderState();
+        if (stored.status === 'completed') {
+          return this.jsonRes({
+            ok: false,
+            success: false,
+            error: 'ALREADY_COMPLETED',
+            message: 'Final Reminder broadcast has already completed.',
+            broadcast: sanitizeFinalReminderState(stored, { botTokenConfigured: Boolean(resolveTelegramBotToken(this.env)), now: nowRef })
+          }, 409);
+        }
+        if (body.confirmSend !== true || String(body.campaignId || '') !== NY2027_FINAL_REMINDER_ID) {
+          return this.jsonRes({
+            ok: false,
+            success: false,
+            error: 'CONFIRMATION_REQUIRED',
+            message: `Explicit confirmation (confirmSend: true and campaignId: "${NY2027_FINAL_REMINDER_ID}") is required.`,
+            broadcast: sanitizeFinalReminderState(stored, { botTokenConfigured: Boolean(resolveTelegramBotToken(this.env)), now: nowRef })
+          }, 400);
+        }
+        if (!resolveTelegramBotToken(this.env)) {
+          return this.jsonRes({
+            ok: false,
+            success: false,
+            error: 'MISSING_BOT_TOKEN',
+            message: 'Telegram Bot token is not configured on the Worker.'
+          }, 503);
+        }
+        if (stored.status === 'idle' || Number(stored.totalRecipients) <= 0) {
+          return this.jsonRes({
+            ok: false,
+            success: false,
+            error: 'NOT_PREPARED',
+            message: 'Prepare eligible recipients before starting the Final Reminder broadcast.',
+            broadcast: sanitizeFinalReminderState(stored, { botTokenConfigured: true, now: nowRef })
+          }, 400);
+        }
+
+        stored.authorized = true;
+        stored.status = 'running';
+        stored.authorization = {
+          authorizedBy: String(body.authorizedBy || 'admin').slice(0, 64),
+          authMethod: String(body.authMethod || 'admin_api').slice(0, 40),
+          confirmedAt: nowRef
+        };
+        if (!stored.startedAt) stored.startedAt = nowRef;
+        stored.pausedAt = null;
+        stored.updatedAt = nowRef;
+        stored.lastError = null;
+        await this.state.storage.delete('fr_pause_requested');
+        await this.state.storage.put('fr_meta', stored);
+        await persistFinalReminderMirrorKV(this.env, stored);
+        await appendAuditLog({
+          adminId: stored.authorization.authorizedBy,
+          authMethod: stored.authorization.authMethod,
+          action: 'NY2027_FINAL_REMINDER_STARTED',
+          target: `broadcast:${NY2027_FINAL_REMINDER_ID}`,
+          newValue: { totalRecipients: stored.totalRecipients, bannerUrl: stored.bannerUrl, deadlineIso: NY2027_FINAL_REMINDER_DEADLINE_ISO },
+          reason: 'Admin confirmed NY 2027 Final Reminder 48H Telegram inbox broadcast'
+        }, this.env);
+        return this.jsonRes({
+          ok: true,
+          success: true,
+          broadcast: sanitizeFinalReminderState(stored, { botTokenConfigured: true, now: nowRef })
+        }, 200);
+      });
+    }
+
+    if (path === '/broadcast/final-reminder/pause') {
+      const nowRef = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+      const botTokenConfigured = Boolean(resolveTelegramBotToken(this.env));
+      const stored = (await this.state.storage.get('fr_meta')) || createInitialFinalReminderState();
+      if (stored.status !== 'running') {
+        return this.jsonRes({ ok: true, success: true, broadcast: sanitizeFinalReminderState(stored, { botTokenConfigured, now: nowRef }) }, 200);
+      }
+      await this.state.storage.put('fr_pause_requested', { requested: true, at: nowRef });
+      const activeLock = Boolean(stored.lock && Number(stored.lock.expiresAt) > nowRef);
+      if (activeLock) {
+        const effectivePaused = {
+          ...stored,
+          status: 'paused',
+          pausedAt: stored.pausedAt || nowRef,
+          updatedAt: nowRef
+        };
+        return this.jsonRes({ ok: true, success: true, pausePending: true, broadcast: sanitizeFinalReminderState(effectivePaused, { botTokenConfigured, now: nowRef }) }, 200);
+      }
+      const pausedNext = await this.runExclusive(async () => {
+        const curMeta = (await this.state.storage.get('fr_meta')) || createInitialFinalReminderState();
+        if (curMeta.status !== 'running') return curMeta;
+        const next = {
+          ...curMeta,
+          status: 'paused',
+          pausedAt: curMeta.pausedAt || nowRef,
+          updatedAt: nowRef
+        };
+        await this.state.storage.put('fr_meta', next);
+        return next;
+      });
+      await persistFinalReminderMirrorKV(this.env, pausedNext);
+      return this.jsonRes({ ok: true, success: true, broadcast: sanitizeFinalReminderState(pausedNext, { botTokenConfigured, now: nowRef }) }, 200);
+    }
+
+    if (path === '/broadcast/final-reminder/resume') {
+      return this.runExclusive(async () => {
+        const nowRef = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+        const stored = (await this.state.storage.get('fr_meta')) || createInitialFinalReminderState();
+        if (stored.status === 'completed') {
+          return this.jsonRes({ ok: false, success: false, error: 'ALREADY_COMPLETED', broadcast: sanitizeFinalReminderState(stored, { now: nowRef }) }, 409);
+        }
+        if (!stored.authorized || stored.status !== 'paused') {
+          return this.jsonRes({ ok: false, success: false, error: 'NOT_PAUSED', message: 'Final Reminder broadcast must be authorized and paused to resume.', broadcast: sanitizeFinalReminderState(stored, { now: nowRef }) }, 400);
+        }
+        await this.state.storage.delete('fr_pause_requested');
+        stored.status = 'running';
+        stored.pausedAt = null;
+        stored.updatedAt = nowRef;
+        await this.state.storage.put('fr_meta', stored);
+        await persistFinalReminderMirrorKV(this.env, stored);
+        return this.jsonRes({ ok: true, success: true, broadcast: sanitizeFinalReminderState(stored, { botTokenConfigured: Boolean(resolveTelegramBotToken(this.env)), now: nowRef }) }, 200);
+      });
+    }
+
+    if (path === '/broadcast/final-reminder/run-batch') {
+      const batchStartMs = Date.now();
+      const nowRef = Number.isFinite(Number(body.now)) ? Number(body.now) : batchStartMs;
+      const isCron = body.trigger === 'scheduled_cron';
+      const botToken = resolveTelegramBotToken(this.env);
+      const budgetMs = Math.max(1000, Math.min(25000, Number(body.budgetMs) || (isCron ? NY2027_FINAL_REMINDER_CRON_BUDGET_MS : NY2027_FINAL_REMINDER_ADMIN_BUDGET_MS)));
+      const sendTimeoutMs = isCron ? NY2027_FINAL_REMINDER_SEND_TIMEOUT_CRON_MS : NY2027_FINAL_REMINDER_SEND_TIMEOUT_ADMIN_MS;
+      const bannerTimeoutMs = isCron ? NY2027_FINAL_REMINDER_BANNER_TIMEOUT_CRON_MS : NY2027_FINAL_REMINDER_BANNER_TIMEOUT_ADMIN_MS;
+      const maxAllowedConcurrency = isCron ? Math.min(6, NY2027_FINAL_REMINDER_MAX_CONCURRENCY) : Math.min(5, NY2027_FINAL_REMINDER_MAX_CONCURRENCY);
+      const requestedConcurrency = Number.isFinite(Number(body.concurrency)) && Number(body.concurrency) >= 1
+        ? Math.min(maxAllowedConcurrency, Math.max(1, Math.floor(Number(body.concurrency))))
+        : null;
+      const requestedBatchSize = Number.isFinite(Number(body.batchSize)) && Number(body.batchSize) >= 1
+        ? Math.min(NY2027_FINAL_REMINDER_MAX_BATCH_SIZE, Math.max(1, parseInt(body.batchSize, 10)))
+        : null;
+      const runId = `fr_${nowRef}_${Math.random().toString(36).slice(2, 10)}`;
+
+      const leaseAcquire = await this.runExclusive(async () => {
+        const [meta, pauseFlag] = await Promise.all([
+          this.state.storage.get('fr_meta'),
+          this.state.storage.get('fr_pause_requested')
+        ]);
+        const stored = meta ? { ...createInitialFinalReminderState(), ...meta } : createInitialFinalReminderState();
+        if (stored.status === 'completed') {
+          return { skip: true, status: 200, payload: { ok: true, success: true, skipped: true, reason: 'ALREADY_COMPLETED', broadcast: sanitizeFinalReminderState(stored, { botTokenConfigured: Boolean(botToken), now: nowRef }) } };
+        }
+        if (pauseFlag && pauseFlag.requested && stored.status === 'running') {
+          stored.status = 'paused';
+          stored.pausedAt = stored.pausedAt || pauseFlag.at || nowRef;
+          await this.state.storage.put('fr_meta', stored);
+          return { skip: true, status: 200, payload: { ok: true, success: true, skipped: true, reason: 'NOT_RUNNING', broadcast: sanitizeFinalReminderState(stored, { botTokenConfigured: Boolean(botToken), now: nowRef }) } };
+        }
+        if (!stored.authorized || stored.status !== 'running') {
+          return { skip: true, status: 200, payload: { ok: true, success: true, skipped: true, reason: 'NOT_RUNNING', broadcast: sanitizeFinalReminderState(stored, { botTokenConfigured: Boolean(botToken), now: nowRef }) } };
+        }
+        if (!botToken) {
+          return { skip: true, status: 503, payload: { ok: false, success: false, error: 'MISSING_BOT_TOKEN', message: 'Telegram Bot token is not configured.' } };
+        }
+        if (Number(stored.rateLimitUntil) > nowRef) {
+          return { skip: true, status: 200, payload: { ok: true, success: true, skipped: true, reason: 'RATE_LIMITED', retryAfterMs: Number(stored.rateLimitUntil) - nowRef, broadcast: sanitizeFinalReminderState(stored, { botTokenConfigured: true, now: nowRef }) } };
+        }
+        if (stored.lock && Number(stored.lock.expiresAt) > nowRef && stored.lock.ownerId !== runId) {
+          return { skip: true, status: 200, payload: { ok: true, success: true, skipped: true, reason: 'LOCKED_BY_ANOTHER_RUN', retryAfterMs: 1500, broadcast: sanitizeFinalReminderState(stored, { botTokenConfigured: true, now: nowRef }) } };
+        }
+        stored.lock = { ownerId: runId, acquiredAt: nowRef, expiresAt: nowRef + NY2027_FINAL_REMINDER_LEASE_MS };
+        stored.lastRunAt = nowRef;
+        stored.updatedAt = nowRef;
+        await this.state.storage.put('fr_meta', stored);
+        return {
+          skip: false,
+          deadlineMs: Number(stored.deadlineMs) || NY2027_FINAL_REMINDER_DEADLINE_MS,
+          photoFileId: stored.photoFileId || null,
+          adaptive: stored.adaptive && typeof stored.adaptive === 'object' ? { ...stored.adaptive } : null
+        };
+      });
+
+      if (leaseAcquire.skip) {
+        return this.jsonRes(leaseAcquire.payload, leaseAcquire.status);
+      }
+
+      const defaultBatchSize = isCron ? NY2027_FINAL_REMINDER_CRON_BATCH_SIZE : NY2027_FINAL_REMINDER_ADMIN_BATCH_SIZE;
+      const defaultConcurrency = isCron ? NY2027_FINAL_REMINDER_CRON_CONCURRENCY : NY2027_FINAL_REMINDER_ADMIN_CONCURRENCY;
+      const batchSize = requestedBatchSize || Math.max(NY2027_FINAL_REMINDER_MIN_BATCH_SIZE, Math.min(NY2027_FINAL_REMINDER_MAX_BATCH_SIZE, Number(leaseAcquire.adaptive?.recommendedBatchSize) || defaultBatchSize));
+      let activeConcurrency = requestedConcurrency || Math.max(1, Math.min(maxAllowedConcurrency, Number(leaseAcquire.adaptive?.concurrency) || defaultConcurrency));
+      let activeWaveDelayMs = Number.isFinite(Number(leaseAcquire.adaptive?.waveDelayMs))
+        ? Math.max(25, Math.min(NY2027_FINAL_REMINDER_MAX_WAVE_DELAY_MS, Number(leaseAcquire.adaptive.waveDelayMs)))
+        : NY2027_FINAL_REMINDER_MIN_DELAY_MS;
+      let adaptiveState = leaseAcquire.adaptive || {
+        concurrency: activeConcurrency,
+        recommendedBatchSize: batchSize,
+        waveDelayMs: activeWaveDelayMs,
+        avgLatencyMs: 0
+      };
+
+      const miniAppUrl = String(this.env?.WEBAPP_URL || this.env?.APP_URL || 'https://zenithearn.github.io/zenith-dashboard/').trim();
+      let bannerBlob = null;
+      let cachedChunkIndex = -1;
+      let cachedChunk = [];
+      let batchSent = 0;
+      let batchFailed = 0;
+      let batchSkipped = 0;
+      let batchRateLimitHits = 0;
+      let batchTransientErrors = 0;
+      let batchTimeouts = 0;
+      let rateLimited = false;
+      let shouldStopAfterWave = false;
+      let stoppedByBudget = false;
+      let stoppedByPause = false;
+      let latestPhotoFileId = leaseAcquire.photoFileId;
+      let latencySumMs = 0;
+      let latencyCount = 0;
+
+      try {
+        if (!latestPhotoFileId) {
+          bannerBlob = await fetchFinalReminderBannerBlob(miniAppUrl, { timeoutMs: bannerTimeoutMs });
+        }
+
+        let processedInBatch = 0;
+        let wavesExecuted = 0;
+        while (processedInBatch < batchSize && !shouldStopAfterWave) {
+          if (processedInBatch > 0 && (Date.now() - batchStartMs) >= budgetMs) {
+            stoppedByBudget = true;
+            break;
+          }
+
+          const targetWaveSize = !latestPhotoFileId
+            ? 1
+            : Math.min(activeConcurrency, Math.max(1, batchSize - processedInBatch));
+
+          const waveClaim = await this.runExclusive(async () => {
+            const [meta, pauseFlag] = await Promise.all([
+              this.state.storage.get('fr_meta'),
+              this.state.storage.get('fr_pause_requested')
+            ]);
+            const stored = meta ? { ...createInitialFinalReminderState(), ...meta } : createInitialFinalReminderState();
+            if (!stored.lock || stored.lock.ownerId !== runId) {
+              return { action: 'stop', reason: 'LOCK_LOST' };
+            }
+            if ((pauseFlag && pauseFlag.requested) || stored.status !== 'running') {
+              return { action: 'stop', reason: 'PAUSED' };
+            }
+            const total = Number(stored.totalRecipients) || 0;
+            let scanCur = Number(stored.cursor) || 0;
+            if (scanCur >= total) {
+              return { action: 'stop', reason: 'END_OF_QUEUE' };
+            }
+
+            const candidates = [];
+            let scanGuard = 0;
+            let metaDirty = false;
+            const maxScanAhead = Math.max(targetWaveSize * 4, 20);
+            while (candidates.length < targetWaveSize && scanCur < total && scanGuard < maxScanAhead) {
+              scanGuard += 1;
+              const chunkIndex = Math.floor(scanCur / NY2027_FINAL_REMINDER_QUEUE_CHUNK_SIZE);
+              const offsetInChunk = scanCur % NY2027_FINAL_REMINDER_QUEUE_CHUNK_SIZE;
+              if (chunkIndex !== cachedChunkIndex) {
+                cachedChunk = (await this.state.storage.get(`fr_queue:${chunkIndex}`)) || [];
+                cachedChunkIndex = chunkIndex;
+              }
+              const chatId = normalizeBroadcastChatId(cachedChunk[offsetInChunk]);
+              if (!chatId) {
+                if (candidates.length === 0) {
+                  stored.cursor = scanCur + 1;
+                  stored.unavailableCount = (Number(stored.unavailableCount) || 0) + 1;
+                  metaDirty = true;
+                }
+                scanCur += 1;
+                continue;
+              }
+
+              const rcptKey = `fr_rcpt:${chatId}`;
+              const existingRcpt = await this.state.storage.get(rcptKey);
+              if (existingRcpt && ['sent', 'blocked', 'unavailable', 'failed', 'ambiguous_timeout'].includes(existingRcpt.status)) {
+                if (candidates.length === 0) {
+                  stored.skippedDuplicateCount = (Number(stored.skippedDuplicateCount) || 0) + 1;
+                  batchSkipped += 1;
+                  stored.cursor = scanCur + 1;
+                  metaDirty = true;
+                }
+                scanCur += 1;
+                continue;
+              }
+
+              if (existingRcpt && existingRcpt.status === 'sending') {
+                await this.state.storage.put(rcptKey, {
+                  status: 'ambiguous_timeout',
+                  attempts: existingRcpt.attempts || 1,
+                  at: Date.now(),
+                  reason: 'DELIVERY_TIMEOUT_UNCONFIRMED_NO_RESEND'
+                });
+                stored.timeoutUnconfirmedCount = (Number(stored.timeoutUnconfirmedCount) || 0) + 1;
+                if (!Array.isArray(stored.sampleFailures)) stored.sampleFailures = [];
+                if (stored.sampleFailures.length < 25) {
+                  stored.sampleFailures.push({ chatId, kind: 'ambiguous_timeout', error: 'Previous request interrupted mid-flight; skipped resend to prevent duplicates.' });
+                }
+                batchFailed += 1;
+                metaDirty = true;
+                if (candidates.length === 0) {
+                  stored.cursor = scanCur + 1;
+                }
+                scanCur += 1;
+                continue;
+              }
+
+              candidates.push({
+                cur: scanCur,
+                chatId,
+                rcptKey,
+                prevAttempts: Number(existingRcpt?.attempts || 0)
+              });
+              scanCur += 1;
+            }
+
+            if (metaDirty) {
+              stored.updatedAt = Date.now();
+              await this.state.storage.put('fr_meta', stored);
+            }
+            if (candidates.length === 0) {
+              return { action: 'continue_scan', cursor: stored.cursor, totalRecipients: total };
+            }
+            return {
+              action: 'wave',
+              startCur: Number(stored.cursor) || 0,
+              endCur: scanCur,
+              candidates,
+              photoFileId: stored.photoFileId || latestPhotoFileId || null
+            };
+          });
+
+          if (waveClaim.action === 'stop') {
+            if (waveClaim.reason === 'PAUSED') stoppedByPause = true;
+            break;
+          }
+          if (waveClaim.action === 'continue_scan') {
+            if (waveClaim.cursor >= waveClaim.totalRecipients) break;
+            continue;
+          }
+
+          const eligResults = await Promise.all(
+            waveClaim.candidates.map(async (slot) => ({
+              slot,
+              eligCheck: await checkBroadcastRecipientEligibilityKV(this.env, slot.chatId)
+            }))
+          );
+
+          const wavePrep = await this.runExclusive(async () => {
+            const [meta, pauseFlag] = await Promise.all([
+              this.state.storage.get('fr_meta'),
+              this.state.storage.get('fr_pause_requested')
+            ]);
+            const stored = meta ? { ...createInitialFinalReminderState(), ...meta } : createInitialFinalReminderState();
+            if (!stored.lock || stored.lock.ownerId !== runId) {
+              return { action: 'stop', reason: 'LOCK_LOST' };
+            }
+            if ((pauseFlag && pauseFlag.requested) || stored.status !== 'running') {
+              return { action: 'stop', reason: 'PAUSED' };
+            }
+
+            const toSend = [];
+            const nowPrep = Date.now();
+            let metaDirty = false;
+            for (const { slot, eligCheck } of eligResults) {
+              if (eligCheck.skip) {
+                const terminalStatus = eligCheck.kind === 'blocked' ? 'blocked' : 'unavailable';
+                await this.state.storage.put(slot.rcptKey, {
+                  status: terminalStatus,
+                  attempts: 0,
+                  at: nowPrep,
+                  reason: eligCheck.reason
+                });
+                if (terminalStatus === 'blocked') {
+                  stored.blockedCount = (Number(stored.blockedCount) || 0) + 1;
+                } else {
+                  stored.unavailableCount = (Number(stored.unavailableCount) || 0) + 1;
+                }
+                batchSkipped += 1;
+                metaDirty = true;
+                continue;
+              }
+              const existingRcpt = await this.state.storage.get(slot.rcptKey);
+              if (existingRcpt && ['sent', 'blocked', 'unavailable', 'failed', 'ambiguous_timeout', 'sending'].includes(existingRcpt.status)) {
+                continue;
+              }
+              const attempts = slot.prevAttempts + 1;
+              await this.state.storage.put(slot.rcptKey, { status: 'sending', attempts, startedAt: nowPrep });
+              toSend.push({ ...slot, attempts });
+            }
+
+            if (toSend.length === 0) {
+              stored.cursor = Math.max(Number(stored.cursor) || 0, waveClaim.endCur);
+              metaDirty = true;
+            }
+            if (metaDirty) {
+              stored.updatedAt = nowPrep;
+              await this.state.storage.put('fr_meta', stored);
+            }
+            return {
+              action: 'send_wave',
+              toSend,
+              photoFileId: stored.photoFileId || waveClaim.photoFileId || null
+            };
+          });
+
+          if (wavePrep.action === 'stop') {
+            if (wavePrep.reason === 'PAUSED') stoppedByPause = true;
+            break;
+          }
+          if (wavePrep.toSend.length === 0) {
+            continue;
+          }
+
+          const effectiveNowForCaption = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+          const countdownText = formatFinalReminderCountdown(leaseAcquire.deadlineMs, effectiveNowForCaption);
+          const waveCaption = buildFinalReminderCaption(effectiveNowForCaption, leaseAcquire.deadlineMs);
+          const remainingBudgetMs = Math.max(1500, budgetMs - (Date.now() - batchStartMs) + 1500);
+          const effectiveSendTimeoutMs = Math.min(sendTimeoutMs, remainingBudgetMs);
+          const waveSendStart = Date.now();
+          const sendOutcomes = await Promise.all(
+            wavePrep.toSend.map(async (slot) => {
+              const callStart = Date.now();
+              try {
+                const sendRes = await sendNy2027FinalReminderPhoto({
+                  botToken,
+                  chatId: slot.chatId,
+                  miniAppUrl,
+                  caption: waveCaption,
+                  photoFileId: wavePrep.photoFileId,
+                  bannerBlob,
+                  timeoutMs: effectiveSendTimeoutMs
+                });
+                return { slot, sendRes, latencyMs: Date.now() - callStart };
+              } catch (err) {
+                return {
+                  slot,
+                  latencyMs: Date.now() - callStart,
+                  sendRes: {
+                    ok: false,
+                    ambiguousTimeout: true,
+                    kind: 'timeout',
+                    retryable: false,
+                    retryAfterMs: 3000,
+                    errorCode: 0,
+                    description: sanitizeTelegramBroadcastError(err?.message || 'Unexpected send error', botToken)
+                  }
+                };
+              }
+            })
+          );
+          wavesExecuted += 1;
+          const waveElapsedMs = Math.max(1, Date.now() - waveSendStart);
+
+          const commitRes = await this.runExclusive(async () => {
+            const stored = (await this.state.storage.get('fr_meta')) || createInitialFinalReminderState();
+            if (!Array.isArray(stored.sampleFailures)) stored.sampleFailures = [];
+            const nowCommit = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+            let waveSent = 0;
+            let waveRateLimited = false;
+            let maxRetryAfterMs = 0;
+            let waveTransientErrors = 0;
+            let waveTimeouts = 0;
+            let waveLatencySum = 0;
+            let firstRetryCursor = null;
+
+            for (const { slot, sendRes, latencyMs } of sendOutcomes) {
+              waveLatencySum += Number(latencyMs) || 0;
+              latencySumMs += Number(latencyMs) || 0;
+              latencyCount += 1;
+
+              if (sendRes.ok) {
+                if (!stored.photoFileId && sendRes.photoFileId) {
+                  stored.photoFileId = sendRes.photoFileId;
+                  latestPhotoFileId = sendRes.photoFileId;
+                  bannerBlob = null;
+                }
+                const deliveredMsgId = sendRes.messageId || null;
+                const initialEditStatus = countdownText === NY2027_FINAL_REMINDER_EVENT_ENDED_TEXT ? 'ended' : 'active';
+                let msgIndex = null;
+                if (deliveredMsgId !== null && deliveredMsgId !== undefined) {
+                  msgIndex = Math.max(0, Number(stored.deliveredMessageCount) || 0);
+                  await this.state.storage.put(`fr_msg:${msgIndex}`, {
+                    chatId: slot.chatId,
+                    messageId: deliveredMsgId,
+                    sentAt: nowCommit,
+                    lastEditAt: nowCommit,
+                    lastCountdownText: countdownText,
+                    editStatus: initialEditStatus
+                  });
+                  stored.deliveredMessageCount = msgIndex + 1;
+                }
+                await this.state.storage.put(slot.rcptKey, {
+                  status: 'sent',
+                  chatId: slot.chatId,
+                  messageId: deliveredMsgId,
+                  msgIndex,
+                  lastCountdownText: countdownText,
+                  attempts: slot.attempts,
+                  at: nowCommit
+                });
+                stored.sentCount = (Number(stored.sentCount) || 0) + 1;
+                batchSent += 1;
+                waveSent += 1;
+                processedInBatch += 1;
+              } else if (sendRes.kind === 'rate_limited') {
+                await this.state.storage.put(slot.rcptKey, {
+                  status: 'retry_pending',
+                  attempts: Math.max(0, slot.attempts - 1),
+                  lastError: sendRes.description,
+                  at: nowCommit
+                });
+                stored.rateLimitHits = (Number(stored.rateLimitHits) || 0) + 1;
+                batchRateLimitHits += 1;
+                const retryMs = Math.max(1000, Number(sendRes.retryAfterMs) || 5000);
+                if (retryMs > maxRetryAfterMs) maxRetryAfterMs = retryMs;
+                stored.lastError = `Rate limited by Telegram (retry after ${Math.ceil(retryMs / 1000)}s)`;
+                waveRateLimited = true;
+                rateLimited = true;
+                if (firstRetryCursor === null || slot.cur < firstRetryCursor) {
+                  firstRetryCursor = slot.cur;
+                }
+              } else if (sendRes.ambiguousTimeout) {
+                await this.state.storage.put(slot.rcptKey, {
+                  status: 'ambiguous_timeout',
+                  attempts: slot.attempts,
+                  at: nowCommit,
+                  reason: sendRes.description
+                });
+                stored.timeoutUnconfirmedCount = (Number(stored.timeoutUnconfirmedCount) || 0) + 1;
+                if (stored.sampleFailures.length < 25) {
+                  stored.sampleFailures.push({ chatId: slot.chatId, kind: 'ambiguous_timeout', error: sendRes.description });
+                }
+                batchFailed += 1;
+                batchTimeouts += 1;
+                waveTimeouts += 1;
+                processedInBatch += 1;
+              } else if (sendRes.kind === 'blocked') {
+                await this.state.storage.put(slot.rcptKey, { status: 'blocked', attempts: slot.attempts, at: nowCommit, error: sendRes.description });
+                stored.blockedCount = (Number(stored.blockedCount) || 0) + 1;
+                batchFailed += 1;
+                processedInBatch += 1;
+              } else if (sendRes.kind === 'chat_unavailable') {
+                await this.state.storage.put(slot.rcptKey, { status: 'unavailable', attempts: slot.attempts, at: nowCommit, error: sendRes.description });
+                stored.unavailableCount = (Number(stored.unavailableCount) || 0) + 1;
+                batchFailed += 1;
+                processedInBatch += 1;
+              } else if (sendRes.retryable && slot.attempts < NY2027_FINAL_REMINDER_MAX_TRANSIENT_RETRIES) {
+                await this.state.storage.put(slot.rcptKey, {
+                  status: 'retry_pending',
+                  attempts: slot.attempts,
+                  lastError: sendRes.description,
+                  at: nowCommit
+                });
+                stored.lastError = sendRes.description;
+                batchTransientErrors += 1;
+                waveTransientErrors += 1;
+                if (firstRetryCursor === null || slot.cur < firstRetryCursor) {
+                  firstRetryCursor = slot.cur;
+                }
+              } else {
+                await this.state.storage.put(slot.rcptKey, { status: 'failed', attempts: slot.attempts, at: nowCommit, error: sendRes.description });
+                stored.failedCount = (Number(stored.failedCount) || 0) + 1;
+                if (stored.sampleFailures.length < 25) {
+                  stored.sampleFailures.push({ chatId: slot.chatId, kind: 'failed', error: sendRes.description });
+                }
+                batchFailed += 1;
+                processedInBatch += 1;
+              }
+            }
+
+            if (waveRateLimited) {
+              stored.rateLimitUntil = Math.max(Number(stored.rateLimitUntil) || 0, nowCommit + maxRetryAfterMs);
+            } else if (waveTransientErrors > 0) {
+              stored.rateLimitUntil = Math.max(Number(stored.rateLimitUntil) || 0, nowCommit + 2000);
+            }
+
+            if (firstRetryCursor !== null) {
+              stored.cursor = Math.max(Number(stored.cursor) || 0, firstRetryCursor);
+            } else {
+              stored.cursor = Math.max(Number(stored.cursor) || 0, waveClaim.endCur);
+            }
+
+            const waveAvgLatencyMs = sendOutcomes.length > 0 ? Math.round(waveLatencySum / sendOutcomes.length) : waveElapsedMs;
+            adaptiveState = computeNextBroadcastAdaptiveState(adaptiveState, {
+              isCron,
+              rateLimited: waveRateLimited,
+              transientErrors: waveTransientErrors,
+              timeouts: waveTimeouts,
+              sentCount: waveSent,
+              avgLatencyMs: waveAvgLatencyMs
+            });
+            stored.adaptive = adaptiveState;
+            if (!requestedConcurrency) {
+              activeConcurrency = adaptiveState.concurrency;
+            }
+            activeWaveDelayMs = adaptiveState.waveDelayMs;
+
+            stored.updatedAt = nowCommit;
+            await this.state.storage.put('fr_meta', stored);
+            return {
+              shouldBreak: waveRateLimited || waveTransientErrors > 0,
+              cursor: stored.cursor,
+              totalRecipients: stored.totalRecipients,
+              status: stored.status
+            };
+          });
+
+          if (commitRes.shouldBreak) {
+            shouldStopAfterWave = true;
+            break;
+          }
+          if (commitRes.status !== 'running') {
+            stoppedByPause = true;
+            break;
+          }
+          if (processedInBatch < batchSize && commitRes.cursor < commitRes.totalRecipients) {
+            if ((Date.now() - batchStartMs) >= budgetMs) {
+              stoppedByBudget = true;
+              break;
+            }
+            if (!body.skipDelayForTest) {
+              const targetWaveMs = sendOutcomes.length * NY2027_FINAL_REMINDER_MIN_MS_PER_MSG;
+              const ratePacingGapMs = Math.max(0, targetWaveMs - waveElapsedMs);
+              const sleepMs = Math.min(NY2027_FINAL_REMINDER_MAX_WAVE_DELAY_MS, Math.max(activeWaveDelayMs, ratePacingGapMs));
+              if (sleepMs > 0) {
+                await new Promise(r => setTimeout(r, sleepMs));
+              }
+            }
+          }
+        }
+
+        const finalStored = await this.runExclusive(async () => {
+          const [meta, pauseFlag] = await Promise.all([
+            this.state.storage.get('fr_meta'),
+            this.state.storage.get('fr_pause_requested')
+          ]);
+          const stored = meta ? { ...createInitialFinalReminderState(), ...meta } : createInitialFinalReminderState();
+          if (pauseFlag && pauseFlag.requested && stored.status === 'running') {
+            stored.status = 'paused';
+            stored.pausedAt = stored.pausedAt || pauseFlag.at || Date.now();
+          }
+          if (stored.cursor >= stored.totalRecipients && !rateLimited && stored.status !== 'completed') {
+            stored.status = 'completed';
+            stored.completedAt = Date.now();
+            stored.rateLimitUntil = 0;
+            stored.lastError = null;
+            await this.state.storage.delete('fr_pause_requested');
+            await appendAuditLog({
+              adminId: stored.authorization?.authorizedBy || 'admin',
+              authMethod: stored.authorization?.authMethod || 'admin_api',
+              action: 'NY2027_FINAL_REMINDER_COMPLETED',
+              target: `broadcast:${NY2027_FINAL_REMINDER_ID}`,
+              newValue: computeFinalReminderProgress(stored),
+              reason: 'One-time NY 2027 Final Reminder 48H Telegram broadcast completed'
+            }, this.env);
+          }
+          if (stored.lock && stored.lock.ownerId === runId) {
+            stored.lock = null;
+          }
+          stored.updatedAt = Date.now();
+          await this.state.storage.put('fr_meta', stored);
+          return stored;
+        });
+
+        await persistFinalReminderMirrorKV(this.env, finalStored);
+        return this.jsonRes({
+          ok: true,
+          success: true,
+          rateLimited,
+          stoppedByBudget,
+          stoppedByPause,
+          durationMs: Math.max(1, Date.now() - batchStartMs),
+          wavesExecuted,
+          concurrencyUsed: requestedConcurrency || activeConcurrency,
+          recommendedBatchSize: adaptiveState.recommendedBatchSize,
+          avgLatencyMs: latencyCount > 0 ? Math.round(latencySumMs / latencyCount) : 0,
+          batch: {
+            sent: batchSent,
+            failed: batchFailed,
+            skipped: batchSkipped,
+            rateLimitHits: batchRateLimitHits,
+            transientErrors: batchTransientErrors,
+            timeouts: batchTimeouts
+          },
+          broadcast: sanitizeFinalReminderState(finalStored, { botTokenConfigured: true, now: nowRef })
+        }, 200);
+      } catch (err) {
+        const errStored = await this.runExclusive(async () => {
+          const stored = (await this.state.storage.get('fr_meta')) || createInitialFinalReminderState();
+          if (stored.lock && stored.lock.ownerId === runId) {
+            stored.lock = null;
+          }
+          stored.lastError = sanitizeTelegramBroadcastError(err?.message || 'Final reminder batch error', botToken);
+          stored.updatedAt = Date.now();
+          await this.state.storage.put('fr_meta', stored);
+          return stored;
+        });
+        await persistFinalReminderMirrorKV(this.env, errStored);
+        return this.jsonRes({
+          ok: false,
+          success: false,
+          error: errStored.lastError,
+          durationMs: Date.now() - batchStartMs,
+          broadcast: sanitizeFinalReminderState(errStored, { botTokenConfigured: true, now: nowRef })
+        }, 500);
+      }
+    }
+
+    // Updates existing delivered Telegram captions in place via editMessageCaption.
+    // Never calls sendPhoto, never resends banners, persists editCursor across restarts,
+    // and executes one final EVENT ENDED pass after deadline before stopping permanently.
+    if (path === '/broadcast/final-reminder/run-countdown-edits') {
+      const editStartMs = Date.now();
+      const nowRef = Number.isFinite(Number(body.now)) ? Number(body.now) : editStartMs;
+      const isCron = body.trigger === 'scheduled_cron';
+      const botToken = resolveTelegramBotToken(this.env);
+      const budgetMs = Math.max(1000, Math.min(25000, Number(body.budgetMs) || (isCron ? NY2027_FINAL_REMINDER_CRON_BUDGET_MS : NY2027_FINAL_REMINDER_ADMIN_BUDGET_MS)));
+      const editTimeoutMs = isCron ? NY2027_FINAL_REMINDER_SEND_TIMEOUT_CRON_MS : NY2027_FINAL_REMINDER_SEND_TIMEOUT_ADMIN_MS;
+      const batchSize = Math.min(
+        NY2027_FINAL_REMINDER_EDIT_MAX_BATCH_SIZE,
+        Math.max(1, parseInt(body.batchSize, 10) || (isCron ? NY2027_FINAL_REMINDER_EDIT_CRON_BATCH_SIZE : NY2027_FINAL_REMINDER_EDIT_ADMIN_BATCH_SIZE))
+      );
+      const concurrency = Math.min(
+        NY2027_FINAL_REMINDER_EDIT_CONCURRENCY,
+        Math.max(1, parseInt(body.concurrency, 10) || NY2027_FINAL_REMINDER_EDIT_CONCURRENCY)
+      );
+      const editRunId = `fre_${nowRef}_${Math.random().toString(36).slice(2, 10)}`;
+
+      const editLease = await this.runExclusive(async () => {
+        const stored = (await this.state.storage.get('fr_meta')) || createInitialFinalReminderState();
+        const deliveredCount = Math.max(0, Number(stored.deliveredMessageCount) || 0);
+        const deadlineMs = Number(stored.deadlineMs) || NY2027_FINAL_REMINDER_DEADLINE_MS;
+        const isEndedMode = nowRef >= deadlineMs;
+        if (!botToken) {
+          return { skip: true, status: 503, payload: { ok: false, success: false, error: 'MISSING_BOT_TOKEN', message: 'Telegram Bot token is not configured.' } };
+        }
+        if (deliveredCount <= 0) {
+          return { skip: true, status: 200, payload: { ok: true, success: true, skipped: true, reason: 'NO_DELIVERED_MESSAGES', broadcast: sanitizeFinalReminderState(stored, { botTokenConfigured: true, now: nowRef }) } };
+        }
+        if (isEndedMode && stored.endedBroadcastUpdated === true && Number(stored.editCursor || 0) >= deliveredCount) {
+          return { skip: true, status: 200, payload: { ok: true, success: true, skipped: true, reason: 'ENDED_PASS_COMPLETE', broadcast: sanitizeFinalReminderState(stored, { botTokenConfigured: true, now: nowRef }) } };
+        }
+        if (Number(stored.editRateLimitUntil) > nowRef) {
+          return { skip: true, status: 200, payload: { ok: true, success: true, skipped: true, reason: 'EDIT_RATE_LIMITED', retryAfterMs: Number(stored.editRateLimitUntil) - nowRef, broadcast: sanitizeFinalReminderState(stored, { botTokenConfigured: true, now: nowRef }) } };
+        }
+        if (stored.editLock && Number(stored.editLock.expiresAt) > nowRef && stored.editLock.ownerId !== editRunId) {
+          return { skip: true, status: 200, payload: { ok: true, success: true, skipped: true, reason: 'EDIT_LOCKED_BY_ANOTHER_RUN', retryAfterMs: 1500, broadcast: sanitizeFinalReminderState(stored, { botTokenConfigured: true, now: nowRef }) } };
+        }
+        if (isEndedMode && stored.editPassMode !== 'ended') {
+          stored.editCursor = 0;
+          stored.editPassMode = 'ended';
+          stored.endedBroadcastUpdated = false;
+        }
+        const curEdit = Math.max(0, Number(stored.editCursor) || 0);
+        if (!isEndedMode && curEdit >= deliveredCount) {
+          const intervalMs = Math.max(60 * 1000, Number(stored.editIntervalMs) || NY2027_FINAL_REMINDER_EDIT_INTERVAL_MS);
+          const lastPassAt = Number(stored.lastEditPassAt) || 0;
+          if (lastPassAt > 0 && (nowRef - lastPassAt) < intervalMs && !body.forceEditPass) {
+            return { skip: true, status: 200, payload: { ok: true, success: true, skipped: true, reason: 'INTERVAL_NOT_ELAPSED', broadcast: sanitizeFinalReminderState(stored, { botTokenConfigured: true, now: nowRef }) } };
+          }
+          stored.editCursor = 0;
+          stored.editPassMode = 'countdown';
+        }
+        stored.editLock = { ownerId: editRunId, acquiredAt: nowRef, expiresAt: nowRef + NY2027_FINAL_REMINDER_EDIT_LEASE_MS };
+        stored.lastEditPassStartedAt = nowRef;
+        stored.updatedAt = nowRef;
+        await this.state.storage.put('fr_meta', stored);
+        return {
+          skip: false,
+          deadlineMs,
+          mode: isEndedMode ? 'ended' : 'countdown',
+          deliveredCount,
+          startCursor: Math.max(0, Number(stored.editCursor) || 0)
+        };
+      });
+
+      if (editLease.skip) {
+        return this.jsonRes(editLease.payload, editLease.status);
+      }
+
+      const targetCountdownText = formatFinalReminderCountdown(editLease.deadlineMs, nowRef);
+      const targetCaption = buildFinalReminderCaption(nowRef, editLease.deadlineMs);
+      let cursor = editLease.startCursor;
+      let processed = 0;
+      let batchEdited = 0;
+      let batchNotModified = 0;
+      let batchSkipped = 0;
+      let batchGone = 0;
+      let batchBlocked = 0;
+      let batchUnavailable = 0;
+      let batchFailed = 0;
+      let batchRateLimitHits = 0;
+      let rateLimited = false;
+      let stoppedByBudget = false;
+      let wavesExecuted = 0;
+
+      try {
+        while (processed < batchSize && !rateLimited) {
+          if (processed > 0 && (Date.now() - editStartMs) >= budgetMs) {
+            stoppedByBudget = true;
+            break;
+          }
+
+          const waveClaim = await this.runExclusive(async () => {
+            const stored = (await this.state.storage.get('fr_meta')) || createInitialFinalReminderState();
+            if (!stored.editLock || stored.editLock.ownerId !== editRunId) {
+              return { action: 'stop', reason: 'EDIT_LOCK_LOST' };
+            }
+            const totalDelivered = Math.max(0, Number(stored.deliveredMessageCount) || 0);
+            if (cursor >= totalDelivered) {
+              return { action: 'stop', reason: 'END_OF_MESSAGES', totalDelivered };
+            }
+            const waveSize = Math.min(concurrency, Math.max(1, batchSize - processed));
+            const toEdit = [];
+            let scanCur = cursor;
+            let skippedInScan = 0;
+            while (toEdit.length < waveSize && scanCur < totalDelivered && (scanCur - cursor) < (waveSize * 5)) {
+              const msgKey = `fr_msg:${scanCur}`;
+              const rec = await this.state.storage.get(msgKey);
+              if (!rec || !rec.chatId || !rec.messageId) {
+                skippedInScan += 1;
+                scanCur += 1;
+                continue;
+              }
+              if (rec.editStatus && ['gone', 'blocked', 'unavailable', 'failed', 'ended'].includes(rec.editStatus)) {
+                skippedInScan += 1;
+                scanCur += 1;
+                continue;
+              }
+              if (editLease.mode === 'countdown' && rec.lastCountdownText === targetCountdownText) {
+                skippedInScan += 1;
+                scanCur += 1;
+                continue;
+              }
+              toEdit.push({ idx: scanCur, msgKey, rec });
+              scanCur += 1;
+            }
+            return { action: 'edit_wave', toEdit, endCur: scanCur, skippedInScan, totalDelivered };
+          });
+
+          if (waveClaim.action === 'stop') break;
+          batchSkipped += waveClaim.skippedInScan;
+
+          if (waveClaim.toEdit.length === 0) {
+            cursor = waveClaim.endCur;
+            await this.runExclusive(async () => {
+              const stored = (await this.state.storage.get('fr_meta')) || createInitialFinalReminderState();
+              if (stored.editLock && stored.editLock.ownerId === editRunId) {
+                stored.editCursor = Math.max(Number(stored.editCursor) || 0, cursor);
+                stored.updatedAt = Date.now();
+                await this.state.storage.put('fr_meta', stored);
+              }
+            });
+            continue;
+          }
+
+          const editStartWave = Date.now();
+          const outcomes = await Promise.all(
+            waveClaim.toEdit.map(async (item) => {
+              const editRes = await editNy2027FinalReminderCaption({
+                botToken,
+                chatId: item.rec.chatId,
+                messageId: item.rec.messageId,
+                caption: targetCaption,
+                timeoutMs: editTimeoutMs
+              });
+              return { item, editRes };
+            })
+          );
+          wavesExecuted += 1;
+          const waveElapsedMs = Math.max(1, Date.now() - editStartWave);
+
+          const commitEdit = await this.runExclusive(async () => {
+            const stored = (await this.state.storage.get('fr_meta')) || createInitialFinalReminderState();
+            const es = stored.editStats && typeof stored.editStats === 'object'
+              ? { ...stored.editStats }
+              : {
+                totalEditsAttempted: 0, editedCount: 0, notModifiedCount: 0, goneCount: 0,
+                blockedCount: 0, unavailableCount: 0, failedCount: 0, rateLimitHits: 0, endedUpdatedCount: 0
+              };
+            let firstRetryIdx = null;
+            let maxRetryAfterMs = 0;
+            let waveRateLimited = false;
+            let waveTransient = false;
+            const nowCommit = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+
+            for (const { item, editRes } of outcomes) {
+              es.totalEditsAttempted = (Number(es.totalEditsAttempted) || 0) + 1;
+              if (editRes.ok) {
+                await this.state.storage.put(item.msgKey, {
+                  ...item.rec,
+                  lastEditAt: nowCommit,
+                  lastCountdownText: targetCountdownText,
+                  editStatus: editLease.mode === 'ended' ? 'ended' : 'active'
+                });
+                es.editedCount = (Number(es.editedCount) || 0) + 1;
+                if (editLease.mode === 'ended') {
+                  es.endedUpdatedCount = (Number(es.endedUpdatedCount) || 0) + 1;
+                }
+                batchEdited += 1;
+                processed += 1;
+              } else if (editRes.kind === 'not_modified') {
+                await this.state.storage.put(item.msgKey, {
+                  ...item.rec,
+                  lastEditAt: nowCommit,
+                  lastCountdownText: targetCountdownText,
+                  editStatus: editLease.mode === 'ended' ? 'ended' : 'active'
+                });
+                es.notModifiedCount = (Number(es.notModifiedCount) || 0) + 1;
+                if (editLease.mode === 'ended') {
+                  es.endedUpdatedCount = (Number(es.endedUpdatedCount) || 0) + 1;
+                }
+                batchNotModified += 1;
+                processed += 1;
+              } else if (editRes.kind === 'rate_limited') {
+                waveRateLimited = true;
+                rateLimited = true;
+                es.rateLimitHits = (Number(es.rateLimitHits) || 0) + 1;
+                batchRateLimitHits += 1;
+                const retryMs = Math.max(1000, Number(editRes.retryAfterMs) || 5000);
+                if (retryMs > maxRetryAfterMs) maxRetryAfterMs = retryMs;
+                stored.lastEditError = `Rate limited during caption edit (retry after ${Math.ceil(retryMs / 1000)}s)`;
+                if (firstRetryIdx === null || item.idx < firstRetryIdx) firstRetryIdx = item.idx;
+              } else if (editRes.kind === 'message_gone') {
+                await this.state.storage.put(item.msgKey, {
+                  ...item.rec,
+                  lastEditAt: nowCommit,
+                  editStatus: 'gone',
+                  lastEditError: editRes.description
+                });
+                es.goneCount = (Number(es.goneCount) || 0) + 1;
+                batchGone += 1;
+                processed += 1;
+              } else if (editRes.kind === 'blocked') {
+                await this.state.storage.put(item.msgKey, {
+                  ...item.rec,
+                  lastEditAt: nowCommit,
+                  editStatus: 'blocked',
+                  lastEditError: editRes.description
+                });
+                es.blockedCount = (Number(es.blockedCount) || 0) + 1;
+                batchBlocked += 1;
+                processed += 1;
+              } else if (editRes.kind === 'chat_unavailable') {
+                await this.state.storage.put(item.msgKey, {
+                  ...item.rec,
+                  lastEditAt: nowCommit,
+                  editStatus: 'unavailable',
+                  lastEditError: editRes.description
+                });
+                es.unavailableCount = (Number(es.unavailableCount) || 0) + 1;
+                batchUnavailable += 1;
+                processed += 1;
+              } else if (editRes.retryable) {
+                waveTransient = true;
+                stored.lastEditError = editRes.description;
+                if (firstRetryIdx === null || item.idx < firstRetryIdx) firstRetryIdx = item.idx;
+              } else {
+                await this.state.storage.put(item.msgKey, {
+                  ...item.rec,
+                  lastEditAt: nowCommit,
+                  editStatus: 'failed',
+                  lastEditError: editRes.description
+                });
+                es.failedCount = (Number(es.failedCount) || 0) + 1;
+                batchFailed += 1;
+                processed += 1;
+              }
+            }
+
+            if (waveRateLimited) {
+              stored.editRateLimitUntil = Math.max(Number(stored.editRateLimitUntil) || 0, nowCommit + maxRetryAfterMs);
+            } else if (waveTransient) {
+              stored.editRateLimitUntil = Math.max(Number(stored.editRateLimitUntil) || 0, nowCommit + 2000);
+            }
+
+            cursor = firstRetryIdx !== null ? firstRetryIdx : waveClaim.endCur;
+            stored.editCursor = cursor;
+            stored.editStats = es;
+            stored.updatedAt = nowCommit;
+            await this.state.storage.put('fr_meta', stored);
+            return { shouldStop: waveRateLimited || waveTransient };
+          });
+
+          if (commitEdit.shouldStop) break;
+          if (!body.skipDelayForTest && processed < batchSize && cursor < waveClaim.totalDelivered) {
+            const targetWaveMs = outcomes.length * NY2027_FINAL_REMINDER_MIN_MS_PER_MSG;
+            const sleepMs = Math.min(NY2027_FINAL_REMINDER_MAX_WAVE_DELAY_MS, Math.max(NY2027_FINAL_REMINDER_MIN_DELAY_MS, targetWaveMs - waveElapsedMs));
+            if (sleepMs > 0) await new Promise(r => setTimeout(r, sleepMs));
+          }
+        }
+
+        const finalEditState = await this.runExclusive(async () => {
+          const stored = (await this.state.storage.get('fr_meta')) || createInitialFinalReminderState();
+          const totalDelivered = Math.max(0, Number(stored.deliveredMessageCount) || 0);
+          if (!rateLimited && cursor >= totalDelivered && totalDelivered > 0) {
+            stored.editPassNumber = (Number(stored.editPassNumber) || 0) + 1;
+            stored.lastEditPassAt = nowRef;
+            stored.editRateLimitUntil = 0;
+            stored.lastEditError = null;
+            if (editLease.mode === 'ended') {
+              stored.editCursor = totalDelivered;
+              stored.endedBroadcastUpdated = true;
+            } else {
+              stored.editCursor = totalDelivered;
+            }
+          }
+          if (stored.editLock && stored.editLock.ownerId === editRunId) {
+            stored.editLock = null;
+          }
+          stored.updatedAt = Date.now();
+          await this.state.storage.put('fr_meta', stored);
+          return stored;
+        });
+
+        await persistFinalReminderMirrorKV(this.env, finalEditState);
+        return this.jsonRes({
+          ok: true,
+          success: true,
+          mode: editLease.mode,
+          countdownText: targetCountdownText,
+          rateLimited,
+          stoppedByBudget,
+          wavesExecuted,
+          durationMs: Math.max(1, Date.now() - editStartMs),
+          batch: {
+            edited: batchEdited,
+            notModified: batchNotModified,
+            skipped: batchSkipped,
+            gone: batchGone,
+            blocked: batchBlocked,
+            unavailable: batchUnavailable,
+            failed: batchFailed,
+            rateLimitHits: batchRateLimitHits
+          },
+          broadcast: sanitizeFinalReminderState(finalEditState, { botTokenConfigured: true, now: nowRef })
+        }, 200);
+      } catch (err) {
+        const errStored = await this.runExclusive(async () => {
+          const stored = (await this.state.storage.get('fr_meta')) || createInitialFinalReminderState();
+          if (stored.editLock && stored.editLock.ownerId === editRunId) {
+            stored.editLock = null;
+          }
+          stored.lastEditError = sanitizeTelegramBroadcastError(err?.message || 'Countdown edit error', botToken);
+          stored.updatedAt = Date.now();
+          await this.state.storage.put('fr_meta', stored);
+          return stored;
+        });
+        await persistFinalReminderMirrorKV(this.env, errStored);
+        return this.jsonRes({
+          ok: false,
+          success: false,
+          error: errStored.lastEditError,
+          durationMs: Date.now() - editStartMs,
+          broadcast: sanitizeFinalReminderState(errStored, { botTokenConfigured: true, now: nowRef })
         }, 500);
       }
     }
@@ -26238,6 +28088,162 @@ export default {
         }
       }
 
+      // --- ADMIN-ONLY NY 2027 FINAL REMINDER 48H TELEGRAM INBOX BROADCAST ROUTES ---
+      if (pathname.startsWith('/api/admin/broadcast/ny2027-final-reminder/')) {
+        const reqStartMs = Date.now();
+        const requestId = resolveAdminRequestId(request);
+        const respondFr = (payload, status, stage, category = 'ok', detail = null) => {
+          const durationMs = Date.now() - reqStartMs;
+          logAdminApiDiagnostic({ requestId, endpoint: pathname, stage, status, durationMs, category, detail });
+          return jsonAdminDiagResponse(payload, status, { requestId, endpoint: pathname, durationMs });
+        };
+
+        if (pathname === '/api/admin/broadcast/ny2027-final-reminder/status' && request.method === 'GET') {
+          const auth = await verifyAdminRequest(request, env);
+          if (!auth.ok) {
+            logAdminApiDiagnostic({ requestId, endpoint: pathname, stage: 'auth', status: auth.status, durationMs: Date.now() - reqStartMs, category: 'auth' });
+            return authFailResponse(auth);
+          }
+          const stub = getFinalReminderCoordinatorStub(env);
+          if (!stub) return respondFr({ ok: false, success: false, error: 'FINAL_REMINDER_DO_UNAVAILABLE' }, 503, 'do_lookup', 'error');
+          try {
+            const resFr = await callReferralGiftDO(stub, '/broadcast/final-reminder/status', { now: Date.now() }, { requestId });
+            const st = resFr.status || 200;
+            return respondFr(resFr.data || { ok: false, success: false, error: 'STATUS_FAILED' }, st, 'status', st >= 400 ? 'error' : 'ok');
+          } catch (err) {
+            return respondFr({ ok: false, success: false, error: 'STATUS_FAILED', message: 'Unable to read final reminder status.' }, 503, 'status', 'error', err?.message);
+          }
+        }
+
+        if (pathname === '/api/admin/broadcast/ny2027-final-reminder/prepare' && request.method === 'POST') {
+          const auth = await verifyAdminRequest(request, env);
+          if (!auth.ok) {
+            logAdminApiDiagnostic({ requestId, endpoint: pathname, stage: 'auth', status: auth.status, durationMs: Date.now() - reqStartMs, category: 'auth' });
+            return authFailResponse(auth);
+          }
+          const body = await request.json().catch(() => ({}));
+          const stub = getFinalReminderCoordinatorStub(env);
+          if (!stub) return respondFr({ ok: false, success: false, error: 'FINAL_REMINDER_DO_UNAVAILABLE' }, 503, 'do_lookup', 'error');
+          const resFr = await callReferralGiftDO(stub, '/broadcast/final-reminder/prepare', {
+            now: Date.now(),
+            mode: body?.mode === 'verify' ? 'verify' : 'fast'
+          }, { requestId });
+          const st = resFr.status || 200;
+          return respondFr(resFr.data || { ok: false, success: false, error: 'PREPARE_FAILED' }, st, 'prepare', st >= 400 ? 'error' : 'ok');
+        }
+
+        if (pathname === '/api/admin/broadcast/ny2027-final-reminder/prepare-step' && request.method === 'POST') {
+          const auth = await verifyAdminRequest(request, env);
+          if (!auth.ok) {
+            logAdminApiDiagnostic({ requestId, endpoint: pathname, stage: 'auth', status: auth.status, durationMs: Date.now() - reqStartMs, category: 'auth' });
+            return authFailResponse(auth);
+          }
+          const body = await request.json().catch(() => ({}));
+          const stub = getFinalReminderCoordinatorStub(env);
+          if (!stub) return respondFr({ ok: false, success: false, error: 'FINAL_REMINDER_DO_UNAVAILABLE' }, 503, 'do_lookup', 'error');
+          const resStep = await callReferralGiftDO(stub, '/broadcast/final-reminder/prepare-step', {
+            now: Date.now(),
+            stepSize: Math.min(NY2027_FINAL_REMINDER_PREPARE_STEP_SIZE, Math.max(1, parseInt(body?.stepSize, 10) || NY2027_FINAL_REMINDER_PREPARE_STEP_SIZE))
+          }, { requestId });
+          const st = resStep.status || 200;
+          return respondFr(resStep.data || { ok: false, success: false, error: 'PREPARE_STEP_FAILED' }, st, 'prepare_step', st >= 400 ? 'error' : 'ok');
+        }
+
+        if (pathname === '/api/admin/broadcast/ny2027-final-reminder/start' && request.method === 'POST') {
+          const auth = await verifyAdminRequest(request, env);
+          if (!auth.ok) {
+            logAdminApiDiagnostic({ requestId, endpoint: pathname, stage: 'auth', status: auth.status, durationMs: Date.now() - reqStartMs, category: 'auth' });
+            return authFailResponse(auth);
+          }
+          const body = await request.json().catch(() => ({}));
+          const stub = getFinalReminderCoordinatorStub(env);
+          if (!stub) return respondFr({ ok: false, success: false, error: 'FINAL_REMINDER_DO_UNAVAILABLE' }, 503, 'do_lookup', 'error');
+          const resStart = await callReferralGiftDO(stub, '/broadcast/final-reminder/start', {
+            confirmSend: body.confirmSend === true,
+            campaignId: body.campaignId,
+            authorizedBy: auth.adminId || 'admin',
+            authMethod: auth.authMethod || 'admin_api',
+            now: Date.now()
+          }, { requestId });
+          const st = resStart.status || 400;
+          return respondFr(resStart.data || { ok: false, success: false, error: 'START_FAILED' }, st, 'start', st >= 400 ? 'error' : 'ok');
+        }
+
+        if (pathname === '/api/admin/broadcast/ny2027-final-reminder/pause' && request.method === 'POST') {
+          const auth = await verifyAdminRequest(request, env);
+          if (!auth.ok) {
+            logAdminApiDiagnostic({ requestId, endpoint: pathname, stage: 'auth', status: auth.status, durationMs: Date.now() - reqStartMs, category: 'auth' });
+            return authFailResponse(auth);
+          }
+          const stub = getFinalReminderCoordinatorStub(env);
+          if (!stub) return respondFr({ ok: false, success: false, error: 'FINAL_REMINDER_DO_UNAVAILABLE' }, 503, 'do_lookup', 'error');
+          const resPause = await callReferralGiftDO(stub, '/broadcast/final-reminder/pause', { now: Date.now() }, { requestId });
+          const st = resPause.status || 200;
+          return respondFr(resPause.data || { ok: false, success: false, error: 'PAUSE_FAILED' }, st, 'pause', st >= 400 ? 'error' : 'ok');
+        }
+
+        if (pathname === '/api/admin/broadcast/ny2027-final-reminder/resume' && request.method === 'POST') {
+          const auth = await verifyAdminRequest(request, env);
+          if (!auth.ok) {
+            logAdminApiDiagnostic({ requestId, endpoint: pathname, stage: 'auth', status: auth.status, durationMs: Date.now() - reqStartMs, category: 'auth' });
+            return authFailResponse(auth);
+          }
+          const stub = getFinalReminderCoordinatorStub(env);
+          if (!stub) return respondFr({ ok: false, success: false, error: 'FINAL_REMINDER_DO_UNAVAILABLE' }, 503, 'do_lookup', 'error');
+          const resResume = await callReferralGiftDO(stub, '/broadcast/final-reminder/resume', { now: Date.now() }, { requestId });
+          const st = resResume.status || 400;
+          return respondFr(resResume.data || { ok: false, success: false, error: 'RESUME_FAILED' }, st, 'resume', st >= 400 ? 'error' : 'ok');
+        }
+
+        if (pathname === '/api/admin/broadcast/ny2027-final-reminder/run-batch' && request.method === 'POST') {
+          const auth = await verifyAdminRequest(request, env);
+          if (!auth.ok) {
+            logAdminApiDiagnostic({ requestId, endpoint: pathname, stage: 'auth', status: auth.status, durationMs: Date.now() - reqStartMs, category: 'auth' });
+            return authFailResponse(auth);
+          }
+          const body = await request.json().catch(() => ({}));
+          const stub = getFinalReminderCoordinatorStub(env);
+          if (!stub) return respondFr({ ok: false, success: false, error: 'FINAL_REMINDER_DO_UNAVAILABLE' }, 503, 'do_lookup', 'error');
+          const resBatch = await callReferralGiftDO(stub, '/broadcast/final-reminder/run-batch', {
+            now: Date.now(),
+            ...(Number.isFinite(Number(body.batchSize)) && Number(body.batchSize) >= 1
+              ? { batchSize: Math.min(NY2027_FINAL_REMINDER_MAX_BATCH_SIZE, Math.max(1, parseInt(body.batchSize, 10))) }
+              : {}),
+            ...(Number.isFinite(Number(body.concurrency)) && Number(body.concurrency) >= 1
+              ? { concurrency: Math.min(5, Math.max(1, parseInt(body.concurrency, 10))) }
+              : {}),
+            budgetMs: NY2027_FINAL_REMINDER_ADMIN_BUDGET_MS,
+            trigger: 'admin_live_progress'
+          }, { requestId });
+          const st = resBatch.status || 200;
+          const cat = resBatch.data?.skipped ? 'skipped' : (st >= 400 ? 'error' : 'ok');
+          return respondFr(resBatch.data || { ok: false, success: false, error: 'BATCH_FAILED' }, st, 'run_batch', cat, resBatch.data?.reason || null);
+        }
+
+        if (pathname === '/api/admin/broadcast/ny2027-final-reminder/run-countdown-edits' && request.method === 'POST') {
+          const auth = await verifyAdminRequest(request, env);
+          if (!auth.ok) {
+            logAdminApiDiagnostic({ requestId, endpoint: pathname, stage: 'auth', status: auth.status, durationMs: Date.now() - reqStartMs, category: 'auth' });
+            return authFailResponse(auth);
+          }
+          const body = await request.json().catch(() => ({}));
+          const stub = getFinalReminderCoordinatorStub(env);
+          if (!stub) return respondFr({ ok: false, success: false, error: 'FINAL_REMINDER_DO_UNAVAILABLE' }, 503, 'do_lookup', 'error');
+          const resEdit = await callReferralGiftDO(stub, '/broadcast/final-reminder/run-countdown-edits', {
+            now: Date.now(),
+            ...(Number.isFinite(Number(body.batchSize)) && Number(body.batchSize) >= 1
+              ? { batchSize: Math.min(NY2027_FINAL_REMINDER_EDIT_MAX_BATCH_SIZE, Math.max(1, parseInt(body.batchSize, 10))) }
+              : {}),
+            forceEditPass: body.forceEditPass === true,
+            budgetMs: NY2027_FINAL_REMINDER_ADMIN_BUDGET_MS,
+            trigger: 'admin_live_edit'
+          }, { requestId });
+          const st = resEdit.status || 200;
+          const cat = resEdit.data?.skipped ? 'skipped' : (st >= 400 ? 'error' : 'ok');
+          return respondFr(resEdit.data || { ok: false, success: false, error: 'EDIT_FAILED' }, st, 'run_countdown_edits', cat, resEdit.data?.reason || null);
+        }
+      }
+
       if (pathname === '/api/admin/deposits/reverse-bonus' && request.method === 'POST') {
         const auth = await verifyAdminRequest(request, env);
         if (!auth.ok) return authFailResponse(auth);
@@ -26417,6 +28423,14 @@ export default {
         batchSize: NY2027_BROADCAST_CRON_BATCH_SIZE
       }).catch(err => {
         console.error('[Scheduled NY2027 Broadcast Error]:', err);
+      });
+
+      await runScheduledNy2027FinalReminder(env, {
+        now,
+        batchSize: NY2027_FINAL_REMINDER_CRON_BATCH_SIZE,
+        editBatchSize: NY2027_FINAL_REMINDER_EDIT_CRON_BATCH_SIZE
+      }).catch(err => {
+        console.error('[Scheduled NY2027 Final Reminder Error]:', err);
       });
     };
     const combined = runWork();
