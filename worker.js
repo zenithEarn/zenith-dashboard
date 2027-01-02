@@ -15469,29 +15469,33 @@ const NY2027_FINAL_REMINDER_EDIT_INTERVAL_MS = 5 * 60 * 1000;
 
 const NY2027_FINAL_REMINDER_QUEUE_CHUNK_SIZE = 500;
 const NY2027_FINAL_REMINDER_PREPARE_STEP_SIZE = 50;
-const NY2027_FINAL_REMINDER_CRON_BATCH_SIZE = 20;
-const NY2027_FINAL_REMINDER_ADMIN_BATCH_SIZE = 12;
-const NY2027_FINAL_REMINDER_MAX_BATCH_SIZE = 25;
+const NY2027_FINAL_REMINDER_CRON_BATCH_SIZE = 120;
+const NY2027_FINAL_REMINDER_CRON_MAX_BATCH_SIZE = 200;
+const NY2027_FINAL_REMINDER_ADMIN_BATCH_SIZE = 25;
+const NY2027_FINAL_REMINDER_MAX_BATCH_SIZE = 60;
 const NY2027_FINAL_REMINDER_MIN_BATCH_SIZE = 5;
-const NY2027_FINAL_REMINDER_ADMIN_CONCURRENCY = 4;
-const NY2027_FINAL_REMINDER_CRON_CONCURRENCY = 5;
-const NY2027_FINAL_REMINDER_EDIT_ADMIN_BATCH_SIZE = 20;
-const NY2027_FINAL_REMINDER_EDIT_CRON_BATCH_SIZE = 40;
-const NY2027_FINAL_REMINDER_EDIT_MAX_BATCH_SIZE = 60;
-const NY2027_FINAL_REMINDER_EDIT_CONCURRENCY = 5;
+const NY2027_FINAL_REMINDER_ADMIN_CONCURRENCY = 5;
+const NY2027_FINAL_REMINDER_ADMIN_MAX_CONCURRENCY = 6;
+const NY2027_FINAL_REMINDER_CRON_CONCURRENCY = 6;
+const NY2027_FINAL_REMINDER_EDIT_ADMIN_BATCH_SIZE = 30;
+const NY2027_FINAL_REMINDER_EDIT_CRON_BATCH_SIZE = 80;
+const NY2027_FINAL_REMINDER_EDIT_MAX_BATCH_SIZE = 120;
+const NY2027_FINAL_REMINDER_EDIT_CONCURRENCY = 6;
 const NY2027_FINAL_REMINDER_MAX_CONCURRENCY = 8;
-const NY2027_FINAL_REMINDER_ADMIN_BUDGET_MS = 6500;
-const NY2027_FINAL_REMINDER_CRON_BUDGET_MS = 18000;
-const NY2027_FINAL_REMINDER_SEND_TIMEOUT_ADMIN_MS = 5000;
+const NY2027_FINAL_REMINDER_ADMIN_BUDGET_MS = 9500;
+const NY2027_FINAL_REMINDER_CRON_BUDGET_MS = 22000;
+const NY2027_FINAL_REMINDER_EDIT_CRON_BUDGET_MS = 10000;
+const NY2027_FINAL_REMINDER_SEND_TIMEOUT_ADMIN_MS = 5500;
 const NY2027_FINAL_REMINDER_SEND_TIMEOUT_CRON_MS = 8000;
 const NY2027_FINAL_REMINDER_BANNER_TIMEOUT_ADMIN_MS = 5000;
 const NY2027_FINAL_REMINDER_BANNER_TIMEOUT_CRON_MS = 8000;
+const NY2027_FINAL_REMINDER_KV_ELIG_TIMEOUT_MS = 1500;
 const NY2027_FINAL_REMINDER_LEASE_MS = 3 * 60 * 1000;
 const NY2027_FINAL_REMINDER_EDIT_LEASE_MS = 3 * 60 * 1000;
 const NY2027_FINAL_REMINDER_MAX_TRANSIENT_RETRIES = 3;
 const NY2027_FINAL_REMINDER_MIN_DELAY_MS = 50;
 const NY2027_FINAL_REMINDER_MIN_MS_PER_MSG = 50;
-const NY2027_FINAL_REMINDER_MAX_WAVE_DELAY_MS = 500;
+const NY2027_FINAL_REMINDER_MAX_WAVE_DELAY_MS = 1500;
 
 const NY2027_FINAL_REMINDER_CAPTION_TEMPLATE = [
   '🎉 ZENIVORA NEW YEAR EVENT 2027 🎉',
@@ -15769,12 +15773,69 @@ function sanitizeFinalReminderState(raw, options = {}) {
     sampleFailures: Array.isArray(s.sampleFailures) ? s.sampleFailures.slice(0, 25) : [],
     adaptive: s.adaptive && typeof s.adaptive === 'object' ? {
       concurrency: Math.max(1, Math.min(NY2027_FINAL_REMINDER_MAX_CONCURRENCY, Number(s.adaptive.concurrency) || NY2027_FINAL_REMINDER_ADMIN_CONCURRENCY)),
-      recommendedBatchSize: Math.max(NY2027_FINAL_REMINDER_MIN_BATCH_SIZE, Math.min(NY2027_FINAL_REMINDER_MAX_BATCH_SIZE, Number(s.adaptive.recommendedBatchSize) || NY2027_FINAL_REMINDER_ADMIN_BATCH_SIZE)),
+      recommendedBatchSize: Math.max(NY2027_FINAL_REMINDER_MIN_BATCH_SIZE, Math.min(NY2027_FINAL_REMINDER_CRON_MAX_BATCH_SIZE, Number(s.adaptive.recommendedBatchSize) || NY2027_FINAL_REMINDER_ADMIN_BATCH_SIZE)),
       waveDelayMs: Math.max(0, Math.min(NY2027_FINAL_REMINDER_MAX_WAVE_DELAY_MS, Number(s.adaptive.waveDelayMs) || NY2027_FINAL_REMINDER_MIN_DELAY_MS)),
       avgLatencyMs: Math.max(0, Math.round(Number(s.adaptive.avgLatencyMs) || 0))
     } : null,
     botTokenConfigured: options.botTokenConfigured !== undefined ? Boolean(options.botTokenConfigured) : undefined
   };
+}
+
+function computeNextFinalReminderAdaptiveState(prev, sample = {}) {
+  const isCron = Boolean(sample.isCron);
+  const maxConcurrency = isCron ? NY2027_FINAL_REMINDER_MAX_CONCURRENCY : NY2027_FINAL_REMINDER_ADMIN_MAX_CONCURRENCY;
+  const maxBatch = isCron ? NY2027_FINAL_REMINDER_CRON_MAX_BATCH_SIZE : NY2027_FINAL_REMINDER_MAX_BATCH_SIZE;
+  const baseConcurrency = isCron ? NY2027_FINAL_REMINDER_CRON_CONCURRENCY : NY2027_FINAL_REMINDER_ADMIN_CONCURRENCY;
+  const baseBatch = isCron ? NY2027_FINAL_REMINDER_CRON_BATCH_SIZE : NY2027_FINAL_REMINDER_ADMIN_BATCH_SIZE;
+
+  let concurrency = Math.max(1, Math.min(maxConcurrency, Number(prev?.concurrency) || baseConcurrency));
+  let recommendedBatchSize = Math.max(NY2027_FINAL_REMINDER_MIN_BATCH_SIZE, Math.min(maxBatch, Number(prev?.recommendedBatchSize) || baseBatch));
+  let waveDelayMs = Number.isFinite(Number(prev?.waveDelayMs))
+    ? Math.max(25, Math.min(NY2027_FINAL_REMINDER_MAX_WAVE_DELAY_MS, Number(prev.waveDelayMs)))
+    : NY2027_FINAL_REMINDER_MIN_DELAY_MS;
+  const prevAvg = Number(prev?.avgLatencyMs) || 0;
+  const sampleLatency = Number(sample.avgLatencyMs) || 0;
+  const avgLatencyMs = sampleLatency > 0
+    ? (prevAvg > 0 ? Math.round(prevAvg * 0.6 + sampleLatency * 0.4) : Math.round(sampleLatency))
+    : prevAvg;
+
+  if (sample.rateLimited) {
+    concurrency = Math.max(1, Math.floor(concurrency / 2));
+    recommendedBatchSize = Math.max(NY2027_FINAL_REMINDER_MIN_BATCH_SIZE, Math.floor(recommendedBatchSize / 2));
+    waveDelayMs = Math.min(NY2027_FINAL_REMINDER_MAX_WAVE_DELAY_MS, Math.max(250, waveDelayMs * 2));
+  } else if ((Number(sample.transientErrors) || 0) > 0 || (Number(sample.timeouts) || 0) > 0 || avgLatencyMs > 900) {
+    concurrency = Math.max(1, concurrency - 1);
+    recommendedBatchSize = Math.max(NY2027_FINAL_REMINDER_MIN_BATCH_SIZE, recommendedBatchSize - 5);
+    waveDelayMs = Math.min(NY2027_FINAL_REMINDER_MAX_WAVE_DELAY_MS, waveDelayMs + 75);
+  } else if ((Number(sample.sentCount) || 0) > 0 && (avgLatencyMs === 0 || avgLatencyMs <= 450)) {
+    concurrency = Math.min(maxConcurrency, concurrency + 1);
+    recommendedBatchSize = Math.min(maxBatch, recommendedBatchSize + 5);
+    waveDelayMs = Math.max(25, waveDelayMs - 20);
+  }
+
+  return {
+    concurrency,
+    recommendedBatchSize,
+    waveDelayMs,
+    avgLatencyMs,
+    updatedAt: Date.now()
+  };
+}
+
+async function checkFinalReminderRecipientEligibilityKV(env, chatId, timeoutMs = NY2027_FINAL_REMINDER_KV_ELIG_TIMEOUT_MS) {
+  let timer = null;
+  try {
+    return await Promise.race([
+      checkBroadcastRecipientEligibilityKV(env, chatId),
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve({ skip: false }), Math.max(300, timeoutMs));
+      })
+    ]);
+  } catch (_) {
+    return { skip: false };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 function getFinalReminderCoordinatorStub(env) {
@@ -15992,7 +16053,8 @@ async function runScheduledNy2027FinalReminder(env, options = {}) {
   if (mirror.authorized === true && mirror.status === 'running' && !(Number(mirror.rateLimitUntil) > now)) {
     const resSend = await callReferralGiftDO(stub, '/broadcast/final-reminder/run-batch', {
       now,
-      batchSize: Math.min(NY2027_FINAL_REMINDER_MAX_BATCH_SIZE, Math.max(1, parseInt(options.batchSize, 10) || NY2027_FINAL_REMINDER_CRON_BATCH_SIZE)),
+      batchSize: Math.min(NY2027_FINAL_REMINDER_CRON_MAX_BATCH_SIZE, Math.max(1, parseInt(options.batchSize, 10) || NY2027_FINAL_REMINDER_CRON_BATCH_SIZE)),
+      budgetMs: NY2027_FINAL_REMINDER_CRON_BUDGET_MS,
       trigger: 'scheduled_cron'
     });
     sendResult = resSend.data || { ok: false, error: 'FINAL_REMINDER_BATCH_FAILED' };
@@ -16004,6 +16066,7 @@ async function runScheduledNy2027FinalReminder(env, options = {}) {
     const resEdit = await callReferralGiftDO(stub, '/broadcast/final-reminder/run-countdown-edits', {
       now,
       batchSize: Math.min(NY2027_FINAL_REMINDER_EDIT_MAX_BATCH_SIZE, Math.max(1, parseInt(options.editBatchSize, 10) || NY2027_FINAL_REMINDER_EDIT_CRON_BATCH_SIZE)),
+      budgetMs: NY2027_FINAL_REMINDER_EDIT_CRON_BUDGET_MS,
       trigger: 'scheduled_cron'
     });
     editResult = resEdit.data || { ok: false, error: 'FINAL_REMINDER_EDIT_FAILED' };
@@ -20736,16 +20799,31 @@ export class ReferralGiftCoordinator {
         if (stored.status === 'completed') {
           return this.jsonRes({ ok: false, success: false, error: 'ALREADY_COMPLETED', broadcast: sanitizeFinalReminderState(stored, { now: nowRef }) }, 409);
         }
-        if (!stored.authorized || stored.status !== 'paused') {
-          return this.jsonRes({ ok: false, success: false, error: 'NOT_PAUSED', message: 'Final Reminder broadcast must be authorized and paused to resume.', broadcast: sanitizeFinalReminderState(stored, { now: nowRef }) }, 400);
+        if (!stored.authorized) {
+          return this.jsonRes({ ok: false, success: false, error: 'NOT_AUTHORIZED', message: 'Final Reminder broadcast must be authorized via Start before resuming.', broadcast: sanitizeFinalReminderState(stored, { now: nowRef }) }, 400);
         }
+        const progress = computeFinalReminderProgress(stored);
+        if (progress.totalRecipients > 0 && progress.pendingCount === 0 && stored.cursor >= stored.totalRecipients) {
+          return this.jsonRes({ ok: false, success: false, error: 'ALREADY_COMPLETED', broadcast: sanitizeFinalReminderState(stored, { now: nowRef }) }, 409);
+        }
+        // Safely allow resuming from paused, idle (authorized), or running (e.g. browser loop disconnected).
+        // Never resets cursor, sentCount, deliveredMessageCount, photoFileId, or existing receipts.
         await this.state.storage.delete('fr_pause_requested');
+        if (stored.lock && Number(stored.lock.expiresAt) <= nowRef) {
+          stored.lock = null;
+        }
+        const wasStatus = stored.status;
         stored.status = 'running';
         stored.pausedAt = null;
         stored.updatedAt = nowRef;
         await this.state.storage.put('fr_meta', stored);
         await persistFinalReminderMirrorKV(this.env, stored);
-        return this.jsonRes({ ok: true, success: true, broadcast: sanitizeFinalReminderState(stored, { botTokenConfigured: Boolean(resolveTelegramBotToken(this.env)), now: nowRef }) }, 200);
+        return this.jsonRes({
+          ok: true,
+          success: true,
+          previousStatus: wasStatus,
+          broadcast: sanitizeFinalReminderState(stored, { botTokenConfigured: Boolean(resolveTelegramBotToken(this.env)), now: nowRef })
+        }, 200);
       });
     }
 
@@ -20757,12 +20835,13 @@ export class ReferralGiftCoordinator {
       const budgetMs = Math.max(1000, Math.min(25000, Number(body.budgetMs) || (isCron ? NY2027_FINAL_REMINDER_CRON_BUDGET_MS : NY2027_FINAL_REMINDER_ADMIN_BUDGET_MS)));
       const sendTimeoutMs = isCron ? NY2027_FINAL_REMINDER_SEND_TIMEOUT_CRON_MS : NY2027_FINAL_REMINDER_SEND_TIMEOUT_ADMIN_MS;
       const bannerTimeoutMs = isCron ? NY2027_FINAL_REMINDER_BANNER_TIMEOUT_CRON_MS : NY2027_FINAL_REMINDER_BANNER_TIMEOUT_ADMIN_MS;
-      const maxAllowedConcurrency = isCron ? Math.min(6, NY2027_FINAL_REMINDER_MAX_CONCURRENCY) : Math.min(5, NY2027_FINAL_REMINDER_MAX_CONCURRENCY);
+      const maxAllowedConcurrency = isCron ? NY2027_FINAL_REMINDER_MAX_CONCURRENCY : NY2027_FINAL_REMINDER_ADMIN_MAX_CONCURRENCY;
+      const maxAllowedBatch = isCron ? NY2027_FINAL_REMINDER_CRON_MAX_BATCH_SIZE : NY2027_FINAL_REMINDER_MAX_BATCH_SIZE;
       const requestedConcurrency = Number.isFinite(Number(body.concurrency)) && Number(body.concurrency) >= 1
         ? Math.min(maxAllowedConcurrency, Math.max(1, Math.floor(Number(body.concurrency))))
         : null;
       const requestedBatchSize = Number.isFinite(Number(body.batchSize)) && Number(body.batchSize) >= 1
-        ? Math.min(NY2027_FINAL_REMINDER_MAX_BATCH_SIZE, Math.max(1, parseInt(body.batchSize, 10)))
+        ? Math.min(maxAllowedBatch, Math.max(1, parseInt(body.batchSize, 10)))
         : null;
       const runId = `fr_${nowRef}_${Math.random().toString(36).slice(2, 10)}`;
 
@@ -20811,7 +20890,7 @@ export class ReferralGiftCoordinator {
 
       const defaultBatchSize = isCron ? NY2027_FINAL_REMINDER_CRON_BATCH_SIZE : NY2027_FINAL_REMINDER_ADMIN_BATCH_SIZE;
       const defaultConcurrency = isCron ? NY2027_FINAL_REMINDER_CRON_CONCURRENCY : NY2027_FINAL_REMINDER_ADMIN_CONCURRENCY;
-      const batchSize = requestedBatchSize || Math.max(NY2027_FINAL_REMINDER_MIN_BATCH_SIZE, Math.min(NY2027_FINAL_REMINDER_MAX_BATCH_SIZE, Number(leaseAcquire.adaptive?.recommendedBatchSize) || defaultBatchSize));
+      const batchSize = requestedBatchSize || Math.max(NY2027_FINAL_REMINDER_MIN_BATCH_SIZE, Math.min(maxAllowedBatch, Number(leaseAcquire.adaptive?.recommendedBatchSize) || defaultBatchSize));
       let activeConcurrency = requestedConcurrency || Math.max(1, Math.min(maxAllowedConcurrency, Number(leaseAcquire.adaptive?.concurrency) || defaultConcurrency));
       let activeWaveDelayMs = Number.isFinite(Number(leaseAcquire.adaptive?.waveDelayMs))
         ? Math.max(25, Math.min(NY2027_FINAL_REMINDER_MAX_WAVE_DELAY_MS, Number(leaseAcquire.adaptive.waveDelayMs)))
@@ -20877,11 +20956,10 @@ export class ReferralGiftCoordinator {
             }
 
             const candidates = [];
-            let scanGuard = 0;
             let metaDirty = false;
-            const maxScanAhead = Math.max(targetWaveSize * 4, 20);
-            while (candidates.length < targetWaveSize && scanCur < total && scanGuard < maxScanAhead) {
-              scanGuard += 1;
+            const maxScanAhead = Math.max(targetWaveSize * 6, 40);
+            const scanSlots = [];
+            while (scanCur < total && scanSlots.length < maxScanAhead) {
               const chunkIndex = Math.floor(scanCur / NY2027_FINAL_REMINDER_QUEUE_CHUNK_SIZE);
               const offsetInChunk = scanCur % NY2027_FINAL_REMINDER_QUEUE_CHUNK_SIZE;
               if (chunkIndex !== cachedChunkIndex) {
@@ -20889,29 +20967,42 @@ export class ReferralGiftCoordinator {
                 cachedChunkIndex = chunkIndex;
               }
               const chatId = normalizeBroadcastChatId(cachedChunk[offsetInChunk]);
-              if (!chatId) {
+              scanSlots.push({ cur: scanCur, chatId });
+              scanCur += 1;
+            }
+
+            // Batch-read all candidate receipts in parallel (avoids sequential DO storage stalls).
+            const validIds = scanSlots.filter(s => Boolean(s.chatId)).map(s => `fr_rcpt:${s.chatId}`);
+            const rcptVals = await Promise.all(validIds.map(k => this.state.storage.get(k)));
+            const rcptMap = new Map();
+            for (let i = 0; i < validIds.length; i += 1) {
+              rcptMap.set(validIds[i], rcptVals[i] || null);
+            }
+
+            let nextCursor = Number(stored.cursor) || 0;
+            let finalEndCur = nextCursor;
+            for (const slotInfo of scanSlots) {
+              if (candidates.length >= targetWaveSize) break;
+              finalEndCur = slotInfo.cur + 1;
+              if (!slotInfo.chatId) {
                 if (candidates.length === 0) {
-                  stored.cursor = scanCur + 1;
+                  nextCursor = slotInfo.cur + 1;
                   stored.unavailableCount = (Number(stored.unavailableCount) || 0) + 1;
                   metaDirty = true;
                 }
-                scanCur += 1;
                 continue;
               }
-
-              const rcptKey = `fr_rcpt:${chatId}`;
-              const existingRcpt = await this.state.storage.get(rcptKey);
+              const rcptKey = `fr_rcpt:${slotInfo.chatId}`;
+              const existingRcpt = rcptMap.get(rcptKey);
               if (existingRcpt && ['sent', 'blocked', 'unavailable', 'failed', 'ambiguous_timeout'].includes(existingRcpt.status)) {
                 if (candidates.length === 0) {
                   stored.skippedDuplicateCount = (Number(stored.skippedDuplicateCount) || 0) + 1;
                   batchSkipped += 1;
-                  stored.cursor = scanCur + 1;
+                  nextCursor = slotInfo.cur + 1;
                   metaDirty = true;
                 }
-                scanCur += 1;
                 continue;
               }
-
               if (existingRcpt && existingRcpt.status === 'sending') {
                 await this.state.storage.put(rcptKey, {
                   status: 'ambiguous_timeout',
@@ -20922,25 +21013,23 @@ export class ReferralGiftCoordinator {
                 stored.timeoutUnconfirmedCount = (Number(stored.timeoutUnconfirmedCount) || 0) + 1;
                 if (!Array.isArray(stored.sampleFailures)) stored.sampleFailures = [];
                 if (stored.sampleFailures.length < 25) {
-                  stored.sampleFailures.push({ chatId, kind: 'ambiguous_timeout', error: 'Previous request interrupted mid-flight; skipped resend to prevent duplicates.' });
+                  stored.sampleFailures.push({ chatId: slotInfo.chatId, kind: 'ambiguous_timeout', error: 'Previous request interrupted mid-flight; skipped resend to prevent duplicates.' });
                 }
                 batchFailed += 1;
                 metaDirty = true;
                 if (candidates.length === 0) {
-                  stored.cursor = scanCur + 1;
+                  nextCursor = slotInfo.cur + 1;
                 }
-                scanCur += 1;
                 continue;
               }
-
               candidates.push({
-                cur: scanCur,
-                chatId,
+                cur: slotInfo.cur,
+                chatId: slotInfo.chatId,
                 rcptKey,
                 prevAttempts: Number(existingRcpt?.attempts || 0)
               });
-              scanCur += 1;
             }
+            stored.cursor = nextCursor;
 
             if (metaDirty) {
               stored.updatedAt = Date.now();
@@ -20952,7 +21041,7 @@ export class ReferralGiftCoordinator {
             return {
               action: 'wave',
               startCur: Number(stored.cursor) || 0,
-              endCur: scanCur,
+              endCur: finalEndCur,
               candidates,
               photoFileId: stored.photoFileId || latestPhotoFileId || null
             };
@@ -20970,7 +21059,7 @@ export class ReferralGiftCoordinator {
           const eligResults = await Promise.all(
             waveClaim.candidates.map(async (slot) => ({
               slot,
-              eligCheck: await checkBroadcastRecipientEligibilityKV(this.env, slot.chatId)
+              eligCheck: await checkFinalReminderRecipientEligibilityKV(this.env, slot.chatId)
             }))
           );
 
@@ -20990,7 +21079,15 @@ export class ReferralGiftCoordinator {
             const toSend = [];
             const nowPrep = Date.now();
             let metaDirty = false;
-            for (const { slot, eligCheck } of eligResults) {
+            const existingPrepRcpts = await Promise.all(
+              eligResults.map(({ slot }) => this.state.storage.get(slot.rcptKey))
+            );
+            for (let i = 0; i < eligResults.length; i += 1) {
+              const { slot, eligCheck } = eligResults[i];
+              const existingRcpt = existingPrepRcpts[i];
+              if (existingRcpt && ['sent', 'blocked', 'unavailable', 'failed', 'ambiguous_timeout', 'sending'].includes(existingRcpt.status)) {
+                continue;
+              }
               if (eligCheck.skip) {
                 const terminalStatus = eligCheck.kind === 'blocked' ? 'blocked' : 'unavailable';
                 await this.state.storage.put(slot.rcptKey, {
@@ -21006,10 +21103,6 @@ export class ReferralGiftCoordinator {
                 }
                 batchSkipped += 1;
                 metaDirty = true;
-                continue;
-              }
-              const existingRcpt = await this.state.storage.get(slot.rcptKey);
-              if (existingRcpt && ['sent', 'blocked', 'unavailable', 'failed', 'ambiguous_timeout', 'sending'].includes(existingRcpt.status)) {
                 continue;
               }
               const attempts = slot.prevAttempts + 1;
@@ -21090,12 +21183,24 @@ export class ReferralGiftCoordinator {
             let waveTransientErrors = 0;
             let waveTimeouts = 0;
             let waveLatencySum = 0;
+            let maxTransientBackoffMs = 0;
             let firstRetryCursor = null;
 
-            for (const { slot, sendRes, latencyMs } of sendOutcomes) {
+            const curRcpts = await Promise.all(
+              sendOutcomes.map(({ slot }) => this.state.storage.get(slot.rcptKey))
+            );
+            for (let i = 0; i < sendOutcomes.length; i += 1) {
+              const { slot, sendRes, latencyMs } = sendOutcomes[i];
+              const curRcpt = curRcpts[i];
               waveLatencySum += Number(latencyMs) || 0;
               latencySumMs += Number(latencyMs) || 0;
               latencyCount += 1;
+
+              // Idempotent zero-duplicate guard: never overwrite or double-count a terminal receipt.
+              if (curRcpt && ['sent', 'blocked', 'unavailable', 'failed', 'ambiguous_timeout'].includes(curRcpt.status)) {
+                batchSkipped += 1;
+                continue;
+              }
 
               if (sendRes.ok) {
                 if (!stored.photoFileId && sendRes.photoFileId) {
@@ -21183,6 +21288,8 @@ export class ReferralGiftCoordinator {
                 stored.lastError = sendRes.description;
                 batchTransientErrors += 1;
                 waveTransientErrors += 1;
+                const backoffMs = Math.min(15000, 2000 * Math.pow(2, Math.max(0, slot.attempts - 1)));
+                if (backoffMs > maxTransientBackoffMs) maxTransientBackoffMs = backoffMs;
                 if (firstRetryCursor === null || slot.cur < firstRetryCursor) {
                   firstRetryCursor = slot.cur;
                 }
@@ -21200,7 +21307,7 @@ export class ReferralGiftCoordinator {
             if (waveRateLimited) {
               stored.rateLimitUntil = Math.max(Number(stored.rateLimitUntil) || 0, nowCommit + maxRetryAfterMs);
             } else if (waveTransientErrors > 0) {
-              stored.rateLimitUntil = Math.max(Number(stored.rateLimitUntil) || 0, nowCommit + 2000);
+              stored.rateLimitUntil = Math.max(Number(stored.rateLimitUntil) || 0, nowCommit + (maxTransientBackoffMs || 2000));
             }
 
             if (firstRetryCursor !== null) {
@@ -21210,7 +21317,7 @@ export class ReferralGiftCoordinator {
             }
 
             const waveAvgLatencyMs = sendOutcomes.length > 0 ? Math.round(waveLatencySum / sendOutcomes.length) : waveElapsedMs;
-            adaptiveState = computeNextBroadcastAdaptiveState(adaptiveState, {
+            adaptiveState = computeNextFinalReminderAdaptiveState(adaptiveState, {
               isCron,
               rateLimited: waveRateLimited,
               transientErrors: waveTransientErrors,
@@ -21343,7 +21450,7 @@ export class ReferralGiftCoordinator {
       const nowRef = Number.isFinite(Number(body.now)) ? Number(body.now) : editStartMs;
       const isCron = body.trigger === 'scheduled_cron';
       const botToken = resolveTelegramBotToken(this.env);
-      const budgetMs = Math.max(1000, Math.min(25000, Number(body.budgetMs) || (isCron ? NY2027_FINAL_REMINDER_CRON_BUDGET_MS : NY2027_FINAL_REMINDER_ADMIN_BUDGET_MS)));
+      const budgetMs = Math.max(1000, Math.min(25000, Number(body.budgetMs) || (isCron ? NY2027_FINAL_REMINDER_EDIT_CRON_BUDGET_MS : NY2027_FINAL_REMINDER_ADMIN_BUDGET_MS)));
       const editTimeoutMs = isCron ? NY2027_FINAL_REMINDER_SEND_TIMEOUT_CRON_MS : NY2027_FINAL_REMINDER_SEND_TIMEOUT_ADMIN_MS;
       const batchSize = Math.min(
         NY2027_FINAL_REMINDER_EDIT_MAX_BATCH_SIZE,
@@ -21443,26 +21550,29 @@ export class ReferralGiftCoordinator {
             const toEdit = [];
             let scanCur = cursor;
             let skippedInScan = 0;
-            while (toEdit.length < waveSize && scanCur < totalDelivered && (scanCur - cursor) < (waveSize * 5)) {
-              const msgKey = `fr_msg:${scanCur}`;
-              const rec = await this.state.storage.get(msgKey);
+            const maxEditScan = Math.min(totalDelivered - cursor, Math.max(waveSize * 5, 30));
+            const editKeys = [];
+            for (let offset = 0; offset < maxEditScan; offset += 1) {
+              editKeys.push({ idx: cursor + offset, msgKey: `fr_msg:${cursor + offset}` });
+            }
+            const editRecs = await Promise.all(editKeys.map(k => this.state.storage.get(k.msgKey)));
+            for (let i = 0; i < editKeys.length && toEdit.length < waveSize; i += 1) {
+              const { idx, msgKey } = editKeys[i];
+              const rec = editRecs[i];
+              scanCur = idx + 1;
               if (!rec || !rec.chatId || !rec.messageId) {
                 skippedInScan += 1;
-                scanCur += 1;
                 continue;
               }
               if (rec.editStatus && ['gone', 'blocked', 'unavailable', 'failed', 'ended'].includes(rec.editStatus)) {
                 skippedInScan += 1;
-                scanCur += 1;
                 continue;
               }
               if (editLease.mode === 'countdown' && rec.lastCountdownText === targetCountdownText) {
                 skippedInScan += 1;
-                scanCur += 1;
                 continue;
               }
-              toEdit.push({ idx: scanCur, msgKey, rec });
-              scanCur += 1;
+              toEdit.push({ idx, msgKey, rec });
             }
             return { action: 'edit_wave', toEdit, endCur: scanCur, skippedInScan, totalDelivered };
           });
@@ -28205,12 +28315,11 @@ export default {
           const stub = getFinalReminderCoordinatorStub(env);
           if (!stub) return respondFr({ ok: false, success: false, error: 'FINAL_REMINDER_DO_UNAVAILABLE' }, 503, 'do_lookup', 'error');
           const resBatch = await callReferralGiftDO(stub, '/broadcast/final-reminder/run-batch', {
-            now: Date.now(),
             ...(Number.isFinite(Number(body.batchSize)) && Number(body.batchSize) >= 1
               ? { batchSize: Math.min(NY2027_FINAL_REMINDER_MAX_BATCH_SIZE, Math.max(1, parseInt(body.batchSize, 10))) }
               : {}),
             ...(Number.isFinite(Number(body.concurrency)) && Number(body.concurrency) >= 1
-              ? { concurrency: Math.min(5, Math.max(1, parseInt(body.concurrency, 10))) }
+              ? { concurrency: Math.min(NY2027_FINAL_REMINDER_ADMIN_MAX_CONCURRENCY, Math.max(1, parseInt(body.concurrency, 10))) }
               : {}),
             budgetMs: NY2027_FINAL_REMINDER_ADMIN_BUDGET_MS,
             trigger: 'admin_live_progress'
@@ -28230,7 +28339,6 @@ export default {
           const stub = getFinalReminderCoordinatorStub(env);
           if (!stub) return respondFr({ ok: false, success: false, error: 'FINAL_REMINDER_DO_UNAVAILABLE' }, 503, 'do_lookup', 'error');
           const resEdit = await callReferralGiftDO(stub, '/broadcast/final-reminder/run-countdown-edits', {
-            now: Date.now(),
             ...(Number.isFinite(Number(body.batchSize)) && Number(body.batchSize) >= 1
               ? { batchSize: Math.min(NY2027_FINAL_REMINDER_EDIT_MAX_BATCH_SIZE, Math.max(1, parseInt(body.batchSize, 10))) }
               : {}),

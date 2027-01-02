@@ -26056,6 +26056,7 @@ let _ny2027FrConfirmOpen = false;
 let _ny2027FrPreviewOpen = true;
 let _ny2027FrBusy = false;
 let _ny2027FrStartInFlight = false;
+let _ny2027FrResumeInFlight = false;
 let _ny2027FrEditRunning = false;
 let _ny2027FrStatusInFlight = null;
 let _ny2027FrNotice = null;
@@ -26252,7 +26253,19 @@ function renderAdminNy2027FinalReminder(raw) {
   const canPrepare = !isCompleted && !isRunning && !_ny2027FrBusy;
   const canStart = isPrepared && total > 0 && botReady && !_ny2027FrBusy && !_ny2027FrStartInFlight;
   const canPause = isRunning && !_ny2027FrBusy;
-  const canResume = isPaused && botReady && !_ny2027FrBusy;
+  const canResume = b.authorized === true && !isCompleted && pending > 0 && botReady && !_ny2027FrLoopActive && !_ny2027FrBusy && !_ny2027FrResumeInFlight;
+  const resumeBtnLabel = _ny2027FrResumeInFlight
+    ? "Resuming..."
+    : (isRunning ? "Continue Sending" : "Resume");
+  const deliveryStatusLabel = _ny2027FrLoopActive
+    ? "Running (active console loop)"
+    : (isCompleted
+      ? "Completed"
+      : (isRunning
+        ? "Running (background)"
+        : (isPaused
+          ? "Paused"
+          : (isPrepared ? "Prepared" : "Idle"))));
   const canRunEdits = delivered > 0 && botReady && !_ny2027FrEditRunning && !_ny2027FrBusy && !(eventEnded && b.endedBroadcastUpdated === true);
   const recStats = b.recipientStats || null;
   const sampleFailures = Array.isArray(b.sampleFailures) ? b.sampleFailures : [];
@@ -26375,7 +26388,7 @@ function renderAdminNy2027FinalReminder(raw) {
       <div class="admin-kpi-card" style="border-color:rgba(132,204,22,0.4);">
         <div class="admin-kpi-label">Delivery Progress</div>
         <div class="admin-kpi-val">${pct.toFixed(1)}%</div>
-        <div class="admin-kpi-sub">${_ny2027FrLoopActive ? "Batch loop active" : (isCompleted ? "One-time complete" : "Idle")}</div>
+        <div id="ny2027FrDeliveryState" class="admin-kpi-sub">${escapeHtml(deliveryStatusLabel)}</div>
       </div>
       <div class="admin-kpi-card" style="border-color:rgba(245,196,81,0.4);">
         <div class="admin-kpi-label">Countdown Updates</div>
@@ -26385,7 +26398,7 @@ function renderAdminNy2027FinalReminder(raw) {
     </div>
 
     <div class="admin-panel-card" style="margin-bottom:12px;">
-      <div style="font-size:11.5px;color:#cbd5e1;font-weight:700;margin-bottom:5px;">Delivery Progress (${pct.toFixed(1)}%)</div>
+      <div style="font-size:11.5px;color:#cbd5e1;font-weight:700;margin-bottom:5px;">Delivery Progress (${pct.toFixed(1)}%) &middot; <span style="color:${_ny2027FrLoopActive ? "#a3e635" : (isRunning ? "#7dd3fc" : (isPaused ? "#fde68a" : (isCompleted ? "#6ee7b7" : "#94a3b8")))};">${escapeHtml(deliveryStatusLabel)}</span></div>
       <div style="height:10px;width:100%;background:rgba(148,163,184,0.18);border-radius:999px;overflow:hidden;margin-bottom:10px;">
         <div style="height:100%;width:${pct}%;background:linear-gradient(90deg,#38bdf8,#a3e635);transition:width 0.3s ease;"></div>
       </div>
@@ -26398,7 +26411,7 @@ function renderAdminNy2027FinalReminder(raw) {
         <button id="ny2027FrPrepareBtn" type="button" class="admin-btn-sm admin-btn-blue" onclick="prepareNy2027FinalReminder()" ${canPrepare ? "" : "disabled"}>Prepare Campaign</button>
         <button id="ny2027FrStartBtn" type="button" class="admin-btn-sm admin-btn-amber" onclick="openNy2027FrConfirm()" ${canStart ? "" : "disabled"}>Start Broadcast</button>
         <button id="ny2027FrPauseBtn" type="button" class="admin-btn-sm admin-btn-soft" onclick="pauseNy2027FinalReminder()" ${canPause ? "" : "disabled"}>Pause</button>
-        <button id="ny2027FrResumeBtn" type="button" class="admin-btn-sm admin-btn-green" onclick="resumeNy2027FinalReminder()" ${canResume ? "" : "disabled"}>Resume</button>
+        <button id="ny2027FrResumeBtn" type="button" class="admin-btn-sm admin-btn-green" onclick="resumeNy2027FinalReminder()" ${canResume ? "" : "disabled"}>${escapeHtml(resumeBtnLabel)}</button>
         <button id="ny2027FrRunEditsBtn" type="button" class="admin-btn-sm admin-btn-soft" style="border-color:rgba(56,189,248,0.45);color:#7dd3fc;" onclick="runNy2027FrCountdownEdits()" ${canRunEdits ? "" : "disabled"}>${_ny2027FrEditRunning ? "Updating..." : "Run Countdown Edit"}</button>
       </div>
       ${recStats ? `
@@ -26599,8 +26612,11 @@ async function pauseNy2027FinalReminder() {
 }
 
 async function resumeNy2027FinalReminder() {
-  if (_ny2027FrBusy) return;
+  if (_ny2027FrBusy || _ny2027FrResumeInFlight || _ny2027FrLoopActive) return;
+  _ny2027FrResumeInFlight = true;
   _ny2027FrBusy = true;
+  const btn = document.getElementById("ny2027FrResumeBtn");
+  if (btn) { btn.disabled = true; btn.textContent = "Resuming..."; }
   try {
     const data = await adminApiFetch("/api/admin/broadcast/ny2027-final-reminder/resume", {
       method: "POST",
@@ -26608,7 +26624,7 @@ async function resumeNy2027FinalReminder() {
       timeoutMs: 12000
     });
     _ny2027FrState = data.broadcast || _ny2027FrState;
-    _ny2027FrNotice = { type: "success", message: "Final Reminder broadcast resumed." };
+    _ny2027FrNotice = { type: "success", message: "Final Reminder broadcast resumed — continuing pending recipients safely." };
     showAdminFeedback("success", _ny2027FrNotice.message, "/api/admin/broadcast/ny2027-final-reminder/resume");
     if (activeAdminTab === "ny2027_final_reminder") renderAdminNy2027FinalReminder(_ny2027FrState);
     _driveNy2027FinalReminderLiveLoop();
@@ -26617,6 +26633,7 @@ async function resumeNy2027FinalReminder() {
     _ny2027FrNotice = { type: "error", message: msg };
     showAdminFeedback("error", msg, "/api/admin/broadcast/ny2027-final-reminder/resume");
   } finally {
+    _ny2027FrResumeInFlight = false;
     _ny2027FrBusy = false;
     if (activeAdminTab === "ny2027_final_reminder") renderAdminNy2027FinalReminder(_ny2027FrState);
   }
@@ -26629,8 +26646,8 @@ async function runNy2027FrCountdownEdits() {
   try {
     const data = await adminApiFetch("/api/admin/broadcast/ny2027-final-reminder/run-countdown-edits", {
       method: "POST",
-      body: { batchSize: 20, forceEditPass: true },
-      timeoutMs: 15000
+      body: { batchSize: 30, forceEditPass: true },
+      timeoutMs: 18000
     });
     _ny2027FrState = data.broadcast || _ny2027FrState;
     const summaryMsg = data.skipped
@@ -26652,7 +26669,8 @@ async function _driveNy2027FinalReminderLiveLoop() {
   if (_ny2027FrLoopActive) return;
   _ny2027FrLoopActive = true;
   _ny2027FrConsecutiveErrors = 0;
-  let nextBatchSize = Math.max(5, Math.min(25, Number(_ny2027FrState?.adaptive?.recommendedBatchSize) || 12));
+  let nextBatchSize = Math.max(5, Math.min(60, Number(_ny2027FrState?.adaptive?.recommendedBatchSize) || 25));
+  let shouldRefreshOnExit = false;
   try {
     while (_ny2027FrLoopActive && activeAdminTab === "ny2027_final_reminder" && adminUnlocked) {
       let data = null;
@@ -26660,9 +26678,18 @@ async function _driveNy2027FinalReminderLiveLoop() {
         data = await adminApiFetch("/api/admin/broadcast/ny2027-final-reminder/run-batch", {
           method: "POST",
           body: { batchSize: nextBatchSize },
-          timeoutMs: 15000
+          timeoutMs: 18000
         });
       } catch (batchErr) {
+        if (batchErr && (batchErr.category === "auth" || batchErr.status === 401 || batchErr.status === 503)) {
+          _ny2027FrNotice = {
+            type: "error",
+            message: batchErr.message || "Broadcast stopped due to authorization or server configuration error.",
+            endpoint: "/api/admin/broadcast/ny2027-final-reminder/run-batch"
+          };
+          if (activeAdminTab === "ny2027_final_reminder") renderAdminNy2027FinalReminder(_ny2027FrState);
+          break;
+        }
         try {
           const check = await adminApiFetch("/api/admin/broadcast/ny2027-final-reminder/status", {
             method: "GET",
@@ -26673,7 +26700,11 @@ async function _driveNy2027FinalReminderLiveLoop() {
             _ny2027FrState = check.broadcast;
             if (activeAdminTab === "ny2027_final_reminder") renderAdminNy2027FinalReminder(_ny2027FrState);
             if (_ny2027FrState.status !== "running") {
-              _ny2027FrNotice = null;
+              _ny2027FrNotice = {
+                type: "info",
+                message: `Broadcast status changed to ${String(_ny2027FrState.status || "idle").toUpperCase()}.`,
+                endpoint: "/api/admin/broadcast/ny2027-final-reminder/status"
+              };
               clearAdminFeedback("/api/admin/broadcast/ny2027-final-reminder");
               break;
             }
@@ -26683,8 +26714,9 @@ async function _driveNy2027FinalReminderLiveLoop() {
         _ny2027FrConsecutiveErrors += 1;
         nextBatchSize = Math.max(5, Math.floor(nextBatchSize / 2));
         if (_ny2027FrConsecutiveErrors >= 3) {
-          const errMsg = (batchErr && batchErr.message) || "Live batch paused after repeated timeouts on /api/admin/broadcast/ny2027-final-reminder/run-batch.";
+          const errMsg = (batchErr && batchErr.message) || "Live batch paused after repeated timeouts on /api/admin/broadcast/ny2027-final-reminder/run-batch. Click Continue Sending to retry safely.";
           _ny2027FrNotice = { type: "error", message: errMsg, endpoint: "/api/admin/broadcast/ny2027-final-reminder/run-batch" };
+          shouldRefreshOnExit = true;
           if (activeAdminTab === "ny2027_final_reminder") renderAdminNy2027FinalReminder(_ny2027FrState);
           break;
         }
@@ -26701,9 +26733,9 @@ async function _driveNy2027FinalReminderLiveLoop() {
       _ny2027FrConsecutiveErrors = 0;
       _ny2027FrState = data.broadcast || _ny2027FrState;
       if (Number.isFinite(Number(data.recommendedBatchSize)) && Number(data.recommendedBatchSize) >= 5) {
-        nextBatchSize = Math.max(5, Math.min(25, Number(data.recommendedBatchSize)));
+        nextBatchSize = Math.max(5, Math.min(60, Number(data.recommendedBatchSize)));
       } else if (_ny2027FrState?.adaptive?.recommendedBatchSize) {
-        nextBatchSize = Math.max(5, Math.min(25, Number(_ny2027FrState.adaptive.recommendedBatchSize)));
+        nextBatchSize = Math.max(5, Math.min(60, Number(_ny2027FrState.adaptive.recommendedBatchSize)));
       }
       clearAdminFeedback("/api/admin/broadcast/ny2027-final-reminder");
       if (data.skipped && data.reason === "LOCKED_BY_ANOTHER_RUN") {
@@ -26716,17 +26748,43 @@ async function _driveNy2027FinalReminderLiveLoop() {
         await new Promise(r => setTimeout(r, Math.min(5000, Math.max(1500, Number(data.retryAfterMs) || 2000))));
         continue;
       }
+      if (data.skipped && (data.reason === "ALREADY_COMPLETED" || data.reason === "NOT_RUNNING")) {
+        _ny2027FrNotice = data.reason === "ALREADY_COMPLETED"
+          ? { type: "success", message: "Final Reminder broadcast completed for all eligible recipients." }
+          : { type: "info", message: `Broadcast stopped (${String(_ny2027FrState?.status || "paused")}). Click Resume to continue.` };
+        shouldRefreshOnExit = true;
+        break;
+      }
+      if (data.skipped && data.reason === "RATE_LIMITED") {
+        const waitRlMs = Math.min(15000, Math.max(1000, Number(data.retryAfterMs) || 5000));
+        _ny2027FrNotice = {
+          type: "info",
+          message: `Telegram rate limit active — waiting ${Math.ceil(waitRlMs / 1000)}s before retrying safely.`
+        };
+        if (activeAdminTab === "ny2027_final_reminder") renderAdminNy2027FinalReminder(_ny2027FrState);
+        await new Promise(r => setTimeout(r, waitRlMs));
+        continue;
+      }
 
       _ny2027FrNotice = null;
       if (activeAdminTab === "ny2027_final_reminder") renderAdminNy2027FinalReminder(_ny2027FrState);
-      if (String(_ny2027FrState?.status || "") !== "running") break;
+      if (String(_ny2027FrState?.status || "") !== "running") {
+        shouldRefreshOnExit = true;
+        break;
+      }
       const waitMs = _ny2027FrState?.rateLimitUntil && Number(_ny2027FrState.rateLimitUntil) > Date.now()
         ? Math.min(15000, Number(_ny2027FrState.rateLimitUntil) - Date.now() + 250)
-        : (data.stoppedByBudget ? 250 : 150);
+        : (data.stoppedByBudget ? 200 : 120);
       await new Promise(r => setTimeout(r, waitMs));
     }
   } finally {
     _ny2027FrLoopActive = false;
+    if (activeAdminTab === "ny2027_final_reminder") {
+      renderAdminNy2027FinalReminder(_ny2027FrState);
+      if (shouldRefreshOnExit && adminUnlocked) {
+        loadAdminNy2027FinalReminder({ force: true }).catch(() => {});
+      }
+    }
   }
 }
 
